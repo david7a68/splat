@@ -3571,7 +3571,7 @@ pub fn next_order() -> u64 {
 
 /// A reader's open `Add to Log` fields, by campaign and note. A change of its keys (a field
 /// opens or closes) takes a new stamp, so the other reader rebuilds its copy of the keys only
-/// then (`Reader::share_with`), not on each pass. Typing in a field keeps the stamp.
+/// then (`Reader::sync_forms`), not on each pass. Typing in a field keeps the stamp.
 #[derive(Default)]
 struct LogFields {
     fields: HashMap<LogKey, LogField>,
@@ -3700,7 +3700,7 @@ pub struct Reader {
     /// The Status words of notes the DM left while they differed from the note's, by note.
     status_drafts: HashMap<Uuid, StatusDraft>,
     /// Pending field conflicts and recovered drafts, by note.
-    edits: HashMap<Uuid, edit::EditDraft>,
+    edits: edit::EditForms,
     /// A field of the reader that owns Escape (Log, Status or Text) had
     /// the keyboard when the reader last drew (`set_fields_focused`).
     form_focused: bool,
@@ -3759,7 +3759,7 @@ pub struct Reader {
     pub day: Option<u64>,
     /// The entries whose edit form is open in the other reader (Lookup's, or the World
     /// page's). Their Log field waits too, so Splat never makes its own disk conflict.
-    pub edited_elsewhere: Vec<Uuid>,
+    pub edited_elsewhere: imbl::HashSet<Uuid>,
     /// The other reader's open Log fields, by campaign and note. An edit form here holds them
     /// back too, so its save row says so (ruling Q-t): the waiting state is the two readers'.
     pub logs_elsewhere: std::collections::HashSet<LogKey>,
@@ -4547,8 +4547,7 @@ impl Reader {
             self.resume_status(item.entry.id);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
-            self.edits
-                .retain(|_, draft| draft.dirty() || draft.was_reloaded());
+            self.edits.leave_note();
             self.picker = None;
             self.place_choices_open = None;
             self.error = None;
@@ -5277,8 +5276,9 @@ impl Reader {
             Ok((ReaderResult::Reloaded(_, id), ())) => {
                 self.close_status(id);
                 self.picker = None;
-                if let Some(draft) = self.edits.get_mut(&id) {
+                if let Some(mut draft) = self.edits.remove(&id) {
                     draft.undo_reload();
+                    self.edits.insert(id, draft);
                 }
                 None
             }
@@ -8773,6 +8773,14 @@ mod tests {
         let other = &index.items[index.position(oren).unwrap()];
         lookup.open_item(other);
         lookup.press_change("status", other);
+        lookup.set_status_text("on the road");
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
+        // Clear before the next checkpoint. The parked edit must replace the older words.
         lookup.set_status_text("on the run");
         lookup.clear();
         lookup.played = reader().played;
@@ -8951,8 +8959,7 @@ mod tests {
                     };
                     form.begin_draw();
                     form.form_drawn = Some(hob);
-                    lookup.share_with(&mut world);
-                    world.share_with(&mut lookup);
+                    lookup.sync_forms(&mut world);
                     // Review of f29ef2c0: unchanged passes copy no Log keys again; a field that
                     // opens or closes in one reader is the only thing that makes the other copy
                     // them.
@@ -8981,7 +8988,7 @@ mod tests {
                 // The form's save row is no longer drawn (its page is hidden): the other reader's
                 // footer says it, once.
                 form.begin_draw();
-                form.share_with(other);
+                form.sync_forms(other);
                 assert!(other.footer_names_log(key));
                 form.edits.clear();
                 (world, lookup)
@@ -8991,7 +8998,7 @@ mod tests {
         // A Log field in Lookup only, the form in World: World's save row says it too.
         world.held.log_fields.clear();
         world.begin_edit(&campaign, item);
-        lookup.share_with(&mut world);
+        lookup.sync_forms(&mut world);
         assert!(world.save_row_names_log(key));
         world.edits.clear();
 

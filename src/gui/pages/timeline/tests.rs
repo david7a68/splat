@@ -1509,6 +1509,27 @@ fn a_journeys_checks() {
         (true, false, "[[Ash Tower", "[[Ash Tower"),
         "a folder warning still commits the removal and closes both typing histories"
     );
+
+    // Close while the journey's last edit is still inside the autosave pause.
+    shell.press("ctrl-s");
+    let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let saved_notes = || {
+        crate::timeline::parse(&fs::read_to_string(&path).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|event| event.id == journey)
+            .unwrap()
+            .notes
+    };
+    let words = "The crossing is clear.";
+    shell.replace_in("Notes on this event", words);
+    let before_close = saved_notes();
+    let mut shell = shell.reopen("timeline-checks");
+    assert_eq!(
+        [before_close, saved_notes(), event(&mut shell).notes],
+        ["[[Ash Tower", words, words],
+        "close saves the journey's pending notes and the reopened event reads them"
+    );
 }
 
 /// The Add strip keeps Day and Long rest on its line; when the line has no room for every

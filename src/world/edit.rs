@@ -160,6 +160,55 @@ impl Fields {
     }
 }
 
+/// Readers share the IDs of open forms, never the drafts. A Reload keeps a draft
+/// for Undo but closes its form. Keep the set up to date as drafts enter and leave,
+/// so sharing at the start of a frame needs no walk of either reader's drafts.
+#[derive(Default)]
+pub(super) struct EditForms {
+    drafts: std::collections::HashMap<Uuid, EditDraft>,
+    open: imbl::HashSet<Uuid>,
+}
+
+impl std::ops::Deref for EditForms {
+    type Target = std::collections::HashMap<Uuid, EditDraft>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.drafts
+    }
+}
+
+impl EditForms {
+    pub(super) fn insert(&mut self, id: Uuid, draft: EditDraft) {
+        if draft.was_reloaded() {
+            self.open.remove(&id);
+        } else if !self.open.contains(&id) {
+            self.open.insert(id);
+        }
+        self.drafts.insert(id, draft);
+    }
+
+    pub(super) fn remove(&mut self, id: &Uuid) -> Option<EditDraft> {
+        let draft = self.drafts.remove(id)?;
+        self.open.remove(id);
+        Some(draft)
+    }
+
+    pub(super) fn leave_note(&mut self) {
+        self.drafts.retain(|id, draft| {
+            if draft.dirty() || draft.was_reloaded() {
+                return true;
+            }
+            self.open.remove(id);
+            false
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// One entry's form. A draft with changes stays while the DM reads other entries.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct EditDraft {
@@ -842,6 +891,8 @@ impl Reader {
     pub fn clear(&mut self) {
         self.keep_status();
         *self = Self {
+            // The same forms still own their checkpoint, even between keystrokes and the next save.
+            draft_editor: std::mem::take(&mut self.draft_editor),
             status_drafts: std::mem::take(&mut self.status_drafts),
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
@@ -966,17 +1017,6 @@ impl Reader {
         }
     }
 
-    /// Put the entries whose edit form is open in this reader in `out`, with no new
-    /// allocation once `out` has room.
-    pub fn edit_forms_into(&self, out: &mut Vec<Uuid>) {
-        out.clear();
-        out.extend(
-            self.edits
-                .iter()
-                .filter_map(|(id, draft)| (!draft.was_reloaded()).then_some(*id)),
-        );
-    }
-
     /// Whether this reader's save row names a waiting Log field of the note: its edit form is
     /// open here, and a Log field of the note is open in either reader (ruling Q-t).
     pub(super) fn save_row_names_log(&self, key: super::LogKey) -> bool {
@@ -1004,11 +1044,14 @@ impl Reader {
             && self.form_shown_elsewhere != Some(key.1)
     }
 
-    /// Hand the other reader what it needs of this one: the edit forms open here, the Log
-    /// fields open here, and the note whose edit form this reader drew in the last frame (its
-    /// save row is on screen).
-    pub fn share_with(&self, other: &mut super::Reader) {
-        self.edit_forms_into(&mut other.edited_elsewhere);
+    /// Exchange the forms, Log fields and visible save rows from the last draw.
+    pub fn sync_forms(&mut self, other: &mut Self) {
+        self.share_with(other);
+        other.share_with(self);
+    }
+
+    fn share_with(&self, other: &mut Self) {
+        other.edited_elsewhere = self.edits.open.clone();
         // Copied again only when a field here opened or closed (its stamp), not each pass.
         if other.logs_elsewhere_from != self.held.log_fields.keys {
             #[cfg(any(test, feature = "test-support"))]
@@ -1024,7 +1067,7 @@ impl Reader {
 
     /// A frame starts to draw: no edit form of this reader is on screen until the view draws
     /// one (`draft_view`). The shell calls it after the frame logic and before the pages draw,
-    /// so `share_with` reads what the last frame showed.
+    /// so `sync_forms` reads what the last frame showed.
     pub fn begin_draw(&mut self) {
         self.form_drawn = None;
     }
@@ -2402,12 +2445,13 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<DraftView> {
         let id = item.entry.id;
-        let mut draft = self.edits.remove(&id)?;
+        // Borrow the draft for this draw without closing and reopening the form.
+        let mut draft = self.edits.drafts.remove(&id)?;
         if draft.campaign != campaign.id {
             self.edits.insert(id, draft);
             return None;
         }
-        // The form and its save row are on screen this frame (`share_with`).
+        // The form and its save row are on screen this frame (`sync_forms`).
         self.form_drawn = Some(id);
         self.follow_file(&mut draft, item, campaign);
         if draft.reloaded.is_some() && !draft.now_is_start() {
@@ -2484,7 +2528,7 @@ impl Reader {
 
     #[cfg(test)]
     pub(super) fn set_draft_status(&mut self, id: Uuid, words: &str) {
-        if let Some(draft) = self.edits.get_mut(&id) {
+        if let Some(draft) = self.edits.drafts.get_mut(&id) {
             words.clone_into(&mut draft.now.status);
         }
     }
