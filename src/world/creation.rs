@@ -60,8 +60,25 @@ impl Creation {
 
     // An intervening write ends this action, even if a second write restored
     // exactly the same bytes (notably a plain note recreated at the same path).
-    fn unchanged(&self) -> bool {
-        self.stamp.is_some() && self.stamp == Stamp::of(&self.root.join(&self.made.relative))
+    fn unchanged(&self) -> Result<bool, String> {
+        let path = &self.made.act.files()[0].path;
+        let current = match std::fs::metadata(path) {
+            Ok(meta) => Stamp::from_metadata(&meta),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(
+                    super::file_fault::FileFault::read(&self.made.relative, &error).message(),
+                );
+            }
+        };
+        match self.stamp {
+            Some(original) => Ok(original == current),
+            None if self.made.act.file_state().changed_file().is_some() => Ok(false),
+            None => Err(format!(
+                "Splat could not check {} when it was created. Nothing was removed.",
+                self.made.relative
+            )),
+        }
     }
 }
 
@@ -503,7 +520,8 @@ impl Creations {
                 .is_none_or(|pending| pending.owner != owner)
         {
             slot.checked = Some(check);
-            slot.result.disk_changed(|creation| creation.unchanged());
+            slot.result
+                .disk_changed(|creation| creation.unchanged().unwrap_or(true));
             if slot.result.is_empty() {
                 self.by_note.remove(&owner);
                 return;
@@ -602,7 +620,7 @@ impl Creations {
             let campaign = active
                 .filter(|campaign| creation.belongs_to(campaign))
                 .ok_or_else(|| super::made_changed(&creation.made))?;
-            if !creation.unchanged() {
+            if !creation.unchanged()? {
                 return Err(super::made_changed(&creation.made));
             }
             // Both readers share the note bodies. Their forms and Log lines are separate.
@@ -790,6 +808,35 @@ mod tests {
             assert_eq!(fs::read_to_string(&other).unwrap(), words);
             assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_stamp_check_keeps_undo_creation() {
+        let mut trial = Trial::new(&WorldType::NPC);
+        let path = trial.path();
+        let folder = path.parent().unwrap();
+        let aside = trial.campaign.path.join("aside");
+        fs::rename(folder, &aside).unwrap();
+        std::os::unix::fs::symlink(folder, folder).unwrap();
+        let frame = PaneFrame::new();
+        let mut messages = Messages::new();
+        let item = &trial.index.items[trial.index.position(trial.owner.note).unwrap()];
+        trial
+            .creations
+            .messages(&frame, &mut messages, item, &trial.index, &trial.world);
+        fs::remove_file(folder).unwrap();
+        fs::rename(&aside, folder).unwrap();
+        assert!(
+            trial.creations.by_note.contains_key(&trial.owner),
+            "a failed metadata lookup keeps Undo creation"
+        );
+        trial.start();
+        assert_eq!(
+            trial.finish(),
+            Some(trial.owner.note),
+            "retry verifies the original stamp"
+        );
     }
 
     #[test]

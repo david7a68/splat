@@ -7060,8 +7060,9 @@ impl Encounters {
         ticket: design::results::Ticket,
         campaign: Option<(&Campaign, &[Module])>,
     ) {
+        let Some((active, _)) = campaign else { return };
         let mut kept = std::mem::take(&mut self.kept);
-        let _ = kept.undo_by(ticket, |mark| {
+        let _ = kept.undo_in(&active.path, ticket, |mark| {
             if self.undo_kept(mark.0.kind, campaign) {
                 Ok(())
             } else {
@@ -7077,8 +7078,9 @@ impl Encounters {
         ticket: design::results::Ticket,
         campaign: Option<(&Campaign, &[Module])>,
     ) {
+        let Some((active, _)) = campaign else { return };
         let mut removals = std::mem::take(&mut self.removals);
-        let _ = removals.undo_by(ticket, |mark| {
+        let _ = removals.undo_in(&active.path, ticket, |mark| {
             if self.undo_kept(mark.0.kind, campaign) {
                 Ok(())
             } else {
@@ -7097,23 +7099,35 @@ impl Encounters {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
+        // A partial list can omit a note. A second claim on its ID is positive evidence,
+        // even if the original still has exactly the words we wrote.
+        let catalogue = &snapshot.catalogue;
+        let reused = |id, path: &str| {
+            catalogue
+                .unreadable
+                .get(&id)
+                .is_some_and(|note| note.duplicate)
+                || catalogue
+                    .entries
+                    .get(&id)
+                    .is_some_and(|entry| entry.entry.path != path)
+        };
         self.kept_ready.retain(|id, kept| {
-            snapshot.templates.first_with_id(id.0).is_some_and(|row| {
-                row.path == kept.path
-                    && row.repeatable
-                    && kept.act.file_state().changed_file().is_none()
-            })
+            !reused(id.0, &kept.path)
+                && snapshot
+                    .templates
+                    .first_with_id(id.0)
+                    .is_none_or(|row| row.path == kept.path && row.repeatable)
+                && kept.act.file_state().changed_file().is_none()
         });
-        // A sync copy can take an ID out of the index without changing the original file.
+        let keep_copy = |id: &Removal, copy: &mut Duplicated| {
+            !reused(id.0, &copy.path) && copy.made.file_state().changed_file().is_none()
+        };
+        self.duplicated.retain(keep_copy);
+        self.made_creatures.retain(keep_copy);
         let listed = |id| {
             snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
         };
-        self.duplicated
-            .retain(|id, copy| listed(id.0) && copy.made.file_state().changed_file().is_none());
-        self.made_creatures.retain(|id, copy| {
-            snapshot.catalogue.entries.contains_key(&id.0)
-                && copy.made.file_state().changed_file().is_none()
-        });
         self.removed.retain(|_, removed| {
             !listed(removed.id) && removed.act.file_state().changed_file().is_none()
         });
@@ -7934,15 +7948,26 @@ impl Encounters {
         }
         // The one test of whether an encounter's file may go (`list::removal_blocked`), as
         // Remove asks it: a saved run of the copy keeps it, or History loses its encounter.
-        if let Some(reason) = self.snapshot.as_ref().and_then(|snapshot| {
-            let template = snapshot
-                .templates
-                .first_with_id(id.0)
-                .filter(|template| template.path == made.path)?;
-            list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
-        }) {
-            self.fail(format!("{name} stays. {reason}"));
-            return false;
+        if !made.group {
+            let Some((snapshot, template)) = self.snapshot.as_ref().and_then(|snapshot| {
+                snapshot
+                    .templates
+                    .first_with_id(id.0)
+                    .filter(|template| template.path == made.path)
+                    .map(|template| (snapshot, template))
+            }) else {
+                self.fail(format!(
+                    "Reload {} to check its saved runs first.",
+                    made.path
+                ));
+                return false;
+            };
+            if let Some(reason) =
+                list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
+            {
+                self.fail(format!("{name} stays. {reason}"));
+                return false;
+            }
         }
         match made.undo(&active.path) {
             Ok(warning) => {

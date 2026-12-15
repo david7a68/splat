@@ -273,11 +273,9 @@ impl EditDraft {
         }
     }
 
-    pub(super) fn still_reloaded(&self, campaign: &Campaign) -> bool {
-        self.campaign == campaign.id
-            && self.was_reloaded()
-            && super::file_fault::read_note(&campaign.path, &self.path)
-                .is_ok_and(|file| file == self.baseline)
+    pub(super) fn reload_file(&self, campaign: &Campaign) -> Option<(&str, &str)> {
+        (self.campaign == campaign.id && self.was_reloaded())
+            .then_some((&self.path, &self.baseline))
     }
 
     fn open(campaign: &Campaign, entry: &Entry) -> Result<Self, String> {
@@ -2187,6 +2185,45 @@ mod tests {
         assert!(same("Night Market", "Night Market"));
         assert!(!same("Night Market", "night market"));
         assert!(!same("Zarel", "[[Zarel]]"));
+    }
+
+    #[test]
+    fn a_field_reload_waits_for_a_readable_note() {
+        let (_dir, campaign, id, path, text) = safe_rook();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let mut reader = Reader::default();
+        let draft =
+            EditDraft::status_conflict(&campaign, &item.entry, &text, "away", "missing").unwrap();
+        reader.edits.insert(id, draft);
+        reader.resolve_conflict(item, &index, &campaign, design::DiskConflictChoice::Reload);
+        let slot = super::super::Slot::Reloaded(campaign.id, id);
+        let ticket = |reader: &Reader| {
+            reader
+                .held
+                .results
+                .get(&slot)
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let press = ticket(&reader);
+        crate::file_batch::fail_read(Some(&path));
+        reader.check_disk(&index, Some(&campaign));
+        reader.undo_result(press, Some(id), &campaign);
+        crate::file_batch::fail_read(None);
+        assert!(
+            reader
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Safe Rook.md")),
+            "Undo reload names the unreadable note"
+        );
+        reader.undo_result(ticket(&reader), Some(id), &campaign);
+        assert_eq!(
+            reader.edits[&id].typed(),
+            "missing",
+            "retry restores the discarded status"
+        );
     }
 
     #[test]

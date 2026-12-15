@@ -1195,8 +1195,8 @@ crate::design::results::result_scope!(FormOf, ());
 /// member's note on disk, and a change of campaign. A Discard of another form leaves it.
 pub struct Dropped {
     draft: Draft,
-    /// The note's bytes when its form was discarded; `None` for the new character.
-    text: Option<String>,
+    /// The current note can have moved since the draft opened.
+    file: Option<(String, String)>,
 }
 
 impl crate::design::results::Kept for Dropped {
@@ -1370,14 +1370,28 @@ impl ByHand {
         }
         self.read.set(read);
         // A discarded form's Undo stays only while its note holds what it held then.
-        let members = &self.read.members;
-        self.dropped
-            .disk_changed(|dropped| match dropped.draft.of() {
-                FormOf::New => true,
-                FormOf::Member(id) => members
-                    .iter()
-                    .any(|m| m.id == id && Some(&m.text) == dropped.text.as_ref()),
-            });
+        self.dropped.disk_changed(|dropped| {
+            let (FormOf::Member(id), Some((path, text))) = (dropped.draft.of(), &mut dropped.file)
+            else {
+                return true;
+            };
+            if let Some(member) = self.read.members.iter().find(|m| m.id == id) {
+                if member.path != *path {
+                    path.clone_from(&member.path);
+                }
+                return member.text == *text;
+            }
+            // An incomplete listing proves nothing. A second copy still ends the result.
+            self.read.files_of(id).is_empty()
+                && self.root.as_ref().is_some_and(|(_, root)| {
+                    splat_campaign::file_batch::FileState::read(
+                        &root.join(path.as_str()),
+                        Some(text.as_bytes()),
+                    )
+                    .changed_file()
+                    .is_none()
+                })
+        });
         if self
             .selected
             .is_some_and(|id| !self.members().iter().any(|m| m.id == id))
@@ -1400,7 +1414,7 @@ impl ByHand {
             if !matches!(draft.prompt, Prompt::Stay) {
                 draft.prompt = Prompt::None;
             }
-        } else if !draft.dirty() {
+        } else if !draft.dirty() && (current.is_some() || self.dropped.get(&draft.of()).is_none()) {
             let id = *id;
             self.select(id);
         } else if current.is_some() {
@@ -1561,12 +1575,12 @@ impl ByHand {
             None => self.add(),
         }
         if draft.dirty() {
-            let text = self
+            let file = self
                 .form
                 .as_ref()
                 .and_then(|d| d.of.as_ref())
-                .map(|(_, _, text)| text.clone());
-            self.dropped.record(Dropped { draft, text });
+                .map(|(_, path, text)| (path.clone(), text.clone()));
+            self.dropped.record(Dropped { draft, file });
         }
     }
 
@@ -1613,6 +1627,12 @@ impl ByHand {
     pub fn undo_discard(&mut self, ticket: crate::design::results::Ticket) {
         self.reload();
         let open = self.form.as_ref().map(Draft::of);
+        if let Some(FormOf::Member(id)) = open
+            && self.member(id).is_none()
+        {
+            // refresh_form has named the unreadable note. Keep the ticket for a retry.
+            return;
+        }
         let undone = self.dropped.undo_by(ticket, |dropped| {
             (Some(dropped.draft.of()) == open).then_some(()).ok_or(())
         });
@@ -2195,7 +2215,18 @@ mod tests {
             .discarded()
             .expect("A's Undo discard")
             .ticket_for_caller_test();
+        let aside = root.path().join("aside");
+        std::fs::rename(&file, &aside).unwrap();
+        splat_campaign::file_batch::fail_read(Some(&file));
         party.undo_discard(ticket);
+        splat_campaign::file_batch::fail_read(None);
+        std::fs::rename(&aside, &file).unwrap();
+        assert!(
+            party.discarded().is_some()
+                && matches!(&party.form.as_ref().unwrap().prompt, Prompt::Changed(why) if why.contains("Characters/Ana.md")),
+            "an incomplete read names the character and keeps Undo discard"
+        );
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
         let form = &party.form.as_ref().unwrap().form;
         assert_eq!(
             (form.level.as_str(), form.max_hp.as_str()),

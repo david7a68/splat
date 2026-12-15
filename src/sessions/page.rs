@@ -2873,7 +2873,12 @@ impl Sessions {
         // The disk event of the folder's listing and of a move's result: the next draw lists
         // the folder again, and a result whose folder is gone ends.
         self.end_folder_listing();
-        self.folder_moves.disk_changed(|moved| moved.to.is_dir());
+        self.folder_moves.disk_changed(|moved| {
+            moved.to.metadata().map_or_else(
+                |error| error.kind() != std::io::ErrorKind::NotFound,
+                |meta| meta.is_dir(),
+            )
+        });
         self.separate
             .sweep_files(&design::results::FileEvent::Reload);
         self.deleted_templates
@@ -2927,7 +2932,12 @@ impl Sessions {
                 || results.get(owner).is_some_and(|shown| {
                     let discard = shown.value();
                     discard.form.editing.as_ref().is_none_or(|note| {
-                        self.folder_read.note_print(&note.path) == discard.source
+                        match self.folder_read.note_print(&note.path) {
+                            Some(print) if discard.source.is_some() => {
+                                Some(print) == discard.source
+                            }
+                            _ => discard.check_source().unwrap_or(true),
+                        }
                     })
                 })
         });
@@ -3067,11 +3077,12 @@ impl Sessions {
     // Changing tools can dismiss the footer before the rail's word expires.
     // Both still end with their own WAV, whichever session is open.
     fn check_saved_recordings(&mut self) {
-        self.saved.disk_changed(|saved| saved.path.exists());
+        let gone = |path: &Path| matches!(path.try_exists(), Ok(false));
+        self.saved.disk_changed(|saved| !gone(&saved.path));
         if self
             .saved_at
             .as_ref()
-            .is_some_and(|(_, path, _)| !path.exists())
+            .is_some_and(|(_, path, _)| gone(path))
         {
             self.saved_at = None;
         }
@@ -4408,7 +4419,14 @@ impl Sessions {
         let Some(result) = self.discarded_forms.get_mut(&owner) else {
             return;
         };
-        if let Ok((discarded, ())) = result.undo_by(ticket, |_| Ok::<(), ()>(())) {
+        let undone = result.undo_by(ticket, |discard| match discard.check_source() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(super::NOTE_CHANGED.to_owned()),
+            Err(error) => Err(error.message()),
+        });
+        if let Err(ByTicket::Failed(error)) = undone {
+            self.say(Tone::Error, error, session);
+        } else if let Ok((discarded, ())) = undone {
             self.discarded_forms.remove(&owner);
             self.form = Some(Form {
                 date_only: false,
@@ -7389,6 +7407,30 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_lookup_keeps_both_recording_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Morning.wav");
+        let id = Uuid::new_v4();
+        let mut sessions = Sessions {
+            folder: Some(dir.path().into()),
+            selected: Some(id),
+            saved_at: Some((id, path.clone(), crate::frame_clock::now())),
+            ..Default::default()
+        };
+        sessions.saved.record(RecordingSaved {
+            owner: sessions.of_session(Some(id)),
+            path: path.clone(),
+        });
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        sessions.check_saved_recordings();
+        assert!(
+            sessions.saved_at.is_some() && sessions.recording_saved_shown(),
+            "the unreadable WAV keeps both notices"
+        );
+    }
+
     #[test]
     fn iter10_c_known_recorder_errors_use_plain_words() {
         assert_eq!(
@@ -9500,6 +9542,44 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_session_form_waits_for_its_source() {
+        let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
+        let mut sessions = Sessions::default();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut Book::default());
+        let path = sessions.gv_selected_note().unwrap().path.clone();
+        let owner = sessions.of_session(sessions.selected);
+        sessions.gv_edit_details();
+        sessions.gv_form_set(gpui_facade::FormField::Date, "2026-");
+        sessions.gv_form_cancel();
+        let ticket = |sessions: &Sessions| {
+            sessions.discarded_forms[&owner]
+                .get(&owner)
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let press = ticket(&sessions);
+        let aside = path.with_extension("aside");
+        fs::rename(&path, &aside).unwrap();
+        std::os::unix::fs::symlink(&path, &path).unwrap();
+        sessions.refresh();
+        sessions.undo_discard_form(owner.session, press);
+        fs::remove_file(&path).unwrap();
+        fs::rename(&aside, &path).unwrap();
+        assert!(
+            sessions.form.is_none() && sessions.discarded_forms.contains_key(&owner),
+            "an unreadable source keeps the cancelled form for retry"
+        );
+        sessions.refresh();
+        sessions.undo_discard_form(owner.session, ticket(&sessions));
+        assert_eq!(
+            sessions.gv_form().unwrap().date,
+            "2026-",
+            "retry restores the incomplete date"
+        );
+    }
+
     #[test]
     fn recovered_session_work_keeps_its_owner_and_the_details_it_opened_with() {
         use gpui_facade::FormField;
@@ -9891,6 +9971,16 @@ mod tests {
         let moved_a = a.path.join("Moved A");
         let aside = a.path.join("Kept aside");
         fs::rename(&moved_a, &aside).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&moved_a, &moved_a).unwrap();
+            sessions.refresh();
+            fs::remove_file(&moved_a).unwrap();
+            assert!(
+                shows(&mut sessions, &book, A_MOVED),
+                "a failed lookup keeps the move"
+            );
+        }
         sessions.refresh();
         assert!(
             !shows(&mut sessions, &book, A_MOVED),

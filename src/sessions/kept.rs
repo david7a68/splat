@@ -32,6 +32,30 @@ pub(super) struct DiscardedForm {
     pub source: Option<splat_campaign::file_batch::Print>,
 }
 
+impl DiscardedForm {
+    /// Check the same print the session list read, including when a partial scan lost its row.
+    pub fn check_source(&self) -> Result<bool, splat_content::file_fault::FileFault> {
+        let Some(note) = &self.form.editing else {
+            return Ok(true);
+        };
+        match std::fs::read(&note.path) {
+            Ok(bytes) => Ok(match self.source {
+                Some(print) => splat_campaign::file_batch::Print::of(&bytes) == print,
+                // The list could already be incomplete at Cancel. The details form
+                // still knows the session it opened and Save checks its fields.
+                None => std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| splat_content_ui::session_notes::parse_note(&note.path, text))
+                    .is_some_and(|current| current.id == note.id),
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(splat_content::file_fault::FileFault::read(
+                &note.path, &error,
+            )),
+        }
+    }
+}
+
 impl Kept for DiscardedForm {
     type Owner = OfSession;
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;

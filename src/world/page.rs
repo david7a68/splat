@@ -912,9 +912,15 @@ impl WorldPage {
             index
                 .position(tick.note)
                 .and_then(|at| read(&index.items[at].entry.path))
-                .and_then(Result::ok)
-                .is_some_and(|text| {
-                    decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_some()
+                .is_none_or(|read| match read {
+                    Ok(text) => {
+                        decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_some()
+                    }
+                    Err(fault) => !matches!(
+                        fault.kind,
+                        crate::world::file_fault::Kind::Gone
+                            | crate::world::file_fault::Kind::NotText
+                    ),
                 })
         });
         self.broken_details = index
@@ -1367,7 +1373,7 @@ impl WorldPage {
         let campaign = crate::world::owned(tick, campaign)?.campaign();
         let at = index
             .position(tick.note)
-            .ok_or("The note of this question is gone. Nothing was changed.")?;
+            .ok_or("Splat cannot find the note for this question. Reload and try again.")?;
         let item = &index.items[at];
         let name = &item.entry.name;
         if reader.editing(item.entry.id, campaign)
@@ -3633,6 +3639,30 @@ mod tests {
         let again = Arc::new(ContentIndex::load(&[], None).unwrap());
         assert!(page.groups(&again).is_empty());
         assert_eq!(searches(), before + 3, "a new load searches again");
+    }
+
+    #[test]
+    fn a_tick_survives_a_partial_index_and_a_failed_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (campaign, index) = held_npc_campaign(dir.path());
+        let mut page = WorldPage::default();
+        page.follow_campaign(campaign.id);
+        page.refresh(&index, &campaign);
+        let question = page.checks().unwrap().questions.iter().next().unwrap();
+        let tick = page.question(&index, question).unwrap();
+        page.decide(&index, &campaign, tick);
+        page.refresh_checks(&ContentIndex::load(&[], None).unwrap(), |_| None);
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        page.refresh_checks(&fresh, |path| {
+            Some(Err(FileFault::read(
+                path,
+                &std::io::ErrorKind::PermissionDenied.into(),
+            )))
+        });
+        assert!(
+            !page.ticks.is_empty(),
+            "a temporary read failure keeps Undo tick"
+        );
     }
 
     #[test]

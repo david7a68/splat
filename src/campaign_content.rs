@@ -15,6 +15,7 @@ use splat::character::campaign_package::{
     self, Applied, Left, NotKnown, Outcome, Proposal, Undone,
 };
 use splat::content::{Folder, uses::UseTarget};
+use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::{
     collections::BTreeSet,
     fs,
@@ -566,6 +567,7 @@ enum Payload {
     },
     /// What `Discard` dropped, and the Campaign.md text it was a draft of.
     Discarded {
+        file: std::path::PathBuf,
         selections: Vec<PackageSelection>,
         baseline: Option<String>,
         conflicting_choices: Option<Vec<PackageSelection>>,
@@ -578,6 +580,7 @@ enum Payload {
     Removed(RemovedPackage),
     /// A repair's discarded draft: its path and words, by the stamp its Discard took.
     RepairDiscard {
+        baseline: String,
         stamp: u64,
         path: String,
         text: String,
@@ -2020,8 +2023,18 @@ impl CampaignContent {
         loaded: Result<&CampaignDocument, &String>,
     ) {
         end_results(&mut self.results, campaign, |payload| {
-            matches!(payload, Payload::Discarded { baseline, .. }
-                if !loaded.is_ok_and(|document| document.baseline == *baseline))
+            let Payload::Discarded { file, baseline, .. } = payload else {
+                return false;
+            };
+            match loaded {
+                Ok(document) => {
+                    document.campaign.path.join(&document.path) != *file
+                        || document.baseline != *baseline
+                }
+                Err(_) => FileState::read(file, baseline.as_deref().map(str::as_bytes))
+                    .changed_file()
+                    .is_some(),
+            }
         });
     }
     /// A plain result's state went (a new draft, a reload): its line goes.
@@ -2096,12 +2109,21 @@ impl CampaignContent {
                         }
                     }
                     self.repairs = repairs;
-                    // A repair's discard result ends with its repair: Saved, fixed in World or
-                    // deleted. It lives through a reload that finds the repair again.
+                    // A partial folder read can omit a repair. Check its own file before
+                    // dropping the only copy of the discarded words.
                     let campaign = active.id;
                     end_results(&mut self.results, campaign, |payload| {
-                        matches!(payload, Payload::RepairDiscard { path, .. }
-                            if !by_path.contains_key(path))
+                        let Payload::RepairDiscard { path, baseline, .. } = payload else {
+                            return false;
+                        };
+                        match by_path.get(path) {
+                            Some(&at) => self.repairs[at].baseline.as_str() != baseline,
+                            None => {
+                                FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
+                                    .changed_file()
+                                    .is_some()
+                            }
+                        }
                     });
                     self.forget_discard_of_changed_file(
                         campaign,
@@ -2339,6 +2361,16 @@ impl CampaignContent {
         }
     }
 
+    fn snapshot_for_undo(&mut self) -> Result<&mut Snapshot, ()> {
+        self.snapshot.as_mut().ok_or_else(|| {
+            let reason = self
+                .error
+                .clone()
+                .unwrap_or_else(|| "Wait for the campaign to load before undoing.".into());
+            self.answer = answer_in(&self.active, Cause::Failed, reason);
+        })
+    }
+
     /// Undo one result with its own payload: `Ok` when it worked (the store then drops it),
     /// `Err` when it failed (the failure is in the page's errors, and the result and its Undo
     /// stay). An Apply's Undo runs on the check's worker (`Act::Undo`): its result leaves the
@@ -2372,18 +2404,29 @@ impl CampaignContent {
                 });
                 return Err(());
             }
-            Payload::RepairDiscard { path, text, .. } => {
-                if let Some(repair) = self.repairs.iter_mut().find(|r| &r.path == path)
-                    && let Some(active) = self.active.clone()
+            Payload::RepairDiscard {
+                path,
+                baseline,
+                text,
+                ..
+            } => {
+                let active = self.active.as_ref().ok_or(())?;
+                if let Err(error) =
+                    FileState::read(&active.path.join(path), Some(baseline.as_bytes()))
+                        .verify(FileAction::Edit(path))
                 {
-                    let _ = repair.draft.replace(text.clone());
-                    repair.draft_changed(&active, &mut self.repair_checks);
+                    self.fail(Cause::Failed, undo_failed(&error));
+                    return Err(());
                 }
-            }
-            Payload::Package { module, before, .. } => {
-                let Some(snapshot) = &mut self.snapshot else {
+                let Some(repair) = self.repairs.iter_mut().find(|r| &r.path == path) else {
+                    self.fail(Cause::Failed, format!("Reload {path} before undoing."));
                     return Err(());
                 };
+                let _ = repair.draft.replace(text.clone());
+                repair.draft_changed(active, &mut self.repair_checks);
+            }
+            Payload::Package { module, before, .. } => {
+                let snapshot = self.snapshot_for_undo()?;
                 let selections = &mut snapshot.document.selections;
                 selections.retain(|item| {
                     snapshot.catalogue.resolve_ref(&item.package).ok() != Some(*module)
@@ -2393,37 +2436,41 @@ impl CampaignContent {
                 }
             }
             Payload::Discarded {
+                file,
+                baseline,
                 selections,
                 conflicting_choices,
-                ..
             } => {
-                if let Some(snapshot) = self.snapshot.as_mut() {
-                    snapshot.document.selections = selections.clone();
-                    snapshot.conflicting_choices.clone_from(conflicting_choices);
+                if let Err(error) = FileState::read(file, baseline.as_deref().map(str::as_bytes))
+                    .verify(FileAction::Write)
+                {
+                    self.fail(Cause::Failed, undo_failed(&error));
+                    return Err(());
                 }
+                let snapshot = self.snapshot_for_undo()?;
+                snapshot.document.selections = selections.clone();
+                snapshot.conflicting_choices.clone_from(conflicting_choices);
             }
             Payload::Removed(removed) => {
-                if let Some(snapshot) = self.snapshot.as_mut() {
-                    let document = &mut snapshot.document;
-                    if document.selections != removed.after {
-                        self.fail(
-                            Cause::Failed,
-                            "Package selections changed. Review them here.".into(),
-                        );
-                        return Err(());
+                let document = &mut self.snapshot_for_undo()?.document;
+                if document.selections != removed.after {
+                    self.fail(
+                        Cause::Failed,
+                        "Package selections changed. Review them here.".into(),
+                    );
+                    return Err(());
+                }
+                let after = document.selections.clone();
+                document.selections = removed.before.clone();
+                match document.save() {
+                    Ok(()) => {
+                        self.saved_selections = document.selections.clone();
+                        self.wrote_choices();
                     }
-                    let after = document.selections.clone();
-                    document.selections = removed.before.clone();
-                    match document.save() {
-                        Ok(()) => {
-                            self.saved_selections = document.selections.clone();
-                            self.wrote_choices();
-                        }
-                        Err(error) => {
-                            document.selections = after;
-                            self.fail(Cause::Failed, undo_failed(&error));
-                            return Err(());
-                        }
+                    Err(error) => {
+                        document.selections = after;
+                        self.fail(Cause::Failed, undo_failed(&error));
+                        return Err(());
                     }
                 }
             }

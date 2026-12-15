@@ -2529,6 +2529,21 @@ mod tests {
                 "duplicates use the configured folder"
             );
             let duplicate = *editor.duplicated.keys().next().unwrap();
+            let copied = root.join(encounters).join("Ambush copy.md");
+            let hidden = root.join("aside");
+            fs::rename(&copied, &hidden).unwrap();
+            splat_campaign::file_batch::fail_read(Some(&copied));
+            editor.refresh_now(&campaign, &[]);
+            splat_campaign::file_batch::fail_read(None);
+            fs::rename(&hidden, &copied).unwrap();
+            assert!(
+                !editor.undo_duplicate(duplicate, Some((&campaign, &[])))
+                    && editor
+                        .error_text()
+                        .is_some_and(|why| why.contains("Ambush copy.md"))
+                    && editor.duplicated.contains_key(&duplicate),
+                "a partial listing keeps Undo duplicate"
+            );
             let kind = super::super::CombatFolder::Groups;
             editor.set_folder(kind, "New groups");
             editor.save_folder(kind, &campaign);

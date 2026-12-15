@@ -397,6 +397,7 @@ impl CampaignContent {
             matches!(payload, Payload::Package { .. })
         });
         let payload = Payload::Discarded {
+            file: document.campaign.path.join(&document.path),
             selections: std::mem::replace(&mut document.selections, self.saved_selections.clone()),
             baseline: document.baseline.clone(),
             conflicting_choices: snapshot.conflicting_choices.take(),
@@ -968,7 +969,8 @@ impl CampaignContent {
             return;
         };
         let path = repair.path.clone();
-        let text = repair.draft.replace(repair.baseline.as_str());
+        let baseline = repair.baseline.as_str().to_owned();
+        let text = repair.draft.replace(&baseline);
         repair.draft_changed(active, &mut self.repair_checks);
         end_results(
             &mut self.results,
@@ -977,7 +979,15 @@ impl CampaignContent {
         );
         let stamp = self.repair_stamp;
         self.repair_stamp += 1;
-        super::new_result_of(self, Payload::RepairDiscard { stamp, path, text });
+        super::new_result_of(
+            self,
+            Payload::RepairDiscard {
+                stamp,
+                path,
+                baseline,
+                text,
+            },
+        );
     }
 
     /// Save rechecks the draft and refreshes the dependencies, keeping the other drafts.

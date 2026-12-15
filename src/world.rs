@@ -3092,13 +3092,12 @@ impl FileRename {
         Self::write(texts, campaign, plan)
     }
 
-    /// Whether `text`, read at the new path, is still what the rename left there.
-    pub(crate) fn holds(&self, root: &Path, text: &str) -> bool {
+    /// The words the rename left at the new path, including any link edits.
+    fn written(&self, root: &Path) -> &str {
         self.links
             .wrote(root, &self.to)
             .or(self.retitled.as_deref())
             .unwrap_or(&self.text)
-            == text
     }
 
     /// The files were read again: each linking file that holds other bytes leaves its Undo.
@@ -5276,9 +5275,18 @@ impl Reader {
                 && open == Some(*id))
             .then_some(())
             .ok_or_else(|| "Open the original note first.".to_owned()),
-            ReaderResult::Discarded(..)
-            | ReaderResult::Reloaded(..)
-            | ReaderResult::TextReloaded(..) => Ok(()),
+            ReaderResult::Reloaded(owner, id) => {
+                let (path, expected) = self
+                    .edits
+                    .get(id)
+                    .filter(|_| *owner == campaign.id)
+                    .and_then(|draft| draft.reload_file(campaign))
+                    .ok_or("Open the original note first.")?;
+                let file = crate::library::note_path(&campaign.path, path)?;
+                batch::FileState::read(&file, Some(expected.as_bytes()))
+                    .verify(batch::Action::Edit(path))
+            }
+            ReaderResult::Discarded(..) | ReaderResult::TextReloaded(..) => Ok(()),
             ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
@@ -5300,6 +5308,7 @@ impl Reader {
                 None
             }
             Ok((ReaderResult::Reloaded(_, id), ())) => {
+                self.error = None;
                 self.close_status(id);
                 self.picker = None;
                 if let Some(mut draft) = self.edits.remove(&id) {
@@ -8752,6 +8761,11 @@ mod tests {
             frames(&mut reader, &index, 1);
             assert!(stands(&reader), "back home, the result stands");
         }
+        batch::fail_read(Some(&path));
+        index = load(&campaign);
+        frames(&mut reader, &index, 1);
+        batch::fail_read(None);
+        assert!(stands(&reader), "a failed read keeps the field change");
         let reads = || READER_FILE_READS.get();
         let before = reads();
         frames(&mut reader, &index, 5);

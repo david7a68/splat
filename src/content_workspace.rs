@@ -538,14 +538,7 @@ impl ContentEdits {
     }
 
     pub fn on_disk(&self) -> bool {
-        use crate::file_batch::FileState;
-        if self.paths_changed() {
-            return false;
-        }
-        match self.act.file_state() {
-            FileState::Holds => true,
-            FileState::Changed(..) | FileState::Unknown(..) => false,
-        }
+        !self.paths_changed() && self.act.file_state().changed_file().is_none()
     }
 
     fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
@@ -3733,6 +3726,16 @@ mod tests {
             fixed,
         )])
         .unwrap();
+        crate::file_batch::fail_read(Some(&path));
+        let retry = repair.on_disk()
+            && repair
+                .undo()
+                .is_err_and(|why| why.contains("no permission to read Rules/Broken.md"));
+        crate::file_batch::fail_read(None);
+        assert!(
+            retry,
+            "a read fault allows a retry and names the unreadable file"
+        );
         let read = content::read_folder(temp.path()).unwrap();
         let other = note_text("Other", "rule", None);
         fs::write(&path, &other).unwrap();
