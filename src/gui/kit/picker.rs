@@ -23,6 +23,7 @@
 //!
 //! **Optional rows.** Show Clear first unless the picker offers Create. In that case
 //! put matches first, followed by Clear and Create. All are rows of the same key list.
+use super::field::SearchEdit;
 use super::menu::{ChoiceFrame, close_open_popup, is_open, open_from};
 use super::{KeyList, ListEffect};
 use super::{Row, TextField, target};
@@ -31,8 +32,9 @@ use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
 use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window,
+    div, px,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -1079,6 +1081,22 @@ pub struct Hosted<V: 'static, S: PickerSource<V>> {
     create: Option<SharedString>,
 }
 
+/// The selection and scroll belong to one search. Escape leaves its words
+/// alone. Editing them offers suggestions again.
+struct Suggestions<V: 'static, S: PickerSource<V>> {
+    words: SharedString,
+    picker: Option<Hosted<V, S>>,
+}
+
+fn dismiss<V: 'static, S: PickerSource<V>>(
+    state: &Entity<Suggestions<V, S>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    state.update(cx, |state, _| state.picker = None);
+    window.refresh();
+}
+
 impl<V: 'static, S: PickerSource<V>> Clone for Hosted<V, S> {
     fn clone(&self) -> Self {
         Self {
@@ -1121,6 +1139,78 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             name: name.into(),
             create,
         }
+    }
+
+    /// Attach a picker below an existing search field. The field keeps its
+    /// results and typing history. Build the picker only when the words change.
+    pub(crate) fn suggestions(
+        id: ElementId,
+        (field, input): (Div, SearchEdit),
+        width: Pixels,
+        make: impl FnOnce(&SearchEdit, &mut App) -> Self,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        if !input.focused(window, cx) || super::menu::any_open(window, cx) {
+            return field;
+        }
+        let kept = window.use_keyed_state(id.clone(), cx, |_, _| Suggestions {
+            words: SharedString::default(),
+            picker: None,
+        });
+        if kept.read(cx).words != input.words {
+            let picker = make(&input, cx);
+            kept.update(cx, |state, _| {
+                state.words = input.words.clone();
+                state.picker = Some(picker);
+            });
+        }
+        let Some(picker) = kept.read(cx).picker.clone() else {
+            return field;
+        };
+        let content = picker
+            .list(cx)
+            .unwrap_or_else(|| super::secondary_text("No matching values.").into_any_element());
+        // The field retains its keyboard while the choices are open. Take
+        // list keys before its own results and Escape before its parent.
+        let keys = kept.clone();
+        let field = field
+            .key_context("FilledSearch")
+            .capture_key_down(move |event, window, cx| {
+                if input.composing(cx) || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                if event.keystroke.key == "escape" {
+                    dismiss(&keys, window, cx);
+                    cx.stop_propagation();
+                } else if picker.key(&event.keystroke, window, cx) || event.keystroke.key == "enter"
+                {
+                    cx.stop_propagation();
+                }
+            });
+        super::layer::attach(
+            field,
+            &child(&id, "choices"),
+            true,
+            move |widest, tallest| {
+                let layer = super::raised()
+                    .id(child(&id, "layer"))
+                    .relative()
+                    .occlude()
+                    .w(width.min(widest))
+                    .max_h(tallest)
+                    .overflow_hidden()
+                    .p(XS)
+                    // Keep focus in the field before the list can take it on press.
+                    // Losing focus would hide the row before its click on release.
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    .child(content)
+                    .child(super::menu::dismiss_outside(move |window, cx| {
+                        dismiss(&kept, window, cx)
+                    }));
+                super::surface::raised(layer).into_any_element()
+            },
+        )
     }
 
     /// Short, single-line commands that must fit under the caret.

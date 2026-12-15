@@ -54,6 +54,38 @@ stay out of World. Unreadable notes appear under **Cannot be read**.
 Select the count above the list to choose a file. **Close note** keeps a repair
 draft and leaves your search in place.
 
+## Filter World notes
+
+Use **Filter notes** in World, or the filter button in Lookup or **Add note**
+on a canvas. Choose a filter, type a name with or without spaces and press
+Enter. To type a filter directly, put quotes around names with spaces.
+
+- `in:Ixdoash` finds notes whose **Place** is Ixdoash or a place inside it.
+- `type:npc` finds NPCs. Use quotes around a type with spaces, as in
+  `type:"River Pilot"`.
+- `mentions:"Mara Venn"` finds notes that name or link to Mara.
+
+Combine filters with text. The words must match as one phrase.
+For example, `in:Ixdoash type:npc reliquary`
+finds NPCs in the city or its districts whose notes match “reliquary”.
+Choose a suggestion with the arrow keys and Enter. If two notes share a
+name, choose the file by its path. Escape closes the suggestions.
+Remove a filter with its × button. In a Lookup tile, open the filter count
+to remove a filter. Clear all filters before using the search to create a note.
+
+## Arrange notes on a canvas
+
+Open **World** and select **Canvases**. You can start before the first
+session. Select **New canvas**, type a name and press Enter. Use **Add note**
+to find an existing note or to create a note or storyline. You can also
+open **⋯** on a World note or its row and choose **Add to canvas**.
+If that note already has a card, Splat shows you the card.
+
+Drag a card by its title. Select its text to edit the note. Choose
+**Draw arrow** to connect two cards without changing either note’s fields.
+To plan the session, open [**Canvas** beside the session draft](sessions-and-timeline.md#plan-a-session).
+You can continue on the same canvas and insert links from its cards.
+
 ## Create an NPC or location
 
 - In World, open **New** and choose a kind of note. Escape puts your work

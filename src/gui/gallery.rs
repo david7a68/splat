@@ -318,7 +318,7 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
     let header = kit::page_header("Kit gallery", Some("Sample data only".into()), actions);
     let content = match gallery.page {
         Page::Controls => controls(gallery, window, cx),
-        Page::Editor => layouts::editor(root, width, cx),
+        Page::Editor => layouts::editor(root, width, window, cx),
         Page::Settings => layouts::settings(gallery, width, cx),
     };
     kit::tabs::scope(v_flex().size_full(), "g-pages")

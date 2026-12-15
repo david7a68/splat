@@ -274,6 +274,16 @@ pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
     handle(root, NoteView::Page)
 }
 
+/// Commands from a canvas may only insert links into the visible session draft.
+pub(in crate::gui::pages) fn visible_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+    root.pages
+        .sessions
+        .note
+        .page_visible
+        .then(|| page_editor(root))
+        .flatten()
+}
+
 /// The note's keys (`init`'s interceptor): beside the Notes
 /// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
 /// click leaves the keyboard on nothing while the DM's eyes are on the table. A key's character

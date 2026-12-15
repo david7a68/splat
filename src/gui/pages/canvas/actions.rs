@@ -1,13 +1,16 @@
 //! Find or create a World note for this canvas. The session is only ever a
 //! destination for Insert link, never the source of the card's text.
-use super::super::note::page_editor;
 use crate::design::memo::Revised;
 use crate::design::outcome::{Messages, PaneFrame};
-use crate::gui::theme::{Density, S};
+use crate::gui::pages::filters;
+use crate::gui::pages::sessions::note::visible_editor;
+use crate::gui::theme::{Density, LIST_MEASURE, S};
 use crate::gui::{SplatRoot, kit};
-use crate::lookup::ContentIndex;
+use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::{self, FooterAct, WorldType};
-use gpui::{AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, Pixels, Styled, Window, div,
+};
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -38,6 +41,7 @@ fn find(index: &ContentIndex, query: &str) -> Vec<usize> {
         .map(|(at, _)| at)
         .filter(|&at| index.items[at].is_campaign_file())
         .collect::<Vec<_>>();
+    let query = Query::parse(&query).text;
     rows.sort_by_cached_key(|&at| {
         let title = index.items[at].entry.name.to_lowercase();
         (
@@ -50,7 +54,12 @@ fn find(index: &ContentIndex, query: &str) -> Vec<usize> {
     rows
 }
 
-pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let cancel = kit::Button::quiet("canvas-find-cancel", "Cancel")
         .density(Density::Read)
         .on_click(kit::clicked(cx, super::cancel));
@@ -62,7 +71,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .child(kit::button::flush_line([cancel]))
             .into_any_element();
     };
-    let state = &mut root.pages.sessions.canvas.actions;
+    let state = &mut root.pages.canvas.actions;
     let query = state.query.revision();
     let focus = !state.shown;
     state.shown = true;
@@ -82,9 +91,9 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let keys = kit::Keys::new(
         matches.len(),
         8,
-        |root: &mut SplatRoot| &mut root.pages.sessions.canvas.actions.keys,
+        |root: &mut SplatRoot| &mut root.pages.canvas.actions.keys,
         move |root, row, _, cx| {
-            if query != root.pages.sessions.canvas.actions.query.revision() {
+            if query != root.pages.canvas.actions.query.revision() {
                 return;
             }
             let entry = &source.items[pick[row]].entry;
@@ -125,7 +134,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         "Find a World note…",
         cx,
         |root: &mut SplatRoot, words| {
-            let search = &mut root.pages.sessions.canvas.actions;
+            let search = &mut root.pages.canvas.actions;
             search.query.set(words.to_owned());
             search.keys.reset();
         },
@@ -138,7 +147,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         });
     });
     let mut buttons = vec![cancel];
-    if !super::reconnecting(root) {
+    if creation_title(root).is_some() {
         for (label, kind) in [
             ("Create note", WorldType::NONE),
             ("Create storyline", WorldType::STORYLINE),
@@ -148,7 +157,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                     .density(Density::Read)
                     .blocked(words.trim().is_empty().then_some("Type a title first."))
                     .on_click(kit::clicked(cx, move |root| {
-                        if root.pages.sessions.canvas.actions.query.revision() == query {
+                        if root.pages.canvas.actions.query.revision() == query {
                             create(root, &kind);
                         }
                     })),
@@ -157,13 +166,25 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     }
     let content = kit::v_flex()
         .flex_1()
+        .max_w(LIST_MEASURE)
         .min_h_0()
         .gap(S)
-        .child(keys.field(field, cx))
+        .child(filters::search(
+            filters::Host::Canvas,
+            field,
+            Some(&keys),
+            width.min(LIST_MEASURE),
+            window,
+            cx,
+        ))
         .child(kit::button::flush_line(buttons));
     if matches.is_empty() {
         return content
-            .child(kit::secondary_text(crate::design::no_matches("notes")))
+            .child(kit::secondary_text(filters::empty(
+                &words,
+                Some(&index),
+                "notes",
+            )))
             .into_any_element();
     }
     let rows = keys.clone();
@@ -193,6 +214,17 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element()
 }
 
+/// A structured query is only a search. Even a partial operator must
+/// disappear from the field before creation can use its words as a title.
+fn creation_title(root: &SplatRoot) -> Option<&str> {
+    let state = &root.pages.canvas;
+    let super::Mode::Search { replace: None } = state.mode else {
+        return None;
+    };
+    let title = state.actions.query.trim();
+    (!Query::parse(title).filtered()).then_some(title)
+}
+
 fn create(root: &mut SplatRoot, kind: &WorldType) {
     let (Some(campaign), Some(index)) = (
         root.app.campaigns.active_campaign(),
@@ -200,15 +232,12 @@ fn create(root: &mut SplatRoot, kind: &WorldType) {
     ) else {
         return;
     };
-    if index.campaign.as_ref() != Some(&campaign)
-        || !matches!(
-            root.pages.sessions.canvas.mode,
-            super::Mode::Search { replace: None }
-        )
-    {
+    let Some(name) = creation_title(root) else {
+        return;
+    };
+    if index.campaign.as_ref() != Some(&campaign) {
         return;
     }
-    let name = root.pages.sessions.canvas.actions.query.trim();
     match world::create_placed(&campaign, Some(&index), None, name, kind, "") {
         Ok(made) => {
             let path = made.relative.clone();
@@ -277,10 +306,8 @@ pub(super) fn insert_link(
     move |_, window, cx| {
         let Some(host) = host.upgrade() else { return };
         let root = host.read(cx);
-        let editor = page_editor(root).filter(|editor| {
-            root.app.page == crate::Page::Sessions
-                && root.app.sessions.gv_left_panel() == (super::Panel::Canvas, true)
-                && root.pages.sessions.note.page_visible
+        let editor = visible_editor(root).filter(|editor| {
+            super::beside_draft(root)
                 && root.app.sessions.gv_selected() == session
                 && revision.is_some()
                 && editor.read(cx).revision == revision
@@ -294,7 +321,7 @@ pub(super) fn insert_link(
             _ => Err("The note or session changed. Choose the link again.".into()),
         };
         host.update(cx, |root, cx| {
-            root.pages.sessions.canvas.error = result.err();
+            root.pages.canvas.error = result.err();
             cx.notify();
         });
     }

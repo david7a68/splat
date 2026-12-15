@@ -25,7 +25,7 @@ pub(super) struct Editor {
 }
 
 pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &App) -> bool {
-    if let super::Mode::Editing(State::Open(editor)) = &root.pages.sessions.canvas.mode
+    if let super::Mode::Editing(State::Open(editor)) = &root.pages.canvas.mode
         && root.app.campaigns.active_id() == Some(editor.campaign)
         && super::selected(root) == Some(&editor.card)
         && editor.handle.focused(window, cx)
@@ -54,7 +54,7 @@ pub(super) fn render(
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
     let selected = super::selected(root) == Some(card);
-    let state = match &mut root.pages.sessions.canvas.mode {
+    let state = match &mut root.pages.canvas.mode {
         super::Mode::Editing(state) if selected => state,
         _ => {
             let held = texts.held_view(&campaign, &file);
@@ -169,7 +169,10 @@ pub(super) fn render(
     .when(!item.is_world_note(), |editor| {
         editor.managed(crate::world::texts::managed_block)
     })
-    .on_note_link(super::super::note::follow_link(Some(file), cx))
+    .on_note_link(crate::gui::pages::sessions::note::follow_link(
+        Some(file),
+        cx,
+    ))
     .on_edit(move |edit, base, _, cx| {
         write
             .update(cx, |root, cx| {

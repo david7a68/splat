@@ -991,6 +991,15 @@ fn nothing_found_offers_new_entries() {
         shell.read_app(|app| app.lookup.new_name()).is_none(),
         "an entry has the name"
     );
+    for query in ["type:npc ", "type:npc Zzyzx Qwerty"] {
+        shell.replace_in(crate::lookup::SEARCH_NAME, query);
+        shell.press("enter");
+        assert!(
+            shell.read_app(|app| app.lookup.match_count() == 0 && app.lookup.new_name().is_none())
+                && !shell.has_target("id:lookup-new-0"),
+            "a filtered search never offers to create a note named {query:?}"
+        );
+    }
     // Even a long name leaves both actions on one line. Each keeps its full accessible name.
     let mut shell = Shell::with_size(
         "lookup-new",
