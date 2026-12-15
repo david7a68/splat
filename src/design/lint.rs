@@ -1661,6 +1661,20 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
         count("popup-marker-owner", markers);
         return;
     }
+    count(
+        "adopt-another-readers-drafts",
+        code.matches("use_texts_of").count(),
+    );
+    if matches!(key, "src/lib.rs" | "src/world.rs" | "src/world/texts.rs") {
+        let compact: String = code.split_whitespace().collect();
+        if matches!(key, "src/lib.rs" | "src/world.rs") {
+            count("compare-world-stores", compact.matches(".same(").count());
+        }
+        if key == "src/world/texts.rs" {
+            count("number-world-stores", compact.matches("number:u64").count());
+            count("compare-world-stores", compact.matches("fnsame(").count());
+        }
+    }
     let theme = key == "src/gui/theme.rs";
     if theme {
         let tokens = fs::read_to_string(crate::workspace().join("src/design/tokens.rs"))
@@ -1798,6 +1812,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                 }
                 "font-without-fallbacks" => {
                     "Make the font with `theme::font` or `Type::font`: it has the fallbacks, Source Serif 4 then Phosphor"
+                }
+                "adopt-another-readers-drafts" | "number-world-stores" | "compare-world-stores" => {
+                    "Bind hosts to the window’s WorldNotes at construction"
                 }
                 _ => "Use design tokens",
             };
