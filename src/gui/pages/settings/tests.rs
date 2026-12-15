@@ -1888,6 +1888,25 @@ fn campaign_copy_registered() {
     assert!(shell.read_app(|app| app.campaigns.all().iter().all(|c| c.id != other.id)));
     assert!(shell.has_target(&format!("Undo remove {}", other.name)));
     shell.expect_no_target("Undo discard of Campaign details", "Undo changed campaigns");
+
+    // Register again. Saving the copy's own details spends only the file Undo.
+    if !shell.has_target("Campaign name") {
+        shell.click("Add campaign");
+    }
+    shell.update_app(|app| app.campaigns.set_form_path(&path));
+    shell.click("id:campaign-add");
+    shell.type_in("Campaign name", NAME);
+    shell.click("Add as a new campaign");
+    let copy_id = shell.campaign().id;
+    shell.click(&format!("id:campaign-edit-{copy_id}"));
+    shell.replace_in("Campaign name", "Emberfall at dusk");
+    shell.click("Save details");
+    assert!(
+        shell.has_target("Build an encounter")
+            && shell.has_target("Undo add campaign")
+            && shell.has_text(|text| text == crate::content_workspace::UNDO_ENDED_REASON.as_str()),
+        "editing the registered copy keeps Build and blocks only Undo"
+    );
 }
 
 /// Use extra height for more files in the same preview.

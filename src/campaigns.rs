@@ -63,12 +63,41 @@ enum FormKept {
     /// data lives in its result, so it ends with it and never acts for another result.
     CopyRegistered {
         words: String,
-        copy: crate::content_workspace::PackageCopy,
+        // A later write can end the inverse without undoing the registration.
+        copy: Option<crate::content_workspace::PackageCopy>,
         id: Uuid,
         before: Option<Uuid>,
     },
     /// What `Remove from Splat` took.
     Removed(Removal),
+}
+
+enum CopyEvent {
+    Written,
+    Reload,
+    Details(String),
+}
+
+impl design::results::Reconcile for FormKept {
+    type With = CopyEvent;
+
+    fn reconcile(&mut self, event: &CopyEvent) {
+        let Self::CopyRegistered { copy, words, .. } = self else {
+            return;
+        };
+        match event {
+            CopyEvent::Written => {
+                copy.take_if(|copy| copy.superseded());
+            }
+            CopyEvent::Reload => {
+                copy.take_if(|copy| !copy.on_disk());
+            }
+            CopyEvent::Details(name) => {
+                *words = format!("Added “{name}” as a new campaign.");
+                *copy = None;
+            }
+        }
+    }
 }
 
 /// What `Remove from Splat` took: the registration, its place in the list, the campaign it
@@ -687,7 +716,7 @@ impl Campaigns {
         let warning = copy.warning().map(str::to_owned);
         self.finish_add(FormKept::CopyRegistered {
             words: copy_registered(&name),
-            copy,
+            copy: Some(copy),
             id,
             before: before.active_campaign_id,
         });
@@ -730,12 +759,19 @@ impl Campaigns {
 
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
-        // Only a change to the registered campaign ends its result and the copy's Undo.
-        if let Some(id) = self.added_id()
-            && self.data.campaigns.iter().find(|c| c.id == id)
-                != data.campaigns.iter().find(|c| c.id == id)
-        {
-            self.results.owner_changed(&FormResult::Added);
+        // Build still opens a registered copy after an edit to its details.
+        if let Some(id) = self.added_id() {
+            let old = self.data.campaigns.iter().find(|c| c.id == id);
+            let new = data.campaigns.iter().find(|c| c.id == id);
+            if old != new {
+                match (old, new) {
+                    (Some(old), Some(new)) if self.copy_registered() && old.path == new.path => {
+                        self.results
+                            .reconcile(&CopyEvent::Details(new.name.clone()));
+                    }
+                    _ => self.results.owner_changed(&FormResult::Added),
+                }
+            }
         }
         // A registration from Add, Reload or Undo ends only its own removal.
         for campaign in &data.campaigns {
@@ -963,6 +999,7 @@ impl Campaigns {
                         self.start_edit(saved, false);
                     }
                     self.replace_data(data);
+                    self.results.reconcile(&CopyEvent::Reload);
                     let error = (!self.manifest_errors.is_empty()).then(|| {
                         self.manifest_errors
                             .values()
@@ -1311,16 +1348,14 @@ impl Campaigns {
         }
     }
 
-    /// The standing add result is a copy's registration, with its Undo.
+    /// The registration can still offer Build after its Undo ends.
     fn copy_registered(&self) -> bool {
         self.added_result()
             .is_some_and(|shown| matches!(shown.value(), FormKept::CopyRegistered { .. }))
     }
 
     pub fn end_superseded(&mut self) {
-        self.results.end_unreachable(
-            |result| !matches!(result, FormKept::CopyRegistered { copy, .. } if copy.superseded()),
-        );
+        self.results.reconcile(&CopyEvent::Written);
     }
 
     /// `Undo add campaign`: the copy's own files go back and its registration goes. Other
@@ -1331,7 +1366,12 @@ impl Campaigns {
         let undone = results.undo_by(ticket, |kept| match kept {
             FormKept::CopyRegistered {
                 copy, id, before, ..
-            } => self.undo_copy_files(copy, *id, *before),
+            } => match copy {
+                Some(copy) => self.undo_copy_files(copy, *id, *before),
+                None => Err(crate::content_workspace::UNDO_ENDED_REASON
+                    .as_str()
+                    .to_owned()),
+            },
             FormKept::Added { .. } | FormKept::Discarded { .. } | FormKept::Removed(_) => {
                 Err("Nothing to undo.".into())
             }
@@ -1498,9 +1538,14 @@ impl Campaigns {
                 .unwrap_or(splat::sentence!(
                     "Save or discard your changes to change campaigns."
                 ));
-            let undo = UndoStep::of(Verb::Add, "campaign")
-                .pressed_as(A::from(CampaignAct::UndoRegister))
-                .locked_when(locked.is_some(), reason);
+            let undo =
+                UndoStep::of(Verb::Add, "campaign").pressed_as(A::from(CampaignAct::UndoRegister));
+            let undo = match shown.value() {
+                FormKept::CopyRegistered { copy: None, .. } => {
+                    undo.blocked(crate::content_workspace::UNDO_ENDED_REASON)
+                }
+                _ => undo.locked_when(locked.is_some(), reason),
+            };
             let words = footer_words(self.added().unwrap_or_default());
             messages.kept(shown.outcome(frame, |_| build(Said::new(words).undo(undo)).into()));
         }
@@ -1818,7 +1863,9 @@ mod tests {
             std::fs::read_to_string(original.join("Campaign.md")).unwrap(),
             before
         );
-        let FormKept::CopyRegistered { copy, .. } = campaigns
+        let FormKept::CopyRegistered {
+            copy: Some(copy), ..
+        } = campaigns
             .results
             .get(&FormResult::Added)
             .expect("the copy's result")
@@ -1830,6 +1877,16 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(copied.join("Campaign.md")).unwrap(),
             before
+        );
+        // A write outside the form spent the receipt. A press from the earlier frame
+        // still addresses the registration, but it cannot repeat the inverse.
+        let ticket = campaigns.added_ticket();
+        campaigns.end_superseded();
+        assert!(
+            campaigns.added_is_active()
+                && campaigns.undo_campaign_copy(ticket).err().as_deref()
+                    == Some(crate::content_workspace::UNDO_ENDED_REASON.as_str()),
+            "a later write keeps the registration and blocks a stale Undo press"
         );
     }
 
