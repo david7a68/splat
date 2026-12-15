@@ -213,22 +213,26 @@ impl Op {
             };
         }
         let entry = &index.items[key].entry;
+        let unique_name = index.filter_target(self, &entry.name) == Some(key);
         let mut label = entry.name.clone();
+        let mut show_path = true;
         if !label.to_lowercase().contains(lower)
             && let Some(alias) = crate::world::aliases(entry)
                 .into_iter()
                 .find(|name| name.to_lowercase().contains(lower))
         {
             label = format!("{alias} → {label}");
+            // Leave room for both names while neither needs a path to tell it apart.
+            show_path = !unique_name || index.filter_target(self, alias) != Some(key);
         }
-        let value = if index.filter_target(self, &entry.name) == Some(key) {
+        let value = if unique_name {
             entry.name.clone()
         } else {
             entry.path.clone()
         };
         Suggestion {
             label,
-            detail: Some(entry.path.clone()),
+            detail: show_path.then(|| entry.path.clone()),
             value,
         }
     }

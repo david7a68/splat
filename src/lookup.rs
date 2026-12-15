@@ -8072,10 +8072,14 @@ mod tests {
         let rows = op.rows(&index, &found, 0..found.len(), "old port");
         assert_eq!(
             rows.iter()
-                .map(|row| (row.label.as_str(), row.value.as_str()))
+                .map(|row| (
+                    row.label.as_str(),
+                    row.value.as_str(),
+                    row.detail.as_deref()
+                ))
                 .collect::<Vec<_>>(),
-            [("Old Port → Ixdoash", "Ixdoash")],
-            "an alias offers its owner and inserts the canonical name"
+            [("Old Port → Ixdoash", "Ixdoash", None)],
+            "an alias offers its owner and inserts the canonical name without a redundant path"
         );
         let mixed = "in:\"Old Port\" TYPE:Npc RELIQUARY";
         assert!(
