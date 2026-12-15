@@ -9106,6 +9106,11 @@ mod tests {
             run.fight.undo_stopped(),
             "plain Undo gives this reason on hover"
         );
+        assert!(
+            run.empty_undo_reason()
+                .contains(&run.state().participants[0].name),
+            "the boundary names the sheet"
+        );
         run.next_turn();
         run.play(Command::Damage(0, 1));
         assert!(
@@ -10278,6 +10283,11 @@ mod tests {
         let mut setup = Run::new("Setup".into(), vec![hero.clone()], String::new()).unwrap();
         setup.starting_hp(vec![0], Some(&carry));
         setup.switch_setup_session(Some(&rested));
+        assert_eq!(
+            setup.state().participants[0].hp(),
+            Some(41),
+            "the rested session restores automatic HP"
+        );
         setup.switch_setup_session(Some(&carry));
         assert_eq!(
             setup.state().participants[0].hp(),
@@ -10523,6 +10533,14 @@ mod tests {
         assert_eq!(run.fight.state().participants[0].initiative, Some(15));
         run.play(Command::Initiative(1, Some(3)));
         assert_eq!(run.fight.history().len(), 2);
+        run.undo();
+        run.redo();
+        run.play(Command::Initiative(1, Some(30)));
+        assert_eq!(
+            run.step_count(),
+            3,
+            "travel ends the edit before the next total"
+        );
     }
     #[test]
     fn a_sheet_update_keeps_unrelated_steps_and_never_restores_old_sheet_values() {
@@ -11325,6 +11343,11 @@ mod tests {
         let group = guard_group("Reserve", 2);
         let id = group.id;
         run.play(Command::AddGroup(group.clone(), Some(9)));
+        assert_eq!(
+            run.arrival_now(),
+            Some(Arrival::Joined),
+            "the newest step owns the arrival"
+        );
         assert_eq!(run.group_joined(&group), Some(1), "arrival panel round");
         let last_arrival_round = |run: &Run| {
             let last = run
