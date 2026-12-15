@@ -83,7 +83,6 @@ impl Form {
 
 impl State {
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const KEY: &str = "screen-settings";
         let Some(loaded) = &mut self.loaded else {
             return;
         };
@@ -91,15 +90,18 @@ impl State {
             return;
         }
         let edits = &mut loaded.edits;
-        if let Some(saved) = drafts.restore::<Vec<(Field, (Value, Value))>>(KEY) {
+        let (draft, draft_work) = drafts.claim::<Vec<(Field, (Value, Value))>>(
+            &loaded.draft_editor,
+            splat_content::recovery::Kind::SCREEN_SETTINGS,
+        );
+        if let Some(saved) = draft_work {
             for (field, edit) in saved {
                 edits.entry(field).or_insert(edit);
             }
         }
-        drafts.keep(
-            KEY,
-            (!edits.is_empty()).then(|| edits.iter().collect::<Vec<_>>()),
-        );
+        draft.changes(drafts, !edits.is_empty(), || {
+            edits.iter().collect::<Vec<_>>()
+        });
     }
 
     pub(in crate::gui::pages::screen) fn edited(&mut self) {

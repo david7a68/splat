@@ -122,15 +122,17 @@ impl Encounters {
         drafts: &mut Drafts,
         staged: impl FnOnce(&Self, &mut Drafts) -> model::DraftChoices,
     ) {
-        use splat_content::recovery::key::ENCOUNTERS as KEY;
         let (Some(active), Some(snapshot)) = (&self.active, &self.snapshot) else {
             return;
         };
         if Some(active.id) != drafts.campaign() {
             return;
         }
-        let pending = drafts.restore::<Editor<Draft, GroupDraft, CreatureEditor>>(KEY);
-        if let Some(mut editor) = pending {
+        let (draft, draft_work) = drafts.claim::<Editor<Draft, GroupDraft, CreatureEditor>>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::ENCOUNTERS,
+        );
+        if let Some(mut editor) = draft_work {
             if self.draft_dirty() {
                 return;
             }
@@ -165,17 +167,14 @@ impl Encounters {
             model::DraftChoices::None | model::DraftChoices::Preview => None,
         };
         let keep = self.draft_dirty() || pending != model::DraftChoices::None;
-        drafts.keep(
-            KEY,
-            keep.then(|| Editor {
-                encounter: self.draft.as_ref(),
-                group: self.group_draft.as_ref(),
-                creature: self.creature.as_ref().filter(|c| c.dirty()),
-                from_session: self.from_session,
-                plan_on_save: self.plan_on_save,
-                group_in_plan: self.group_in_plan,
-                expanded: self.expanded.clone(),
-            }),
-        );
+        draft.changes(drafts, keep, || Editor {
+            encounter: self.draft.as_ref(),
+            group: self.group_draft.as_ref(),
+            creature: self.creature.as_ref().filter(|c| c.dirty()),
+            from_session: self.from_session,
+            plan_on_save: self.plan_on_save,
+            group_in_plan: self.group_in_plan,
+            expanded: self.expanded.clone(),
+        });
     }
 }

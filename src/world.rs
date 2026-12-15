@@ -40,7 +40,7 @@ pub mod stories;
 pub mod texts;
 
 use crate::{
-    content_workspace::{EntryRef, patch_fields},
+    content_workspace::{DuplicateCopy, EntryRef, patch_fields},
     design::{
         self,
         outcome::{
@@ -696,7 +696,7 @@ pub fn links_in(body: &str) -> Vec<String> {
 }
 
 /// Redirect explicit links when their named dependency is copied. Keep their display words.
-pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
+pub(crate) fn redirect_links(text: &str, target_id: impl Fn(&str) -> Option<Uuid>) -> String {
     outside_code(text, |part, output| {
         let mut copied = 0;
         for (range, embed, target, words) in each_link(part) {
@@ -706,11 +706,7 @@ pub fn redirect_links(text: &str, old: &Entry, new_id: Uuid) -> String {
                 .map_or((target.as_str(), String::new()), |(name, heading)| {
                     (name, format!("#{heading}"))
                 });
-            let matches = name.eq_ignore_ascii_case(&old.name)
-                || name == old.id.to_string()
-                || old.key.as_deref() == Some(name)
-                || name.trim_end_matches(".md") == old.path.trim_end_matches(".md");
-            if matches && !embed {
+            if !embed && let Some(new_id) = target_id(name) {
                 output.push_str(&format!(
                     "[[{new_id}{heading}|{}]]",
                     words.as_deref().unwrap_or(&target)
@@ -1887,16 +1883,70 @@ fn made_here(
     Ok(note_path(root, relative)? == act.files()[0].path)
 }
 
-/// Undo of a made note: the file goes only while it holds the bytes Splat wrote; else it stays,
-/// and the reason says why.
-pub fn unmake(campaign: &Campaign, made: &MadeNote, texts: &texts::Texts) -> Result<(), String> {
-    texts.guard_rename(campaign.id, made.id)?;
-    if !made_here(&campaign.path, &made.relative, &made.act)? {
-        return Err(made_changed(made));
+/// Only a confirmed change ends a linked file's Undo. A failed read or a draft
+/// can clear while the receipt still names exactly the same file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnmakeError {
+    Ended(String),
+    Retry(String),
+}
+
+impl UnmakeError {
+    pub fn host_changed() -> Self {
+        Self::Ended("Splat could not verify the note that holds this link. The linked file stays. Check the note first.".into())
     }
-    made.act
-        .undo_with(|_, _| batch::Action::RemoveNoteNamed(&made.name))
-        .map(drop)
+
+    pub fn reason(self) -> String {
+        match self {
+            Self::Ended(reason) | Self::Retry(reason) => reason,
+        }
+    }
+}
+
+fn removed_creation(
+    path: &Path,
+    removed: batch::Written<batch::Removed>,
+    action: batch::Action<'_>,
+) -> Result<Option<String>, UnmakeError> {
+    use batch::Written;
+    match removed.forget_own(batch::OwnFile::Undone) {
+        Written::Done(()) => Ok(None),
+        Written::Unsynced((), _) => Ok(Some(format!(
+            "Removed {}. The system did not confirm the change to its folder.",
+            path.display()
+        ))),
+        Written::Refused(reason) => {
+            let words = reason.explain(path, action);
+            if matches!(reason, batch::Refusal::Changed) || reason.missing() {
+                Err(UnmakeError::Ended(words))
+            } else {
+                Err(UnmakeError::Retry(words))
+            }
+        }
+        Written::NotRestored { kept, error } => Err(UnmakeError::Ended(batch::not_restored_words(
+            path, &kept, &error,
+        ))),
+    }
+}
+
+/// Take back the single file the receipt created, only while it holds those bytes.
+pub fn unmake(
+    campaign: &Campaign,
+    made: &MadeNote,
+    texts: &texts::Texts,
+) -> Result<Option<String>, UnmakeError> {
+    texts
+        .guard_rename(campaign.id, made.id)
+        .map_err(UnmakeError::Retry)?;
+    if !made_here(&campaign.path, &made.relative, &made.act).map_err(UnmakeError::Retry)? {
+        return Err(UnmakeError::Ended(made_changed(made)));
+    }
+    let file = &made.act.files()[0];
+    removed_creation(
+        &file.path,
+        batch::remove_created(&file.path, file.after.as_bytes()),
+        batch::Action::RemoveNoteNamed(&made.name),
+    )
 }
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";
@@ -2077,7 +2127,7 @@ pub fn make_entry(
     let name = &item.entry.name;
     texts.guard_rename(campaign.id, item.entry.id)?;
     // Save the plain note's draft under its path ID before giving it a permanent ID.
-    texts.write(campaign, relative, Some(item.entry.id), |text| {
+    texts.write(campaign, relative, item.entry.id, |text| {
         if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
             if let Some(words) = properties::Properties::read(Some(front)).unread_words() {
@@ -2239,7 +2289,7 @@ fn set_world_field(
     name: &str,
     value: Value,
 ) -> Result<Change, String> {
-    let written = texts.write(campaign, &entry.path, Some(entry.id), |text| {
+    let written = texts.write(campaign, &entry.path, entry.id, |text| {
         Entry::parse(&entry.path, text)?;
         fields::patch(text, name, value)
     })?;
@@ -3295,15 +3345,17 @@ pub fn duplicate_consequence(
 pub fn new_identity(
     texts: &texts::Texts,
     campaign: &Campaign,
-    relative: &str,
+    copy: &DuplicateCopy,
 ) -> Result<(Change, Uuid), String> {
+    let expected = copy.in_campaign(campaign)?;
+    let relative = copy.path();
     let id = crate::hermetic::new_uuid();
     let mut noun = None;
-    // A copy's repair: whichever note the file holds now gets a new identity.
-    let written = texts.write(campaign, relative, None, |before| {
+    let written = texts.write(campaign, relative, expected, |before| {
         // The other copy keeps its identity and any rename draft on that identity.
-        noun = Some(IdentityNoun::of(&Entry::parse(relative, before)?));
-        crate::content_workspace::new_note_identity(before, relative, id)
+        let (entry, after) = copy.separate(before, id)?;
+        noun = Some(IdentityNoun::of(&entry));
+        Ok(after)
     })?;
     let noun = noun.ok_or("This note could not be read.")?;
     let word = noun.result(
@@ -3629,6 +3681,7 @@ struct StatusDraft {
 }
 
 pub struct Reader {
+    draft_editor: splat_content::recovery::Editor,
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
@@ -4137,6 +4190,7 @@ impl Default for Reader {
 impl Reader {
     fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
         Self {
+            draft_editor: Default::default(),
             held: Held::new(texts, renames),
             showing: None,
             linked_reminder: None,
@@ -4216,7 +4270,7 @@ impl Reader {
         let entry = &item.entry;
         self.held
             .texts
-            .write(campaign, &entry.path, Some(entry.id), |before| {
+            .write(campaign, &entry.path, entry.id, |before| {
                 checks::decide_file(before, at, line, answer, done).ok_or_else(|| {
                     format!(
                         "This question changed in {}. Nothing was written.",
@@ -4654,7 +4708,7 @@ impl Reader {
             let written =
                 self.held
                     .texts
-                    .write(campaign, &item.entry.path, Some(item.entry.id), |now| {
+                    .write(campaign, &item.entry.path, item.entry.id, |now| {
                         // The list read a moment ago must still be the one the change is made
                         // from.
                         if let Some((file, _)) = &fresh
@@ -4771,15 +4825,18 @@ impl Reader {
             _ => None,
         };
         let result = (|| {
-            let written = self.held.texts.write(
-                campaign,
-                &item.entry.path,
-                Some(item.entry.id),
-                |before| match reminder {
-                    Some(reminder) => reminder.record(before, &line),
-                    None => lines::add_log(before, &line),
-                },
-            )?;
+            let written =
+                self.held
+                    .texts
+                    .write(
+                        campaign,
+                        &item.entry.path,
+                        item.entry.id,
+                        |before| match reminder {
+                            Some(reminder) => reminder.record(before, &line),
+                            None => lines::add_log(before, &line),
+                        },
+                    )?;
             let (message, kind) = if reminder.is_some() {
                 (
                     "Logged the outcome and cleared the reminder.".into(),
@@ -4827,21 +4884,19 @@ impl Reader {
                 .unwrap_or(stem);
         }
         let result = (|| {
-            let written = self.held.texts.write(
-                campaign,
-                &item.entry.path,
-                Some(item.entry.id),
-                |before| {
-                    // The choice's bytes are in the words the text editor showed: the file
-                    // without its head.
-                    let (head, words) = edit::split_text(before, &item.entry.name)
-                        .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
-                    Ok(format!(
-                        "{head}{}",
-                        crate::roll_table::mark_table(words, &choice)?
-                    ))
-                },
-            )?;
+            let written =
+                self.held
+                    .texts
+                    .write(campaign, &item.entry.path, item.entry.id, |before| {
+                        // The choice's bytes are in the words the text editor showed: the file
+                        // without its head.
+                        let (head, words) = edit::split_text(before, &item.entry.name)
+                            .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
+                        Ok(format!(
+                            "{head}{}",
+                            crate::roll_table::mark_table(words, &choice)?
+                        ))
+                    })?;
             written.change(
                 campaign.id,
                 &item.entry.path,
@@ -6238,13 +6293,71 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.path().join("Rook.md"), &before).unwrap();
-        fs::write(dir.path().join("Rook copy.md"), &before).unwrap();
-        let (undo, id) = super::new_identity(
-            &crate::world::texts::Texts::new(),
-            &campaign,
-            "Rook copy.md",
-        )
-        .unwrap();
+        let path = "Rook copy.md";
+        let file = dir.path().join(path);
+        fs::write(&file, &before).unwrap();
+        let shown = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let copy = shown.duplicate_world[path]
+            .iter()
+            .find(|copy| copy.path() == path)
+            .unwrap();
+        let mut reader = Reader::default();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let moved = Campaign::local(campaign.id, "Test", elsewhere.path());
+        fs::write(moved.path.join(path), &before).unwrap();
+        reader.separate(&moved, copy);
+        assert!(
+            reader.held.results.newest_first().is_empty()
+                && fs::read_to_string(moved.path.join(path)).unwrap() == before
+                && reader.error.as_ref().is_some_and(|why| why.contains(path)),
+            "duplicate-world-scope: a copied campaign is a different folder"
+        );
+        let other = crate::library::note_text("Sparrow", "world", None);
+        fs::write(&file, &other).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let open = |name: &str| {
+            index
+                .items
+                .iter()
+                .find(|item| item.entry.path == name)
+                .unwrap()
+        };
+        for name in [path, "Rook.md"] {
+            let item = open(name);
+            reader
+                .texts()
+                .view(&campaign, item, texts::Place::World)
+                .unwrap();
+            reader.texts().edited(
+                campaign.id,
+                item.entry.id,
+                texts::Place::World,
+                "Still typing.",
+            );
+        }
+        reader.error = None;
+        reader.separate(&campaign, copy);
+        assert!(
+            reader.held.results.newest_first().is_empty()
+                && fs::read_to_string(&file).unwrap() == other
+                && fs::read_to_string(dir.path().join("Rook.md")).unwrap() == before
+                && reader.error.as_ref().is_some_and(|why| why.contains(path)),
+            "duplicate-world-replaced: refuse before saving either open draft"
+        );
+        fs::write(&file, &before).unwrap();
+        let expected = copy.in_campaign(&campaign).unwrap();
+        let changed = format!("{before}\nFrom the editor.");
+        let raced = texts::Texts::new().write(&campaign, path, expected, |bytes| {
+            fs::write(&file, &changed).unwrap();
+            copy.separate(bytes, Uuid::new_v4()).map(|(_, after)| after)
+        });
+        assert!(
+            raced.is_err() && fs::read_to_string(&file).unwrap() == changed,
+            "duplicate-world-race: a later edit wins even with the same ID"
+        );
+        fs::write(&file, &before).unwrap();
+        let (undo, id) =
+            super::new_identity(&crate::world::texts::Texts::new(), &campaign, copy).unwrap();
         assert_eq!(
             fs::read_to_string(dir.path().join("Rook.md")).unwrap(),
             before
@@ -6265,12 +6378,8 @@ mod tests {
             fs::read_to_string(dir.path().join("Rook copy.md")).unwrap(),
             before
         );
-        let (undo, _) = super::new_identity(
-            &crate::world::texts::Texts::new(),
-            &campaign,
-            "Rook copy.md",
-        )
-        .unwrap();
+        let (undo, _) =
+            super::new_identity(&crate::world::texts::Texts::new(), &campaign, copy).unwrap();
         fs::write(
             dir.path().join("Rook copy.md"),
             format!("{}\nExternal edit.", undo.after()),
@@ -6743,9 +6852,12 @@ mod tests {
         let before = fs::read_to_string(dir.path().join(path)).unwrap();
         // The change's Undo is made from what the writer did (`WriteUndo::of`), never by hand.
         let change = crate::world::texts::Texts::new()
-            .write(&campaign, path, None, |now| {
-                fields::patch(now, "in", "[[Ashfall Keep]]".into())
-            })
+            .write(
+                &campaign,
+                path,
+                Entry::parse(path, &before).unwrap().id,
+                |now| fields::patch(now, "in", "[[Ashfall Keep]]".into()),
+            )
             .unwrap()
             .change(
                 campaign.id,
@@ -7805,7 +7917,8 @@ mod tests {
         );
         let writes = || crate::note_draft::WRITES.get();
         let before = writes();
-        let (separate, new) = new_identity(&texts, &campaign, &item.entry.path).unwrap();
+        let copy = DuplicateCopy::campaign(&campaign, &item.entry);
+        let (separate, new) = new_identity(&texts, &campaign, &copy).unwrap();
         assert_eq!(writes() - before, 2, "X5: the words, then the identity");
         let separated = fs::read_to_string(dir.path().join(&item.entry.path)).unwrap();
         assert!(
@@ -8666,11 +8779,21 @@ mod tests {
         let fire = &index.items[index.position(story.id).unwrap()];
         lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
         lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
-        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         fs::write(&path, &edited).unwrap();
         drafts.restart();
         lookup = reader();
-        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
         assert_eq!(
             prompt.reminder.as_deref(),
@@ -8706,7 +8829,12 @@ mod tests {
         // Crash between writing the note and retiring its local draft.
         drafts.restart();
         let mut after = reader();
-        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        after.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         assert!(
             after.log_view(item, &index, &campaign).is_none(),
             "the submitted line cannot return"
@@ -8719,7 +8847,12 @@ mod tests {
         assert_eq!(after.status_field(), Some("on the run"));
         // A deliberate repeat starts from the new file and remains a draft.
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
-        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        after.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         drafts.restart();
         let oren_path = dir.path().join("NPCs/Oren.md");
         let outside = fs::read_to_string(&oren_path)
@@ -8729,7 +8862,12 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let other = &index.items[index.position(oren).unwrap()];
         let mut repeat = reader();
-        repeat.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        repeat.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         assert_eq!(
             repeat.log_view(item, &index, &campaign).unwrap().words,
             "Told who burned the ropes."
@@ -9060,7 +9198,12 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         drafts.restart();
         let mut reopened = reader();
-        reopened.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        reopened.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         reopened.forget_gone_log_lines(&index);
         assert!(!reopened.has_unsaved_edits());
         assert!(reopened.gone_logs(campaign.id).any(|gone| {

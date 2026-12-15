@@ -133,6 +133,68 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
 }
 
 #[test]
+fn a_recovered_length_follows_the_moved_folder_and_only_its_current_editor() {
+    use super::pages::sessions::tests::{new_session_on_page, session_file};
+    use crate::sessions::page::FolderAct;
+
+    for (name, exit) in [("length-close", Exit::Close), ("length-quit", Exit::Quit)] {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        let before = shell.update(|root, _, _| {
+            let book = &mut root.app.timeline;
+            book.add(crate::timeline::Kind::Travel, None);
+            book.save();
+            let before = std::fs::read(book.path().unwrap()).unwrap();
+            let journey = book.events()[0].clone();
+            book.length.type_words(&journey, "two da");
+            root.checkpoint();
+            before
+        });
+        let mut shell = shell.restart(name, Exit::Crash);
+        // Keep the old editor alive to deliver a delayed clear after reopening.
+        let mut old = shell.update(|root, _, _| {
+            let app = &mut root.app;
+            app.sessions.set_folder_text("Evenings");
+            app.sessions.folder_act(&app.timeline, FolderAct::Move);
+            let old = std::mem::take(&mut app.timeline);
+            root.checkpoint();
+            old
+        });
+        new_session_on_page(&mut shell, "The crossing");
+        let file = session_file(&mut shell);
+        let saved = std::fs::read(&file).unwrap();
+        shell.update(|root, _, _| {
+            root.checkpoint();
+            root.checkpoint();
+        });
+        let mut shell = shell.restart(name, exit);
+        old.length = Default::default();
+        shell.update(|root, _, _| {
+            root.checkpoint();
+            let file = root.app.recovery.campaign.as_mut().unwrap();
+            old.recover(&mut file.drafts);
+            file.save(None);
+        });
+        let mut shell = shell.restart(name, Exit::Crash);
+        let path = shell.read_app(|app| {
+            let book = &app.timeline;
+            let path = book.path().unwrap();
+            assert_eq!(book.length.words(&book.events()[0]), "two da");
+            path.to_owned()
+        });
+        assert_eq!(
+            path.parent().unwrap(),
+            shell.campaign().path.join("Evenings")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before, "no length submitted");
+        assert_eq!(
+            std::fs::read(file).unwrap(),
+            saved,
+            "the session stays saved"
+        );
+    }
+}
+
+#[test]
 fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     const NAME: &str = "two-interrupted-editors";
     const NOTE: &str = "Watch the door";
@@ -142,7 +204,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
-            run.state().participants[run.page.selected].key.clone(),
+            run.state().participants[run.page.selected()].key.clone(),
             run.state().log.clone(),
         )
     });

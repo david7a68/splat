@@ -82,6 +82,26 @@ pub(super) fn render(
             if let Some(lock) = &issues.open_lock {
                 content = content.child(kit::secondary_text(lock.clone()));
             }
+            let number = pages.read(cx).number();
+            let more = pages.read(cx).has_next();
+            if number > 1 || more {
+                // A different path can change both the height and the width of
+                // this popover. Keep the page turns above the rows at a fixed edge.
+                content = content.w(READER_MEASURE).max_w_full().child(
+                    kit::Pager::new(
+                        "library-issues",
+                        (number > 1).then_some(false),
+                        more.then_some(true),
+                    )
+                    .density(Density::Read)
+                    .count(format!("Page {number}"))
+                    .on_turn(window.listener_for(&pages, |pages, &forward, _, cx| {
+                        pages.turn(forward);
+                        cx.notify();
+                    }))
+                    .pl(S),
+                );
+            }
             for (row, (link, words, detail)) in rows.into_iter().enumerate() {
                 let Some(link) = link.filter(|_| issues.open_lock.is_none()) else {
                     content = content.child(kit::secondary_text(words.clone()));
@@ -105,33 +125,6 @@ pub(super) fn render(
                         cx.notify();
                     },
                 )));
-            }
-            let number = pages.read(cx).number();
-            let more = pages.read(cx).has_next();
-            if number > 1 || more {
-                let turn = |forward| {
-                    window.listener_for(&pages, move |pages, _, _, cx| {
-                        pages.turn(forward);
-                        cx.notify();
-                    })
-                };
-                content = content.child(
-                    kit::h_flex()
-                        .gap(XS)
-                        .child(kit::secondary_text(format!("Page {number}")))
-                        .child(
-                            kit::Button::quiet("library-issues-prev", "Previous")
-                                .density(Density::Read)
-                                .blocked((number == 1).then_some("First page."))
-                                .on_click(turn(false)),
-                        )
-                        .child(
-                            kit::Button::quiet("library-issues-next", "Next")
-                                .density(Density::Read)
-                                .blocked((!more).then_some("Last page."))
-                                .on_click(turn(true)),
-                        ),
-                );
             }
             content.into_any_element()
         };

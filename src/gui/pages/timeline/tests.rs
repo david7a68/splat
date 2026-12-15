@@ -133,13 +133,14 @@ fn session_notes_timeline_steps() {
         "the rail says Processed on the Timeline page"
     );
     shell.capture("session-notes__18-timeline-event__1200x800");
-    let time = |shell: &mut Shell, clock: &str| {
-        shell
-            .text_bounds(|words| words == clock)
-            .unwrap_or_else(|| panic!("no event starts at {clock}"))
+    let time = |shell: &mut Shell, event: usize, clock: &str| {
+        shell.expect_text(crate::gui::harness::Query::under(
+            format!("timeline-row-{}", now[event].id),
+            clock,
+        ))
     };
-    let rest_start = time(&mut shell, "00:00");
-    let travel_start = time(&mut shell, "08:00");
+    let rest_start = time(&mut shell, 1, "00:00");
+    let travel_start = time(&mut shell, 2, "08:00");
     assert!(
         rest_start.right() == travel_start.right() && rest_start.bottom() < travel_start.top(),
         "the next event starts eight hours later in the same column"
@@ -1225,6 +1226,18 @@ fn an_open_event_at_the_smallest_window() {
     let pending = notes(&mut shell);
     assert_eq!(pending, "Dawn [[Ash Tower [[Brook Mill]] here");
     let at = shell.scroll_into_view("Undo add “Brook Mill”");
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    shell.click_at(at);
+    shell.settle();
+    fs::set_permissions(&path, permissions).unwrap();
+    assert!(
+        shell.has_target("Undo add “Brook Mill”")
+            && dir.join("Brook Mill.md").exists()
+            && notes(&mut shell) == pending,
+        "an unreadable Timeline keeps the event, file and Undo"
+    );
+    let at = shell.scroll_into_view("Undo add “Brook Mill”");
     let changed = saved.replace("[[Brook Mill]]", "[[Brook Mill|the mill]]");
     fs::write(&path, &changed).unwrap();
     shell.click_at(at);
@@ -1235,6 +1248,7 @@ fn an_open_event_at_the_smallest_window() {
     );
     assert_eq!(notes(&mut shell), pending);
     assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    shell.expect_no_target("Undo add “Brook Mill”", "a changed event ends Undo");
     assert!(
         shell
             .visible_words()
@@ -1460,8 +1474,41 @@ fn a_journeys_checks() {
     shell.press("enter");
     assert_eq!(event(&mut shell).notes, "[[Ash Tower]]");
     shell.click(&format!("id:plan-event-timeline-{journey}"));
+    let target = shell.campaign().path.join("Notes/Ash Tower.md");
+    let bytes = fs::read(&target).unwrap();
+    splat_campaign::file_batch::fail_read(Some(&target));
     shell.click("Undo add “Ash Tower”");
+    splat_campaign::file_batch::fail_read(None);
+    assert_eq!(
+        (
+            event(&mut shell).notes,
+            fs::read(&target).ok(),
+            shell.has_target("Undo add “Ash Tower”")
+        ),
+        ("[[Ash Tower]]".to_owned(), Some(bytes), true),
+        "an unreadable target keeps the event, file and Undo together"
+    );
+    splat_campaign::file_batch::fail_folder_sync(true);
+    shell.click("Undo add “Ash Tower”");
+    splat_campaign::file_batch::fail_folder_sync(false);
     assert_eq!(event(&mut shell).notes, "[[Ash Tower");
+    let warned = shell
+        .visible_words()
+        .any(|words| words.contains("did not confirm"));
+    shell.click("Notes on this event");
+    shell.press("ctrl-z");
+    let undo = event(&mut shell).notes;
+    shell.press("ctrl-shift-z");
+    assert_eq!(
+        (
+            warned,
+            target.exists(),
+            undo.as_str(),
+            event(&mut shell).notes.as_str()
+        ),
+        (true, false, "[[Ash Tower", "[[Ash Tower"),
+        "a folder warning still commits the removal and closes both typing histories"
+    );
 }
 
 /// The Add strip keeps Day and Long rest on its line; when the line has no room for every
@@ -1510,7 +1557,10 @@ fn the_add_strip_shares_more_when_short() {
     wide.click("Add Fight");
     wide.click("Add Travel");
     let second = selected(&mut wide).unwrap();
-    wide.click("Travel");
+    wide.click(crate::gui::harness::Query::under(
+        "timeline-filter",
+        "Travel",
+    ));
     let before = events(&mut wide);
     wide.click(&format!("id:timeline-row-{second}"));
     wide.press("alt-up");
@@ -2338,8 +2388,20 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             let index = *view.rows.last().expect("rows");
             app.timeline.events()[index].id.clone()
         });
+        // Scroll away from the active event. Removing an earlier event must
+        // keep the visible event in place and leave Ctrl+C on the active one.
+        shell.update(|root, _, _| {
+            root.pages
+                .timeline
+                .list
+                .scroll()
+                .scroll_to_item_strict(count - 52, gpui::ScrollStrategy::Top);
+        });
+        let anchor = format!("id:timeline-row-{}", ids[count - 50]);
+        let before = shell.expect_unclipped(&anchor);
         let first = ids[0].clone();
         shell.update_app(move |app| app.timeline.remove_linked(&first, 0));
+        assert_eq!(shell.expect_unclipped(&anchor), before);
         crate::gui::kit::key_list::take_visits();
         shell.press("ctrl-c");
         let found = crate::gui::kit::key_list::take_visits();

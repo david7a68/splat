@@ -52,7 +52,7 @@ pub enum ChangesOf {
 }
 
 /// How a change row's number changes, as its drop-down offers it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChangeHow {
     Same,
     Set,
@@ -923,7 +923,8 @@ impl Encounters {
         id: Uuid,
         base: splat_content_ui::note_editor::history::BodyRevision,
         link: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), crate::world::UnmakeError> {
+        use crate::world::UnmakeError;
         let current = self
             .draft
             .as_ref()
@@ -937,17 +938,24 @@ impl Encounters {
                     .map(|group| (&group.path, &group.baseline, &group.recovery))
             });
         let Some(((path, baseline, recovery), active)) = current.zip(self.active.as_ref()) else {
-            return Err("The draft changed. The linked file stays.".into());
+            return Err(UnmakeError::Ended(
+                "The draft changed. The linked file stays.".into(),
+            ));
         };
         if recovery.change.is_some()
-            || crate::encounters::disk::read(&active.path, path)?.as_ref() != baseline.as_ref()
+            || crate::encounters::disk::read(&active.path, path)
+                .map_err(UnmakeError::Retry)?
+                .as_ref()
+                != baseline.as_ref()
         {
-            return Err(format!("{path} changed on disk. The linked file stays."));
+            return Err(UnmakeError::Ended(format!(
+                "{path} changed on disk. The linked file stays."
+            )));
         }
         if baseline.as_ref().is_some_and(|text| text.contains(link)) {
-            return Err(format!(
+            return Err(UnmakeError::Ended(format!(
                 "The link is saved in {path}. The linked file stays."
-            ));
+            )));
         }
         Ok(())
     }

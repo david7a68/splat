@@ -361,9 +361,18 @@ impl DmScreen {
         });
     }
 
-    /// The one end of a tile's refusal: the next act in any tile that acts on data, a change of
-    /// the grid shown, the move into Arrange ([`Self::refusal_stands`]), and a campaign switch
-    /// (`follow` makes a new DM screen).
+    /// Opening an editor answers the previous attempt, even in another section.
+    /// Leave other tiles’ messages and the saved results alone.
+    pub fn section_editor_opened(&mut self) {
+        if let Some(TileAnswer::Typed(why)) = self.refusal.as_ref().map(|held| &held.said)
+            && why.failed_act() == &FailedAct::SectionEditorNotOpened
+        {
+            self.end_refusal();
+        }
+    }
+
+    /// The next act of the same kind, hiding the tab, a different grid, Arrange
+    /// or a campaign switch ends the refusal.
     pub fn end_refusal(&mut self) {
         self.refusal = None;
     }

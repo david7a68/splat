@@ -132,7 +132,7 @@ impl Catalogue {
     pub fn item(&self, line: &str) -> Option<&Item> {
         let uncounted;
         let line = if line.contains("× ") {
-            uncounted = quantity(line).1;
+            uncounted = Reward::parse(line).line(1);
             &uncounted
         } else {
             line
@@ -263,37 +263,61 @@ pub fn single_target(line: &str) -> Option<&str> {
     Some(wiki(line)?.target)
 }
 
-/// Keep counts in ordinary Markdown words, in the alias of an item link so the
-/// run and the session note still show the count and keep the exact target.
-pub fn quantity(line: &str) -> (u32, String) {
-    let link = wiki(line);
-    let text = link.map_or(line, |link| link.label.unwrap_or(link.target));
-    if let Some((digits, reward)) = text.split_once("× ")
-        && let Ok(n) = digits.parse::<u32>()
-        && (2..=MAX_QTY).contains(&n)
-        && !reward.is_empty()
-    {
-        return (
-            n,
-            match link {
-                Some(link) if link.target == reward => format!("[[{reward}]]"),
-                Some(link) => format!("[[{}{}{reward}]]", link.target, link.bar()),
-                None => reward.to_owned(),
-            },
-        );
-    }
-    (1, line.to_owned())
+/// Only a description or an alias can carry a count. A target such as
+/// `[[2× Gold]]` is a note name, even when it looks like a counted reward.
+pub struct Reward<'a> {
+    pub count: u32,
+    original: &'a str,
+    link: Option<Inside<'a>>,
+    words: &'a str,
 }
 
-pub fn with_quantity(n: u32, line: &str) -> String {
-    if n == 1 || line.trim().is_empty() {
-        return line.to_owned();
+impl<'a> Reward<'a> {
+    /// A new description. Keep the DM's words, including any literal prefix.
+    pub fn new(line: &'a str) -> Self {
+        let link = wiki(line);
+        Self {
+            count: 1,
+            original: line,
+            words: link.map_or(line, |link| link.label.unwrap_or(link.target)),
+            link,
+        }
     }
-    if let Some(link) = wiki(line) {
-        let label = link.label.unwrap_or(link.target);
-        return format!("[[{}{}{n}× {label}]]", link.target, link.bar());
+
+    pub fn parse(line: &'a str) -> Self {
+        let mut reward = Self::new(line);
+        if reward.link.is_none_or(|link| link.label.is_some())
+            && let Some((digits, words)) = reward.words.split_once("× ")
+            && let Ok(n) = digits.parse::<u32>()
+            && (2..=MAX_QTY).contains(&n)
+            && !words.is_empty()
+        {
+            reward.count = n;
+            reward.words = words;
+        }
+        reward
     }
-    format!("{n}× {line}")
+
+    /// Write a count in the link's alias. Keep the target and the original separator.
+    pub fn line(&self, n: u32) -> String {
+        if n == self.count {
+            return self.original.to_owned();
+        }
+        let words = self.words;
+        match self.link {
+            Some(link) if n != 1 => format!("[[{}{}{n}× {words}]]", link.target, link.bar()),
+            Some(link) if link.target == words => {
+                format!("[[{}]]", link.target)
+            }
+            Some(link) => format!("[[{}{}{words}]]", link.target, link.bar()),
+            None if n == 1 || words.trim().is_empty() => words.to_owned(),
+            None => format!("{n}× {words}"),
+        }
+    }
+
+    pub fn ledger_label(&self) -> Option<String> {
+        (self.count > 1).then(|| format!("{} × {}", self.count, self.words))
+    }
 }
 
 /// The campaign's sources, from the index every page shares. The index keeps them, so they
@@ -540,10 +564,13 @@ mod tests {
             "[[Potion]]",
             "A pearl",
             "[[Gem|Ruby | 50 gp]]",
+            r"[[Gem\|Ruby | 50 gp]]",
             "[[Gem]] and [[Ring]]",
         ] {
+            let line = Reward::new(words).line(4);
+            let counted = Reward::parse(&line);
             assert_eq!(
-                quantity(&with_quantity(4, words)),
+                (counted.count, counted.line(1)),
                 (4, words.to_owned()),
                 "quantity and target survive"
             );
@@ -553,6 +580,11 @@ mod tests {
             Some("Potion")
         );
         assert_eq!(shown("30 gp"), None);
+        assert_eq!(
+            Reward::parse("[[2× Gold]]").line(3),
+            "[[2× Gold|3× 2× Gold]]",
+            "a count never consumes words from a link target"
+        );
         assert_eq!(
             single_target("[[Items/Potion|Potion of Healing]]"),
             Some("Items/Potion")

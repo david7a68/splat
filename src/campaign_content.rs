@@ -952,6 +952,7 @@ enum PackageChange {
 
 #[derive(Default)]
 pub struct CampaignContent {
+    draft_editor: splat_content::recovery::Editor,
     /// The unavailable packages whose Technical details are open, by their reference.
     details: BTreeSet<String>,
     /// The page's kept results, each with the order its action took (newest first) and what

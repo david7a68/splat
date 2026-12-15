@@ -16,7 +16,7 @@ pub mod spells;
 pub mod view;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{CampaignDocument, Catalogue},
+    content_workspace::{CampaignDocument, Catalogue, DuplicateCopy},
     design::{
         self, Tone, icons,
         outcome::{Choice, FaultMessage, MessageChoice, Messages, Notice, Sentence, UndoStep},
@@ -236,50 +236,80 @@ fn required_or_unknown(entry: &Entry, needs: impl Fn(&[content::Reference]) -> b
 }
 
 /// NPC roster rows keep their stat block and display name, rather than the NPC identity.
+fn npc_slot(entry: &Entry) -> Option<(&str, &str)> {
+    let world = entry
+        .fields
+        .get("splat_world")
+        .filter(|_| entry.kind == "world" && crate::world::fights(entry))?;
+    let creature = world.get("creature")?.get("id")?.as_str()?;
+    Some((creature, &entry.name))
+}
+
 pub fn encounter_uses_entry(encounter: &Entry, entry: &Entry) -> bool {
-    if matches!(content::required_references(encounter),
-        content::Requirements::Known(refs) if refs.contains(&content::Reference::Id(entry.id)))
+    let npc = npc_slot(entry);
+    encounter_uses(encounter, |id| id == entry.id, |slot| Some(slot) == npc)
+}
+
+fn encounter_uses(
+    encounter: &Entry,
+    by_id: impl Fn(Uuid) -> bool,
+    by_slot: impl Fn((&str, &str)) -> bool,
+) -> bool {
+    if let content::Requirements::Known(refs) = content::required_references(encounter)
+        && refs
+            .iter()
+            .any(|r| matches!(r, content::Reference::Id(id) if by_id(*id)))
     {
         return true;
     }
-    let Some(world) = entry
-        .fields
-        .get("splat_world")
-        .filter(|_| entry.kind == "world" && crate::world::fights(entry))
-    else {
-        return false;
-    };
-    let Some(creature) = world
-        .get("creature")
-        .and_then(|creature| creature.get("id"))
-        .and_then(serde_yaml_ng::Value::as_str)
-    else {
-        return false;
-    };
     encounter
         .fields
         .get("splat_encounter")
         .and_then(|setup| setup.get("roster"))
         .and_then(serde_yaml_ng::Value::as_sequence)
         .is_some_and(|roster| {
-            roster.iter().any(|slot| {
-                slot.get("creature")
-                    .and_then(|reference| reference.get("id"))
-                    .and_then(serde_yaml_ng::Value::as_str)
-                    == Some(creature)
-                    && slot
-                        .get("overrides")
-                        .and_then(|changes| changes.get("name"))
-                        .and_then(serde_yaml_ng::Value::as_str)
-                        == Some(entry.name.as_str())
-            })
+            roster
+                .iter()
+                .filter_map(|slot| {
+                    let creature = slot.get("creature")?.get("id")?.as_str()?;
+                    let name = slot.get("overrides")?.get("name")?.as_str()?;
+                    Some((creature, name))
+                })
+                .any(by_slot)
         })
+}
+
+/// A Library choice also keeps the displayed revision. A row can move or change
+/// in place without a new layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateEntry {
+    row: NoteAt,
+    revision: design::memo::Revision,
+    copy: DuplicateCopy,
+    // A key alone can make a duplicate. Sync can fix it without changing the ID.
+    pub(crate) original: SharedText,
+}
+
+impl DuplicateEntry {
+    pub fn target(&self) -> &DuplicateCopy {
+        &self.copy
+    }
+
+    pub fn checked(&self, loaded: Option<&Loaded>, campaigns: &Campaigns) -> Result<usize, String> {
+        self.copy.check_owner(campaigns)?;
+        loaded
+            .and_then(|loaded| {
+                let at = loaded.at(self.row)?;
+                (loaded.duplicate_entry(at).ok().as_ref() == Some(self)).then_some(at)
+            })
+            .ok_or_else(|| self.copy.changed())
+    }
 }
 
 /// What a press in a Library typed footer asks for (M-L0.4b). A kept result's press comes back
 /// with its ticket, which names the entry its line showed: the act runs only while that entry
 /// stands, so a press never reaches a newer result of the same kind or owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LibraryPress {
     /// The Undo of a result in the Library's own store (`LibraryKept`): the ticket gives its kind.
     Undo,
@@ -304,11 +334,9 @@ pub enum LibraryPress {
     Repair,
     /// Move to a broken link in the file that showed this warning.
     EditLine(NoteAt, usize),
-    /// `Make <file> a separate entry`: that file's note, read at the press while its layout
-    /// lasts.
-    SeparateEntry(NoteAt),
-    /// `Make all N files in <folder>/ separate entries`: a note of that folder's owner.
-    SeparateEntries(NoteAt),
+    /// The exact choice shown, including every member of a folder repair.
+    SeparateEntry(DuplicateEntry),
+    SeparateEntries(std::sync::Arc<[DuplicateEntry]>),
     /// `Copy <entry> to <package>`: the campaign entry the open package entry links to.
     CopyDependency(Uuid),
 }
@@ -353,141 +381,166 @@ fn duplicate_consequence(users: &[String], remaining: &str, keeps: bool) -> Sent
     crate::world::duplicate_consequence(crate::world::KeptBy::Encounters(users), remaining, keeps)
 }
 
-/// The duplicate warning and its repair choices: one per file, and one per folder whose files
-/// all repeat another folder's, each with its consequence in its help line (M8), locked while
-/// the draft holds them. The encounters a folder's batch leaves on the other folder are found
-/// once per load (a slot in the state context keyed by the whole owner key and the notes).
-pub fn duplicate_notice(
-    ctx: &StateContext,
-    loaded: &Loaded,
-    note: &Note,
-    duplicate_indices: &[usize],
-    lock: Option<Sentence>,
-) -> Notice<LibraryPress> {
-    let locked = |choice: Choice<LibraryPress>| match &lock {
-        Some(reason) => choice.blocked(reason.clone()),
-        None => choice,
-    };
-    // M0178: the shared fault's words (`world::DuplicateIdentity`), as World and Encounters say
-    // them.
-    let mut notice = Notice::warning(design::outcome::Fault::cause(
-        &crate::world::DuplicateIdentity(crate::world::IdentityNoun::Entry),
-    ));
-    let users: Vec<_> = loaded
-        .notes
-        .iter()
-        .filter_map(|other| {
-            let entry = other.entry.as_ref()?;
-            (entry.kind == "encounter" && encounter_uses_entry(entry, note.entry.as_ref()?))
-                .then(|| entry.name.clone())
-        })
-        .collect();
-    let in_folder = |at: usize| {
-        let target = &loaded.notes[at];
-        let filename = Path::new(&target.path)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
-        let same_filename = duplicate_indices.iter().any(|&other| {
-            other != at
-                && Path::new(&loaded.notes[other].path).file_name()
-                    == Path::new(&target.path).file_name()
-        });
-        if same_filename {
-            format!("{filename} in {}/", target.owner.folder())
-        } else {
-            filename.into_owned()
-        }
-    };
-    for (position, &at) in duplicate_indices.iter().enumerate() {
-        let choice = locked(Choice::named(
-            crate::world::separate_choice(crate::world::IdentityNoun::Entry, &in_folder(at)),
-            LibraryPress::SeparateEntry(loaded.note_at(at)),
-        ));
-        let remaining = duplicate_indices.iter().copied().find(|&other| other != at);
-        notice = notice.choice(match remaining.filter(|_| !users.is_empty()) {
-            Some(remaining) => choice.help(duplicate_consequence(
-                &users,
-                &in_folder(remaining),
-                position == 0,
-            )),
-            None => choice,
-        });
-    }
-    let mut shown = std::collections::HashSet::new();
-    for (position, &at) in duplicate_indices.iter().enumerate() {
-        let owner = &loaded.notes[at].owner;
-        if !shown.insert(owner.key()) {
-            continue;
-        }
-        let Some(paths) = loaded.duplicate_folder_paths(owner) else {
-            continue;
+/// The open note's repair choices. The draft lock can change without a change
+/// to the catalogue, so it is applied only when the choices are shown.
+struct RepairChoice {
+    words: design::outcome::ChoiceWords,
+    press: LibraryPress,
+    help: Option<Sentence>,
+}
+
+impl Loaded {
+    pub fn duplicate_notice(
+        &self,
+        at: usize,
+        lock: Option<Sentence>,
+    ) -> Option<Notice<LibraryPress>> {
+        let mut cached = self
+            .repairs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let choices = match &*cached {
+            Some((open, choices)) if *open == at => choices,
+            _ => &cached.insert((at, self.repair_choices(at)?)).1,
         };
-        // Encounters outside the batch whose source changes; worked out once per load.
-        let slot = crate::state_context::Slot::<Vec<String>>::new("duplicate_folder_users").with((
-            // The whole owner key: a campaign and a package with one UUID each have their own
-            // encounters outside their batch (Astra, PR 477).
-            owner.key(),
-            std::ptr::from_ref(loaded) as usize,
-            loaded.notes.len(),
-            // A reload in place changes some text; this cheap sum notices it.
-            loaded
-                .notes
-                .iter()
-                .map(|note| note.text.len())
-                .sum::<usize>(),
+        let mut notice = Notice::warning(design::outcome::Fault::cause(
+            &crate::world::DuplicateIdentity(crate::world::IdentityNoun::Entry),
         ));
-        let users = ctx.get(slot).unwrap_or_else(|| {
-            let batch: std::collections::HashSet<&String> = paths.iter().collect();
-            let targets: Vec<&Entry> = loaded
-                .notes
-                .iter()
-                .filter(|target| target.owner.key() == owner.key() && batch.contains(&target.path))
-                .filter_map(|target| target.entry.as_ref())
-                .collect();
-            let mut users: Vec<String> = Vec::new();
-            for other in &loaded.notes {
-                // An encounter inside the batch gets the new identities with it.
-                if other.owner.key() == owner.key() && batch.contains(&other.path) {
-                    continue;
-                }
-                let Some(encounter) = other.entry.as_ref() else {
-                    continue;
-                };
-                if encounter.kind == "encounter"
-                    && !users.contains(&encounter.name)
-                    && targets
-                        .iter()
-                        .any(|entry| encounter_uses_entry(encounter, entry))
-                {
-                    users.push(encounter.name.clone());
-                }
+        for repair in choices {
+            let mut choice = Choice::named(repair.words.clone(), repair.press.clone());
+            if let Some(reason) = &lock {
+                choice = choice.blocked(reason.clone());
             }
-            ctx.set(slot, users.clone());
-            users
-        });
-        let choice = locked(Choice::named(
-            crate::choice!(
-                "Make all {} files in {}/ separate entries",
-                paths.len(),
-                owner.folder()
-            ),
-            LibraryPress::SeparateEntries(loaded.note_at(at)),
-        ));
-        let remaining = duplicate_indices
-            .iter()
-            .map(|&other| &loaded.notes[other].owner)
-            .find(|other| other.key() != owner.key());
-        notice = notice.choice(match remaining.filter(|_| !users.is_empty()) {
-            Some(remaining) => choice.help(duplicate_consequence(
-                &users,
-                &format!("the files in {}/", remaining.folder()),
-                position == 0,
-            )),
-            None => choice,
-        });
+            if let Some(help) = &repair.help {
+                choice = choice.help(help.clone());
+            }
+            notice = notice.choice(choice);
+        }
+        Some(notice)
     }
-    notice
+
+    fn repair_choices(&self, at: usize) -> Option<Vec<RepairChoice>> {
+        let mut files = self.duplicates(at);
+        if files.is_empty() {
+            return None;
+        }
+        files.push(at);
+        let path = |at: &usize| {
+            let note = &self.notes[*at];
+            Some(note.owner.root()?.join(&note.path))
+        };
+        let first = crate::content_workspace::duplicate_repair_path(files.iter().filter_map(path));
+        files.sort_by_key(|at| path(at) != first);
+
+        let entry = self.notes[at].entry.as_ref()?;
+        let users: Vec<_> = self
+            .notes
+            .iter()
+            .filter_map(|note| note.entry.as_ref())
+            .filter(|other| other.kind == "encounter" && encounter_uses_entry(other, entry))
+            .map(|other| other.name.clone())
+            .collect();
+        let filename = |at: usize| {
+            Path::new(&self.notes[at].path)
+                .file_name()
+                .unwrap_or_default()
+        };
+        let mut names = std::collections::HashMap::new();
+        for &at in &files {
+            *names.entry(filename(at)).or_insert(0usize) += 1;
+        }
+        let in_folder = |at: usize| {
+            let name = filename(at);
+            let shown = name.to_string_lossy();
+            if names[name] > 1 {
+                format!("{shown} in {}/", self.notes[at].owner.folder())
+            } else {
+                shown.into_owned()
+            }
+        };
+        let mut choices = Vec::new();
+        for (position, &at) in files.iter().enumerate() {
+            let Ok(copy) = self.duplicate_entry(at) else {
+                continue;
+            };
+            // Every choice has at least one other file.
+            let remaining = if position == 0 { files[1] } else { files[0] };
+            choices.push(RepairChoice {
+                words: crate::world::separate_choice(
+                    crate::world::IdentityNoun::Entry,
+                    &in_folder(at),
+                ),
+                press: LibraryPress::SeparateEntry(copy),
+                help: (!users.is_empty())
+                    .then(|| duplicate_consequence(&users, &in_folder(remaining), position == 0)),
+            });
+        }
+
+        let Some(mut folders) = self.duplicate_folders() else {
+            return Some(choices);
+        };
+        for (position, &at) in files.iter().enumerate() {
+            let owner = &self.notes[at].owner;
+            let Some(copies) = owner
+                .root()
+                .and_then(|root| folders.remove(root))
+                .filter(|copies| copies.len() > 1)
+            else {
+                continue;
+            };
+            let users = self.outside_encounters(&copies);
+            let remaining = files
+                .iter()
+                .map(|&other| &self.notes[other].owner)
+                .find(|other| other.key() != owner.key());
+            choices.push(RepairChoice {
+                words: crate::choice!(
+                    "Make all {} files in {}/ separate entries",
+                    copies.len(),
+                    owner.folder()
+                ),
+                press: LibraryPress::SeparateEntries(copies.into()),
+                help: remaining.filter(|_| !users.is_empty()).map(|remaining| {
+                    duplicate_consequence(
+                        &users,
+                        &format!("the files in {}/", remaining.folder()),
+                        position == 0,
+                    )
+                }),
+            });
+        }
+        Some(choices)
+    }
+
+    /// Index the batch once. An outside encounter checks its requirements and
+    /// roster once, however many notes are in the folder.
+    fn outside_encounters(&self, copies: &[DuplicateEntry]) -> Vec<String> {
+        use std::collections::HashSet;
+        let mut batch = HashSet::new();
+        let mut ids = HashSet::new();
+        let mut npcs = HashSet::new();
+        for copy in copies {
+            let at = copy.row.at;
+            batch.insert(at);
+            if let Some(entry) = &self.notes[at].entry {
+                ids.insert(entry.id);
+                npcs.extend(npc_slot(entry));
+            }
+        }
+        let mut seen = HashSet::new();
+        self.notes
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !batch.contains(at))
+            .filter_map(|(_, note)| note.entry.as_ref())
+            .filter(|entry| {
+                entry.kind == "encounter"
+                    && encounter_uses(entry, |id| ids.contains(&id), |slot| npcs.contains(&slot))
+                    && seen.insert(&entry.name)
+            })
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
 }
 
 /// The page's last error (`Library::error`, the New entry form's `new_error`): the app's own
@@ -1472,6 +1525,7 @@ pub struct Loaded {
     pub counts: std::sync::OnceLock<Vec<(Section, usize)>>,
     duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
     duplicates: std::sync::OnceLock<DuplicateIndex>,
+    repairs: std::sync::Mutex<Option<(usize, Vec<RepairChoice>)>>,
     /// What uses each entry (`users_of`): made at the load, kept by [`Loaded::apply`].
     users: std::sync::OnceLock<UsersIndex>,
     /// Each note's creature facts, for search and the creature filter.
@@ -1644,10 +1698,21 @@ impl Loaded {
         })
     }
 
-    pub fn duplicate_folder_paths(&self, owner: &Owner) -> Option<Vec<String>> {
-        let root = owner.root()?;
-        let mut other_root = None;
-        let mut paths = Vec::new();
+    pub fn duplicate_entry(&self, at: usize) -> Result<DuplicateEntry, String> {
+        let note = &self.notes[at];
+        Ok(DuplicateEntry {
+            row: self.note_at(at),
+            revision: note.text.revision(),
+            copy: DuplicateCopy::library(note)?,
+            original: (*note.text).clone(),
+        })
+    }
+
+    /// A folder repair is available only when every duplicate forms a pair
+    /// across the same two roots.
+    fn duplicate_folders(&self) -> Option<std::collections::HashMap<&Path, Vec<DuplicateEntry>>> {
+        let mut roots = std::collections::HashSet::new();
+        let mut folders = std::collections::HashMap::<_, Vec<_>>::new();
         for (at, note) in self.notes.iter().enumerate() {
             if note
                 .entry
@@ -1665,22 +1730,16 @@ impl Loaded {
             }
             let pair = &self.notes[duplicates[0]];
             let (here, there) = (note.owner.root()?, pair.owner.root()?);
-            let counterpart = if here == root {
-                there
-            } else if there == root {
-                here
-            } else {
-                return None;
-            };
-            if counterpart == root || other_root.is_some_and(|known| known != counterpart) {
+            roots.extend([here, there]);
+            if here == there || roots.len() > 2 {
                 return None;
             }
-            other_root = Some(counterpart);
-            if here == root {
-                paths.push(note.path.clone());
-            }
+            folders
+                .entry(here)
+                .or_default()
+                .push(self.duplicate_entry(at).ok()?);
         }
-        (paths.len() > 1).then_some(paths)
+        Some(folders)
     }
     pub fn duplicate_ids(&self) -> &std::collections::HashSet<Uuid> {
         self.duplicate_ids.get_or_init(|| {
@@ -2356,6 +2415,7 @@ impl Loaded {
 
     /// Drops what is worked out the first time a page asks: the next ask works it out again.
     fn drop_asked(&mut self) {
+        self.repairs = Default::default();
         *self
             .rename_links
             .get_mut()

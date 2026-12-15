@@ -123,7 +123,6 @@ impl Fight {
         &mut self,
         ctx: &StateContext,
         session: Option<crate::auth::Session>,
-        epoch: u64,
         linked: Option<&str>,
     ) -> SheetChanges {
         let ended = matches!(self.state.phase, Phase::Ended { .. });
@@ -200,7 +199,7 @@ impl Fight {
                     sync.set_group(group.key(), conditions);
                 }
             }
-            sync.tick(ctx, session.clone(), epoch, &campaign, &id);
+            sync.tick(ctx, session.clone(), &campaign, &id);
             let first_read = sync.take_first_read();
             if first_read {
                 hold_local_changes(p, sync);

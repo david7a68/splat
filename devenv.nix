@@ -67,6 +67,11 @@ in {
   enterShell = ''
     ln -sfn ${gpui} "$DEVENV_ROOT/.devenv/gpui"
     ln -sfn ${gpuiKit} "$DEVENV_ROOT/.devenv/gpui-kit"
+    # Offload checks the transfer. Also check that Cargo can detect restored
+    # inputs in this checkout, including when the command runs on the sender.
+    if [ -n "''${OFFLOAD_INPUT_LIST:-}" ]; then
+      ${pkgs.python3}/bin/python3 "$DEVENV_ROOT/scripts/build_inputs.py" || exit 1
+    fi
     drivers=
     for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
       case "$vendor" in

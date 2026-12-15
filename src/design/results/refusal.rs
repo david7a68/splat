@@ -965,6 +965,10 @@ impl Refusal {
         }))
     }
 
+    pub fn failed_act(&self) -> &FailedAct {
+        &self.0.act
+    }
+
     /// Keep the system's explanation and any recovery path with the typed refusal.
     pub fn with_file_detail(mut self, words: Sentence) -> Self {
         self.0.file_detail.push(words);

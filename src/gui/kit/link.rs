@@ -80,6 +80,11 @@ impl Link {
         self
     }
 
+    /// The unwrapped target, including the minimum for short names.
+    pub fn width(&self, window: &Window) -> gpui::Pixels {
+        super::measure::width(window, self.ty, &self.words).max(XL)
+    }
+
     /// The words wrap at the column's edge (`design::wrapped_link`): a note's name, a path, a
     /// check's line, whose length the app does not choose.
     pub fn wrap(mut self) -> Self {
@@ -248,10 +253,10 @@ impl RenderOnce for Link {
             });
         }
         let link = match self.name.filter(|name| *name != self.words) {
-            Some(name) => target(link, name),
+            Some(name) => super::target_as(link, name, Some(gpui::Role::Link)),
             None => link,
         };
-        let link = target(link, self.words);
+        let link = super::target_as(link, self.words, Some(gpui::Role::Link));
         let link = match ring {
             Some(ring) => target(link, ring),
             None => link,

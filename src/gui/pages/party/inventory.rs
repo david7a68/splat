@@ -7,39 +7,92 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::RowIds;
-use splat_party::inventory::{Bag, Change, Inventory, InventorySend, Item, Pane};
+use splat_party::inventory::{Bag, Change, Inventory, InventorySend, Item, Visit};
 
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
 
+#[derive(Default, PartialEq)]
+pub(super) enum View {
+    #[default]
+    Closed,
+    Hidden,
+    BesideSheet,
+    Selected,
+}
+
+impl View {
+    pub(super) fn visible(&self) -> bool {
+        matches!(self, Self::Selected | Self::BesideSheet)
+    }
+}
+
+/// Observe a close even while the DM is on another page. A change of
+/// campaign or account replaces the reader with a closed inventory.
+pub(super) fn poll(root: &mut SplatRoot) {
+    let state = &mut root.pages.party;
+    if !root.app.party.reader.inventory.open() {
+        if state.inventory_view != View::Closed {
+            state.inventory_view = View::Closed;
+            state.inventory = Default::default();
+            state.catalog = Default::default();
+            state.stacks = Default::default();
+            state.stock_list = None;
+            state.hovered_stack = None;
+            state.focus_inventory = false;
+        }
+    } else if root.app.page != crate::Page::Party {
+        state.inventory_view = View::Hidden;
+    }
+}
+
+/// A sheet may temporarily take all the list's room without ending the visit.
+pub(super) fn show(
+    root: &mut SplatRoot,
+    beside: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let inv = &root.app.party.reader.inventory;
+    let state = &mut root.pages.party;
+    state.inventory_view = if !inv.open() {
+        View::Closed
+    } else if state.review != super::Review::Closed || root.app.party.by_hand.form.is_some() {
+        View::Hidden
+    } else if root.app.party_sheet_open {
+        if beside {
+            View::BesideSheet
+        } else {
+            View::Hidden
+        }
+    } else {
+        if state.inventory_view != View::Selected {
+            let list = if inv.adding() {
+                &state.catalog
+            } else {
+                &state.inventory
+            };
+            if list.active(inv.visible()).is_some() {
+                list.focus(window, cx);
+            }
+        }
+        View::Selected
+    };
+}
+
 pub(super) fn open(root: &mut SplatRoot) {
-    let was_open = root.app.party.reader.inventory.open();
-    if !root.app.open_party_inventory() {
-        return;
-    }
-    if !was_open {
-        root.pages.party.inventory.reset();
-        root.pages.party.hovered_stack = None;
-        root.pages.party.stock_list = None;
-    }
-    root.pages.party.focus_inventory = false;
+    root.app.open_party_inventory();
 }
 
 fn leave_catalog(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    root.app.party.reader.inventory.leave_catalog();
+    root.app.party.reader.inventory.visit(Visit::LeaveCatalog);
     root.app.party_sheet_open = false;
     root.pages.party.focus_inventory = false;
     root.pages.party.inventory.focus(window, cx);
 }
 
 pub(super) fn close(root: &mut SplatRoot) {
-    if root.app.party.reader.inventory.open() {
-        root.app.party.reader.inventory.hide();
-        root.pages.party.inventory.reset();
-        root.pages.party.hovered_stack = None;
-        root.pages.party.stock_list = None;
-        root.pages.party.focus_inventory = false;
-    }
+    root.app.party.reader.inventory.visit(Visit::Close);
 }
 
 pub(crate) fn escape(
@@ -48,7 +101,7 @@ pub(crate) fn escape(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let inv = &root.app.party.reader.inventory;
-    if !inv.open() || !root.pages.party.inventory_visible {
+    if !inv.open() || !root.pages.party.inventory_view.visible() {
         return false;
     }
     if inv.adjustment().is_some() {
@@ -67,7 +120,7 @@ pub(crate) fn escape(
 pub(super) fn footer(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
     let mut lines = Vec::new();
-    if root.pages.party.inventory_visible
+    if root.pages.party.inventory_view.visible()
         && let Some(error) = &inv.error
     {
         lines.push(kit::Message::new(kit::Tone::Error, error.clone()).into_any_element());
@@ -99,9 +152,30 @@ fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
     if let Some(session) = root.app.settings.campaign_session().1
         && root.app.party.reader.open_catalog(session, &root.ctx, bag)
     {
-        root.pages.party.catalog.reset();
+        root.pages.party.catalog = Default::default();
         root.pages.party.hovered_stack = None;
         root.pages.party.focus_inventory = true;
+    }
+}
+
+/// The reader loads one immutable catalogue. A definition's place in that
+/// source is stable, its position in the filtered list is not.
+struct Definitions {
+    shown: splat_content::matching::Shown,
+    active: Option<usize>,
+}
+
+impl RowIds for Definitions {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        Some(self.shown.at(row)?.to_string().into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        let place = id.parse().ok()?;
+        // On an unchanged frame the active row still holds the same definition.
+        self.active
+            .filter(|&row| self.shown.at(row) == Some(place))
+            .or_else(|| self.shown.row_of(place))
     }
 }
 
@@ -175,7 +249,13 @@ pub(super) fn pane(
         choose(root, at, cx)
     });
     let mut lines = count;
-    if let Some((shown, items)) = inv.stacks() {
+    if let Some(shown) = inv.catalog_matches() {
+        let definitions = std::rc::Rc::new(Definitions {
+            shown: shown.clone(),
+            active: current.active(count),
+        });
+        keys = keys.indexed(move |_| definitions.clone());
+    } else if let Some((shown, items)) = inv.stacks() {
         let (index, changed) = state.stacks.of_changed(shown, |shown| {
             shown
                 .iter()
@@ -257,11 +337,7 @@ pub(super) fn pane(
             },
             inv.query().to_owned(),
             label,
-            if adding || width < px(500.0) {
-                "Find items…"
-            } else {
-                "Find in party inventory…"
-            },
+            "Find items…",
             cx,
             |root, words| {
                 root.app.party.reader.inventory.filter(words);
@@ -302,7 +378,7 @@ pub(super) fn pane(
     if let Some(status) = blocked.filter(|_| inv.error.is_none()) {
         pane = pane.child(kit::secondary_text(status));
     }
-    if let Pane::Confirm(review) = inv.pane() {
+    if let Some(review) = inv.question() {
         let dialog = question(
             review,
             inv.proposal(),
@@ -624,7 +700,7 @@ fn stock_row(
         .map(|(_, n)| n);
     let editable = item.can_adjust()
         && reader.inventory_blocked().is_none()
-        && (pending.is_some() || (matches!(inv.pane(), Pane::Items) && revealed));
+        && (pending.is_some() || (inv.browsing_items() && revealed));
     let mut line = listed(
         &key,
         format!(
@@ -700,18 +776,15 @@ fn stock_row(
                 .id(ElementId::Name(format!("stock-controls-{id}").into()))
                 .flex_none()
                 .child(stepper)
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |root, _, _, _| {
-                        // This pointer target is already visible. A keyboard reveal could move it
-                        // between the press and release when the top row is partly scrolled out.
-                        if let Some(list) = root.pages.party.stock_list.clone() {
-                            let top = list.logical_scroll_top();
-                            keys.set_active(root, at);
-                            list.scroll_to(top);
+                // The well owns the press. Mark this stack active before it stops
+                // propagation so the first key can end hover without hiding the well.
+                .capture_any_mouse_down(cx.listener(
+                    move |root, event: &gpui::MouseDownEvent, _, _| {
+                        if event.button == gpui::MouseButton::Left {
+                            keys.track_active(root, at);
                         }
-                    }),
-                )
+                    },
+                ))
                 .on_click(|_, _, cx| cx.stop_propagation()),
         );
     } else {

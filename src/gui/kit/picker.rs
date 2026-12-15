@@ -468,25 +468,11 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             matches,
         });
         self.version += 1;
-        self.select(row, source, view);
-        true
-    }
-
-    /// Make `row` the active row (or none), and keep its identity.
-    fn select<V, S>(&mut self, row: Option<usize>, source: &S, view: &V)
-    where
-        S: PickerSource<V, Key = K, Matches = M, Revision = R>,
-    {
-        match row {
-            Some(row) => {
-                self.list.select(row);
-                self.active = self.identity(row, source, view);
-            }
-            None => {
-                self.list.reset();
-                self.active = None;
-            }
+        self.list.replace_results(row, None, !same_words);
+        if !same_words || row.is_none() {
+            self.active = row.and_then(|row| self.identity(row, source, view));
         }
+        true
     }
 
     /// The identity of row `row`: one row asked of the source for a match.
@@ -1229,6 +1215,35 @@ mod tests {
         assert_eq!(outcome, Outcome::Pass, "the letter goes on to the field");
         let (outcome, _) = state.key(&Names, &view, (ROWS, None), &key("home"), true);
         assert_eq!(outcome, Outcome::Pass, "Home moves the field's caret");
+    }
+
+    #[test]
+    fn refreshing_picker_choices_keeps_the_scroll_position() {
+        let mut view = vec!["Bridge"; 30];
+        let mut state = PickerState::default();
+        state.refresh(&Names, &view, ROWS, Some(&Active::Row(29)));
+        let scroll = state.list.scroll().clone();
+        let request = || {
+            scroll
+                .0
+                .borrow_mut()
+                .deferred_scroll_to_item
+                .take()
+                .map(|item| item.item_index)
+        };
+        assert_eq!(
+            request(),
+            Some(30),
+            "opening reveals the choice after Clear"
+        );
+
+        view.push("Ferry");
+        assert!(state.refresh(&Names, &view, ROWS, None));
+        assert_eq!(request(), None, "a refresh leaves the view alone");
+        assert_eq!(state.active, Some(Active::Row(29)));
+        state.words = "ferry".into();
+        state.refresh(&Names, &view, ROWS, None);
+        assert_eq!(request(), Some(0), "a new search reveals the first match");
     }
 
     #[test]

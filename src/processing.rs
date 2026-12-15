@@ -147,7 +147,7 @@ The whole corrected transcript, with its time headings and event markers."#
     )
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     /// The `codex` command on this computer, with the DM's own Codex sign-in.

@@ -50,6 +50,7 @@ impl design::results::Kept for Discarded {
 
 #[derive(Default)]
 pub(super) struct Fields {
+    draft_editor: splat_content::recovery::Editor,
     drafts: BTreeMap<Key, String>,
     discarded: design::Results<Owner, Discarded>,
     focus: Option<Key>,
@@ -121,9 +122,12 @@ impl super::State {
     }
 
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
-        const KEY: &str = "world-threads";
         let fields = &mut self.threads.drafts;
-        if let Some(saved) = drafts.restore::<Vec<(Uuid, Uuid, String)>>(KEY) {
+        let (draft, draft_work) = drafts.claim::<Vec<(Uuid, Uuid, String)>>(
+            &self.threads.draft_editor,
+            splat_content::recovery::Kind::WORLD_THREADS,
+        );
+        if let Some(saved) = draft_work {
             for (session, entry, words) in saved {
                 fields.entry((campaign, entry, session)).or_insert(words);
             }
@@ -134,7 +138,7 @@ impl super::State {
                 (owner == campaign).then_some((session, entry, words))
             })
             .collect();
-        drafts.keep(KEY, (!active.is_empty()).then_some(active));
+        draft.changes(drafts, !active.is_empty(), || active);
     }
 }
 

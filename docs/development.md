@@ -105,25 +105,40 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A red run proves a new or changed check can fail: a mutation breaks the code it checks, and the
-check fails at its own assertion. `scripts/red_run.py` does it the same way in every lane. It
-takes the mutation as a patch (`git diff > mutant.diff` on a scratch edit, then undo the edit),
-the expected assertion's words, and the focused command after `--`:
+A red run proves a changed assertion can detect its fault. Commit the working source.
+Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
+edit. Run one Rust test under the usual build lease. With offload use
+`offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
 ```sh
 scripts/red_run.py --patch mutant.diff --expect "a day notice is worked out" \
   -- devenv shell -- cargo test --locked --lib -p splat-trackers -- day_marks_follow_the_campaigns_day_count
-scripts/red_run.py --patch t19.diff --expect "the tracker's row moves down" \
-  -- devenv shell -- gui-test gui::pages::trackers
+scripts/red_run.py --patch t19.diff --expect "future day marks show their schedule" \
+  --test gui::pages::trackers::tests::tracker_panel_layout \
+  -- devenv shell -- gui-test tracker_panel_layout
 ```
 
-It applies the patch in a scratch copy of the proved head (`--head`, default `HEAD`) under
-`artifacts/screenshots/red/`, runs the command there, and keeps the log in
-`artifacts/screenshots/red-<label>.log`. It rejects the run (exit 1) when the patch does not
-apply, the mutant does not compile, the command passes, or it fails without the expected words in
-a failure message (another assertion). Otherwise it prints one row for the PR:
-`| patch summary | command | failed assertion | log path |`. Put the command under your build
-lease as for any other build (`local-compile.sh <label> -- …`).
+The runner checks out `--head` (default `HEAD`) under `artifacts/screenshots/red/`.
+It runs the clean source, applies the patch in a separate build directory, then reverses
+the patch and runs the clean source again. It can copy dependencies from a warm build.
+It clears the workspace outputs in each copy before use. A different Nix patch, Cargo
+manifest or lockfile starts a cold build. Leave Cargo configuration and the target
+directory to the runner. Each command has a 900 second
+limit. Set `--timeout` in seconds to change it. Use `--keep` to retain the scratch worktree.
+
+Use the default Rust test output. If the filter matches several tests, give the full name
+with `--test`. Both clean runs must pass the same tests with the same executables. Only
+the named test may fail on the changed build. Its panic must contain the words given to
+`--expect`. A missing test, a compiler error or a failure elsewhere rejects the run.
+On success the command prints a row for the PR. The log in
+`artifacts/screenshots/red-<label>.log` records the host, compiler, command, commit,
+patch digest, source trees, executables and exit codes. The label defaults to the patch name.
+
+On a verified offload run the scheduler compares the input digests before the command.
+The shell checks the listed files against the checkout's Cargo cache. It discards workspace
+outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
+record. Use the checkout's default target directory. Test both checks with
+`devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
 
@@ -480,6 +495,9 @@ fn library_browse() {
   They leave the rail empty and draw the other editor only when it can take part.
   After a key they use GPUI's own draw when the layout stayed still. Page tests
   and captures always use the full window and follow delayed scroll changes.
+- Use `click_first_frame(name)` to inspect the first draw after the mouse release. It fails
+  if GPUI did not draw exactly once. Read the controls, text or state of that window before
+  any other action, then call `settle()` to check the later state. A capture can draw again.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
   `BACKGROUND_READS` in `src/gui/harness.rs`, including the open Packages tab. It draws
   again for their results. Use `expect_campaign_content()` to assert readiness. Add a new read
@@ -506,6 +524,13 @@ fn library_browse() {
   field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
 - `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is
   scrolled into view first (a touchpad scroll), and one that no scroll brings into view fails the test.
+- A click or a measurement needs one match. Use `Query::under("reader", "Open")` with
+  the pane or row’s GPUI id, or `Query::child("results", "row-0", "Open")` for a named child.
+  Use `Query::menu("Delete")` for a menu item and `Query::link("Gate")` for a link. Combine
+  the two constraints with `Query::under("reader", "Gate").role(gpui::Role::Link)`.
+  Measure visible words with `expect_text(Query::under("row", "Ready"))`. For presence
+  anywhere use `has_target`, `shows_text` or `has_text`. Use `texts()` or `find_all()`
+  for checks over a collection. Paint order can change, so it cannot identify a control.
 - Use `expect_unclipped(name)` when the whole control must fit. It checks all four edges
   against the window and the inherited clip, without scrolling. It returns the bounds for
   further checks, such as clearance from a splitter. It cannot tell if another control covers it.

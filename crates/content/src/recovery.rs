@@ -2,7 +2,11 @@
 //! An unopened editor leaves its entries alone, including when another page saves.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
 use uuid::Uuid;
 
 /// Shared by the editors and the close prompt. A trailing slash starts a family of owners.
@@ -31,12 +35,107 @@ pub mod key {
     pub const WORLD_TEXT: &str = "world-text";
 }
 
+/// Serialized keys are an implementation detail of recovery. Only the dynamic
+/// families can carry an object id.
+pub struct Kind(Cow<'static, str>);
+
+impl Kind {
+    pub const CAMPAIGN_ADD: Self = Self(Cow::Borrowed(key::CAMPAIGN_ADD));
+    pub const ENCOUNTERS: Self = Self(Cow::Borrowed(key::ENCOUNTERS));
+    pub const LOOKUP_NPC: Self = Self(Cow::Borrowed(key::LOOKUP_NPC));
+    pub const LOOKUP_READER: Self = Self(Cow::Borrowed(key::LOOKUP_READER));
+    pub const PACKAGE_CHOICES: Self = Self(Cow::Borrowed(key::PACKAGE_CHOICES));
+    pub const PACKAGE_REPAIRS: Self = Self(Cow::Borrowed(key::PACKAGE_REPAIRS));
+    pub const PARTY_CHARACTER: Self = Self(Cow::Borrowed(key::PARTY_CHARACTER));
+    pub const RECORDING: Self = Self(Cow::Borrowed(key::RECORDING));
+    pub const RUN_SETTINGS: Self = Self(Cow::Borrowed(key::RUN_SETTINGS));
+    pub const SESSION_FOLDER: Self = Self(Cow::Borrowed(key::SESSION_FOLDER));
+    pub const SESSION_FORM: Self = Self(Cow::Borrowed(key::SESSION_FORM));
+    pub const SESSION_NOTE: Self = Self(Cow::Borrowed(key::SESSION_NOTE));
+    pub const SESSION_SCENES: Self = Self(Cow::Borrowed(key::SESSION_SCENES));
+    pub const SESSION_TEMPLATE: Self = Self(Cow::Borrowed(key::SESSION_TEMPLATE));
+    pub const TEMPLATE_BODY: Self = Self(Cow::Borrowed(key::TEMPLATE_BODY));
+    pub const TIMELINE_FAILED: Self = Self(Cow::Borrowed(key::TIMELINE_FAILED));
+    pub const WORLD_NPC: Self = Self(Cow::Borrowed(key::WORLD_NPC));
+    pub const WORLD_READER: Self = Self(Cow::Borrowed(key::WORLD_READER));
+    pub const WORLD_REPAIRS: Self = Self(Cow::Borrowed(key::WORLD_REPAIRS));
+    pub const WORLD_TEXT: Self = Self(Cow::Borrowed(key::WORLD_TEXT));
+    pub const CAMPAIGN_IMPORT: Self = Self(Cow::Borrowed("campaign-import"));
+    pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
+    pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
+    pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed("journey-lengths"));
+    pub const LIBRARY_COPY: Self = Self(Cow::Borrowed("library-copy"));
+    pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed("library-forms"));
+    pub const LOOT: Self = Self(Cow::Borrowed("loot"));
+    pub const PACKAGE_REVIEW: Self = Self(Cow::Borrowed("package-review"));
+    pub const PARTY_SHEET_EDITS: Self = Self(Cow::Borrowed("party/sheet-edits"));
+    pub const SCREEN_SETTINGS: Self = Self(Cow::Borrowed("screen-settings"));
+    pub const SLASH_NPCS: Self = Self(Cow::Borrowed("slash-npcs"));
+    pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed("tracker-choices"));
+    pub const WORLD_ANSWER: Self = Self(Cow::Borrowed("world-answer"));
+    pub const WORLD_NEW: Self = Self(Cow::Borrowed("world-new"));
+    pub const WORLD_NEW_KEPT: Self = Self(Cow::Borrowed("world-new-kept"));
+    pub const WORLD_NEW_PLACE: Self = Self(Cow::Borrowed("world-new-place"));
+    pub const WORLD_RENAMES: Self = Self(Cow::Borrowed("world-renames"));
+    pub const WORLD_THREADS: Self = Self(Cow::Borrowed("world-threads"));
+
+    pub fn details(id: Uuid) -> Self {
+        Self(format!("{}{id}", key::CAMPAIGN_DETAILS).into())
+    }
+
+    pub fn source(slot: usize) -> Self {
+        Self(format!("{}{slot}", key::LIBRARY_SOURCE).into())
+    }
+
+    pub fn run(owner: &str, field: RunField) -> Self {
+        Self(format!("{owner}/{}", field.name()).into())
+    }
+
+    pub fn rest(owner: &str, character: u64) -> Self {
+        Self(format!("{owner}/rest/{character}").into())
+    }
+}
+
+pub enum RunField {
+    Note,
+    Initiative,
+    InlineTotal,
+    CorrectTotal,
+    Tag,
+    Effect,
+    Arrival,
+    Outcome,
+}
+
+impl RunField {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Initiative => "initiative",
+            Self::InlineTotal => "inline-total",
+            Self::CorrectTotal => "correct-total",
+            Self::Tag => "tag",
+            Self::Effect => "effect",
+            Self::Arrival => "arrival",
+            Self::Outcome => "outcome",
+        }
+    }
+}
+
+/// Lives with the editor, never with the window's draft file. Dropping it
+/// immediately parks its entries, even between consecutive checkpoints.
+#[derive(Default)]
+pub struct Editor(Arc<()>);
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Drafts {
     campaign: Option<Uuid>,
     entries: BTreeMap<String, Entry>,
     #[serde(skip)]
     changed: bool,
+    /// Each pass can issue short-lived claims, including for new entries.
+    #[serde(skip)]
+    pass: Arc<()>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -45,18 +144,178 @@ struct Entry {
     value: Value,
     #[serde(skip)]
     state: State,
+    /// Close decisions can outlive a pass but never an edit or a new owner.
+    #[serde(skip)]
+    revision: Arc<()>,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 enum State {
     #[default]
     Pending,
-    Open,
-    Seen,
+    Open(Weak<()>),
+    Seen(Weak<()>),
     Invalid,
 }
 
+impl State {
+    fn owner(&self) -> Option<&Weak<()>> {
+        match self {
+            Self::Open(owner) | Self::Seen(owner) if owner.strong_count() > 0 => Some(owner),
+            _ => None,
+        }
+    }
+}
+
+/// A claim is for one version of one entry. A failed restore or an editor
+/// still using the entry leaves the caller without write access.
+pub struct Claim {
+    kind: Kind,
+    editor: Weak<()>,
+    pass: Weak<()>,
+    access: Access,
+}
+
+enum Access {
+    Vacant,
+    Held(Weak<()>),
+    Blocked,
+}
+
+impl Claim {
+    fn current(&self, drafts: &Drafts) -> bool {
+        let entry = drafts.entries.get(self.kind.0.as_ref());
+        self.pass.ptr_eq(&Arc::downgrade(&drafts.pass))
+            && self.editor.strong_count() > 0
+            && match (&self.access, entry) {
+                (Access::Vacant, None) => true,
+                (Access::Held(revision), Some(entry)) => {
+                    revision.ptr_eq(&Arc::downgrade(&entry.revision))
+                }
+                _ => false,
+            }
+    }
+
+    pub fn is_open(&self, drafts: &Drafts) -> bool {
+        drafts.is_open(&self.kind.0)
+    }
+
+    pub fn unchanged(self, drafts: &mut Drafts) {
+        if self.current(drafts)
+            && let Some(entry) = drafts.entries.get_mut(self.kind.0.as_ref())
+        {
+            entry.state = State::Seen(self.editor);
+        }
+    }
+
+    pub fn update(self, drafts: &mut Drafts, work: impl Serialize) {
+        if !self.current(drafts) {
+            return;
+        }
+        let key = self.kind.0;
+        let Ok(value) = serde_json::to_value(work) else {
+            let entry = drafts
+                .entries
+                .entry(key.into_owned())
+                .or_insert_with(|| Entry {
+                    value: Value::Null,
+                    state: State::Invalid,
+                    revision: Arc::default(),
+                });
+            entry.state = State::Invalid;
+            entry.revision = Arc::default();
+            return;
+        };
+        if let Some(entry) = drafts.entries.get_mut(key.as_ref()) {
+            entry.state = State::Seen(self.editor);
+            if entry.value == value {
+                return;
+            }
+            entry.value = value;
+            entry.revision = Arc::default();
+        } else {
+            drafts.entries.insert(
+                key.into_owned(),
+                Entry {
+                    value,
+                    state: State::Seen(self.editor),
+                    revision: Arc::default(),
+                },
+            );
+        }
+        drafts.changed = true;
+    }
+
+    /// Compare with the editor's saved or initial value. An absent editor
+    /// must drop its claim instead, leaving the work available on return.
+    pub fn changes<T: Serialize>(self, drafts: &mut Drafts, dirty: bool, work: impl FnOnce() -> T) {
+        if dirty {
+            self.update(drafts, work());
+        } else {
+            self.resolved(drafts);
+        }
+    }
+
+    /// The editor matched its saved value or the DM explicitly discarded
+    /// this work. The claim still has to match the entry that was reviewed.
+    pub fn resolved(self, drafts: &mut Drafts) {
+        if self.current(drafts) {
+            drafts.changed |= drafts.entries.remove(self.kind.0.as_ref()).is_some();
+        }
+    }
+}
+
+/// Only failed direct writes can be discarded by the close prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backup {
+    Session,
+    Template,
+    Timeline,
+    World,
+}
+
+impl Backup {
+    fn kind(self) -> Kind {
+        match self {
+            Self::Session => Kind::SESSION_NOTE,
+            Self::Template => Kind::TEMPLATE_BODY,
+            Self::Timeline => Kind::TIMELINE_FAILED,
+            Self::World => Kind::WORLD_TEXT,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Discard {
+    backup: Backup,
+    revision: Weak<()>,
+}
+
+impl PartialEq for Discard {
+    fn eq(&self, other: &Self) -> bool {
+        self.backup == other.backup && self.revision.ptr_eq(&other.revision)
+    }
+}
+
+impl Eq for Discard {}
+
 impl Drafts {
+    pub fn review(&self, backup: Backup) -> Option<Discard> {
+        let entry = self.entries.get(backup.kind().0.as_ref())?;
+        entry.state.owner()?;
+        Some(Discard {
+            backup,
+            revision: Arc::downgrade(&entry.revision),
+        })
+    }
+
+    pub fn discard(&mut self, reviewed: &Discard) {
+        if self.review(reviewed.backup).as_ref() == Some(reviewed) {
+            self.entries.remove(reviewed.backup.kind().0.as_ref());
+            self.changed = true;
+        }
+    }
+
     pub fn new(campaign: Option<Uuid>) -> Self {
         Self {
             campaign,
@@ -77,8 +336,10 @@ impl Drafts {
     }
 
     /// Save as a new run moves all its drafts, even a rest awaiting a sheet read.
-    pub fn move_prefix(&mut self, from: &str, to: &str) {
-        for key in self.keys(from) {
+    pub fn move_run(&mut self, previous: Uuid, next: Uuid) {
+        let from = format!("run/{previous}/");
+        let to = format!("run/{next}/");
+        for key in self.keys(&from) {
             if let Some(entry) = self.entries.remove(&key) {
                 self.entries
                     .insert(format!("{to}{}", &key[from.len()..]), entry);
@@ -90,106 +351,114 @@ impl Drafts {
     pub fn open_keys(&self) -> impl Iterator<Item = &str> {
         self.entries
             .iter()
-            .filter(|(_, e)| matches!(e.state, State::Open | State::Seen))
+            .filter(|(_, e)| e.state.owner().is_some())
             .map(|(k, _)| k.as_str())
     }
 
-    /// The editor was rebuilt before the next pass could see it close.
-    pub fn reopen(&mut self, key: &str) {
-        if let Some(entry) = self.entries.get_mut(key)
-            && matches!(entry.state, State::Open | State::Seen)
-        {
-            entry.state = State::Pending;
-        }
-    }
-
-    /// A draft still waiting for its editor can also block another writer.
     pub fn is_pending(&self, key: &str) -> bool {
-        self.entries
-            .get(key)
-            .is_some_and(|entry| entry.state == State::Pending)
+        self.entries.get(key).is_some_and(|entry| {
+            entry.state.owner().is_none() && !matches!(entry.state, State::Invalid)
+        })
     }
 
     pub fn is_open(&self, key: &str) -> bool {
         self.entries
             .get(key)
-            .is_some_and(|entry| matches!(entry.state, State::Open | State::Seen))
+            .is_some_and(|entry| entry.state.owner().is_some())
     }
 
-    /// The same editor still holds the value it last passed to `keep`. Avoid serializing
-    /// a large unchanged selection. An unopened draft still waits for its editor.
-    pub fn unchanged(&mut self, key: &str) {
-        if let Some(entry) = self.entries.get_mut(key)
-            && entry.state == State::Open
-        {
-            entry.state = State::Seen;
-        }
+    pub fn campaign_details(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.entries
+            .keys()
+            .filter_map(|name| Uuid::parse_str(name.strip_prefix(key::CAMPAIGN_DETAILS)?).ok())
     }
 
-    /// Leave the entry pending until the caller has a place for it and calls `keep`.
-    pub fn restore<T: DeserializeOwned>(&mut self, key: &str) -> Option<T> {
-        let entry = self.entries.get_mut(key)?;
-        if entry.state != State::Pending {
-            return None;
-        }
-        T::deserialize(&entry.value)
-            .map_err(|_| entry.state = State::Invalid)
-            .ok()
+    pub fn sources(&self) -> Vec<usize> {
+        self.entries
+            .keys()
+            .filter_map(|name| name.strip_prefix(key::LIBRARY_SOURCE)?.parse().ok())
+            .collect()
     }
 
-    /// None means the editor has no work left, including after Save or Discard.
-    pub fn keep<T: Serialize>(&mut self, key: &str, work: Option<T>) {
-        if self
-            .entries
-            .get(key)
-            .is_some_and(|e| e.state == State::Invalid)
-        {
-            return;
-        }
-        let Some(work) = work else {
-            self.changed |= self.entries.remove(key).is_some();
-            return;
-        };
-        let Ok(value) = serde_json::to_value(work) else {
-            self.entries
-                .entry(key.into())
-                .or_insert(Entry {
-                    value: Value::Null,
-                    state: State::Invalid,
-                })
-                .state = State::Invalid;
-            return;
-        };
-        if let Some(entry) = self.entries.get_mut(key) {
-            entry.state = State::Seen;
-            if entry.value == value {
-                return;
+    pub fn free_source(&self) -> usize {
+        (0..)
+            .find(|&slot| !self.entries.contains_key(Kind::source(slot).0.as_ref()))
+            .unwrap()
+    }
+
+    pub fn open(&self, editor: &Editor, kind: Kind) -> Option<Claim> {
+        let entry = self.entries.get(kind.0.as_ref())?;
+        let editor = Arc::downgrade(&editor.0);
+        entry.state.owner()?.ptr_eq(&editor).then(|| Claim {
+            kind,
+            editor,
+            pass: Arc::downgrade(&self.pass),
+            access: Access::Held(Arc::downgrade(&entry.revision)),
+        })
+    }
+
+    /// Read pending work without marking it open. Only an editor that actually
+    /// installed it acknowledges the claim. A failed or deferred read parks it.
+    pub fn claim<T: DeserializeOwned>(
+        &mut self,
+        editor: &Editor,
+        kind: Kind,
+    ) -> (Claim, Option<T>) {
+        let editor = Arc::downgrade(&editor.0);
+        let mut restored = None;
+        let access = match self.entries.get_mut(kind.0.as_ref()) {
+            None => Access::Vacant,
+            Some(entry) if matches!(entry.state, State::Invalid) => Access::Blocked,
+            Some(entry)
+                if entry
+                    .state
+                    .owner()
+                    .is_some_and(|owner| !owner.ptr_eq(&editor)) =>
+            {
+                Access::Blocked
             }
-            entry.value = value;
-        } else {
-            self.entries.insert(
-                key.to_owned(),
-                Entry {
-                    value,
-                    state: State::Seen,
-                },
-            );
-        }
-        self.changed = true;
+            Some(entry) if entry.state.owner().is_some() => {
+                Access::Held(Arc::downgrade(&entry.revision))
+            }
+            Some(entry) => {
+                entry.revision = Arc::default();
+                match T::deserialize(&entry.value) {
+                    Ok(value) => {
+                        restored = Some(value);
+                        Access::Held(Arc::downgrade(&entry.revision))
+                    }
+                    Err(_) => {
+                        entry.state = State::Invalid;
+                        Access::Blocked
+                    }
+                }
+            }
+        };
+        (
+            Claim {
+                kind,
+                editor,
+                pass: Arc::downgrade(&self.pass),
+                access,
+            },
+            restored,
+        )
     }
 
     /// If an owner went away (e.g. a closed run), offer its work again on return.
     pub fn finish(&mut self) {
+        self.pass = Arc::default();
         for entry in self.entries.values_mut() {
-            entry.state = match entry.state {
-                State::Seen => State::Open,
-                State::Invalid => State::Invalid,
-                _ => State::Pending,
-            };
+            match &entry.state {
+                State::Seen(owner) => entry.state = State::Open(owner.clone()),
+                State::Open(_) => entry.state = State::Pending,
+                State::Invalid | State::Pending => {}
+            }
         }
     }
 
     pub fn restart(&mut self) {
+        self.pass = Arc::default();
         for entry in self.entries.values_mut() {
             entry.state = State::Pending;
         }
@@ -216,6 +485,64 @@ impl Drafts {
     }
 
     pub fn invalid(&self) -> bool {
-        self.entries.values().any(|e| e.state == State::Invalid)
+        self.entries
+            .values()
+            .any(|e| matches!(e.state, State::Invalid))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_current_editor_can_change_a_checkpoint() {
+        let mut drafts = Drafts::default();
+        let editor = Editor::default();
+        let other = Editor::default();
+        let note = |drafts: &mut Drafts, editor: &Editor| {
+            drafts.claim::<String>(editor, Kind::SESSION_NOTE).0
+        };
+        let saved = |drafts: &Drafts| {
+            serde_json::to_value(drafts).unwrap()["entries"]["session-note"].clone()
+        };
+
+        note(&mut drafts, &editor).update(&mut drafts, "before");
+        let first = note(&mut drafts, &editor);
+        let review = drafts.review(Backup::Session).unwrap();
+        note(&mut drafts, &editor).update(&mut drafts, "edited");
+        first.resolved(&mut drafts);
+        assert_eq!(saved(&drafts), "edited", "late save from this editor");
+        drafts.discard(&review);
+        assert_eq!(saved(&drafts), "edited", "old close decision");
+        note(&mut drafts, &other).update(&mut drafts, "another form");
+        assert_eq!(saved(&drafts), "edited", "other editor");
+
+        let old = note(&mut drafts, &editor);
+        drafts.finish();
+        drafts.finish();
+        old.resolved(&mut drafts);
+        let (returned, words) = drafts.claim::<String>(&other, Kind::SESSION_NOTE);
+        assert_eq!(
+            words.as_deref(),
+            Some("edited"),
+            "the absent editor parked its work"
+        );
+        returned.unchanged(&mut drafts);
+        let (_, repeated) = drafts.claim::<String>(&other, Kind::SESSION_NOTE);
+        assert_eq!(repeated, None, "offered only once");
+        let stale = note(&mut drafts, &other);
+        drop(other);
+        stale.update(&mut drafts, "after drop");
+        let (back, words) = drafts.claim::<String>(&editor, Kind::SESSION_NOTE);
+        assert_eq!(
+            words.as_deref(),
+            Some("edited"),
+            "a dropped editor cannot write"
+        );
+        back.unchanged(&mut drafts);
+        let current = drafts.review(Backup::Session).unwrap();
+        drafts.discard(&current);
+        assert!(drafts.is_empty(), "the current decision can discard");
     }
 }

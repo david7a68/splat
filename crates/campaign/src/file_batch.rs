@@ -639,6 +639,12 @@ pub fn remove_seen(path: &Path, seen: &Print) -> Written<Removed> {
     removed(write_seen(path, Some(Seen::Print(seen)), None))
 }
 
+/// Undo a creation while its exact bytes remain. A missing file ends the
+/// receipt and must keep its read cause, unlike a single edit.
+pub fn remove_created(path: &Path, written: &[u8]) -> Written<Removed> {
+    removed(guarded(path, Some(Seen::Bytes(written)), None, None))
+}
+
 /// Removes the attachment at `path` (an image Splat saved) only while it holds exactly the bytes
 /// `seen` was made from, and gives back the exact bytes it removed in a [`Removed`].
 pub fn remove_seen_bytes(path: &Path, seen: &BytesPrint) -> Written<Removed> {

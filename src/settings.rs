@@ -1,7 +1,7 @@
 pub(crate) mod archives;
 use crate::state_context::StateContext;
 use crate::{
-    auth::Session,
+    auth::{Login, Session},
     credentials::{Action, Worker},
     design::{self, Status, colors, icons},
 };
@@ -18,7 +18,7 @@ pub struct Settings {
     /// The action behind the current failure owns its recovery.
     failed_request: Request,
     sign_in_again: bool,
-    session: Option<Session>,
+    session: Option<Login>,
     worker: Option<Worker>,
     generation: u64,
     account_epoch: u64,
@@ -118,10 +118,14 @@ impl Settings {
 
     #[cfg(test)]
     pub fn simulate(&mut self, account: Account) {
+        self.account_epoch += 1;
         let session = || {
-            Some(Session::for_test(
-                Duration::from_secs(3600),
-                Duration::from_secs(7200),
+            Some(Login::new(
+                self.account_epoch,
+                splat_content_ui::auth::Credentials::for_test(
+                    Duration::from_secs(3600),
+                    Duration::from_secs(7200),
+                ),
             ))
         };
         self.request = Request::Idle;
@@ -179,7 +183,6 @@ impl Settings {
                     Some("Could not reach D&D Beyond. Check your connection.".into());
             }
         }
-        self.account_epoch += 1;
     }
 
     pub fn account(&self) -> Account {
@@ -219,8 +222,16 @@ impl Settings {
         self.request != Request::Idle
     }
 
+    pub(crate) fn account_epoch(&self) -> u64 {
+        self.account_epoch
+    }
+
+    pub(crate) fn login(&self) -> Option<&Login> {
+        self.session.as_ref()
+    }
+
     pub fn campaign_session(&self) -> (u64, Option<Session>) {
-        (self.account_epoch, self.session.clone())
+        (self.account_epoch, self.login().and_then(Login::session))
     }
 
     /// Ending a live session does not remove its saved sign-in.
@@ -281,7 +292,13 @@ impl Settings {
                                 self.cookie_input.zeroize();
                                 self.sign_in_again = false;
                             }
-                            self.session = outcome.session;
+                            match (&mut self.session, outcome.session) {
+                                (Some(login), Some(credentials)) => login.renew(credentials),
+                                (_, credentials) => {
+                                    self.session =
+                                        credentials.map(|c| Login::new(self.account_epoch, c))
+                                }
+                            }
                             self.refresh_failures = 0;
                             self.retry_at = None;
                             self.refresh_error = None;
@@ -451,7 +468,10 @@ mod tests {
         let mut settings = Settings::default();
         settings.initialized = true;
         settings.worker = Some(worker);
-        settings.session = Some(Session::for_test(Duration::ZERO, expires_in));
+        settings.session = Some(Login::new(
+            settings.account_epoch,
+            splat_content_ui::auth::Credentials::for_test(Duration::ZERO, expires_in),
+        ));
         (settings, ctx, commands, results)
     }
 
@@ -548,7 +568,7 @@ mod tests {
                 .send(Reply {
                     id,
                     result: Ok(Outcome {
-                        session: Some(Session::for_test(
+                        session: Some(splat_content_ui::auth::Credentials::for_test(
                             Duration::from_secs(60),
                             Duration::from_secs(600),
                         )),
@@ -643,7 +663,7 @@ mod tests {
             .send(Reply {
                 id,
                 result: Ok(Outcome {
-                    session: Some(Session::for_test(
+                    session: Some(splat_content_ui::auth::Credentials::for_test(
                         Duration::from_secs(60),
                         Duration::from_secs(600),
                     )),
@@ -673,7 +693,7 @@ mod tests {
             .send(Reply {
                 id,
                 result: Ok(Outcome {
-                    session: Some(Session::for_test(
+                    session: Some(splat_content_ui::auth::Credentials::for_test(
                         Duration::from_secs(90),
                         Duration::from_secs(900),
                     )),
@@ -684,6 +704,14 @@ mod tests {
         settings.poll(&ctx);
         assert_eq!(settings.campaign_session().0, next);
         assert!(settings.campaign_session().1.is_some());
+        let client = reqwest::blocking::Client::new();
+        assert!(
+            session
+                .unwrap()
+                .authorize(client.get("https://example.com"))
+                .is_err(),
+            "a token held across renewal is revoked on account change"
+        );
     }
 
     #[test]

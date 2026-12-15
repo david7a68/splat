@@ -99,6 +99,8 @@ pub mod nav;
 pub mod note_editor;
 pub mod npc_card;
 pub mod outcome;
+mod pager;
+pub use pager::Pager;
 pub mod pane_step;
 pub mod panes;
 pub mod picker;
@@ -214,6 +216,12 @@ fn covering_canvas<T>(canvas: gpui::Canvas<T>) -> gpui::Canvas<T> {
     canvas.absolute().top_0().left_0().size_full()
 }
 
+/// Stop a press in a control before the surrounding row starts its own click.
+/// A release outside the control then activates neither one.
+pub(crate) fn row_control<E: gpui::InteractiveElement>(element: E) -> E {
+    element.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// A click handler as the kit takes it.
 pub type OnClick = std::rc::Rc<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App)>;
 
@@ -250,15 +258,27 @@ pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
     label: impl Into<SharedString>,
 ) -> E {
     let label = label.into();
-    target(element.role(role).aria_label(label.clone()), label)
+    target_as(
+        element.role(role).aria_label(label.clone()),
+        label,
+        Some(role),
+    )
 }
 
 /// A test-only name for bounds and clicks, such as an id or a second name for one control.
 /// Use `named_target` for the control's accessible name.
-#[allow(unused_variables)]
 pub fn target<E: ParentElement>(element: E, test_name: impl Into<SharedString>) -> E {
+    target_as(element, test_name, None)
+}
+
+#[allow(unused_variables)]
+fn target_as<E: ParentElement>(
+    element: E,
+    name: impl Into<SharedString>,
+    role: Option<gpui::Role>,
+) -> E {
     #[cfg(test)]
-    let element = element.child(probe::Mark::Target(test_name.into()));
+    let element = element.child(probe::Mark::Target(name.into(), role));
     element
 }
 
@@ -326,6 +346,8 @@ pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> 
 #[cfg(test)]
 pub(crate) mod probe {
     pub(crate) mod layout;
+    mod query;
+    pub(crate) use query::Query;
 
     use gpui::{Bounds, Pixels, SharedString};
     use std::cell::RefCell;
@@ -335,7 +357,7 @@ pub(crate) mod probe {
         /// runs on its own thread), so no test sees another's targets.
         static TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
         /// Visible text and its clipped bounds in paint order.
-        static PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+        static PAINTED: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
         /// The window that drew the last frame, by its number on this thread (`window`). A test
         /// may hold two windows on its thread, each in its own app, where both have the same
         /// `WindowId`; a shell that reads the records first draws its own window when another
@@ -412,7 +434,7 @@ pub(crate) mod probe {
     /// An invisible child filling the parent's inner bounds. A probe needs
     /// only its name, without a canvas's boxed callbacks or retained style.
     pub(super) enum Mark {
-        Target(SharedString),
+        Target(SharedString, Option<gpui::Role>),
         Text(SharedString),
         Cover,
     }
@@ -422,7 +444,7 @@ pub(crate) mod probe {
         type PrepaintState = ();
 
         fn id(&self) -> Option<gpui::ElementId> {
-            None
+            Some("splat-probe".into())
         }
         fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
             None
@@ -448,17 +470,19 @@ pub(crate) mod probe {
 
         fn prepaint(
             &mut self,
-            _: Option<&gpui::GlobalElementId>,
+            id: Option<&gpui::GlobalElementId>,
             _: Option<&gpui::InspectorElementId>,
             bounds: Bounds<Pixels>,
             _: &mut (),
             window: &mut gpui::Window,
             _: &mut gpui::App,
         ) {
-            if let Self::Target(name) = self {
+            if let Self::Target(name, role) = self {
                 let view = window.content_mask().bounds;
                 TARGETS.with_borrow_mut(|targets| {
                     targets.push(Target {
+                        role: *role,
+                        path: id.unwrap().clone(),
                         name: name.clone(),
                         bounds,
                         view,
@@ -469,7 +493,7 @@ pub(crate) mod probe {
 
         fn paint(
             &mut self,
-            _: Option<&gpui::GlobalElementId>,
+            id: Option<&gpui::GlobalElementId>,
             _: Option<&gpui::InspectorElementId>,
             bounds: Bounds<Pixels>,
             _: &mut (),
@@ -478,16 +502,24 @@ pub(crate) mod probe {
             _: &mut gpui::App,
         ) {
             match self {
-                Self::Target(_) => (),
+                Self::Target(..) => (),
                 Self::Text(words) => {
                     let seen = bounds.intersect(&window.content_mask().bounds);
                     if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
-                        PAINTED.with_borrow_mut(|painted| painted.push((words.clone(), seen)));
+                        PAINTED.with_borrow_mut(|painted| {
+                            painted.push(Target {
+                                name: words.clone(),
+                                path: id.unwrap().clone(),
+                                role: None,
+                                bounds: seen,
+                                view: seen,
+                            })
+                        });
                     }
                 }
                 // A cover hides only earlier text. Leave later text alone.
                 Self::Cover => PAINTED.with_borrow_mut(|painted| {
-                    painted.retain(|(_, seen)| !bounds.intersects(seen))
+                    painted.retain(|part| !bounds.intersects(&part.bounds))
                 }),
             }
         }
@@ -499,18 +531,27 @@ pub(crate) mod probe {
         PAINTED.with_borrow(|painted| {
             painted
                 .iter()
-                .map(|(words, seen)| (words.to_string(), *seen))
+                .map(|part| (part.name.to_string(), part.bounds))
                 .collect()
         })
     }
 
-    /// Find one visible part without copying the other words on the page.
+    pub(crate) fn has_text(matches: impl Fn(&str) -> bool) -> bool {
+        PAINTED.with_borrow(|parts| parts.iter().any(|part| matches(&part.name)))
+    }
+
+    pub(crate) fn unique_text(
+        matches: impl Fn(&str, Bounds<Pixels>) -> bool,
+    ) -> Option<(String, Bounds<Pixels>)> {
+        PAINTED.with_borrow(|parts| {
+            query::unique(parts, |part| matches(&part.name, part.bounds))
+                .map(|part| (part.name.to_string(), part.bounds))
+        })
+    }
+
     pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
-        PAINTED.with_borrow(|painted| {
-            painted
-                .iter()
-                .find(|(words, _)| matches(words))
-                .map(|(_, seen)| *seen)
+        PAINTED.with_borrow(|parts| {
+            query::unique(parts, |part| matches(&part.name)).map(|part| part.bounds)
         })
     }
 
@@ -518,6 +559,8 @@ pub(crate) mod probe {
     /// its scroll views and clips let the DM see (its content mask).
     #[derive(PartialEq)]
     struct Target {
+        role: Option<gpui::Role>,
+        path: gpui::GlobalElementId,
         name: SharedString,
         bounds: Bounds<Pixels>,
         view: Bounds<Pixels>,
@@ -527,7 +570,7 @@ pub(crate) mod probe {
     thread_local! {
         pub(super) static REDRAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static LAST_TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
-        static LAST_PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+        static LAST_PAINTED: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(crate) fn layout_changed() -> bool {
@@ -558,21 +601,18 @@ pub(crate) mod probe {
         DRAWN.get()
     }
 
-    /// The last target laid out under `name`.
+    pub(crate) fn has_target(name: &str) -> bool {
+        TARGETS.with_borrow(|parts| parts.iter().any(|part| part.name.as_ref() == name))
+    }
+
     pub(crate) fn find(name: &str) -> Option<Bounds<Pixels>> {
         find_in_view(name).map(|(bounds, _)| bounds)
     }
 
-    /// The last target laid out under `name`, and the part of the window it can be seen in (the
-    /// clip of its scroll views, inside the window).
     pub(crate) fn find_in_view(name: &str) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-        TARGETS.with(|targets| {
-            targets
-                .borrow()
-                .iter()
-                .rev()
-                .find(|target| target.name.as_ref() == name)
-                .map(|target| (target.bounds, target.view))
+        TARGETS.with_borrow(|parts| {
+            query::unique(parts, |part| part.name.as_ref() == name)
+                .map(|part| (part.bounds, part.view))
         })
     }
 
@@ -601,14 +641,10 @@ pub(crate) mod probe {
         })
     }
 
-    /// The first matching target in paint order.
-    pub(crate) fn first_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {
-        TARGETS.with(|targets| {
-            targets
-                .borrow()
-                .iter()
-                .find(|target| matches(&target.name))
-                .map(|target| target.name.to_string())
+    /// A partial label still has to identify one target.
+    pub(crate) fn unique_name(mut matches: impl FnMut(&str) -> bool) -> Option<String> {
+        TARGETS.with_borrow(|parts| {
+            query::unique(parts, |part| matches(&part.name)).map(|part| part.name.to_string())
         })
     }
 

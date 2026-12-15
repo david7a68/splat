@@ -71,12 +71,13 @@ pub fn iter14_e_changed_files_end_every_undo_result(
 
     // `Undo separate entries`: the batch.
     let mut library = Library::default();
+    let key = crate::content_workspace::RepairKey {
+        owner: OwnerKey::Package(original.id),
+        root: root.clone(),
+    };
     for deleted in [false, true] {
         library.kept.set_identities(kept::FolderRepair {
-            key: kept::RepairKey {
-                owner: OwnerKey::Package(original.id),
-                root: root.clone(),
-            },
+            key: key.clone(),
             edits: edit(if deleted { "deleted" } else { "batch" }),
             words: crate::sentence!("2 files are now separate entries."),
         });
@@ -110,8 +111,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     library.kept.set_identity(
         Entry::parse(&paths[1], &separated).unwrap().id,
         IdentityUndo {
-            owner: OwnerKey::Package(original.id),
-            root: root.clone(),
+            key,
             previous: Entry::parse(&paths[1], &text).unwrap(),
             write: splat_content_ui::file_act::replace_entry(&root, &paths[1], &text, &separated)
                 .unwrap()

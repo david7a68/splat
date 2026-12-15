@@ -6,7 +6,7 @@ use self::panel_view::Showing;
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, IndexedEntry},
+    content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
     library::{BuiltinName, presentation, view},
@@ -125,6 +125,7 @@ impl WrittenSearch {
 #[derive(Clone, Default)]
 struct WrittenNotes {
     notes: imbl::Vector<Written>,
+    at: Arc<HashMap<WrittenIn, usize>>,
     search: std::sync::OnceLock<WrittenSearches>,
 }
 
@@ -781,7 +782,7 @@ pub struct ContentIndex {
     /// the load's thread from the last load's (`WorldLists::follow`).
     world_lists: Arc<WorldLists>,
     pub broken_world: Vec<(String, String)>,
-    pub duplicate_world: BTreeMap<String, Vec<String>>,
+    pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     /// World notes whose name another World note also has, found once when the index loads, so
     /// a result or a chooser names their folder without a search on each frame.
     shared_world_names: Arc<HashMap<usize, String>>,
@@ -963,6 +964,12 @@ impl Item {
 
     fn origin(&self) -> Origin {
         origin(self.private, self.from_sheet)
+    }
+
+    /// Non-World entries use the shared full-text index. World has its own
+    /// visible lines and source words. Loading and patching use the same split.
+    fn indexed_body(&self) -> Option<&Entry> {
+        (self.source == Source::Entry && !self.in_world()).then_some(&self.entry)
     }
 
     /// The World page lists it: a plain world note or a world entry.
@@ -1809,12 +1816,22 @@ impl ContentIndex {
         );
         // The ids two files claim and each claiming file's paths, by id, made in one pass: one
         // look for each item.
-        let mut claimed: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for entry in catalogue.duplicate_world() {
-            claimed
-                .entry(entry.entry.id)
-                .or_default()
-                .push(entry.entry.path.clone());
+        let mut claimed: HashMap<Uuid, Vec<DuplicateCopy>> = HashMap::new();
+        if let Some(campaign) = campaign {
+            for entry in catalogue.duplicate_world() {
+                claimed
+                    .entry(entry.entry.id)
+                    .or_default()
+                    .push(DuplicateCopy::campaign(campaign, &entry.entry));
+            }
+        }
+        let duplicate_ids: HashSet<_> = claimed.keys().copied().collect();
+        let mut duplicate_world = BTreeMap::new();
+        for group in claimed.into_values() {
+            let group: Arc<[DuplicateCopy]> = group.into();
+            for copy in group.iter() {
+                duplicate_world.insert(copy.path().to_owned(), group.clone());
+            }
         }
         let mut items: Vec<Item> = catalogue
             .entries
@@ -1823,13 +1840,8 @@ impl ContentIndex {
             .filter(|e| !["package", "campaign", "reference"].contains(&e.entry.kind.as_str()))
             .map(|e| {
                 let mut entry = e.entry.clone();
-                let duplicate_identity = claimed.contains_key(&entry.id);
-                if e.private
-                    && entry.kind == "world"
-                    && claimed
-                        .get(&entry.id)
-                        .is_some_and(|paths| paths.contains(&entry.path))
-                {
+                let duplicate_identity = duplicate_ids.contains(&entry.id);
+                if e.private && entry.kind == "world" && duplicate_world.contains_key(&entry.path) {
                     entry.id = world::note_id(&entry.path);
                 }
                 entry_item(
@@ -1915,15 +1927,7 @@ impl ContentIndex {
                     .map(|(id, entry)| (*id, entry.owner))
                     .collect(),
             ),
-            duplicate_world: catalogue
-                .duplicate_world()
-                .map(|entry| {
-                    (
-                        entry.entry.path.clone(),
-                        claimed.get(&entry.entry.id).cloned().unwrap_or_default(),
-                    )
-                })
-                .collect(),
+            duplicate_world,
             errors: catalogue
                 .errors
                 .iter()
@@ -2050,15 +2054,13 @@ impl ContentIndex {
         let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
         index.bodies = Arc::new(crate::body_search::Bodies::new(
             index.items.iter().enumerate().filter_map(|(at, item)| {
-                if item.source != Source::Entry || item.entry.kind == "world" {
-                    return None;
-                }
+                let entry = item.indexed_body()?;
                 let root = match index.folder_of(at) {
                     Folder::Builtin => None,
                     Folder::Campaign => Some(campaign?.path.as_path()),
                     Folder::Package(owner) => Some(*roots.get(&owner)?),
                 };
-                Some((at, root, &item.entry))
+                Some((at, root, entry))
             }),
         ));
         index.shared_world_names = Arc::new(index.find_shared_world_names());
@@ -2258,14 +2260,14 @@ impl ContentIndex {
                     {
                         words.replace(at, |add| link_texts(&item, add));
                     }
-                    if item.in_world() {
+                    if let Some(entry) = item.indexed_body() {
+                        Arc::make_mut(&mut next.bodies).change(at, Some(entry));
+                        next.items[at] = Arc::new(*item);
+                    } else if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
-                    } else if item.note_role() == Some(Role::Session) {
-                        next.replace_mentions(at, *item);
                     } else {
-                        Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
-                        next.items[at] = Arc::new(*item);
+                        next.replace_mentions(at, *item);
                     }
                     // Only the file read here gets a new stamp: another file that changed
                     // keeps its old one, so the next files check still follows it.
@@ -3962,6 +3964,14 @@ impl ContentIndex {
         (position, None)
     }
 
+    /// A package can have a file at the same relative path as a campaign copy.
+    pub fn duplicate_copies(&self, item: &Item) -> Option<&[DuplicateCopy]> {
+        self.duplicate_world
+            .get(&item.entry.path)
+            .filter(|_| item.is_campaign_file())
+            .map(AsRef::as_ref)
+    }
+
     pub fn position(&self, id: Uuid) -> Option<usize> {
         self.by_id.get(&id).copied()
     }
@@ -4028,6 +4038,17 @@ impl ContentIndex {
                     .then(|| self.at_path(&file.path))
                     .flatten()
                     .filter(fits)
+                    .filter(|&at| {
+                        let item = &self.items[at];
+                        item.duplicate_identity
+                            && item
+                                .entry
+                                .fields
+                                .get("splat_id")
+                                .and_then(|id| id.as_str())
+                                .and_then(|id| Uuid::parse_str(id).ok())
+                                == Some(file.id)
+                    })
             });
         let Some(at) = found else {
             return Err(match self.position(file.id) {
@@ -4442,6 +4463,7 @@ impl LinkVisit {
 }
 
 pub struct Lookup {
+    draft_editor: splat_content::recovery::Editor,
     /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
     /// tile ([`Place::Tile`]) it stays as the DM left it, so a page without the tile shows the
     /// panel as before. Read where Lookup is drawn from [`Lookup::place`], never from this.
@@ -4463,8 +4485,6 @@ pub struct Lookup {
     /// What the DM wrote, from the folder read and the open draft. Each change is a new revision,
     /// which a view of a found note keys what it makes from the words by.
     written: Arc<design::memo::Revised<WrittenNotes>>,
-    /// Back, Recent and the current reader find a session or event by id in one lookup.
-    written_at: HashMap<WrittenIn, usize>,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
     /// What was on screen, by identity. A new index or a reordered session list can change positions.
@@ -4512,9 +4532,34 @@ pub struct Lookup {
     tracker_focus: Option<(Uuid, String)>,
 }
 
-/// The answers to one search text, worked out together when the text, the index or the found
-/// notes change (`Lookup::refresh_matches`), and read by every frame and action until then.
+/// Positions in a result belong to these two revisions, from dispatch through preview.
+#[derive(Clone)]
+struct SearchSnapshot {
+    index: Arc<ContentIndex>,
+    written: Arc<design::memo::Revised<WrittenNotes>>,
+}
+
+impl SearchSnapshot {
+    fn find(self, query: String) -> Matches {
+        let (hits, new_name) = self.written.find(&self.index, &query);
+        self.matches(query, hits, new_name)
+    }
+
+    fn matches(self, query: String, hits: Vec<Hit>, new_name: bool) -> Matches {
+        Matches {
+            source: self,
+            made: next_made(),
+            terms: crate::matching::search_terms(&query, false),
+            query,
+            hits,
+            lines: Default::default(),
+            new_name,
+        }
+    }
+}
+
 struct Matches {
+    source: SearchSnapshot,
     /// A number of its own (`next_made`): the result list's keys know new matches by it.
     made: u64,
     /// The text, trimmed and in lower case.
@@ -4638,6 +4683,7 @@ impl Default for Lookup {
 impl Lookup {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
+            draft_editor: Default::default(),
             open: false,
             host: Default::default(),
             query: Default::default(),
@@ -4649,7 +4695,6 @@ impl Lookup {
             scope: None,
             current: None,
             written: Default::default(),
-            written_at: Default::default(),
             reading_written: None,
             trail: Default::default(),
             passage: 0,
@@ -4883,35 +4928,37 @@ impl Lookup {
             .reading_written
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
-        self.written_at = written
+        let at = written
             .iter()
             .enumerate()
             .map(|(at, note)| (note.place.clone(), at))
             .collect();
         self.written = Arc::new(design::memo::Revised::new(WrittenNotes {
             notes: written.into_iter().collect(),
+            at: Arc::new(at),
             search: Default::default(),
         }));
-        self.reading_written = reading.and_then(|place| self.written_at.get(&place).copied());
+        self.reading_written = reading.and_then(|place| self.written.at.get(&place).copied());
         self.restart_search();
     }
 
     /// Follow changed session drafts and event words in place. Search workers
     /// keep the previous snapshot until their pending answer is replaced.
     pub fn replace_written(&mut self, changes: Vec<Written>) -> bool {
-        if changes
-            .iter()
-            .any(|note| !self.written_at.contains_key(&note.place))
-        {
+        let Some(changes) = changes
+            .into_iter()
+            .map(|note| Some((*self.written.at.get(&note.place)?, note)))
+            .collect::<Option<Vec<_>>>()
+        else {
             return false;
-        }
+        };
         if changes.is_empty() {
             return true;
         }
+        let before = self.written.revision();
         Arc::make_mut(&mut self.written).revise(|written| {
             let mut changed = false;
-            for note in changes {
-                let at = self.written_at[&note.place];
+            for (at, note) in changes {
                 if written.notes[at] == note {
                     continue;
                 }
@@ -4927,7 +4974,9 @@ impl Lookup {
                 design::memo::Changed::No
             }
         });
-        self.restart_search();
+        if self.written.revision() != before {
+            self.restart_search();
+        }
         true
     }
 
@@ -5035,7 +5084,6 @@ impl Lookup {
                     self.current = None;
                     self.reading_written = None;
                     self.written = Default::default();
-                    self.written_at.clear();
                     self.selected = None;
                     self.highlight = None;
                     self.typed_shown = false;
@@ -5106,18 +5154,21 @@ impl Lookup {
         }
         self.reader.recover(
             drafts,
-            splat_content::recovery::key::LOOKUP_READER,
+            splat_content::recovery::Kind::LOOKUP_READER,
             active,
             self.index.as_deref(),
         );
-        if let Some(card) =
-            drafts.restore::<GeneratedCard>(splat_content::recovery::key::LOOKUP_NPC)
+        let (draft, draft_work) = drafts.claim::<GeneratedCard>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::LOOKUP_NPC,
+        );
+        if let Some(card) = draft_work
             && card.campaign == campaign
             && !self.held.is_held()
         {
             self.keep_generated(card);
         }
-        drafts.keep(splat_content::recovery::key::LOOKUP_NPC, self.held.card());
+        draft.changes(drafts, self.held.card().is_some(), || self.held.card());
     }
 
     /// The name of the NPC this panel rolled and has not saved.
@@ -5349,7 +5400,7 @@ impl Lookup {
             // Trackers is an overlay, never an entry in the reader or in Recent.
             Shown::Tracker(..) => None,
             Shown::Entry(file) => file.position_in(self.index.as_ref()?).map(Landing::Entry),
-            Shown::Written(place) => self.written_at.get(place).copied().map(Landing::Written),
+            Shown::Written(place) => self.written.at.get(place).copied().map(Landing::Written),
             Shown::Card => self.held.is_held().then_some(Landing::Card),
         }
     }
@@ -6868,6 +6919,13 @@ mod tests {
                     expected,
                     "each snapshot searches its own package prose"
                 );
+                assert_eq!(
+                    snapshot
+                        .match_line(snapshot.by_key[creature_key], &["zylvark".into()])
+                        .is_some(),
+                    expected,
+                    "each snapshot previews its own package prose"
+                );
             }
             let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
             assert!(
@@ -7417,14 +7475,20 @@ mod tests {
         let place = Uuid::new_v4();
         let block = crate::library::note_text("Guard", "creature", None);
         let block_id = crate::content_workspace::note_id(&block).unwrap();
-        let npc_text = entry_note(
-            npc,
-            "Rook",
-            &format!("  type: npc\n  in: {{id: {place}}}\n  creature: {{id: {block_id}}}"),
-        );
+        let guard = |id, name, body| {
+            world_file(
+                id,
+                name,
+                &format!("  type: npc\n  in: {{id: {place}}}\n  creature: {{id: {block_id}}}\n"),
+                body,
+            )
+        };
+        let npc_text = guard(npc, "Rook", "Nightwatch at the west gate.");
+        let twin = Uuid::new_v4();
         let place_text = entry_note(place, "Watch House", "  type: location");
         let (_dir, campaign) = campaign_with(&[
             ("Rook.md", &npc_text),
+            ("Marl.md", &guard(twin, "Marl", "Nightwatch at the pier.")),
             ("Watch House.md", &place_text),
             ("Guard.md", &block),
         ]);
@@ -7462,6 +7526,43 @@ mod tests {
             std::fs::read_to_string(campaign.path.join("Moved/Rook.md")).unwrap(),
             npc_text
         );
+
+        // The two names and previews belong to the NPCs, even though both
+        // entries use the same creature. A rename can reorder the catalogue.
+        let file = "Moved/Rook.md";
+        std::fs::write(
+            campaign.path.join(file),
+            guard(npc, "Ashven", "Nightwatch at the east gate."),
+        )
+        .unwrap();
+        let next = index.followed(&BTreeSet::from([file.into()])).unwrap();
+        for (snapshot, title, excerpt) in [
+            (index, "Rook", "Nightwatch at the west gate."),
+            (next, "Ashven", "Nightwatch at the east gate."),
+        ] {
+            let mut lookup = Lookup {
+                index: Some(Arc::new(snapshot)),
+                ..Default::default()
+            };
+            lookup.set_query("nightwatch");
+            let rows = lookup
+                .result_rows()
+                .into_iter()
+                .enumerate()
+                .map(|(at, row)| (lookup.result_file(at).unwrap().id, (row.title, row.line)))
+                .collect::<HashMap<_, _>>();
+            assert_eq!(
+                rows,
+                HashMap::from([
+                    (npc, (title.to_owned(), Some(excerpt.to_owned()))),
+                    (
+                        twin,
+                        ("Marl".into(), Some("Nightwatch at the pier.".into()))
+                    ),
+                ]),
+                "each NPC has its own preview in each snapshot"
+            );
+        }
     }
 
     #[test]
@@ -8511,11 +8612,52 @@ mod tests {
         assert_eq!(lookup.match_count(), 0);
         lookup.set_query("harbour");
         assert_eq!(lookup.match_count(), 1);
+        let earlier = lookup.written.clone();
         assert!(lookup.replace_written(vec![written("Beacon", "West gate")]));
         lookup.refresh_matches();
         assert_eq!(lookup.match_count(), 0, "the replaced words left the index");
         lookup.set_query("beacon");
         assert_eq!(lookup.match_count(), 1);
+        lookup.set_query("west gate");
+        let mut previous = Lookup {
+            index: lookup.index(),
+            written: earlier,
+            ..Default::default()
+        };
+        previous.set_query("harbour");
+        for (panel, title, line) in [
+            (&previous, "Lanterns", "Harbour Watch"),
+            (&lookup, "Beacon", "West gate"),
+        ] {
+            let row = panel.result_row(0).unwrap();
+            assert_eq!(
+                (row.title.as_str(), row.line.as_deref()),
+                (title, Some(line)),
+                "a written hit and preview share one revision"
+            );
+        }
+        let before = lookup.results();
+        lookup.replace_written(vec![written("Beacon", "West gate")]);
+        assert!(
+            before.open(&mut lookup, 0),
+            "unchanged words keep their result"
+        );
+        let open = lookup.reader_target().unwrap();
+        let mut session = written("Beacon", "Another watch");
+        session.place = WrittenIn::Session(Uuid::from_u128(9));
+        lookup.set_written(vec![session, written("Beacon", "West gate")]);
+        lookup.press_open(&open);
+        assert_eq!(
+            lookup.open_written.take(),
+            Some(WrittenIn::Event(String::new())),
+            "the press follows the event past a namesake"
+        );
+        lookup.set_query("another watch");
+        lookup.press_open(&open);
+        assert_eq!(
+            lookup.open_written, None,
+            "an old reader button cannot open a different note"
+        );
         let notes = WrittenSearches::new(&[
             written("Session 3", "The smuglers paid."),
             written("Session 2", "Smugglers hid at the mill."),
@@ -9773,6 +9915,12 @@ mod tests {
                 "each copy is its own file"
             );
         }
+        let mut replaced = file(Folder::Campaign, "Gate.md", None);
+        replaced.id = note;
+        assert!(
+            index.at_entry_file(&replaced).is_err(),
+            "a path cannot transfer an old press to a different file"
+        );
         let heading = index
             .at_entry_file(&file(Folder::Campaign, "Gate.md", Some("Floodgate")))
             .unwrap_or_else(|why| panic!("Gate.md#Floodgate: {why}"));

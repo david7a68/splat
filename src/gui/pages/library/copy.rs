@@ -209,7 +209,7 @@ pub(super) fn render(
     if let Some(words) = crate::copy_dialog::same_name_warning(dialog) {
         frame = frame.child(kit::help(words));
     }
-    let Some(approval) = approval else {
+    let Some((approval, destination)) = approval.zip(destination) else {
         let reason = if let Some(error) = dialog.error() {
             frame = frame.child(
                 kit::Message::new(kit::Tone::Error, error.to_owned()).action(
@@ -236,7 +236,6 @@ pub(super) fn render(
     };
     let review = approval.review();
     let plan = &review.plan;
-    let name = destination.map_or("", |d| d.label.as_str());
     frame = frame.child(kit::rule()).child(
         div()
             .id("copy-path")
@@ -244,10 +243,9 @@ pub(super) fn render(
                 "Will create {}",
                 plan.root.join(&plan.relative).display()
             ))
-            .child(kit::secondary_text(format!(
-                "Will create {name}/{}",
-                plan.relative
-            ))),
+            .child(kit::secondary_text(
+                destination.preview_path(&plan.relative),
+            )),
     );
     for (dependency, entry) in plan.shared.iter().zip(&review.shared_names) {
         frame = frame.child(kit::secondary_text(if plan.shared.len() == 1 {
@@ -258,10 +256,9 @@ pub(super) fn render(
         } else {
             format!("Also copies {entry}, because a copied entry links to it.")
         }));
-        frame = frame.child(kit::secondary_text(format!(
-            "Will create {name}/{}",
-            dependency.relative
-        )));
+        frame = frame.child(kit::secondary_text(
+            destination.preview_path(&dependency.relative),
+        ));
     }
     if plan.dependencies.is_empty() {
         frame = frame.child(kit::secondary_text("Copies no other entry."));

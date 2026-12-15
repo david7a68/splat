@@ -219,10 +219,10 @@ impl Composing {
     }
 }
 
-/// The section tile whose editor holds a composition now: at most one editor has the keyboard.
-/// Read once per frame (`screen::poll`), over the tiles' kept editors.
-pub(crate) fn composing(
-    root: &SplatRoot,
+/// Once before drawing, follow the section editor that has the keyboard and
+/// keep its draft while it holds a composition.
+pub(crate) fn poll_editor(
+    root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> Option<Composing> {
@@ -232,8 +232,9 @@ pub(crate) fn composing(
             continue;
         };
         let ((draft, heading), handle) = editor.parts();
-        if handle.focused(window, cx) && handle.composing(window, cx) {
-            return Some(Composing {
+        if handle.focused(window, cx) {
+            root.app.screen.section_editor_opened();
+            return handle.composing(window, cx).then(|| Composing {
                 key: key.clone(),
                 draft: *draft,
                 heading: heading.clone(),

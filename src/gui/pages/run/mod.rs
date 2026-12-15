@@ -46,7 +46,7 @@ pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_conflict(key)
     {
-        let id = panel::body_id(run, run.page.panel, index);
+        let id = panel::body_id(run, run.page.panel(), index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -59,7 +59,7 @@ fn review_error(root: &mut SplatRoot) {
     if let Some(run) = root.app.encounters.run_mut()
         && let Some(index) = run.review_error()
     {
-        let id = panel::body_id(run, run.page.panel, index);
+        let id = panel::body_id(run, run.page.panel(), index);
         root.pages
             .run
             .panel_scroll(&id)
@@ -218,18 +218,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
                 run.cancel_question();
             }
         }
-        // A key asked for the keyboard on Begin combat or on the Conditions tab.
-        let begin = std::mem::take(&mut run.page.focus_begin);
-        let conditions = std::mem::take(&mut run.page.focus_conditions);
-        let pages = &root.pages.run;
-        if let Some(handle) = begin.then_some(pages.begin_focus.as_ref()).flatten() {
-            window.focus(handle, cx);
-        } else if let Some(handle) = conditions
-            .then_some(pages.conditions_focus.as_ref())
-            .flatten()
-        {
-            window.focus(handle, cx);
-        }
     }
 }
 
@@ -281,7 +269,7 @@ pub(crate) fn render(
     let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
         .then(|| spare.min(theme::PANEL_MAX_WIDTH));
     if let Some(run) = root.app.encounters.run_mut() {
-        run.page.reading_column = reading.is_some();
+        run.page.show_reading_column(reading.is_some());
     }
     let body = match phase {
         Phase::Setup => setup::render(root, window, cx),
@@ -302,18 +290,8 @@ pub(crate) fn render(
             cx,
         ))
     });
-    // Each focus request is for the frame that drew its field.
     if let Some(run) = root.app.encounters.run_mut() {
-        run.page.focus_amount = false;
-        run.page.focus_outcome = false;
-        run.page.focus_field = None;
-        run.page.focus_other_effect = false;
-        run.page.focus_heal = false;
-        run.page.focus_tag = false;
-        run.page.focus_note = false;
-        for field in run.effect_fields.values_mut() {
-            field.focus = false;
-        }
+        run.page.fields_drawn();
     }
     div()
         .id("run-page")
@@ -389,7 +367,7 @@ fn arrivals_prepare(
     root: &mut SplatRoot,
 ) -> Vec<crate::design::outcome::plain::PlainLine<view::ArrivalPress>> {
     let Some(run) = root.app.encounters.run_mut().filter(|run| {
-        run.page.panel == crate::encounter_run::Panel::Groups && !run.page.hide_panel
+        run.page.panel() == crate::encounter_run::Panel::Groups && !run.page.hide_panel()
     }) else {
         return Vec::new();
     };
@@ -558,7 +536,7 @@ fn undo_button_keyed(
     let button = if key
         && run.step_count() > 0
         && matches!(run.state().phase, Phase::Running)
-        && !run.page.lookup_open
+        && !run.page.lookup_open()
     {
         button.key(kit::undo_key::KEY)
     } else {

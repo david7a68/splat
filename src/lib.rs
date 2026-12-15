@@ -26,7 +26,7 @@ static TEST_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc
 
 use splat_content_ui::art;
 pub mod auth {
-    pub use splat_content_ui::auth::{Session, connect};
+    pub use splat_content_ui::auth::{Login, Session, connect};
 }
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::campaigns;
@@ -318,7 +318,7 @@ impl PageTab {
 }
 
 mod unsaved;
-use unsaved::{CloseWork, SettingsForm};
+use unsaved::SettingsForm;
 impl Page {
     fn name(self) -> &'static str {
         match self {
@@ -1114,14 +1114,18 @@ impl Splat {
             let panel = self.lookup.place() == lookup::Place::Panel || self.sessions.notes_open;
             // Beside a panel, a letter is the next word typed, never a command. A click
             // on Next turn moves the caret, so stray typing must not change the run.
-            run.page.lookup_open = panel;
+
             // The run hands Amount's letters to the note only while the Notes panel shows a
             // note that takes them: no words wait for a note that is not there.
-            run.page.notes_open = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
+            let takes_words = self.sessions.notes_open && self.sessions.gv_panel_takes_words();
             // A wide window has room for both, so the stat block stays.
             // The roster comes first. The stat block stays only with room for both.
             let stat_block = design::side_panel_width(window);
-            run.page.hide_panel = panel && room - stat_block < design::RUN_COMPACT.max_width;
+            run.page.beside(
+                panel,
+                takes_words,
+                room - stat_block < design::RUN_COMPACT.max_width,
+            );
             run.content = self.lookup.index();
             let sheet = run.wanted_sheet().and_then(|id| party.sheet(&id));
             run.set_sheet(sheet);
@@ -1144,14 +1148,14 @@ impl Splat {
         }
         if self
             .encounters
-            .run_mut()
-            .is_some_and(|run| std::mem::take(&mut run.page.return_focus))
+            .run()
+            .is_some_and(|run| run.page.focus == Some(encounter_run::FocusTarget::Side))
         {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }
         if let Some(run) = self.encounters.run_mut()
-            && std::mem::take(&mut run.page.close_lookup)
-            && run.page.hide_panel
+            && run.page.take_close_lookup()
+            && run.page.hide_panel()
         {
             // The requested card needs its space back. Keep a reference beside
             // the card when both fit. Lookup retains its entry for reopening.
@@ -1240,6 +1244,14 @@ impl Splat {
             self.lookup.refresh();
         }
         if !open {
+            if let Some(file) = self
+                .recovery
+                .campaign
+                .as_mut()
+                .or(self.recovery.global.as_mut())
+            {
+                dialog.dismiss(&mut file.drafts);
+            }
             self.copy_dialog = None;
         }
     }
@@ -1364,10 +1376,12 @@ impl Splat {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Packages);
         }
-        if let Some(position) = self
+        if let Some(file) = self
             .encounters
             .run_mut()
-            .and_then(|run| run.page.lookup_request.take())
+            .and_then(|run| run.page.take_lookup())
+            && let Some(index) = self.lookup.index()
+            && let Ok(position) = index.at_entry_file(&file)
         {
             self.notes_give_way();
             self.lookup.open_position(position);
@@ -1584,18 +1598,16 @@ impl Splat {
         if let Some(run) = self.encounters.run_mut() {
             // An act that makes an ended fight live again goes by the rule, with the Timeline
             // as it is now.
-            if let Some(act) = run.page.wants_unend.take() {
+            if let Some(act) = run.page.take_unend() {
                 run.unend(act, &mut self.timeline);
                 ctx.request_repaint();
             }
-            if std::mem::take(&mut run.page.wants_sign_in) {
+            if run.page.take_sign_in() {
                 self.page = Page::Settings;
                 self.settings_tab = SettingsTab::default();
                 self.settings.focus_sign_in();
             }
-            let new_group = std::mem::take(&mut run.page.wants_new_group);
-            let packages = std::mem::take(&mut run.page.wants_packages);
-            let group = run.page.wants_group_editor.take();
+            let (new_group, packages, group) = run.page.take_group_requests();
             if packages {
                 self.page = Page::Campaign;
                 self.set_campaign_tab(CampaignTab::Packages);
@@ -1703,14 +1715,16 @@ impl Splat {
     }
 
     /// Poll background work (sign-in, D&D Beyond, art, Lookup's index, encounters, processing,
-    /// sessions, trackers) and follow the open run into the Timeline. Returns the account's
-    /// session epoch and session.
-    fn poll_background(&mut self, ctx: &StateContext) -> (u64, Option<auth::Session>) {
+    /// sessions, trackers) and follow the open run into the Timeline.
+    fn poll_background(&mut self, ctx: &StateContext) {
         self.settings.poll(ctx);
-        let (epoch, session) = self.settings.campaign_session();
         self.dndbeyond.begin_frame();
-        self.dndbeyond
-            .poll(ctx, epoch, session.is_some(), &mut self.campaigns);
+        self.dndbeyond.poll(
+            ctx,
+            self.settings.account_epoch(),
+            self.settings.login(),
+            &mut self.campaigns,
+        );
         self.art.poll(ctx, self.campaigns.modules());
         if ctx.take(requests::ENCOUNTER_IDENTITY_CHANGED).is_some() {
             self.lookup.refresh();
@@ -1847,20 +1861,18 @@ impl Splat {
             Some((fact.name.clone(), event.own_session()?))
         });
         self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
-        (epoch, session)
     }
 
     /// Party sync and the run's D&D Beyond sync, for the account's session.
-    fn sync_party(&mut self, ctx: &StateContext, epoch: u64, session: Option<auth::Session>) {
+    fn sync_party(&mut self, ctx: &StateContext) {
         let active = self.campaigns.active_campaign();
         self.party
             .by_hand
             .sync(active.as_ref().map(|c| (c.id, c.path.clone())));
         let rested = self.party.sync(
             ctx,
-            epoch,
             active.as_ref(),
-            session.clone(),
+            self.settings.login(),
             self.page == Page::Party,
         );
         if rested {
@@ -1871,7 +1883,7 @@ impl Splat {
         }
         self.follow_rests();
         self.encounters
-            .tick_sync(ctx, session, epoch, active.as_ref());
+            .tick_sync(ctx, self.settings.login(), active.as_ref());
     }
 
     /// What follows a change of page: a length typed on the page left is settled, notices end,

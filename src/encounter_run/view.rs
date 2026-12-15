@@ -2,7 +2,9 @@
 //! columns of the rows, the presses of the run's messages, the Arrivals words, the close
 //! dialog's words, the Undo forms and the keys, and the other effects of a participant.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{Command, Fight, Panel, Participant, PartySync, Phase, Run, SHEET_SOURCE};
+use super::{
+    Command, Fight, FocusTarget, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
+};
 use crate::{
     combat_sync::SyncState,
     design::{self, Status, colors, icons, reader as style},
@@ -433,7 +435,7 @@ pub enum InitiativeEvent<'a> {
 
 impl InlineInitiative {
     pub fn handle(self, run: &mut Run, event: InitiativeEvent<'_>) {
-        if run.page.live_initiative != Some(self) {
+        if run.page.live_initiative() != Some(self) {
             return;
         }
         match event {
@@ -535,12 +537,11 @@ impl Run {
                 for index in replace_setup {
                     self.setup_inputs.remove(&index);
                 }
+                // Enter in a DM note starts the next note for the same participant.
                 if let Some(key) = noted {
                     self.note_fields.remove(&key);
-                }
-                // Beside a panel, every step gives the keyboard back, or words typed next
-                // would go nowhere.
-                if follow || (self.page.lookup_open && !keeps_keyboard) {
+                    self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
+                } else if follow || (self.page.lookup_open() && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
                 true
@@ -550,29 +551,27 @@ impl Run {
 
     pub(super) fn clear_targets(&mut self) {
         self.dock.step(super::rolling::Move::Withdraw);
-        self.page.also.clear();
-        self.page.halved.clear();
-        self.page.keyboard_row = None;
+        self.page.clear_targets();
     }
 
     /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
     /// row.
     pub fn key_row(&self) -> usize {
         self.page
-            .keyboard_row
-            .as_ref()
+            .keyboard_row()
             .and_then(|key| self.fight.row_for_key(key))
-            .unwrap_or(self.page.selected)
+            .unwrap_or(self.page.selected())
     }
 
     /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
     /// the roster marks it.
     pub fn keyboard_mark(&self) -> Option<usize> {
-        Some(self.key_row()).filter(|row| *row != self.page.selected)
+        Some(self.key_row()).filter(|row| *row != self.page.selected())
     }
 
     fn set_key_row(&mut self, row: usize) {
-        self.page.keyboard_row = self.fight.rows().get(row).map(|p| p.key.clone());
+        self.page
+            .point_keyboard(self.fight.rows().get(row).map(|p| p.key.clone()));
     }
 
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
@@ -586,7 +585,7 @@ impl Run {
             .saturating_add_signed(delta)
             .min(order.len().saturating_sub(1));
         self.set_key_row(order[next]);
-        self.page.scroll_to_selected = true;
+        self.page.scroll();
     }
 
     /// Space: the keyboard's row joins the targets of one amount, or leaves them.
@@ -598,7 +597,7 @@ impl Run {
             return;
         }
         // The selected row alone is already the one target: nothing to add or take back.
-        if row == self.page.selected && self.page.also.is_empty() {
+        if row == self.page.selected() && self.page.also().is_empty() {
             return;
         }
         self.toggle_target(row);
@@ -618,15 +617,15 @@ impl Run {
     /// also split a typed amount by hand.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
-            && (!self.page.also.is_empty()
+            && (!self.page.also().is_empty()
                 || self.armed().is_some_and(|armed| armed.damage.is_some()))
             && self.is_target(row)
     }
 
     /// With one target, typing an exact amount overrides its share of the roll.
     pub fn takes_half(&self, row: usize) -> bool {
-        self.page.halved.contains(&row)
-            && (!self.page.also.is_empty()
+        self.page.halved().contains(&row)
+            && (!self.page.also().is_empty()
                 || self.dock.amount_source == super::rolling::AmountSource::Action)
     }
 
@@ -652,19 +651,19 @@ impl Run {
         if index >= self.fight.rows().len() {
             return;
         }
-        self.page.live_initiative = Some(InlineInitiative {
+        self.page.edit_initiative(InlineInitiative {
             row: index,
             instance: Uuid::new_v4(),
         });
-        self.page.focus_field = Some(index);
+        self.focus_row(index, RowFocus::InlineTotal);
     }
 
     pub fn inline_initiative(&self, index: usize) -> Option<InlineInitiative> {
-        self.page.live_initiative.filter(|edit| edit.row == index)
+        self.page.live_initiative().filter(|edit| edit.row == index)
     }
 
     pub fn initiative_open(&self) -> bool {
-        self.page.live_initiative.is_some()
+        self.page.live_initiative().is_some()
     }
 
     pub(super) fn total_pending(words: &str, committed: Option<i64>) -> bool {
@@ -716,10 +715,12 @@ impl Run {
     }
 
     fn close_total(&mut self) {
-        if let Some(edit) = self.page.live_initiative.take()
-            && self.page.focus_field == Some(edit.row)
-        {
-            self.page.focus_field = None;
+        let _ = self.page.take_initiative();
+        if matches!(
+            self.page.focus,
+            Some(FocusTarget::Row(_, RowFocus::InlineTotal))
+        ) {
+            self.page.focus = None;
         }
     }
 
@@ -762,7 +763,7 @@ impl Run {
         if field == TotalField::Roster {
             self.close_total();
         }
-        self.page.return_focus = self.page.lookup_open;
+        self.page.return_to_side();
     }
 
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
@@ -771,24 +772,17 @@ impl Run {
         if !self.try_command(Command::RollNpcs(mode)) {
             return;
         }
-        self.page.focus_field = self.fight.rows().iter().enumerate().position(|(i, p)| {
-            p.present
-                && (p.initiative.is_none()
-                    || self
-                        .setup_inputs
-                        .get(&i)
-                        .is_some_and(|v| Self::invalid_total(v)))
-        });
-        if self.page.focus_field.is_none() {
-            self.after_last_initiative();
-        }
+        self.focus_missing(0..self.fight.rows().len());
     }
 
-    /// Enter in a row's initiative field: on to the next row without a total; after the last,
-    /// to Begin combat, so one more Enter begins.
+    /// Enter advances to the next missing total, wrapping around the roster.
     pub fn initiative_entered(&mut self, index: usize) {
         let count = self.fight.rows().len();
-        self.page.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
+        self.focus_missing((1..count).map(|step| (index + step) % count));
+    }
+
+    fn focus_missing(&mut self, mut rows: impl Iterator<Item = usize>) {
+        let missing = rows.find(|i| {
             let p = &self.fight.rows()[*i];
             p.present
                 && (p.initiative.is_none()
@@ -797,40 +791,21 @@ impl Run {
                         .get(i)
                         .is_some_and(|v| Self::invalid_total(v)))
         });
-        if self.page.focus_field.is_none() {
-            self.after_last_initiative();
-        }
-    }
-
-    /// Every total is in: the keyboard goes to Begin combat when it can begin, else back to
-    /// the panel beside the run.
-    fn after_last_initiative(&mut self) {
-        if self.setup_blocked().is_none() {
-            self.page.focus_begin = true;
+        if let Some(index) = missing {
+            self.focus_row(index, RowFocus::SetupTotal);
+        } else if self.setup_blocked().is_none() {
+            self.page.focus = Some(FocusTarget::Begin);
         } else {
-            self.page.return_focus = self.page.lookup_open;
+            self.page.return_to_side();
         }
     }
 
     /// Add or take back one row, for one amount on several targets.
     pub(super) fn toggle_target(&mut self, index: usize) {
         self.dock.step(super::rolling::Move::Withdraw);
-        if index == self.page.selected {
-            if let Some(next) = self.page.also.pop_first() {
-                self.page.selected = next;
-            }
-            self.page.halved.remove(&index);
-        } else if !self.page.also.remove(&index) {
-            self.page.also.insert(index);
-        } else {
-            self.page.halved.remove(&index);
-        }
-        // One target has no half to choose, and a chip that is gone must not still count.
-        if self.page.also.is_empty() {
-            self.page.halved.clear();
-        }
+        self.page.toggle_target(index);
         self.changed_targets();
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// A click on a live row, by the key held. With an action armed every click rolls against
@@ -839,7 +814,7 @@ impl Run {
     /// state, so a Ctrl+click never does both.
     pub fn row_click(&mut self, index: usize, click: RowClick) {
         // A click on another row can leave focus in the field.
-        if let Some(edit) = self.page.live_initiative.filter(|edit| edit.row != index) {
+        if let Some(edit) = self.page.live_initiative().filter(|edit| edit.row != index) {
             edit.handle(self, InitiativeEvent::Blur);
         }
         let mode = match click {
@@ -876,22 +851,18 @@ impl Run {
             return;
         }
         self.dock.step(super::rolling::Move::Withdraw);
-        if self.takes_half(index) {
-            self.page.halved.remove(&index);
-        } else {
-            self.page.halved.insert(index);
-        }
-        if self.page.also.is_empty() {
+        self.page.mark_half(index, !self.takes_half(index));
+        if self.page.also().is_empty() {
             self.dock.step(super::rolling::Move::LoneHalf);
             self.refresh_save_damage();
         }
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// Before the first target is chosen the caster holds the card, but takes no damage.
     pub fn is_target(&self, row: usize) -> bool {
         Some(row) != self.save_caster()
-            && (row == self.page.selected || self.page.also.contains(&row))
+            && (row == self.page.selected() || self.page.also().contains(&row))
     }
 
     /// The participants the preview, the roll and Amount all act on, in turn order.
@@ -925,34 +896,29 @@ impl Run {
     }
 
     pub fn select(&mut self, index: usize) {
-        // Bring back the card only when the fight-wide view took its place.
-        if self.page.panel == Panel::Groups
-            || (!self.page.reading_column
-                && matches!(self.page.panel, Panel::Log | Panel::Encounter))
-        {
-            self.page.panel = Panel::Reference;
-        }
+        self.page.reveal_card();
         self.selection_left_save();
-        if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
+        if self.page.selected() != index || !self.page.also().is_empty() || self.page.lookup_open()
+        {
             self.changed_targets();
         }
         self.clear_targets();
-        if self.page.selected != index {
-            self.page.selected = index;
-            self.page.scroll_to_selected = true;
+        if self.page.selected() != index {
+            self.page.select_row(index);
+            self.page.scroll();
         }
-        self.page.focus_amount = true;
+        self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// After a step, the keyboard goes to Amount, for the next number. Beside a panel, the
     /// DM may be typing there, and a digit and Enter must never become damage. Only a click
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
-        if self.page.lookup_open {
+        if self.page.lookup_open() {
             self.dock.step(super::rolling::Move::ClearAmount);
-            self.page.return_focus = true;
+            self.page.focus = Some(FocusTarget::Side);
         } else {
-            self.page.focus_amount = true;
+            self.page.focus = Some(FocusTarget::Amount);
         }
     }
 
@@ -963,7 +929,7 @@ impl Run {
 
     pub fn step_selection(&mut self, delta: isize) {
         let order = &self.fight.state.order;
-        let Some(position) = order.iter().position(|i| *i == self.page.selected) else {
+        let Some(position) = order.iter().position(|i| *i == self.page.selected()) else {
             return;
         };
         let next = position
@@ -1324,9 +1290,8 @@ impl Run {
     }
 
     pub fn open_conditions_tab(&mut self) {
-        self.page.panel = Panel::Conditions;
-        self.page.close_lookup = true;
-        self.page.focus_conditions = true;
+        self.page.show_conditions();
+        self.focus_row(self.page.selected(), RowFocus::Conditions);
     }
 
     /// Both effect fields edit the same participant's draft.
@@ -1347,13 +1312,19 @@ impl Run {
         {
             let field = self.effect_fields.entry(key.to_owned()).or_default();
             field.error = Some(reason);
-            field.focus = inline;
-            self.page.focus_other_effect = !inline;
+            self.focus_row(
+                index,
+                if inline {
+                    RowFocus::InlineEffect
+                } else {
+                    RowFocus::OtherEffect
+                },
+            );
             return;
         }
         self.effect_fields.remove(key);
-        if self.page.effect_open.as_deref() == Some(key) {
-            self.page.effect_open = None;
+        if self.page.effect_open() == Some(key) {
+            self.page.edit_effect(None);
         }
         if self.fight.state.phase == Phase::Running {
             self.follow_with_keyboard();
@@ -1365,9 +1336,10 @@ impl Run {
         if self.fight.state.phase != Phase::Running {
             return;
         }
-        let key = self.fight.rows()[self.page.selected].key.clone();
-        self.effect_fields.entry(key.clone()).or_default().focus = true;
-        self.page.effect_open = Some(key);
+        let key = self.fight.rows()[self.page.selected()].key.clone();
+        self.effect_fields.entry(key.clone()).or_default();
+        self.focus_row(self.page.selected(), RowFocus::InlineEffect);
+        self.page.edit_effect(Some(key));
     }
 
     pub fn sync_needs_sign_in(&self) -> bool {
@@ -1827,8 +1799,7 @@ impl Run {
             && let Some(id) = self.arrival_offer.requested.take()
         {
             if self.arrival_offer.choices.place(&id).is_some() {
-                self.ad_hoc.focus.set(None);
-                self.arrival_offer.pick(id);
+                self.pick_group(id);
             } else {
                 self.error =
                     Some("That group is no longer available for this encounter.".to_owned());
@@ -2034,7 +2005,7 @@ impl Run {
     /// A repair pressed under a group's fault in Arrivals.
     pub fn group_repair(&mut self, group: uuid::Uuid, repair: GroupRepair) {
         match repair {
-            GroupRepair::Packages => self.page.wants_packages = true,
+            GroupRepair::Packages => self.page.request_packages(),
             GroupRepair::EditGroup => {
                 if let Some(path) = self
                     .groups
@@ -2043,7 +2014,7 @@ impl Run {
                     .find(|found| found.id == group)
                     .map(|found| found.path.clone())
                 {
-                    self.page.wants_group_editor = Some(path);
+                    self.page.request_group_editor(path);
                 }
             }
         }
@@ -2078,7 +2049,6 @@ impl Run {
             Ok((index, amount)) => {
                 if self.try_command(Command::Heal(index, amount)) {
                     self.heal_fields.remove(key);
-                    self.page.return_focus = self.page.lookup_open;
                 }
             }
             Err(reason) => self.error = Some(reason),
@@ -2096,7 +2066,6 @@ impl Run {
         };
         if self.try_command(Command::Tag(index, words)) {
             self.tag_fields.remove(key);
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 
@@ -2125,7 +2094,6 @@ impl Run {
         };
         if self.try_command(Command::AddGroup(group, total)) {
             self.group_totals.remove(&id);
-            self.page.return_focus = self.page.lookup_open;
         }
     }
 
@@ -2158,7 +2126,7 @@ impl Run {
                             design::outcome::Severity::NeedsFixing
                         },
                     },
-                    at,
+                    at.and_then(|at| content.entry_file(at)),
                 )
             });
         }
@@ -2169,7 +2137,7 @@ impl Run {
             messages.outcome(match at {
                 Some(at) => message.choice(design::outcome::Choice::new(
                     design::outcome::MessageChoice::Choice("Read the new version"),
-                    ReferencePress::Read(*at),
+                    ReferencePress::Read(at.clone()),
                 )),
                 None => message,
             });
@@ -2180,7 +2148,7 @@ impl Run {
     /// A press in the stat-block pane's footer.
     pub fn reference_press(&mut self, press: design::outcome::Press<ReferencePress>) {
         match press.id {
-            ReferencePress::Read(at) => self.page.lookup_request = Some(at),
+            ReferencePress::Read(at) => self.page.request_lookup(at),
         }
     }
 
@@ -2375,10 +2343,10 @@ impl design::outcome::Fault for RunFault {
 }
 
 /// What the stat-block pane's footer can press.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReferencePress {
-    /// `Read the new version`: the entry at this place in the campaign's content.
-    Read(usize),
+    /// `Read the new version`: the file shown beside the run's copy.
+    Read(crate::lookup::EntryFile),
 }
 
 /// A row's stat block whose file is no longer the run's copy: changed, gone, or unreadable.

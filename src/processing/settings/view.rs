@@ -235,7 +235,7 @@ impl KeyState {
 
 /// Only the menu can pair a task with one of its presets. A custom service
 /// also has a separate identity for each task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ServiceChoice {
     slot: KeySlot,
     preset: Option<&'static Preset>,

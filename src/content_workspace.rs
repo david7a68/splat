@@ -173,14 +173,128 @@ pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     full.exists() && !plain_package_readme(&full)
 }
 
-/// A copied note gets its file's name in the same write as its new identity.
+/// One folder registration, shared by a repair and its Undo. Either the
+/// folder or its registered ID can change independently.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub struct RepairKey {
+    pub owner: OwnerKey,
+    pub root: PathBuf,
+}
+
+impl RepairKey {
+    pub fn current(&self, campaigns: &Campaigns) -> bool {
+        match self.owner {
+            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Package(id) => campaigns
+                .registered_module(id)
+                .is_some_and(|m| m.path == self.root),
+            OwnerKey::Builtin => false,
+        }
+    }
+}
+
+/// The file named by a duplicate warning. Keep the ID the file claimed, even when
+/// Lookup gives its row a temporary ID so it can list both copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DuplicateCopy {
+    key: RepairKey,
+    path: String,
+    expected: Uuid,
+}
+
+impl DuplicateCopy {
+    pub(crate) fn campaign(campaign: &Campaign, entry: &Entry) -> Self {
+        Self {
+            key: RepairKey {
+                owner: OwnerKey::Campaign(campaign.id),
+                root: campaign.path.clone(),
+            },
+            path: entry.path.clone(),
+            expected: entry.id,
+        }
+    }
+
+    pub(crate) fn library(note: &crate::library::Note) -> Result<Self, String> {
+        let expected = note.entry.as_ref().ok_or("Repair this entry first.")?.id;
+        Ok(Self {
+            key: RepairKey {
+                owner: note.owner.key(),
+                root: note
+                    .owner
+                    .root()
+                    .ok_or("Built-in entries are read only.")?
+                    .into(),
+            },
+            path: note.path.clone(),
+            expected,
+        })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.key.root
+    }
+
+    pub(crate) fn check_owner(&self, campaigns: &Campaigns) -> Result<(), String> {
+        self.key
+            .current(campaigns)
+            .then_some(())
+            .ok_or_else(|| self.changed())
+    }
+
+    pub fn key(&self) -> &RepairKey {
+        &self.key
+    }
+
+    pub(crate) fn changed(&self) -> String {
+        format!(
+            "{} is no longer the copy shown. Nothing was changed.",
+            self.path
+        )
+    }
+
+    /// Check the copy before the World writer is allowed to flush a draft.
+    pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
+        if self.key.owner != OwnerKey::Campaign(campaign.id) || self.key.root != campaign.path {
+            return Err(self.changed());
+        }
+        self.entry(&crate::world::file_fault::read_note(
+            &self.key.root,
+            &self.path,
+        )?)?;
+        Ok(self.expected)
+    }
+
+    fn entry(&self, text: &str) -> Result<Entry, String> {
+        Entry::parse(&self.path, text)
+            .ok()
+            .filter(|entry| entry.id == self.expected)
+            .ok_or_else(|| self.changed())
+    }
+
+    /// Patch only the expected entry. Library also keeps the old entry for Undo.
+    pub fn separate(&self, text: &str, id: Uuid) -> Result<(Entry, String), String> {
+        let entry = self.entry(text)?;
+        let after = separate_text(text, &entry, id)?;
+        Ok((entry, after))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn new_note_identity(text: &str, path: &str, id: Uuid) -> Result<String, String> {
-    let entry = Entry::parse(path, text)?;
-    let name = Path::new(path)
+    separate_text(text, &Entry::parse(path, text)?, id)
+}
+
+/// A copied note gets its file's name in the same write as its new identity.
+fn separate_text(text: &str, entry: &Entry, id: Uuid) -> Result<String, String> {
+    let name = Path::new(&entry.path)
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("Invalid file name.")?;
-    let redirected = redirect_reference(text, &entry, id)?;
+    let redirected = redirect_reference(text, entry, id)?;
     let after = patch_fields(
         &redirected,
         &[
@@ -205,6 +319,15 @@ pub(crate) fn rename_first_heading(mut after: String, old: &str, name: &str) -> 
         offset += line.len();
     }
     after
+}
+
+/// Keep the bytes that supplied the identity. A later read can name a
+/// different note at this path. The conditional batch detects that replacement.
+fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String> {
+    folder
+        .text(&entry.path)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} has no readable text.", entry.path))
 }
 
 /// All writes for a copied package, with one guarded Undo.
@@ -246,8 +369,18 @@ impl PackageCopy {
         let root = root
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
-        let (entries, errors) = content::read_directory(&root)?;
-        if !errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
+        let folder = content::read_folder(&root)?;
+        Self::copy_folder(root, &folder, name, kind)
+    }
+
+    fn copy_folder(
+        root: PathBuf,
+        folder: &content::Folder,
+        name: &str,
+        kind: &str,
+    ) -> Result<Self, String> {
+        let entries = &folder.entries;
+        if !folder.errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
             return Err("Repair the copied files before registering this package.".into());
         }
         let ids: BTreeMap<_, _> = entries
@@ -260,15 +393,11 @@ impl PackageCopy {
         let manifest = entries.iter().find(|e| e.kind == kind).unwrap();
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
+        let redirects = Redirects::new(entries.iter().map(|entry| (entry, ids[&entry.id])));
         let mut files = Vec::new();
-        for entry in &entries {
-            let before = fs::read_to_string(note_path(&root, &entry.path)?).map_err(|e| {
-                splat_content::file_fault::FileFault::read(&entry.path, &e).message()
-            })?;
-            let mut after = before.clone();
-            for old in &entries {
-                after = redirect_reference(&after, old, ids[&old.id])?;
-            }
+        for entry in entries {
+            let before = copy_source(folder, entry)?;
+            let mut after = redirects.apply(&before)?;
             let mut fields = vec![
                 ("splat_id", Some(ids[&entry.id].to_string().into())),
                 (
@@ -324,23 +453,19 @@ impl PackageCopy {
                 Ok((Entry::parse(path, before)?, Entry::parse(path, after)?.id))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let (entries, errors) = content::read_directory(&campaign.path)?;
-        if !errors.is_empty() {
+        let redirects = Redirects::new(replacements.iter().map(|(old, id)| (old, *id)));
+        let folder = content::read_folder(&campaign.path)?;
+        if !folder.errors.is_empty() {
             return Err("Repair unreadable campaign files before changing their sources.".into());
         }
         let mut files = Vec::new();
-        for entry in entries
+        for entry in folder
+            .entries
             .iter()
             .filter(|entry| matches!(entry.kind.as_str(), "encounter" | "encounter_group"))
         {
-            let before =
-                fs::read_to_string(note_path(&campaign.path, &entry.path)?).map_err(|e| {
-                    splat_content::file_fault::FileFault::read(&entry.path, &e).message()
-                })?;
-            let mut after = before.clone();
-            for (old, id) in &replacements {
-                after = redirect_reference(&after, old, *id)?;
-            }
+            let before = copy_source(&folder, entry)?;
+            let after = redirects.apply(&before)?;
             if before != after {
                 files.push((campaign.path.clone(), entry.path.clone(), before, after));
             }
@@ -417,26 +542,41 @@ impl ContentEdits {
             .collect()
     }
 
-    pub fn new_identities(root: &Path, paths: &[String]) -> Result<Self, String> {
-        let entries = paths
+    pub fn new_identities(
+        copies: &[crate::library::DuplicateEntry],
+    ) -> Result<(Self, RepairKey), String> {
+        let folder = copies
+            .first()
+            .ok_or("No entries were selected.")?
+            .target()
+            .key();
+        let entries = copies
             .iter()
-            .map(|path| {
-                let before = fs::read_to_string(note_path(root, path)?)
-                    .map_err(|e| splat_content::file_fault::FileFault::read(path, &e).message())?;
-                let entry = Entry::parse(path, &before)?;
-                Ok((path.clone(), before, entry, crate::hermetic::new_uuid()))
+            .map(|shown| {
+                let copy = shown.target();
+                if copy.key() != folder {
+                    return Err(copy.changed());
+                }
+                let before = shown.original.as_str();
+                let entry = copy.entry(before)?;
+                Ok((copy, before, entry, crate::hermetic::new_uuid()))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
         let mut files = Vec::new();
-        for (path, before, _, id) in &entries {
-            let mut after = new_note_identity(before, path, *id)?;
-            for (_, _, old, id) in &entries {
-                after = redirect_reference(&after, old, *id)?;
-            }
-            files.push((root.to_path_buf(), path.clone(), before.clone(), after));
+        for (copy, before, entry, id) in entries {
+            // A self-reference takes priority over another copy with the same name.
+            let after = redirects.apply(&separate_text(before, &entry, id)?)?;
+            files.push((
+                folder.root.clone(),
+                copy.path.clone(),
+                before.to_owned(),
+                after,
+            ));
         }
-        Self::write(files)
+        Ok((Self::write(files)?, folder.clone()))
     }
+
     pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
         Self::write_batch(files, true)
     }
@@ -2827,85 +2967,154 @@ fn own_references_to(text: &str, entry: &Entry, new_id: Uuid) -> String {
 
 /// Reconnect structured references without changing the note's prose or other fields.
 pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<String, String> {
-    fn replace(value: &mut Value, old: &Entry, new_id: Uuid) {
+    Redirects::new([(old, new_id)]).apply(text)
+}
+
+/// A folder has one redirect per source, in the order the DM chose.
+/// Index them once, then visit each file's fields and links once.
+#[derive(Default)]
+struct Redirects {
+    readable: content::formats::Readable,
+    ids: BTreeMap<String, usize>,
+    keys: BTreeMap<String, usize>,
+    names: BTreeMap<String, usize>,
+    paths: BTreeMap<String, usize>,
+    replacements: Vec<Uuid>,
+}
+
+impl Redirects {
+    fn new<'a>(pairs: impl IntoIterator<Item = (&'a Entry, Uuid)>) -> Self {
+        let mut index = Self::default();
+        let mut entries = Vec::new();
+        for (old, new_id) in pairs {
+            let at = entries.len();
+            entries.push(old);
+            index.replacements.push(new_id);
+            index.ids.entry(old.id.to_string()).or_insert(at);
+            if let Some(key) = &old.key {
+                index.keys.entry(key.clone()).or_insert(at);
+            }
+            index
+                .names
+                .entry(old.name.to_ascii_lowercase())
+                .or_insert(at);
+            index
+                .paths
+                .entry(old.path.trim_end_matches(".md").to_owned())
+                .or_insert(at);
+        }
+        index.readable = content::formats::Readable::new(entries);
+        index
+    }
+
+    fn link(&self, name: &str) -> Option<Uuid> {
+        [
+            self.names.get(&name.to_ascii_lowercase()),
+            self.ids.get(name),
+            self.keys.get(name),
+            self.paths.get(name.trim_end_matches(".md")),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|&at| self.replacements[at])
+    }
+
+    fn replace(&self, value: &mut Value) {
         match value {
             Value::Mapping(map) => {
-                let matches = map.get("id").and_then(Value::as_str)
-                    == Some(old.id.to_string().as_str())
-                    || old
-                        .key
-                        .as_deref()
-                        .is_some_and(|key| map.get("key").and_then(Value::as_str) == Some(key));
-                if matches {
+                let id = map
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| self.ids.get(raw));
+                let key = map
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| self.keys.get(raw));
+                if let Some(&at) = id.into_iter().chain(key).min() {
+                    let new_id = self.replacements[at];
                     map.remove("key");
                     map.remove("link");
                     map.insert("id".into(), new_id.to_string().into());
                 }
                 if let Some(Value::Mapping(related)) = map.get_mut("related") {
-                    for target in [Some(old.id.to_string()), old.key.clone()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(label) = related.remove(Value::String(target)) {
-                            related.insert(new_id.to_string().into(), label);
+                    // Preserve the order of untouched labels, then append redirected
+                    // labels in source order (id before key for the same entry).
+                    let mut moves: Vec<_> = related
+                        .keys()
+                        .filter_map(|target| {
+                            let raw = target.as_str()?;
+                            let id = self.ids.get(raw).map(|&at| (at, false));
+                            let key = self.keys.get(raw).map(|&at| (at, true));
+                            Some((id.into_iter().chain(key).min()?, target.clone()))
+                        })
+                        .collect();
+                    moves.sort_unstable_by_key(|(order, _)| *order);
+                    for ((at, _), target) in moves {
+                        if let Some(label) = related.remove(target) {
+                            related.insert(self.replacements[at].to_string().into(), label);
                         }
                     }
                 }
                 for value in map.values_mut() {
-                    replace(value, old, new_id);
+                    self.replace(value);
                 }
             }
             Value::Sequence(values) => {
                 for value in values {
-                    replace(value, old, new_id);
+                    self.replace(value);
                 }
             }
             _ => {}
         }
     }
-    let entry = Entry::parse("reference.md", text)?;
-    let one = content::formats::Readable::new([old]);
-    let mut changes = Vec::new();
-    for (key, value) in entry.fields.iter() {
-        if ["splat_id", "splat_origin"].contains(&key.as_str().unwrap_or_default()) {
-            continue;
-        }
-        let mut updated = value.clone();
-        // Readable references are model leaves, never prose substitutions.
-        let redirect = |value: &mut Value| {
-            if value
-                .as_str()
-                .is_some_and(|raw| one.resolve(raw, |_| true) == Ok(old.id))
-            {
-                *value = serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
+
+    fn apply(&self, text: &str) -> Result<String, String> {
+        let entry = Entry::parse("reference.md", text)?;
+        let mut changes = Vec::new();
+        for (key, value) in entry.fields.iter() {
+            if ["splat_id", "splat_origin"].contains(&key.as_str().unwrap_or_default()) {
+                continue;
             }
+            let mut updated = value.clone();
+            // Readable references are model leaves, never prose substitutions.
+            let redirect = |value: &mut Value| {
+                if let Some(at) = value
+                    .as_str()
+                    .and_then(|raw| self.readable.first_copy_target(raw))
+                {
+                    let new_id = self.replacements[at];
+                    *value =
+                        serde_yaml_ng::to_value(EntryRef::id(new_id)).expect("entry reference");
+                }
+            };
+            if key.as_str() == Some("splat_requires") {
+                if let Some(values) = updated.as_sequence_mut() {
+                    for value in values {
+                        redirect(value);
+                    }
+                }
+            } else if key.as_str() == Some("splat_world") {
+                for field in content::formats::WORLD_REFERENCES {
+                    if let Some(value) = updated.get_mut(field) {
+                        redirect(value);
+                    }
+                }
+            }
+            self.replace(&mut updated);
+            if updated != *value {
+                changes.push((key.as_str().ok_or("Invalid field name")?, Some(updated)));
+            }
+        }
+        let updated = content::formats::patch_model(text, &changes)?;
+        let Some((front, body)) = crate::session_notes::split_note(&updated) else {
+            return Ok(updated);
         };
-        if key.as_str() == Some("splat_requires") {
-            if let Some(values) = updated.as_sequence_mut() {
-                for value in values {
-                    redirect(value);
-                }
-            }
-        } else if key.as_str() == Some("splat_world") {
-            for field in content::formats::WORLD_REFERENCES {
-                if let Some(value) = updated.get_mut(field) {
-                    redirect(value);
-                }
-            }
-        }
-        replace(&mut updated, old, new_id);
-        if updated != *value {
-            changes.push((key.as_str().ok_or("Invalid field name")?, Some(updated)));
-        }
+        Ok(format!(
+            "{front}{}",
+            crate::world::redirect_links(body, |name| self.link(name))
+        ))
     }
-    let updated = content::formats::patch_model(text, &changes)?;
-    let Some((front, body)) = crate::session_notes::split_note(&updated) else {
-        return Ok(updated);
-    };
-    Ok(format!(
-        "{front}{}",
-        crate::world::redirect_links(body, old, new_id)
-    ))
 }
 
 #[derive(Clone)]
@@ -3071,11 +3280,10 @@ impl CopyPlan {
             mapping.push((entry, Entry::parse(&copy.relative, &copy.text)?.id));
             plan.shared.push(copy);
         }
-        for (old, new_id) in mapping {
-            plan.text = redirect_reference(&plan.text, old, new_id)?;
-            for dependency in &mut plan.shared {
-                dependency.text = redirect_reference(&dependency.text, old, new_id)?;
-            }
+        let redirects = Redirects::new(mapping);
+        plan.text = redirects.apply(&plan.text)?;
+        for dependency in &mut plan.shared {
+            dependency.text = redirects.apply(&dependency.text)?;
         }
         let mut paths = BTreeSet::new();
         for p in std::iter::once(&plan).chain(plan.shared.iter()) {
@@ -3342,10 +3550,51 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        fs::write(temp.path().join("Rule.md"), &rule).unwrap();
-        let edits =
-            ContentEdits::new_identities(temp.path(), &["Wolf.md".into(), "Rule.md".into()])
-                .unwrap();
+        let second = temp.path().join("Rule.md");
+        fs::write(&second, &rule).unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Test", temp.path());
+        let shown = crate::library::Loaded::fixture(
+            [("Wolf.md", &wolf), ("Rule.md", &rule)]
+                .into_iter()
+                .map(|(path, text)| {
+                    crate::library::Note::from_entry(
+                        Entry::parse(path, text).unwrap(),
+                        text.clone(),
+                        crate::library::Owner::Campaign(campaign.clone()),
+                    )
+                })
+                .collect(),
+        );
+        let copies = [0, 1].map(|at| shown.duplicate_entry(at).unwrap());
+        let mut other = campaign.clone();
+        other.id = Uuid::new_v4();
+        let foreign = crate::library::Loaded::fixture(vec![crate::library::Note::from_entry(
+            Entry::parse("Rule.md", &rule).unwrap(),
+            rule.clone(),
+            crate::library::Owner::Campaign(other),
+        )]);
+        let mixed = [copies[0].clone(), foreign.duplicate_entry(0).unwrap()];
+        assert!(
+            ContentEdits::new_identities(&mixed).is_err_and(|why| why.contains("Rule.md"))
+                && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
+                && fs::read_to_string(&second).unwrap() == rule,
+            "A folder repair cannot combine two registrations at one path"
+        );
+        let repair = || ContentEdits::new_identities(&copies);
+        for other in [
+            note_text("Other", "rule", None),
+            patch_fields(&rule, &[("splat_key", Some("test:corrected".into()))]).unwrap(),
+        ] {
+            fs::write(&second, &other).unwrap();
+            assert!(
+                repair().is_err_and(|why| why.contains("Rule.md"))
+                    && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
+                    && fs::read_to_string(&second).unwrap() == other,
+                "duplicate-folder-replaced: check the second file before writing the first"
+            );
+        }
+        fs::write(&second, &rule).unwrap();
+        let (edits, _) = repair().unwrap();
         let (entries, errors) = content::read_directory(temp.path()).unwrap();
         assert!(errors.is_empty());
         let new = entries.iter().find(|entry| entry.name == "Wolf").unwrap();
@@ -3447,6 +3696,17 @@ mod tests {
             fixed,
         )])
         .unwrap();
+        let read = content::read_folder(temp.path()).unwrap();
+        let other = note_text("Other", "rule", None);
+        fs::write(&path, &other).unwrap();
+        assert!(
+            PackageCopy::copy_folder(temp.path().into(), &read, "Copy", "package")
+                .is_err_and(|why| why.contains("Rules/Broken.md"))
+                && fs::read_to_string(&path).unwrap() == other
+                && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
+            "copy-source-changed: do not assign a new ID to an unseen replacement"
+        );
+        fs::write(&path, read.text("Rules/Broken.md").unwrap()).unwrap();
         let writable = fs::metadata(&path).unwrap().permissions();
         let mut locked = writable.clone();
         locked.set_readonly(true);
@@ -3964,7 +4224,8 @@ mod tests {
 
     #[test]
     fn reconnecting_a_related_entry_preserves_prose_and_unrelated_fields() {
-        let old = entry("Captain Varra", "creature");
+        let mut old = entry("Captain Varra", "creature");
+        old.path = "Docks/Captain.md".into();
         let original = splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: rule\nsplat_name: Ash Exposure\nsplat_rule: {{}}\nsplat_reading:\n  title: Ash Exposure\n  summary: Keep these words.\n  related:\n    {}: Read Captain Varra\n", Uuid::new_v4(), old.id), "\nCaptain Varra keeps her name here.\n").expect("schema-2 fixture");
         // A property that a person typed keeps its quotes; the writer would drop them.
         let original = original.replacen("---\n\n", "custom: 'keep the quotes'\n---\n\n", 1);
@@ -3974,6 +4235,28 @@ mod tests {
         assert!(!changed.contains(&old.id.to_string()));
         assert!(changed.contains("custom: 'keep the quotes'"));
         assert!(changed.contains("Captain Varra keeps her name here.\n"));
+
+        // Both notes have the same name. The path and the bare name must
+        // still point to different notes after a single batch redirect.
+        let mut other = old.clone();
+        other.id = Uuid::new_v4();
+        other.path = "Harbour/Watch.md".into();
+        let other_id = Uuid::new_v4();
+        let text = format!("{original}\n[[Captain Varra]] and [[Harbour/Watch#Docks|the watch]]\n");
+        let redirects = Redirects::new([(&old, new_id), (&other, other_id)]);
+        let batch = redirects.apply(&text).unwrap();
+        assert!(
+            batch.contains(&format!(
+                "[[{new_id}|Captain Varra]] and [[{other_id}#Docks|the watch]]"
+            )) && batch
+                == redirect_reference(
+                    &redirect_reference(&text, &old, new_id).unwrap(),
+                    &other,
+                    other_id
+                )
+                .unwrap(),
+            "copy-link-order: preserve the first name match and each explicit path"
+        );
     }
 
     #[test]

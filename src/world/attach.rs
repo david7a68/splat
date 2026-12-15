@@ -337,33 +337,26 @@ pub fn save(
     ))
 }
 
-/// Why a saved image is not as Splat saved it, in the DM's words.
-fn changed(made: &MadeImage) -> String {
-    batch::Refusal::Changed.explain(&made.path, batch::Action::RemoveImage(&made.name))
-}
-
-/// Whether the saved image still holds exactly the bytes Splat wrote: the check before its Undo
-/// acts. It reads and changes nothing else.
-pub fn unchanged(made: &MadeImage) -> Result<(), String> {
+/// Compare the save receipt with the file without consuming Undo in a test.
+#[cfg(test)]
+fn unchanged(made: &MadeImage) -> Result<(), String> {
     match std::fs::read(&made.path) {
         Ok(bytes) if batch::BytesPrint::of(&bytes) == made.print => Ok(()),
-        Ok(_) => Err(changed(made)),
+        Ok(_) => {
+            Err(batch::Refusal::Changed.explain(&made.path, batch::Action::RemoveImage(&made.name)))
+        }
         Err(error) => Err(batch::Refusal::Unreadable(error).words(&made.path)),
     }
 }
 
 /// Undo of a saved image (or the take-back of one whose embed did not go in): the file goes only
 /// while it holds exactly the bytes Splat wrote; else it stays, and the reason says why.
-pub fn unmake(made: &MadeImage) -> Result<(), String> {
-    match batch::remove_seen_bytes(&made.path, &made.print).forget_own(batch::OwnFile::Undone) {
-        batch::Written::Done(()) | batch::Written::Unsynced((), _) => Ok(()),
-        batch::Written::Refused(reason) => {
-            Err(reason.explain(&made.path, batch::Action::RemoveImage(&made.name)))
-        }
-        other => Err(other
-            .words(&made.path)
-            .unwrap_or_else(|| format!("“{}” could not be removed.", made.name))),
-    }
+pub fn unmake(made: &MadeImage) -> Result<Option<String>, super::UnmakeError> {
+    super::removed_creation(
+        &made.path,
+        batch::remove_seen_bytes(&made.path, &made.print),
+        batch::Action::RemoveImage(&made.name),
+    )
 }
 
 #[cfg(test)]
@@ -483,20 +476,36 @@ mod tests {
                 saved.name
             );
             assert_eq!(unchanged(&saved), Err(why.clone()), "{edited:?}");
-            assert_eq!(unmake(&saved), Err(why), "{edited:?}");
+            assert_eq!(
+                unmake(&saved),
+                Err(super::super::UnmakeError::Ended(why)),
+                "{edited:?}"
+            );
             assert_eq!(fs::read(&saved.path).unwrap(), edited);
         }
         fs::write(&made.path, b"edited").unwrap();
-        assert_eq!(unmake(&made), Err(kept.to_owned()));
+        assert_eq!(
+            unmake(&made),
+            Err(super::super::UnmakeError::Ended(kept.to_owned()))
+        );
         fs::write(&made.path, PNG).unwrap();
-        assert_eq!(unmake(&made), Ok(()));
-        assert!(!made.path.exists());
-        let missing = |result: Result<(), String>| {
-            result.is_err_and(|reason| reason.starts_with("Splat cannot find map 1.png."))
-        };
+        batch::fail_read(Some(&made.path));
+        let blocked = unmake(&made);
+        batch::fail_read(None);
         assert!(
-            missing(unchanged(&made)) && missing(unmake(&made)),
-            "Both image Undo checks name a missing file"
+            matches!(blocked, Err(super::super::UnmakeError::Retry(reason)) if reason.contains("no permission to read map 1.png")),
+            "An unreadable image keeps Undo for another press"
+        );
+        assert_eq!(unmake(&made), Ok(None));
+        assert!(!made.path.exists());
+        let missing = |reason: &str| reason.starts_with("Splat cannot find map 1.png.");
+        assert!(
+            unchanged(&made).is_err_and(|reason| missing(&reason)),
+            "The image check names a missing file"
+        );
+        assert!(
+            matches!(unmake(&made), Err(super::super::UnmakeError::Ended(reason)) if missing(&reason)),
+            "Image Undo ends and names a missing file"
         );
         // At the campaign's root the path is the name; a mark that cuts a link is not kept.
         let root = save(campaign, campaign, "Ford|night #2", "png", PNG).unwrap();
