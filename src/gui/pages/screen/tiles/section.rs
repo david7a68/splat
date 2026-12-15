@@ -1705,20 +1705,19 @@ fn take_editor_keyboard(
     let Some((draft, snapshot, _, found)) = draft_resolved(root, id, section, cx) else {
         return false;
     };
-    let first = match found {
-        Resolved::Words(_) => snapshot.words.len(),
-        Resolved::Empty { at, line: true } => at,
-        Resolved::Repeated | Resolved::Empty { line: false, .. } | Resolved::Missing { .. } => {
-            return false;
-        }
-    };
+    if !matches!(
+        found,
+        Resolved::Words(_) | Resolved::Empty { line: true, .. }
+    ) {
+        return false;
+    }
     let handle = editor(root, id, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
     // The editor may have missed changes while the tile showed no words: a write's caret is
     // placed, never carried.
     match caret {
         Some(at) => handle.set_caret(at, window, cx),
-        None if handle.at_rest(cx) => handle.set_caret(first, window, cx),
+        None if handle.at_rest(cx) => handle.move_to_end(window, cx),
         None => {}
     }
     handle.focus(window, cx);

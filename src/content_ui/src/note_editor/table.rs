@@ -474,6 +474,29 @@ impl NoteModel {
         self.go_in(ModeMove::Open(self.caret(at)), Some(table));
     }
 
+    /// Jump to existing words. A section can point at the leading pipe,
+    /// while a search points inside the matching cell. Keep a table the
+    /// DM is already editing as source in that view.
+    pub fn jump_to(&mut self, at: usize) {
+        let caret = self.caret(at);
+        let at = caret.head.0;
+        if !self.is_source()
+            && let Some(table) = self.table_at(at)
+            && self.seat().is_none_or(|seat| seat.range() != table.range)
+        {
+            let cell = if at == table.range.start {
+                Some(table.cell(0, 0))
+            } else {
+                table.at(at).filter(|cell| cell.column < table.columns())
+            };
+            if let Some(words) = cell.and_then(|cell| table.words(cell)) {
+                self.open_in(&table, at.clamp(words.start, words.end));
+                return;
+            }
+        }
+        self.set_selection(caret);
+    }
+
     /// Ctrl+Home and Ctrl+End go to the first or last editable word. The
     /// outer pipes of a formatted table are outside every cell.
     pub fn move_to_edge(&mut self, toward: Toward) {
@@ -715,6 +738,21 @@ mod tests {
         );
         let grid = "| Name | Promise |\n| --- | --- |\n| Jack | Return |";
         let mut only = NoteModel::new(grid);
+        only.open();
+        assert_eq!(
+            only.view().unwrap().text,
+            "Name",
+            "focus enters the first cell"
+        );
+        only.set_typing_caret(only.byte(grid.len()));
+        assert_eq!(only.view().unwrap().text, "Return", "click below the table");
+        only.table_source();
+        only.set_typing_caret(only.byte(grid.len()));
+        assert_eq!(
+            only.view().unwrap().text,
+            grid,
+            "keep explicit source editing"
+        );
         only.set_selection(only.select(0..grid.len(), false));
         only.move_to_edge(Toward::End);
         assert_eq!(

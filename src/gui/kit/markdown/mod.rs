@@ -267,6 +267,14 @@ impl SourceProbe {
         Some((cell, at))
     }
 
+    /// A divider hits the row even though it misses the cells on either side.
+    pub(crate) fn on_cell_row(&self, position: gpui::Point<Pixels>) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_some_and(|presses| presses.on_cell_row(position))
+    }
+
     /// The same cell hit as a click, with the text position for a drop.
     pub(crate) fn cell_caret(
         &self,

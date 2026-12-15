@@ -398,6 +398,11 @@ impl Presses {
         })
     }
 
+    pub fn on_cell_row(&self, position: Point<Pixels>) -> bool {
+        self.source_at_point(position, false)
+            .is_some_and(|line| self.editable.borrow().contains_key(&line))
+    }
+
     pub fn cell_at(
         &self,
         position: Point<Pixels>,

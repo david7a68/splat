@@ -509,10 +509,9 @@ fn drawn_editor(
             handle.follow(&now, window, cx);
         }
     }
-    // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
-    // not: the editor brings its caret into view. The place is read against the draft.
+    // Show a search match, a DM screen section or a plan write in the current draft.
     if let Some(caret) = root.app.sessions.gv_take_caret_to_show(&view) {
-        handle.set_caret(caret, window, cx);
+        handle.jump_to(caret, window, cx);
     }
     // When an action temporarily takes the keyboard, the page can return it
     // to the note. On other pages only the Notes panel draws this editor.

@@ -3702,6 +3702,51 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     );
 }
 
+/// A jump opens one cell and keeps the exact position in the session draft.
+pub(crate) fn expect_table_caret(shell: &mut Shell, row: usize, column: usize, target: &str) {
+    shell.settle();
+    let note = note_handle(shell);
+    let at = note_words(shell).find(target).expect("target in the note");
+    shell.inspect(|cx| {
+        assert_eq!(
+            note.model(cx, |model| model.active_cell().map(|c| (c.row, c.column))),
+            Some((row, column)),
+            "open the cell containing {target}"
+        );
+        assert_eq!(note.caret(cx), at);
+    });
+}
+
+#[test]
+fn session_table_search_opens_the_matching_cell() {
+    let mut shell = Shell::new("session-table-search", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let words = "## Watch\n\n| Who | Where |\n| --- | --- |\n| Gale | North bridge |\n";
+    load_note(&mut shell, words);
+    new_session(&mut shell, "Another watch");
+    shell.press("ctrl-\\");
+    shell.type_in("Search the sessions", "bridge");
+    shell.press("down enter");
+    expect_table_caret(&mut shell, 1, 1, "bridge");
+    assert_eq!(note_words(&mut shell), words);
+}
+
+#[test]
+fn session_table_template_opens_the_first_heading_cell() {
+    use crate::sessions::page::gpui_facade::FormField;
+    let mut shell = Shell::new("session-table-template", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let path = session_file(&mut shell);
+    let words = "## Watch\n\n| Who | Where |\n| --- | --- |\n| Gale | Pier |\n";
+    crate::sessions::create_template(path.parent().unwrap(), "Watch", words).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    shell.click("New session");
+    shell.update_app(|app| app.sessions.gv_form_set(FormField::Template, "Watch"));
+    shell.click("Create session");
+    expect_table_caret(&mut shell, 0, 0, "Who");
+    assert_eq!(note_words(&mut shell).trim_end(), words.trim_end());
+}
+
 /// Ctrl+\ hides and shows the session list; the header's toggle does too.
 #[test]
 fn list_toggle_key_and_button() {
