@@ -3163,27 +3163,27 @@ fn renamed_path(path: &str, name: &str) -> Option<String> {
 
 /// How a note file moves. `rename` never replaces a file; `link` makes a second name and fails
 /// when the target exists; `remove` takes a name away only while its file holds the bytes
-/// printed (`file_batch::remove_seen`). Tests give other ones to stand in for a file system.
+/// printed (`file_batch::remove_seen_bytes`). Tests give other ones to stand in for a file system.
 struct Moves {
     rename: fn(&Path, &Path) -> std::io::Result<()>,
     link: fn(&Path, &Path) -> std::io::Result<()>,
     /// The removed name's bytes stay at the other name of the same file (`OwnFile::Moved`).
-    remove: fn(&Path, &batch::Print) -> batch::Written,
+    remove: fn(&Path, &batch::BytesPrint) -> batch::Written,
 }
 
 const SYSTEM_MOVES: Moves = Moves {
     rename: |source, target| batch::move_new(source, target),
     link: |source, target| batch::link_new(source, target),
-    remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
+    remove: |path, seen| batch::remove_seen_bytes(path, seen).forget_own(batch::OwnFile::Moved),
 };
 
 /// The words when this folder's file system has no move that is safe for an existing file.
 const NO_SAFE_MOVE: &str = "Splat cannot rename files safely in this folder, so nothing was moved.";
 
-/// The words when a move left one file with two names and Splat could remove neither.
+/// A sync can replace either name after the link. The two files may now differ.
 fn two_names(from: &str, to: &str) -> String {
     format!(
-        "{from} and {to} are now two names for one note, and Splat could remove neither. Delete {to} in your file manager to keep the note as it was."
+        "Splat could remove neither {from} nor {to}. Compare the files. Delete {to} in your file manager only if both files are the same."
     )
 }
 
@@ -3246,7 +3246,7 @@ fn move_note_with(
             // names and what to do. A folder the system did not confirm counts as done: the
             // rename above has no folder sync either.
             Ok(()) => {
-                let seen = batch::Print::of(expected.as_bytes());
+                let seen = batch::BytesPrint::of(expected.as_bytes());
                 let why = match (moves.remove)(&source, &seen) {
                     batch::Written::Done(_) | batch::Written::Unsynced(..) => return Ok(()),
                     batch::Written::Refused(reason) => {
@@ -5433,7 +5433,7 @@ mod tests {
         let link_moves = Moves {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
-            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
+            ..SYSTEM_MOVES
         };
         move_note_with(
             &link_moves,
@@ -5475,6 +5475,34 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&from).unwrap(), text);
         std::fs::remove_file(&to).unwrap();
+        // A sync replaces both names after the link. Each change affects only bytes.
+        let changed = Moves {
+            link: |source, target| {
+                std::fs::hard_link(source, target)?;
+                let sync = source.with_extension("sync");
+                std::fs::write(&sync, "\u{feff}Rook\n")?;
+                std::fs::rename(&sync, source)?;
+                std::fs::write(target, "Rook\r\n")
+            },
+            ..link_moves
+        };
+        std::fs::write(&from, "Rook\n").unwrap();
+        let refused = move_note_with(
+            &changed,
+            root,
+            "Notes/Broken.md",
+            "Notes/Rook.md",
+            "Rook\n",
+            || {},
+        );
+        assert!(
+            refused.is_err()
+                && std::fs::read_to_string(&from).ok().as_deref() == Some("\u{feff}Rook\n")
+                && std::fs::read_to_string(&to).ok().as_deref() == Some("Rook\r\n"),
+            "The fallback keeps byte edits at both names"
+        );
+        std::fs::remove_file(&to).unwrap();
+        std::fs::write(&from, text).unwrap();
         // A sync puts a new file at the old name between the link and the removal: the old name
         // keeps the synced words, the new name goes, and nothing was renamed (R4a).
         let synced_moves = Moves {
@@ -5485,7 +5513,7 @@ mod tests {
                 std::fs::write(&sync, "Synced during the move.")?;
                 std::fs::rename(&sync, source)
             },
-            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
+            ..SYSTEM_MOVES
         };
         assert_eq!(
             move_note_with(
@@ -5511,7 +5539,7 @@ mod tests {
         let no_moves = Moves {
             rename: einval,
             link: |_, _| Err(std::io::Error::from_raw_os_error(libc::EPERM)),
-            remove: |path, seen| batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved),
+            ..SYSTEM_MOVES
         };
         assert_eq!(
             move_note_with(
@@ -5544,7 +5572,7 @@ mod tests {
                         std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
-                    batch::remove_seen(path, seen).forget_own(batch::OwnFile::Moved)
+                    (SYSTEM_MOVES.remove)(path, seen)
                 }
             },
         };

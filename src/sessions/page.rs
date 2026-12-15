@@ -1115,6 +1115,14 @@ pub struct SessionRemoval {
     bin: splat_campaign::file_batch::trash::Bin,
 }
 
+fn session_file_warning(action: &str, path: &Path, error: &std::io::Error) -> String {
+    format!(
+        "{action} {}. The system did not confirm the change to its folder. {}",
+        super::path_name(path),
+        splat_content::file_fault::cause(error)
+    )
+}
+
 impl SessionRemoval {
     /// A menu can see copies. Only a press can probe the disk for Trash support.
     fn reason(
@@ -6644,6 +6652,7 @@ impl Sessions {
         }
         use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
         let (mut trashed, mut gone) = (Vec::new(), 0);
+        let mut warnings = Vec::new();
         let mut error = None;
         for (path, print) in &ask.files {
             let seen = match (&self.draft, open && *path == note.path) {
@@ -6658,10 +6667,11 @@ impl Sessions {
                 error = Some(super::not_deleted(path, &failed));
                 break;
             }
-            match trash_seen(path, &seen, &ask.bin) {
-                Written::Done(slot) | Written::Unsynced(slot, _) => {
-                    gone += 1;
-                    trashed.extend(slot);
+            let slot = match trash_seen(path, &seen, &ask.bin) {
+                Written::Done(slot) => slot,
+                Written::Unsynced(slot, warning) => {
+                    warnings.push(session_file_warning("Deleted", path, &warning));
+                    slot
                 }
                 Written::Refused(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
@@ -6671,7 +6681,9 @@ impl Sessions {
                     error = outcome.words(path);
                     break;
                 }
-            }
+            };
+            gone += 1;
+            trashed.extend(slot);
         }
         if gone == 0 {
             if let Some(words) = error {
@@ -6705,8 +6717,9 @@ impl Sessions {
             self.gv_end_play();
         }
         self.select(next);
-        if let Some(words) = error {
-            self.say(Tone::Error, words, next);
+        warnings.extend(error);
+        if !warnings.is_empty() {
+            self.say(Tone::Error, warnings.join(" "), next);
         }
     }
 
@@ -6715,13 +6728,19 @@ impl Sessions {
     /// Undo says why; the files still in the Trash keep the Undo, and a file already back stays
     /// back (`file_batch::take_back`).
     fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
+        let mut warnings = Vec::new();
         let taken = self
             .deleted_sessions
             .undo_in(&self.page().root, ticket, |deleted| {
-                deleted.trashed.iter().try_for_each(|trashed| {
-                    splat_campaign::file_batch::take_back(trashed)
-                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))
-                })
+                for trashed in &deleted.trashed {
+                    let path = trashed.path();
+                    if let Some(warning) = splat_campaign::file_batch::take_back(trashed)
+                        .map_err(|refusal| super::not_put_back(path, &refusal))?
+                    {
+                        warnings.push(session_file_warning("Restored", path, &warning));
+                    }
+                }
+                Ok::<_, String>(())
             });
         match taken {
             Ok((deleted, ())) => {
@@ -6734,9 +6753,12 @@ impl Sessions {
             Err(ByTicket::Failed(error)) => {
                 // Some files may be back: the list shows them, and the Undo stays for the rest.
                 self.refresh();
-                self.say(Tone::Error, error, self.selected);
+                warnings.push(error);
             }
             Err(ByTicket::Gone) => {}
+        }
+        if !warnings.is_empty() {
+            self.say(Tone::Error, warnings.join(" "), self.selected);
         }
     }
 
@@ -6790,6 +6812,17 @@ impl Sessions {
     /// The empty page's footer (no session left): the deleted sessions' results with their Undo.
     fn deleted_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
+        if let Some(notice) = self.notice()
+            && notice.session.is_none()
+            && !notice.arrived
+            && notice.tone == Tone::Error
+        {
+            messages.outcome(
+                FaultMessage::new(&PageFault::Failed(notice_sentence(&notice.words))).choice(
+                    Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss),
+                ),
+            );
+        }
         self.deleted_lines(frame, &mut messages);
         messages
     }
@@ -6797,6 +6830,7 @@ impl Sessions {
     /// A press in the empty page's footer.
     fn deleted_press(&mut self, press: Press<SessionAct>) {
         match (press.id, press.ticket) {
+            (SessionAct::Dismiss, None) => self.end_notice(),
             (SessionAct::UndoDeleteSession, Some(ticket)) => self.undo_delete_session(ticket),
             (SessionAct::UndoDiscardForm(session), Some(ticket)) => {
                 self.undo_discard_form(session, ticket)
@@ -7934,6 +7968,81 @@ mod tests {
                 "The Trash ticket works at home"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_partial_session_restore_checks_the_first_file_on_retry() {
+        use splat_campaign::file_batch::{fail_folder_sync, trash};
+        let (_dirs, [campaign, _]) = two_campaigns_with_sessions("Mine");
+        let mut sessions = Sessions::default();
+        let mut book = Book::default();
+        sessions.poll(&StateContext::new(), Some(&campaign), &mut book);
+        let note = &sessions.notes[0];
+        let before = fs::read_to_string(&note.path).unwrap();
+        fs::write(note.path.with_file_name("Copy.md"), &before).unwrap();
+        sessions.refresh();
+        let note = sessions.notes[0].clone();
+        let (first, second) = (&note.path, &note.also[0]);
+        sessions.select(Some(note.id));
+        trash::set_test_trash(trash::TestTrash {
+            data: Some(campaign.path.join(".data")),
+            top: None,
+        });
+        sessions.press_delete_session(&book);
+        trash::set_test_trash(Default::default());
+        let ask = sessions.delete_ask().unwrap().question;
+        fail_folder_sync(true);
+        sessions.confirm_delete_session(&book, ask);
+        fail_folder_sync(false);
+        let lines = sessions.gv_deleted_footer();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.words.contains("did not confirm"))
+                && !first.exists()
+                && !second.exists(),
+            "The empty page reports an unconfirmed delete"
+        );
+        let undo = || {
+            lines
+                .iter()
+                .find_map(|line| line.press_undo())
+                .unwrap()
+                .ticket
+                .unwrap()
+        };
+        fs::write(second, "Occupied").unwrap();
+        fail_folder_sync(true);
+        sessions.undo_delete_session(undo());
+        fail_folder_sync(false);
+        assert!(
+            sessions
+                .notice()
+                .is_some_and(|notice| notice.words.contains("Restored")
+                    && notice.words.contains("did not confirm")
+                    && notice.words.contains("in its place now"))
+                && fs::read_to_string(first).unwrap() == before
+                && fs::read(second).unwrap() == b"Occupied",
+            "The partial restore reports both the folder warning and the blocked file"
+        );
+        fs::remove_file(second).unwrap();
+        let edited = format!("\u{feff}{before}");
+        fs::write(first, &edited).unwrap();
+        sessions.undo_delete_session(undo());
+        assert!(
+            fs::read_to_string(first).unwrap() == edited
+                && !second.exists()
+                && sessions.deleted_sessions.get_by(&undo()).is_some(),
+            "A byte edit at the restored name stops the retry"
+        );
+        fs::write(first, &before).unwrap();
+        sessions.undo_delete_session(undo());
+        assert!(
+            fs::read_to_string(second).ok().as_ref() == Some(&before)
+                && sessions.deleted_sessions.get_by(&undo()).is_none(),
+            "The exact first file lets the retry finish"
+        );
     }
 
     #[test]

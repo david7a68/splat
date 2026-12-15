@@ -190,11 +190,8 @@ impl Print {
     }
 }
 
-/// The fingerprint of a file of bytes that are not words (an image, an attachment): the length
-/// and SHA-256 of its exact bytes. A byte-order mark or a line ending is a change here: an
-/// attachment holds no words, so the rule of [`Print`] does not apply to it. Only
-/// [`remove_seen_bytes`] takes one, so a caller cannot give an attachment's removal the words'
-/// print.
+/// The length and SHA-256 of a file's exact bytes. For an attachment, a move or an Undo,
+/// a byte-order mark or a line ending is a change too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BytesPrint {
     len: u64,
@@ -645,7 +642,7 @@ pub fn remove_created(path: &Path, written: &[u8]) -> Written<Removed> {
     removed(guarded(path, Some(Seen::Bytes(written)), None, None))
 }
 
-/// Removes the attachment at `path` (an image Splat saved) only while it holds exactly the bytes
+/// Removes the file at `path` only while it holds exactly the bytes
 /// `seen` was made from, and gives back the exact bytes it removed in a [`Removed`].
 pub fn remove_seen_bytes(path: &Path, seen: &BytesPrint) -> Written<Removed> {
     removed(guarded(path, Some(Seen::BytesPrint(seen)), None, None))
@@ -686,12 +683,12 @@ pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Wri
 }
 
 /// A file that [`trash_seen`] moved to the Trash: where it was, its place in the Trash, and the
-/// print of its words. Only `trash_seen` makes one; [`take_back`] puts the file back.
+/// print of its exact bytes. Only `trash_seen` makes one; [`take_back`] puts the file back.
 #[derive(Debug)]
 pub struct Trashed {
     from: PathBuf,
     slot: trash::Slot,
-    print: Print,
+    print: BytesPrint,
 }
 
 impl Trashed {
@@ -705,35 +702,30 @@ impl Trashed {
 /// answer says where (`Done(Some(_))`). With no Trash for the folder (`bin.is_trash()` false),
 /// the file goes for good, as the ask said, and the answer holds nothing to put back.
 pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option<Trashed>> {
-    let trashed = |slot: Option<trash::Slot>| {
-        slot.map(|slot| Trashed {
+    discard_into(path, Seen::Print(seen), bin).map(|moved| {
+        moved.map(|(slot, bytes)| Trashed {
             from: path.to_owned(),
             slot,
-            print: *seen,
+            print: BytesPrint::of(&bytes),
         })
-    };
-    match discard_into(path, Seen::Print(seen), bin) {
-        Written::Done(slot) => Written::Done(trashed(slot)),
-        Written::Unsynced(slot, error) => Written::Unsynced(trashed(slot), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    })
 }
 
-/// The file `trashed` names, back at its path with the exact bytes it had, and its record in
-/// the Trash gone. Only while the file in the Trash holds the words it went with
-/// (`Refusal::Changed` for other bytes, a read fault if gone), and never over a file at
-/// its path (`Refusal::Exists`): the move is the no-clobber rename. A file that is back already
-/// (an Undo that stopped part way, pressed again) is back.
-pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
+/// Move back only the exact file that went to the Trash, never over an occupied name.
+/// On retry after a partial Undo, only a missing Trash entry and an exact match at home
+/// count as already restored. A folder sync error is a warning after the move succeeded.
+pub fn take_back(trashed: &Trashed) -> Result<Option<io::Error>, Refusal> {
     let in_trash = trashed.slot.file.as_path();
-    if fs::symlink_metadata(in_trash).is_err()
-        && holds(&trashed.from, Some(Seen::Print(&trashed.print))).is_ok()
-    {
-        trashed.slot.forget();
-        return Ok(());
+    let expected = Some(Seen::BytesPrint(&trashed.print));
+    match holds(in_trash, None) {
+        Ok(()) => {
+            holds(&trashed.from, expected)?;
+            trashed.slot.forget();
+            return Ok(None);
+        }
+        Err(Refusal::Exists) => holds(in_trash, expected)?,
+        Err(reason) => return Err(reason),
     }
-    holds(in_trash, Some(Seen::Print(&trashed.print)))?;
     match move_new(in_trash, &trashed.from) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -742,10 +734,7 @@ pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
         Err(error) => return Err(Refusal::Io(Failed::new(Act::Save)(error))),
     }
     trashed.slot.forget();
-    if let Some(folder) = trashed.from.parent() {
-        let _ = synced(folder);
-    }
-    Ok(())
+    Ok(parent(&trashed.from).and_then(synced).err())
 }
 
 /// A move to the Trash is the remove's own move: the file goes into its place in the Trash with
@@ -754,16 +743,16 @@ pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
 /// record in the Trash goes; a file that cannot come back stays in the Trash with its record.
 /// The bin refuses a file outside its folder.
 fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written {
-    match discard_into(path, seen, bin) {
-        Written::Done(_) => Written::Done(()),
-        Written::Unsynced(_, error) => Written::Unsynced((), error),
-        Written::Refused(refusal) => Written::Refused(refusal),
-        Written::NotRestored { kept, error } => Written::NotRestored { kept, error },
-    }
+    discard_into(path, seen, bin).map(drop)
 }
 
-/// [`discard`], with the file's place in the Trash when it went there.
-fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<trash::Slot>> {
+/// The slot and the bytes checked after the move. A recording checked by identity
+/// returns no bytes and has no Undo.
+fn discard_into(
+    path: &Path,
+    seen: Seen<'_>,
+    bin: &trash::Bin,
+) -> Written<Option<(trash::Slot, Vec<u8>)>> {
     let trash = match bin.for_file(path) {
         Ok(trash) => trash,
         Err(error) => return Written::Refused(Refusal::Io(Failed::new(Act::Trash)(error))),
@@ -780,7 +769,7 @@ fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option
             }
         }
     };
-    let written = write_seen_into(
+    let mut written = write_seen_into(
         path,
         Some(seen),
         None,
@@ -790,8 +779,10 @@ fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option
     if let Some(slot) = into {
         match &written {
             Written::Done(_) | Written::Unsynced(..) => {
-                if let Some(files) = slot.file.parent() {
-                    let _ = synced(files);
+                if let Err(error) = parent(&slot.file).and_then(synced)
+                    && let Written::Done(bytes) = written
+                {
+                    written = Written::Unsynced(bytes, error);
                 }
                 moved = Some(slot);
             }
@@ -801,7 +792,7 @@ fn discard_into(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option
             Written::Refused(_) | Written::NotRestored { .. } => slot.forget(),
         }
     }
-    written.map(|_| moved)
+    written.map(|bytes| moved.zip(bytes))
 }
 
 /// A new file at `path` holding `bytes`, whole: a temporary file beside it, synced, then a rename
@@ -2176,6 +2167,50 @@ mod tests {
         };
         assert!(wav::repair_lengths(&wav, |_| Ok(((), Some(outside)))).is_err());
         assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF0000WAVE");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trash_undo_checks_the_bytes_that_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("One.md");
+        trash::set_test_trash(trash::TestTrash {
+            data: Some(dir.path().join(".data")),
+            top: None,
+        });
+        let bin = trash::Bin::of(dir.path());
+        trash::set_test_trash(Default::default());
+
+        // The row and a sync agree on the words. Only the move saw the new line ending.
+        fs::write(&note, "One\n").unwrap();
+        let moved = with_hook(
+            |moment, path| {
+                if moment == Moment::BeforeMove {
+                    sync_installs(path, "One\r\n");
+                }
+            },
+            || done(trash_seen(&note, &Print::of(b"One\n"), &bin)).unwrap(),
+        );
+        let slot = &moved.slot.file;
+        fs::write(slot, "One\n").unwrap();
+        assert!(
+            matches!(take_back(&moved), Err(Refusal::Changed))
+                && !note.exists()
+                && fs::read(slot).unwrap() == b"One\n",
+            "Undo keeps a line ending edit in the Trash"
+        );
+        fs::write(slot, "One\r\n").unwrap();
+        assert!(
+            take_back(&moved).is_ok() && fs::read(&note).unwrap() == b"One\r\n",
+            "Undo restores the bytes displaced by the move"
+        );
+        fail_read(Some(slot));
+        let refused = take_back(&moved);
+        fail_read(None);
+        assert!(
+            matches!(refused, Err(Refusal::Unreadable(e)) if e.kind() == io::ErrorKind::PermissionDenied),
+            "An unreadable Trash path is not a completed restore"
+        );
     }
 
     /// A second outside change that lands after the swap, before the displaced file goes back:
