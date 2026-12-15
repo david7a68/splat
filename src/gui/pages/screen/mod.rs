@@ -330,7 +330,7 @@ pub(crate) fn key_sections() -> Vec<crate::gui::kit::key_table::Section> {
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     // A composition in a section tile holds its note and its draft: the tile's own state, and
     // Sessions' open note for this session's (`Sessions::gv_composing`).
-    let composing = tiles::composing(root, window, cx);
+    let composing = tiles::poll_editor(root, window, cx);
     root.app
         .sessions
         .gv_composing(composing.as_ref().and_then(tiles::Composing::session));

@@ -6639,7 +6639,8 @@ identified, ask the DM to choose a section in the play bar.
   in the tab menu. Also show an outline icon beside the title when space permits.
   For a missing note, open the full form directly.
   In a populated section, **Open note** goes to the session or the note in Lookup.
-  Its tooltip identifies a read-only section.
+  Its tooltip identifies a read-only section. If Enter cannot open the editor there,
+  the footer says why. Giving the keyboard to any section editor ends that message.
   The list starts at the current heading or the first heading.
   Up and Down move the choice, Enter selects it, and Escape closes the picker.
 - One function finds the tile's note by its file: the note's one open draft when there is one (the note

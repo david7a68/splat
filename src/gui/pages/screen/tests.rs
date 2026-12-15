@@ -6283,6 +6283,10 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
     assert!(painted(&mut shell).contains("This section is read-only. Open the note in Lookup."));
     shell.press("alt-1 enter");
     shell.type_text("Rain.");
+    assert!(
+        !painted(&mut shell).contains("This section is read-only."),
+        "editing a different section ends the earlier read-only message"
+    );
     shell.press("alt-2 enter");
     assert_eq!(focused_tile(&mut shell).as_deref(), Some("crossings"));
     shell.type_text("Fast.");

@@ -121,7 +121,7 @@ impl<S: PartialEq, T> Stamped<S, T> {
     }
 
     /// What it was made from, and the value: for a reader that must find a value whatever it
-    /// was made from (a composition in an editor, `tiles::composing`).
+    /// was made from (a composition in an editor, `tiles::poll_editor`).
     pub fn parts(&self) -> (&S, &T) {
         (&self.stamp, &self.value)
     }
