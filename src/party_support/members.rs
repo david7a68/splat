@@ -2462,7 +2462,11 @@ mod tests {
         party.delete(id);
         let cleared = !warned(&party);
         let frame = crate::design::outcome::PaneFrame::new();
-        let ticket = party.deleted(&frame).next().unwrap().ticket_for_caller_test();
+        let ticket = party
+            .deleted(&frame)
+            .next()
+            .unwrap()
+            .ticket_for_caller_test();
         splat_campaign::file_batch::fail_folder_sync(true);
         party.undo_delete(ticket);
         splat_campaign::file_batch::fail_folder_sync(false);
