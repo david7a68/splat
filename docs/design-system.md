@@ -363,7 +363,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
-| Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `TreeRow::Icon`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label inside a full-width row. Use `.show(width, depth, row)` for a separate fold button beside a row. Pass the width clear of the scrollbar. The row receives the remaining width. Keep the same column for siblings, including leaves. |
+| Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label. For a tree with selectable parents, use `Keys::tree(node, set_open)` and `TreeRow::Fold(…).show(width, depth, row)`. Use `.compact(row, depth)` for inventory. Indent the arrow with the name. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scrollbar. The row receives the width left after the indent, arrow and gap. Keep the same column for siblings, including leaves. |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). Tab stops once on the chosen segment, or the first when none is chosen. With the keyboard on a segment, Left and Right choose the one after or before it and wrap (`tabs::KEYS`, listed in the Keys panel); a field in the page keeps its own Left and Right. Ctrl+Tab and Ctrl+Shift+Tab (the app's keys, `tabs::step`) step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page `kit::tabs::scope(element, row_id)` (`scope_with` when the element has a key context of its own), so they work from the tab's page and not from a pane beside it. A step starts where Left and Right start: the tab with the keyboard, else the chosen one. A small exclusive choice gets no scope, so it heads nothing |
 | Checkbox (`checkbox`) | `Checkbox::new(id, label, checked).focus_handle(&FocusHandle).mixed(bool).name(words).hint(words).blocked(..).on_click(f)`, `Switch::new(id, label, on).blocked(..).on_click(f)` | Yes/no settings. Supply `focus_handle` to give a checkbox the keyboard and show its ring when jumping to a notice. `mixed` draws a dash and reports a mixed state. Use `hint` to explain the count and what a press does. Words that wrap stay inside the press target. A line that cannot be chosen shows its words alone, muted, in `Small`, with no box |
@@ -477,10 +477,15 @@ window's state does not go in one.
 - `Keys::rows` gives every object a menu button. For a mixed list, use
   `Keys::row_menus(index, target, commands)`. The same target decides which rows get
   a button and which object receives the command. The open menu keeps that object's
-  commands if rows move. Use `rows_with_controls` for a separate action column and
-  `indexed` when the list has no commands.
+  commands if rows move. A page can override individual parts and keep the other defaults.
+  For example, Inventory uses `TreeRow::compact` for closer spacing and
+  `Keys::rows_with_controls` for its own Add button and quantity controls.
+  It keeps the tree arrows, row selection and keyboard commands. Use `indexed`
+  when the list has no commands.
   Reserve the same width at rest, on hover and on selection. Show the button on the active
-  or hovered row. The list keeps its one Tab stop. Right-click, Shift+F10 and the button
+  or hovered row. By default, the row paints one continuous hover or selection fill behind the arrow,
+  name and `⋯`. Brighten only the icon under the pointer. The arrow and menu have separate
+  targets. Neither opens the row. The list keeps its one Tab stop. Right-click, Shift+F10 and the button
   open the same commands for the same object.
 - A row menu is a quiet `⋯` at the right end of the row's content (never at the pane's edge when the row
   is narrower than the pane), named `More actions for <name>`. It holds Remove and Delete. It opens under
@@ -907,8 +912,10 @@ Use the following order for Add folder, Create package and Register a copy in Ma
   heading starts with its icon and is all in the state's colour, named by its word
   (`⚠ Hit points conflict`). `Name` is a sheet's own name in `Display` type beside its picture (Party).
 - Space between two things is one step of the scale (`XS` to `XXL`). No other amount exists. A reader's
-  block quote is set in by `L` for each level. Indent tree rows by `S` per level, up to six
-  levels. A line that keeps one height while what it shows changes (the Sessions record line while its
+  block quote is set in by `L` for each level. The default indent for a tree with fold buttons is `M` per level.
+  In a narrow pane, use `S` or `XS` for the whole tree to keep room for names and draft marks.
+  Compact inventory groups and other outlines use `S`. Stop indenting after six levels.
+  A line that keeps one height while what it shows changes (the Sessions record line while its
   recording runs) takes its height from tokens, never from its content.
 - `design::number` right-aligns digits. `design::count` writes `1 entry` and `2,108 entries`; zero gives no
   text, and empty unit words give only the number.
@@ -2851,7 +2858,14 @@ error that has replaced the form. World starts in **Outline**. Its view tabs use
 Tab reaches the selected view. Left and Right switch views. Keep the open note when switching views.
 Each view remembers its own search and filters. Outline and Storylines also remember their grouping.
 **Places** nests entries under their current place. Align sibling names at every level.
-Reserve the fold column for leaves too. Omit that column in the flat **No place** group after the tree.
+Indent the arrow and name together. Keep the hover and selection fills the full width of the row.
+The selection bar stays at the left edge. Brighten the arrow when the pointer is over its 24 px target.
+Click the arrow to fold or expand the branch. Click `⋯` for the note’s menu.
+Click anywhere else on the row to open the note.
+Reserve the fold column for leaves too. A group heading folds across its whole width.
+In the tree, Left collapses a branch or moves to the parent. Right expands a branch or moves to
+its first child. Enter opens the note. The tree takes one Tab stop. Search keeps its own arrow keys.
+Omit that column in the flat **No place** group after the tree.
 Opening or closing a location or group keeps the list in place and the same note open.
 Omit the **Places** heading when the tree stands alone. With other groups, count all notes in
 the tree, including those under folded places. **Types** groups entries by kind or folder.
@@ -7166,7 +7180,9 @@ Keep empty containers muted. Keep the arrow in its own column and indent item na
 `S` from the container name. Put charges or a reason beside the name and the quantity alone at the right.
 Use Read rows (28 px) for stacks. Reserve the selection fill for
 the active row. Mark unavailable items with a warning icon and words. The arrow and
-row menu collapse or expand the contents. A search includes collapsed groups. Clearing
+row menu collapse or expand the contents. With the keyboard in the unfiltered list, Left
+folds a container or moves to the parent. Right opens it or moves to its first item.
+A search includes collapsed groups. Clearing
 the search restores them.
 Give containers with the same name distinct labels everywhere, including **Put in**, the
 confirmation and the result. A filter matches the container name as well as the item name.

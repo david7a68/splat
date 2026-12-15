@@ -2,12 +2,10 @@
 //! fill and mark when chosen (`selected_mark`), and a focus ring. Use `Row` for any list whose rows are chosen by a press
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
-use super::{
-    FoldHeading, IconButton, OnClick, button::element_name, h_flex, label, target, v_flex,
-};
+use super::{FoldHeading, OnClick, button::element_name, label, target, v_flex};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, ICON_SLOT, L, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt,
-    XS, colors,
+    Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
+    TypeExt, XS, colors,
 };
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
@@ -18,18 +16,111 @@ use gpui::{
 /// (`Keys::listed`), with the arrows, Enter, the row keys and the row menu that come with it.
 /// [`Listed::by_hand`] is the named way around, for a list whose keys another part owns; the
 /// design lint counts it (`list-row-by-hand`).
+#[derive(Clone)]
+pub struct Listed {
+    tree: Option<TreeItem>,
+    menu: Option<MenuSlot>,
+}
+
 #[derive(Clone, Copy)]
-pub struct Listed(());
+struct TreeItem {
+    level: usize,
+    open: Option<bool>,
+}
 
 impl Listed {
     pub(super) fn made() -> Self {
-        Self(())
+        Self::in_list(false, None)
+    }
+
+    pub(super) fn in_list(tree: bool, menu: Option<MenuSlot>) -> Self {
+        Self {
+            tree: tree.then_some(TreeItem {
+                level: 1,
+                open: None,
+            }),
+            menu,
+        }
     }
 
     /// A listed row whose list is not a `kit::Keys` list: its keys belong to another part (a
     /// field's suggestions, a dialog's picker). Each use is a named exception in the allowlist.
     pub fn by_hand() -> Self {
-        Self(())
+        Self::made()
+    }
+}
+
+/// A key list makes its menu after the page has built the row. Pass it through
+/// any page wrappers (a tooltip, a heading or a gap) to the listed row itself.
+/// Only layout builds the row. Nothing is kept between rows or frames.
+#[derive(Clone, Default)]
+pub(super) struct MenuSlot(std::rc::Rc<std::cell::Cell<Option<AnyElement>>>);
+
+impl MenuSlot {
+    pub fn attach(&self, row: AnyElement, menu: impl IntoElement) -> AnyElement {
+        WithMenu {
+            slot: self.clone(),
+            row,
+            menu: Some(menu.into_any_element()),
+        }
+        .into_any_element()
+    }
+}
+
+struct WithMenu {
+    slot: MenuSlot,
+    row: AnyElement,
+    menu: Option<AnyElement>,
+}
+
+impl gpui::Element for WithMenu {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let outer = self.slot.0.replace(self.menu.take());
+        let layout = self.row.request_layout(window, cx);
+        let unused = self.slot.0.replace(outer);
+        debug_assert!(unused.is_none(), "a menu needs a listed row");
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.row.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.row.paint(window, cx);
     }
 }
 
@@ -39,11 +130,12 @@ pub struct Row {
     id: ElementId,
     name: SharedString,
     height: Pixels,
+    indent: Pixels,
     selected: bool,
     unsaved: bool,
     grows: bool,
     steady: bool,
-    listed: bool,
+    listed: Option<Listed>,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
     focus: Option<gpui::FocusHandle>,
@@ -66,11 +158,12 @@ impl Row {
             id: id.into(),
             name: name.into(),
             height: Density::Scan.row(),
+            indent: Pixels::ZERO,
             selected: false,
             unsaved: false,
             grows: false,
             steady: false,
-            listed: false,
+            listed: None,
             children: Vec::new(),
             on_click: None,
             focus: None,
@@ -102,8 +195,8 @@ impl Row {
     /// A row of a [`super::key_list`] list: the list holds the keyboard and its one Tab stop, so
     /// the row takes no focus; the active row is the `selected` one. Only a key list gives the
     /// [`Listed`] it takes (`Keys::listed`), so a page's list of rows is a key list.
-    pub fn listed(mut self, _: Listed) -> Self {
-        self.listed = true;
+    pub fn listed(mut self, listed: Listed) -> Self {
+        self.listed = Some(listed);
         self
     }
 
@@ -144,6 +237,12 @@ impl Row {
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let menu = self
+            .listed
+            .as_ref()
+            .and_then(|listed| listed.menu.as_ref())
+            .and_then(|slot| slot.0.take());
+        let hover = super::surface::row_hover(super::surface::current(cx));
         let card = self.object.map(|(to, active)| {
             let keyboard = active && window.last_input_was_keyboard();
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
@@ -158,7 +257,8 @@ impl RenderOnce for Row {
             .when(self.grows, |row| row.min_h(self.height))
             .when(!self.grows, |row| row.h(self.height))
             .flex_none()
-            .px(S)
+            .pl(S + self.indent)
+            .pr(S)
             .gap(S)
             .rounded(RADIUS_CONTROL)
             .when(self.steady, |row| {
@@ -167,7 +267,7 @@ impl RenderOnce for Row {
                     .border_color(gpui::transparent_black())
             })
             .relative()
-            .when(self.selected, selected_look)
+            .when(menu.is_none() && self.selected, selected_look)
             .aria_label(self.name.clone())
             .aria_selected(self.selected)
             .children(self.children)
@@ -177,17 +277,24 @@ impl RenderOnce for Row {
                     "unsaved".into(),
                 )))
             })
-            .when(!self.selected, |row| {
-                let hover = super::surface::row_hover(super::surface::current(cx));
+            .when(menu.is_none() && !self.selected, |row| {
                 row.hover(move |s| s.bg(hover))
-            })
-            .when(self.listed, |row| row.role(gpui::Role::ListBoxOption))
-            .when(!self.listed, |row| row.role(gpui::Role::Button));
+            });
+        row = match &self.listed {
+            Some(Listed {
+                tree: Some(item), ..
+            }) => row
+                .role(gpui::Role::TreeItem)
+                .aria_level(item.level)
+                .when_some(item.open, |row, open| row.aria_expanded(open)),
+            Some(_) => row.role(gpui::Role::ListBoxOption),
+            None => row.role(gpui::Role::Button),
+        };
         // A listed row with no handle of its own takes no keyboard: its list moves the active
         // row (`kit::key_list`).
         let focus = match self.focus {
             Some(focus) => Some(focus),
-            None if !self.listed => Some(super::focus::own_handle(&self.id, window, cx)),
+            None if self.listed.is_none() => Some(super::focus::own_handle(&self.id, window, cx)),
             None => None,
         };
         if let Some(focus) = focus {
@@ -210,7 +317,20 @@ impl RenderOnce for Row {
                 .children(super::link_card::layer(&drawn, None, false));
         }
         let row = target(row, self.name.clone());
-        target(row, element_name(&self.id))
+        let row = target(row, element_name(&self.id));
+        let Some(menu) = menu else {
+            return row.into_any_element();
+        };
+        // Keep the menu out of the row's press, drag and link preview targets.
+        super::h_flex()
+            .relative()
+            .w_full()
+            .rounded(RADIUS_CONTROL)
+            .when(self.selected, selected_look)
+            .when(!self.selected, |line| line.hover(move |s| s.bg(hover)))
+            .child(div().flex_1().min_w_0().child(row))
+            .child(menu)
+            .into_any_element()
     }
 }
 
@@ -265,42 +385,65 @@ pub const STEADY_INSET: Pixels = S;
 pub enum TreeRow {
     /// No fold column, as in a session outline or search results.
     Plain,
-    /// A fold button beside the row, or its empty place for a leaf.
+    /// A fold button inside the row, or its empty place for a leaf.
     Fold(Option<FoldHeading>),
-    /// Space for an icon button inside a row and the gap after it.
-    Icon,
 }
 
 impl TreeRow {
-    /// Indent the label only, keeping the row's selection and trailing actions in place.
+    /// Space before the content inside a full-width row.
     pub fn inset(&self, depth: usize) -> Pixels {
-        let indent = S * depth.min(6) as f32;
+        self.fitted_inset(depth, M)
+    }
+
+    const LEVELS: usize = 6;
+
+    fn fitted_inset(&self, depth: usize, step: Pixels) -> Pixels {
+        let levels = depth.min(Self::LEVELS) as f32;
         match self {
-            Self::Plain => indent,
-            Self::Fold(_) => indent + MIN_TARGET,
-            Self::Icon => indent + IconButton::SIZE + S,
+            Self::Plain => S * levels,
+            Self::Fold(_) => S + step * levels + MIN_TARGET + S,
         }
     }
 
-    /// Indent the whole row. The caller receives the remaining width.
-    pub fn show<E: IntoElement>(
-        self,
-        width: Pixels,
-        depth: usize,
-        row: impl FnOnce(Pixels) -> E,
-    ) -> AnyElement {
-        let inset = self.inset(depth);
-        let row = row(width - inset);
-        if let Self::Fold(Some(fold)) = self {
-            h_flex()
-                .items_center()
-                .pl(inset - MIN_TARGET)
-                .child(div().w(MIN_TARGET).flex_none().child(fold))
-                .child(div().min_w_0().flex_1().child(row))
-                .into_any_element()
+    /// The button and label share the row's fill. Reserve the same slot and gap for a leaf.
+    pub fn show(self, width: Pixels, depth: usize, row: impl FnOnce(Pixels) -> Row) -> AnyElement {
+        // Use one step throughout the tree. Leave room for a name beside the draft mark
+        // even at the deepest indent in a narrow pane.
+        let room = Row::title_detail_width(width) - MIN_TARGET;
+        let step = [M, S]
+            .into_iter()
+            .find(|&step| self.fitted_inset(Self::LEVELS, step) <= room)
+            .unwrap_or(XS);
+        let inset = self.fitted_inset(depth, step);
+        self.inside(row(width - inset), depth, inset)
+            .into_any_element()
+    }
+
+    /// Compact trees (inventory containers) always indent by S.
+    pub fn compact(self, row: Row, depth: usize) -> Row {
+        let inset = self.fitted_inset(depth, S);
+        self.inside(row, depth, inset)
+    }
+
+    fn inside(self, mut row: Row, depth: usize, inset: Pixels) -> Row {
+        if let Self::Fold(fold) = self {
+            if let Some(Listed {
+                tree: Some(item), ..
+            }) = &mut row.listed
+            {
+                item.level = depth + 1;
+                item.open = fold.as_ref().map(FoldHeading::open);
+            }
+            let slot = div()
+                .w(inset - S)
+                .pl(inset - S - MIN_TARGET)
+                .flex_none()
+                .children(fold.map(FoldHeading::in_row));
+            row.children.insert(0, slot.into_any_element());
         } else {
-            div().pl(inset).child(row).into_any_element()
+            row.indent = inset;
         }
+        row
     }
 }
 

@@ -269,6 +269,16 @@ pub(super) fn pane(
             12,
             |i| shown[i].is_some_and(|at| items[at].contents.is_none()),
         );
+        if inv.containers() > 0 && inv.query().trim().is_empty() {
+            keys = keys.tree(stock_node, |root, at, open| {
+                let inv = &mut root.app.party.reader.inventory;
+                if let Some(Change::Remove(item, _)) = inv.row(at)
+                    && inv.collapsed(item.id) == open
+                {
+                    inv.toggle(item.id);
+                }
+            });
+        }
         let commands = index.clone();
         keys = keys.rows_with_controls(
             move |_| index.clone(),
@@ -473,14 +483,29 @@ fn choose(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
+fn stock_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
+    let inv = &root.app.party.reader.inventory;
+    let (shown, items) = inv.stacks()?;
+    let item = &items[(*shown.get(at)?)?];
+    Some(kit::key_list::TreeNode {
+        parent: item
+            .location
+            .as_ref()
+            .and_then(|bag| root.pages.party.stacks.row_of(&bag.id.to_string())),
+        open: container_open(item, inv),
+    })
+}
+
+fn container_open(item: &Item, inv: &Inventory) -> Option<bool> {
+    (inv.query().trim().is_empty() && item.contents.unwrap_or_default() > 0)
+        .then(|| !inv.collapsed(item.id))
+}
+
 fn disclosure(item: &Item, inv: &Inventory) -> Option<(u64, String)> {
-    if !inv.query().trim().is_empty() || item.contents.unwrap_or_default() == 0 {
-        return None;
-    }
-    let verb = if inv.collapsed(item.id) {
-        "Expand"
-    } else {
+    let verb = if container_open(item, inv)? {
         "Collapse"
+    } else {
+        "Expand"
     };
     Some((item.id, format!("{verb} {}", item.name)))
 }
@@ -582,7 +607,7 @@ fn stock_row(
     let Some(choice) = inv.row(at) else {
         return kit::h_flex()
             .h(Density::Read.row())
-            .px(S + TreeRow::Icon.inset(0))
+            .px(S + TreeRow::Fold(None).inset(0))
             .gap(S)
             .child(kit::text(Type::Name, c.text, "Loose items"))
             .child(div().flex_1().child(kit::rule()))
@@ -618,7 +643,7 @@ fn stock_row(
         } else {
             item.name
         };
-        let mut line = listed(
+        let line = listed(
             &key,
             format!("{name} · {count}{action}"),
             keys,
@@ -626,23 +651,18 @@ fn stock_row(
             active,
             cx,
         );
-        if let Some((_, label)) = toggle {
-            let icon = kit::fold::caret(!inv.collapsed(id));
-            line = line.child(
-                kit::IconButton::new(
-                    ElementId::Name(format!("inventory-toggle-{id}").into()),
-                    icon,
-                    label,
-                )
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    cx.stop_propagation();
-                    root.app.party.reader.inventory.toggle(id);
-                    cx.notify();
-                })),
-            );
-        } else {
-            line = line.child(div().w(kit::IconButton::SIZE).flex_none());
-        }
+        let fold = toggle.map(|(_, label)| {
+            kit::FoldHeading::new(
+                ElementId::Name(format!("inventory-toggle-{id}").into()),
+                label,
+                !inv.collapsed(id),
+            )
+            .on_toggle(cx.listener(move |root, _, _, cx| {
+                root.app.party.reader.inventory.toggle(id);
+                cx.notify();
+            }))
+        });
+        let line = TreeRow::Fold(fold).compact(line, 0);
         let line = line
             .child(
                 kit::text::one_line(Type::Name, if n == 0 { c.muted } else { c.text }, name)
@@ -713,7 +733,8 @@ fn stock_row(
         cx,
     );
     let indent = if !location_only && inv.containers() > 0 {
-        TreeRow::Icon.inset(1)
+        line = TreeRow::Fold(None).compact(line, 1);
+        Pixels::ZERO
     } else {
         S
     };

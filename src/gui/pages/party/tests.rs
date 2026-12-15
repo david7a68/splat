@@ -3224,6 +3224,15 @@ fn shared_inventory_layout() {
 fn shared_inventory_changes() {
     let mut shell = Shell::new("party-inventory-changes", Seed::Campaign);
     shared_inventory(&mut shell);
+    shell.click("id:inventory-row-12");
+    shell.press("left left");
+    let bag = shell.expect_unclipped("Expand Backpack #201");
+    shell.expect_no_target("id:inventory-row-12", "Left folds the lantern’s backpack");
+    // Hovering the lantern would reveal its count even if Right left focus on the bag.
+    shell.pointer_batch(vec![pointer::hover(bag.center())]);
+    shell.press("right right");
+    shell.expect_unclipped("Collapse Backpack #201");
+    shell.expect_unclipped("Lantern count in Backpack #201");
     // A bag above the keyboard row changes its index. Stay at the bag.
     shell.click("id:inventory-row-17");
     shell.press("end");

@@ -116,6 +116,29 @@ impl FoldHeading {
         }
     }
 
+    pub(super) fn open(&self) -> bool {
+        self.open
+    }
+
+    /// The tree owns the keyboard and hover fill. Only the arrow brightens here.
+    pub(super) fn in_row(self) -> Stateful<Div> {
+        super::row_control(row(
+            self.id,
+            self.name,
+            self.open,
+            Type::Small.size_px(),
+            |row| row.justify_center(),
+        ))
+        .cursor_pointer()
+        .hover(|s| s.text_color(colors().text))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(toggle) = &self.on_toggle {
+                toggle(&!self.open, window, cx);
+            }
+        })
+    }
+
     /// The DM opened (`true`) or folded the group.
     pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(handler));

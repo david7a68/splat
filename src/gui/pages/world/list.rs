@@ -400,6 +400,15 @@ pub(super) fn render(
         filter_bar
     };
     let keys = keys(rows.len()).start_at(open);
+    let keys = if page.tree_shown() {
+        keys.tree(tree_node, |root, at, open| {
+            if let Some(Flat::Note(note)) = root.pages.world.list.rows.get(at) {
+                root.app.world_page.set_place_open(note.id, open);
+            }
+        })
+    } else {
+        keys
+    };
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
             "world-stories",
@@ -631,6 +640,35 @@ fn row_id(flat: &Flat) -> Option<SharedString> {
     }
 }
 
+/// The same branches are available to the pointer and the arrow keys.
+fn branch(root: &SplatRoot, index: &ContentIndex, note: &ListRowData) -> Option<bool> {
+    (index.has_contents(note.id) && !index.in_place_loop(note.id))
+        .then(|| root.app.world_page.place_open(note.id))
+}
+
+fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
+    let list = &root.pages.world.list;
+    let Flat::Note(note) = list.rows.get(at)? else {
+        return None;
+    };
+    let index = root.app.lookup.index()?;
+    if !root.app.world_page.in_place_tree(&index, note.position) {
+        return None;
+    }
+    // A place in a loop is a root even though the note has a parent link.
+    let parent = if note.depth == 0 {
+        None
+    } else {
+        index
+            .place_of(note.id)
+            .and_then(|parent| list.index.row_of(&index.items[parent].entry.id.to_string()))
+    };
+    Some(kit::key_list::TreeNode {
+        parent,
+        open: branch(root, &index, note),
+    })
+}
+
 /// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
 /// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
 /// Lookup on Ctrl+click or a middle click. Its menu also offers Rename and Delete.
@@ -757,31 +795,30 @@ fn row(
                 && let Some(index) = index.as_deref()
                 && root.app.world_page.in_place_tree(index, note.position)
             {
-                let fold =
-                    (index.has_contents(note.id) && !index.in_place_loop(note.id)).then(|| {
-                        let open = root.app.world_page.place_open(note.id);
-                        let id = note.id;
-                        let target = entity.clone();
-                        let action = if open { "Collapse" } else { "Expand" };
-                        kit::FoldHeading::new(
-                            ("world-branch", id.as_u128() as u64),
-                            format!("{action} {}", note.name),
-                            open,
-                        )
-                        .on_toggle(move |open, _, cx| {
-                            let _ = target.update(cx, |root, cx| {
-                                root.app.world_page.set_place_open(id, *open);
-                                cx.notify();
-                            });
-                        })
-                    });
+                let fold = branch(root, index, note).map(|open| {
+                    let id = note.id;
+                    let target = entity.clone();
+                    let action = if open { "Collapse" } else { "Expand" };
+                    kit::FoldHeading::new(
+                        ("world-branch", id.as_u128() as u64),
+                        format!("{action} {}", note.name),
+                        open,
+                    )
+                    .on_toggle(move |open, _, cx| {
+                        let _ = target.update(cx, |root, cx| {
+                            root.app.world_page.set_place_open(id, *open);
+                            cx.notify();
+                        });
+                    })
+                });
                 TreeRow::Fold(fold)
             } else {
                 TreeRow::Plain
             };
             let directory = root
                 .is_some_and(|root| matches!(root.app.world_page.layout(), Layout::Directory(_)));
-            tree_row.show(width - theme::SCROLL_BAR_WIDTH, note.depth, |width| {
+            let row_width = kit::KeyList::menu_row_width(width - kit::ListDetail::LIST_GUTTER);
+            let row = tree_row.show(row_width, note.depth, |width| {
                 note_row(
                     note,
                     (window, kit::Row::title_detail_width(width)),
@@ -790,7 +827,12 @@ fn row(
                     press(entity, keys, at),
                     keys.listed(),
                 )
-            })
+            });
+            div()
+                .id(("world-note-place", note.id.as_u128() as u64))
+                .tooltip(kit::tooltip::tip(SharedString::from(note.path.clone())))
+                .child(row)
+                .into_any_element()
         }
         Flat::BrokenHeading(count) => tree_heading("Cannot be read", *count, false, None),
         Flat::Broken { path, cause, hover } => {
@@ -856,7 +898,7 @@ fn note_row(
     index: Option<&ContentIndex>,
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     listed: kit::Listed,
-) -> impl IntoElement {
+) -> kit::Row {
     let c = theme::colors();
     let id = note.id;
     let second = note.second_line(index).map(str::to_owned);
@@ -876,7 +918,7 @@ fn note_row(
         .selected(selected)
         .unsaved(unsaved)
         .on_click(press);
-    let row = if let Some(index) = index.filter(|_| directory) {
+    if let Some(index) = index.filter(|_| directory) {
         let item = &index.items[note.position];
         let kind = if item.is_world_note() {
             "Note".to_owned()
@@ -928,11 +970,7 @@ fn note_row(
                     .child(marked_line(&second, &note.terms)),
             ),
         }
-    };
-    div()
-        .id(("world-note-place", id.as_u128() as u64))
-        .tooltip(kit::tooltip::tip(SharedString::from(note.path.clone())))
-        .child(row)
+    }
 }
 
 /// A second line: a leading warning mark in the warning colour, the words muted with the search's
