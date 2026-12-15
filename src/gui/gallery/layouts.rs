@@ -1,10 +1,11 @@
 //! Working layouts, built with the same templates as the campaign pages.
-use super::{Gallery, Host, Sample, kit, theme};
+use super::{Gallery, Host, Sample, icons, kit, theme};
 use crate::design::save_row::{DraftOrigin, DraftState, Primary};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use theme::{Density, FORM_WIDTH, L, LIST_MEASURE, READER_MEASURE, S};
 
 struct Note {
+    place: &'static str,
     title: String,
     words: gpui::SharedString,
 }
@@ -41,6 +42,7 @@ impl Default for Samples {
             let place = places[at % places.len()];
             let next = places[(at + 1) % places.len()];
             Note {
+                place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
                     "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow belongs to an old friend.\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
@@ -101,7 +103,12 @@ impl Samples {
     }
 }
 
-pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) -> AnyElement {
+pub(super) fn editor<V: Host>(
+    root: &mut V,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let samples = &root.gallery().layouts;
     let count = samples.matches.len();
     let keys = kit::Keys::new(
@@ -116,7 +123,7 @@ pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) 
             }
         },
     );
-    let search = kit::TextField::search_for(
+    let mut search = kit::TextField::search_for(
         "g-find",
         samples.query.clone(),
         "Find a session",
@@ -127,6 +134,12 @@ pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) 
         },
     )
     .clearable("g-clear", "Clear search");
+    let place = samples.notes[samples.selected].place;
+    let input = search.search_edit(window, cx);
+    let search = search.search_tool(
+        kit::IconButton::new("g-here", icons::FILTER, format!("Find sessions at {place}"))
+            .on_click(move |_, window, cx| input.replace(place, window, cx)),
+    );
     let search = keys.field(search, cx);
     let rows = if count == 0 {
         kit::secondary_text("No sessions match.").into_any_element()
@@ -302,5 +315,12 @@ mod tests {
             assert_eq!(samples.saved.party, "The travelers");
             assert_eq!(samples.draft.party, samples.saved.party);
         });
+        shell.click("Find sessions at Quiet Harbor");
+        shell.press("down enter");
+        assert_eq!(
+            shell.read(|root| root.gallery().layouts.selected),
+            6,
+            "the field filters by place and keeps the list keys"
+        );
     }
 }

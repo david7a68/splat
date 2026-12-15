@@ -30,6 +30,7 @@ fn gallery_list_and_editor_share_the_window() {
         },
         |shell| {
             shell.expect_unclipped("Find a session");
+            shell.expect_unclipped("Find sessions at Quiet Harbor");
             let editor = shell.expect_unclipped("Session notes");
             let rows = shell.whole_rows("g-session-");
             assert!(rows > 0);

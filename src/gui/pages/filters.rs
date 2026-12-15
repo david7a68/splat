@@ -8,8 +8,8 @@ use crate::lookup::{
     filters::{Op, Query},
 };
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div,
+    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, ParentElement, Pixels,
+    RenderOnce, Styled, Window, div,
 };
 use splat_content::matching::choices::Found;
 use std::ops::Range;
@@ -263,18 +263,6 @@ impl kit::PickerSource<SplatRoot> for Options {
     }
 }
 
-/// An unfinished filter keeps its own highlighted suggestion and scroll.
-/// Escape leaves the words alone. Editing them offers suggestions again.
-struct Suggestions {
-    words: SharedString,
-    picker: Option<Hosted<SplatRoot, Options>>,
-}
-
-fn dismiss(state: &Entity<Suggestions>, window: &mut Window, cx: &mut App) {
-    state.update(cx, |state, _| state.picker = None);
-    window.refresh();
-}
-
 #[derive(IntoElement)]
 struct Completing {
     host: Host,
@@ -295,80 +283,36 @@ impl RenderOnce for Completing {
             query,
             width,
         } = self;
-        if !input.focused(window, cx) || kit::menu::any_open(window, cx) {
-            return field;
-        }
         let Some(at) = pending(&query, view.read(cx).app.lookup.index().as_deref()) else {
             return field;
         };
         let filter = &query.filters[at];
-        let kept = window.use_keyed_state(host.id("suggestions"), cx, |_, _| Suggestions {
-            words: SharedString::default(),
-            picker: None,
-        });
-        if kept.read(cx).words != input.words {
-            let edit = input.clone();
-            let parsed = query.clone();
-            let picker = Hosted::new(
-                host.id("values"),
-                filter.op.label(),
-                (Options(filter.op), view),
-                None,
-                move |_, pick, window, cx| {
-                    if let kit::Pick::Row((_, value)) = pick {
-                        edit.replace(parsed.complete(at, &value), window, cx);
-                    }
-                    kit::Answer::Took
-                },
-                cx,
-            )
-            .compact();
-            picker.set_words(&filter.value, cx);
-            kept.update(cx, |state, _| {
-                state.words = input.words.clone();
-                state.picker = Some(picker);
-            });
-        }
-        let Some(picker) = kept.read(cx).picker.clone() else {
-            return field;
-        };
-        let content = picker
-            .list(cx)
-            .unwrap_or_else(|| kit::secondary_text("No matching values.").into_any_element());
-        // The field retains its keyboard while the choices are open. Take
-        // list keys before its own results and Escape before its parent.
-        let keys = kept.clone();
-        let field = field
-            .key_context("FilledSearch")
-            .capture_key_down(move |event, window, cx| {
-                if input.composing(cx) || event.keystroke.modifiers.modified() {
-                    return;
-                }
-                if event.keystroke.key == "escape" {
-                    dismiss(&keys, window, cx);
-                    cx.stop_propagation();
-                } else if picker.key(&event.keystroke, window, cx) || event.keystroke.key == "enter"
-                {
-                    cx.stop_propagation();
-                }
-            });
-        kit::layer::attach(field, &host.id("choices"), true, move |widest, tallest| {
-            let layer = kit::raised()
-                .id(host.id("layer"))
-                .relative()
-                .occlude()
-                .w(width.min(widest))
-                .max_h(tallest)
-                .overflow_hidden()
-                .p(XS)
-                // Keep focus in the field before the list can take it on press.
-                // Losing focus would hide the row before its click on release.
-                .capture_any_mouse_down(|_, window, _| window.prevent_default())
-                .child(content)
-                .child(kit::menu::dismiss_outside(move |window, cx| {
-                    dismiss(&kept, window, cx)
-                }));
-            kit::surface::raised(layer).into_any_element()
-        })
+        Hosted::suggestions(
+            host.id("suggestions"),
+            (field, input),
+            width,
+            |input, cx| {
+                let edit = input.clone();
+                let parsed = query.clone();
+                let picker = Hosted::new(
+                    host.id("values"),
+                    filter.op.label(),
+                    (Options(filter.op), view),
+                    None,
+                    move |_, pick, window, cx| {
+                        if let kit::Pick::Row((_, value)) = pick {
+                            edit.replace(parsed.complete(at, &value), window, cx);
+                        }
+                        kit::Answer::Took
+                    },
+                    cx,
+                )
+                .compact();
+                picker.set_words(&filter.value, cx);
+                picker
+            },
+            window,
+            cx,
+        )
     }
 }
