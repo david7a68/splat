@@ -85,14 +85,17 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.edited(campaign.id, id, Place::Lookup, "From Lookup");
     let observe = |app: &Splat| {
         let hosts = [
-            Some(app.world_notes.texts()),
-            Some(app.world_page.reader.texts()),
-            Some(app.lookup.reader.texts()),
+            app.world_notes.texts(),
+            app.world_page.reader.texts(),
+            app.lookup.reader.texts(),
             app.encounters.world_texts(),
         ];
-        let drafts = hosts.map(|host| {
-            host.filter(|texts| texts.unsaved_at(id, Place::Lookup))
-                .and_then(|texts| texts.words_of(campaign.id, id))
+        let drafts = hosts.map(|texts| {
+            if texts.unsaved_at(id, Place::Lookup) {
+                texts.words_of(campaign.id, id)
+            } else {
+                None
+            }
         });
         (STORES_MADE.get() - start, drafts)
     };
