@@ -3411,9 +3411,21 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
     for words in [short, long.as_str()] {
         let pair = show(&mut shell, words);
         pair.reset_note_at(&mut shell, words, 0);
-        shell.press("ctrl-end up");
+        // A painted heading starts after the fold column. Up follows its
+        // on-screen x to the nearest stop in the paragraph.
+        shell.press("ctrl-end");
+        let x = shell.inspect(|cx| pair.note.drawn_caret(cx).unwrap().left());
+        let y = drawn(&mut shell, "Reeds bent").center().y;
+        let at = stop_under(&mut shell, &pair.note, gpui::point(x, y));
+        let mut expected = words.to_owned();
+        expected.insert(at, 'Q');
+        shell.press("up");
         shell.type_text("Q");
-        let settled = pair.note_text(&mut shell);
+        assert_eq!(
+            pair.note_text(&mut shell),
+            expected,
+            "Up follows the painted heading"
+        );
         pair.reset_note_at(&mut shell, words, 0);
         shell.update(|_, window, cx| {
             let input = pair.note.input(cx);
@@ -3423,11 +3435,11 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
                 focus.dispatch_action(&MoveUp, window, cx);
             });
         });
-        let rapid = pair.note_text(&mut shell);
-        let fallback = words.replace("ford.", "ford.Q");
-        assert!(
-            rapid == settled || rapid == fallback,
-            "the unpainted block keeps the adjacent row: rapid {rapid:?}, settled {settled:?}"
+        // Before paint the model uses the visible character column of "Fir".
+        assert_eq!(
+            pair.note_text(&mut shell),
+            words.replace("Reeds", "ReeQds"),
+            "the unpainted heading keeps column three on the adjacent row"
         );
     }
     empty_list_items_open_at_their_words(&mut shell);
