@@ -2215,6 +2215,10 @@ that creature is open and its addition is the run’s latest step. The Library t
 in More when space runs short. In Lookup, show the Back and Forward shortcuts in the arrow hints
 only while Lookup owns those keys.
 
+In Library, `Make NPC note` creates one World note with a link to the campaign creature.
+Open the NPC in World with the creation result and Undo. Undo removes only the unchanged
+NPC when no links or drafts need it. The creature stays in Library.
+
 Lookup shows up to five results and selects the open result. A sole open result closes the list.
 A continuous search and its arrow previews make one visit. Rank exact titles across entries,
 sessions and events before matches in their text. Both the tile and panel use the session folder’s

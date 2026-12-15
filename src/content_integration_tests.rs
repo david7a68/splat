@@ -88,7 +88,6 @@ fn each_window_has_one_world_store_before_and_after_routing() {
             Some(app.world_notes.texts()),
             Some(app.world_page.reader.texts()),
             Some(app.lookup.reader.texts()),
-            app.library.world_texts(),
             app.encounters.world_texts(),
         ];
         let drafts = hosts.map(|host| {

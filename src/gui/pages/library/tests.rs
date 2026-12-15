@@ -5078,6 +5078,46 @@ fn copy_to_two_folders() {
         "the South copy is unchanged"
     );
     shell.expect_unclipped("Undo copy Aboleth to The Emberfall Marches/South");
+
+    // The creature's copy and the NPC made from it have separate results.
+    let path = "South/Aboleth.md";
+    let creature =
+        splat::content::Entry::parse(path, std::str::from_utf8(&saved).unwrap()).unwrap();
+    shell.update_and_notify(|root| {
+        root.app.library.open_link_to(creature.id, path, None);
+    });
+    reader_action(&mut shell, "Make NPC note");
+    let undo =
+        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Aboleth")
+            .label();
+    assert!(
+        shell.page() == Page::World && shell.has_target(&undo),
+        "Library opens the new NPC with creation Undo"
+    );
+    let id = shell.selected_world_note().unwrap();
+    let npc = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        root.join(&index.items[index.position(id).unwrap()].entry.path)
+    });
+    shell.capture("copy-two-folders__02-npc-undo__960x640");
+    let other = root.join("Harbour.md");
+    std::fs::write(&other, format!("[[{id}]]")).unwrap();
+    shell.click(&undo);
+    assert!(
+        npc.exists() && shell.has_text(|line| line.contains("Harbour.md links to this note")),
+        "a later link keeps the Library NPC"
+    );
+    std::fs::write(&other, "The tide turned.").unwrap();
+    shell.click(&undo);
+    let removed = !npc.exists() && shell.selected_world_note() != Some(id);
+    library(&mut shell);
+    assert!(
+        removed
+            && shell.has_target("Undo copy Aboleth to The Emberfall Marches/South")
+            && std::fs::read(root.join(path)).unwrap() == saved
+            && std::fs::read_to_string(other).unwrap() == "The tide turned.",
+        "Undo removes only the Library NPC and leaves the creature and other note intact"
+    );
 }
 
 /// Wait while the copy dialog writes the copy (on a thread).
