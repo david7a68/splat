@@ -1317,16 +1317,6 @@ pub fn replace_owned_io(
     Ok(())
 }
 
-/// A write that is on disk but whose folder the system did not confirm, in the DM's words.
-pub fn not_saved_for_sure(error: &std::io::Error) -> String {
-    let fault = crate::world::file_fault::FileFault::write("", error);
-    format!(
-        "Saved, but the system did not confirm it. {}. {}",
-        fault.cause(),
-        fault.recovery()
-    )
-}
-
 /// Round 30 B7d: a note's failed save in plain words from the error's KIND, never the system's
 /// words: `Not saved.`, the cause and the recovery of the World page's file faults
 /// (`world::file_fault`, the one mapping). Every painter of a note's failed save reads this

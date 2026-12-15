@@ -2227,6 +2227,8 @@ impl Sessions {
 
     pub fn end_superseded(&mut self) {
         let event = design::results::FileEvent::Superseded;
+        self.link_updates
+            .disk_changed(kept::LinkUpdate::still_owned);
         self.separate.sweep_files(&event);
         self.deleted_templates.sweep_files(&event);
         self.overwrites.retain(|_, results| {
@@ -3990,6 +3992,9 @@ impl Sessions {
         let mut remaining = Vec::new();
         let mut refused = None;
         for write in writes.as_slice() {
+            if write.saved.act().superseded() {
+                continue;
+            }
             // Undo writes only into the file it wrote: the draft it saves through must hold the
             // same bytes and the same session, and `save` checks the file against them again
             // right before writing.

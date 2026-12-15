@@ -1263,6 +1263,7 @@ impl Splat {
         // Also cover writes from another page or a worker before showing any Undo.
         if self.file_writes.changed() {
             self.library.end_superseded();
+            self.campaign_content.end_superseded();
             self.sessions.end_superseded();
             self.encounters.end_superseded();
             self.world_page.reader.end_superseded();

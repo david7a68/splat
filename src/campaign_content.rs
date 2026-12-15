@@ -2032,6 +2032,15 @@ impl CampaignContent {
             });
         }
     }
+    pub fn end_superseded(&mut self) {
+        self.results.end_unreachable(|kept| match &kept.payload {
+            Payload::CampaignWrite(write) | Payload::ManifestWrite { write, .. } => {
+                !write.act().superseded()
+            }
+            _ => true,
+        });
+    }
+
     fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: Campaign) {
         self.forget_discards_of_other_campaigns(Some(&campaign));
         // A write whose file changed since is stale: its Undo would only refuse. A switch back

@@ -330,6 +330,17 @@ impl LinkWrites {
 }
 
 impl LinkUpdate {
+    /// A later write ends just that member, even during a partial retry.
+    pub fn still_owned(&mut self) -> bool {
+        match &mut self.state {
+            LinkState::Blocked(_) => true,
+            LinkState::Written { writes, .. } => {
+                writes.0.retain(|write| !write.saved.act().superseded());
+                !writes.0.is_empty()
+            }
+        }
+    }
+
     /// The notes its Undo puts back, while it has an Undo.
     pub fn writes(&self) -> Option<&LinkWrites> {
         match &self.state {
@@ -369,7 +380,7 @@ impl Kept for LinkUpdate {
     type Owner = Page;
     // A new update ends it. Note or Timeline edits and leaving Timeline also end it
     // unless a partial update or refused Undo still needs a retry.
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Page {
         self.page.clone()
     }

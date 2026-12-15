@@ -535,13 +535,15 @@ impl<T> Written<T> {
 
 /// The words for a write that is on disk but whose folder was not synced.
 pub fn unsynced_words(path: &Path, error: &io::Error) -> String {
-    let words = format!(
-        "{} was saved, but the system did not confirm it. Save again before you close Splat.",
-        shown(path)
-    );
+    format!("{} — {}", shown(path), unconfirmed(error))
+}
+
+/// The editor or a link report can already name the affected file.
+pub fn unconfirmed(error: &io::Error) -> String {
+    let words = "Saved, but the system did not confirm it. Save again before you close Splat.";
     match system_said(&error.to_string()) {
         Some(said) => format!("{words} {said}"),
-        None => words,
+        None => words.to_owned(),
     }
 }
 

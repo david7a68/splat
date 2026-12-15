@@ -442,13 +442,9 @@ impl LinkEdits {
     /// rename's Undo, a sync), and is named with why. True while its Undo still owns a file.
     pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
         self.written.retain(|file| {
-            let holds = match event {
-                FileEvent::Written(_) | FileEvent::Superseded => !event.ends(file.undo.act()),
-                FileEvent::Reload => {
-                    !crate::library::note_path_changed(&file.root, &file.path)
-                        && !event.ends(file.undo.act())
-                }
-            };
+            let invalid = matches!(event, FileEvent::Reload)
+                && crate::library::note_path_changed(&file.root, &file.path);
+            let holds = !invalid && !event.ends(file.undo.act());
             if !holds {
                 self.left.push(Kept {
                     path: file.path.clone(),
