@@ -35,15 +35,15 @@ you can show. Read source at the reviewed commit, list the author's claims, and 
   moved or unreadable file, two faults at once). For a result that stays on screen and for an Undo, name the
   owner and the event that ends it. Then walk A, an unrelated B, and Undo of A: B's change stays, and A's
   words on screen go back together with A's data.
-- **Kit ownership.** For each changed interaction or layout, check the kit index in
+- **Kit ownership.** For each changed interaction or layout, check “Choose a kit part” in
   `docs/design-system.md`, the part and equivalent controls on other pages. BLOCK when a page
   recreates kit behaviour, adds a second implementation of a reusable interaction, or works
   around a shared fault that remains in the kit. Cite the existing API or both implementations
   and show which rule they share.
   Accept composition and local choices that serve a distinct requirement. A possible future
   caller alone is no reason to demand a new abstraction.
-- **Shared rules.** Check all callers and local copies, including a row and its pane,
-  a preview and the live view.
+- **Shared rules.** Check all callers and local copies. Look at every screen that shows the
+  same thing, including a row and its pane, a preview and the live view.
 - **Layout rules reviewers keep finding broken:** every target at least 24 px and clear of splitters; a quiet
   action that starts a line uses the kit’s row alignment; choices after a message start at its text, safe first, with
   exactly 16 px (`L`) before a destructive one; tokens only; nothing that grows with the content runs every

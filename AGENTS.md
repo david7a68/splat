@@ -26,9 +26,10 @@ the same behaviour, including copies with different names.
    use it in both places. Add a new part only when existing parts cannot express the control.
 
 The kit owns shared sizing, presentation, focus and input. Pages supply data, decisions and
-actions. For a local variation, name the requirement that differs. Update the catalogue and
-the relevant gallery example when the shared behaviour changes. When a repeated bypass has
-a reliable signature, extend the design lint and test both the bypass and a valid use.
+actions. For a local variation, name the requirement that differs. When shared behaviour
+changes, update the kit index, the part's row in [The kit](docs/design-system.md#the-kit)
+and the relevant [gallery example](docs/development.md#kit-gallery). When a repeated bypass
+has a reliable signature, extend the design lint and test both the bypass and a valid use.
 
 ## Data integrity
 

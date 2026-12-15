@@ -76,7 +76,17 @@ fn copy_feedback(label: &Expr) -> bool {
         return false;
     };
     let copied = |block: &syn::Block| {
-        let Some(syn::Stmt::Expr(Expr::Lit(value), None)) = block.stmts.last() else {
+        let Some(syn::Stmt::Expr(expr, None)) = block.stmts.last() else {
+            return false;
+        };
+        let mut expr = expr;
+        if let Expr::MethodCall(call) = expr
+            && call.args.is_empty()
+            && (call.method == "to_owned" || call.method == "to_string" || call.method == "into")
+        {
+            expr = &call.receiver;
+        }
+        let Expr::Lit(value) = expr else {
             return false;
         };
         matches!(&value.lit, syn::Lit::Str(words) if words.value() == "Copied")
@@ -136,10 +146,11 @@ impl<'ast> Visit<'ast> for Kit {
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         use syn::spanned::Spanned;
-        if self.page && call.span().start().line <= self.last {
-            if button_constructor(call) && call.args.last().is_some_and(copy_feedback) {
-                self.found.push("copy-feedback");
-            }
+        let in_scope = call.span().start().line <= self.last;
+        if in_scope && button_constructor(call) && call.args.last().is_some_and(copy_feedback) {
+            self.found.push("copy-feedback");
+        }
+        if in_scope && self.page {
             let text = call.args.get(2).and_then(|arg| match arg {
                 Expr::Lit(syn::ExprLit {
                     lit: syn::Lit::Str(text),

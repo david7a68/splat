@@ -2057,6 +2057,18 @@ fn the_lint_finds_what_it_should() {
         )
         .is_empty()
     );
+    for (path, source) in [
+        (
+            "src/gui/keys.rs",
+            r#"fn report() { kit::Button::quiet(id, if copied { "Copied" } else { COPY }); }"#,
+        ),
+        (
+            "src/gui/kit/messages.rs",
+            r#"fn action() { Button::secondary(id, if copied { "Copied".to_string() } else { words.clone() }); }"#,
+        ),
+    ] {
+        assert_eq!(rules(path, source), ["copy-feedback"], "{path}");
+    }
 
     for raw in [
         "div().bg(rgb(0x1B1815))",
