@@ -759,57 +759,54 @@ fn lists(
             Some((_, words)) => format!("{} · {words} · {}", row.name, row.detail),
             None => format!("{} · {}", row.name, row.detail),
         };
-        let mixed = row.indeterminate;
+        let check = Checkbox::new(id("content-use", module), "", checked)
+            .name(format!("Use {}", row.name))
+            .mixed(row.indeterminate)
+            .hint(if checked {
+                format!("{}. Stop using {}.", row.detail, row.name)
+            } else {
+                format!(
+                    "{}. Choose the whole package, including future additions.",
+                    row.detail
+                )
+            })
+            .on_click(cx.listener(move |root, _, _, cx| {
+                cx.stop_propagation();
+                root.app
+                    .campaign_content
+                    .toggle_package(campaign, module, !checked);
+                cx.notify();
+            }));
+        let label = kit::v_flex()
+            .min_w_0()
+            .child(kit::text::one_line(
+                if row.selected {
+                    Type::Strong
+                } else {
+                    Type::Body
+                },
+                c.text,
+                row.name.clone(),
+            ))
+            .child(detail);
         let press = keys.clone();
+        let package = Row::new(id("content-package", module), spoken)
+            .listed(press.listed())
+            .height(Density::Glance.row() + XS)
+            .selected(row.selected)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                press.act(root, at, window, cx);
+            }))
+            .child(
+                kit::h_flex()
+                    .w_full()
+                    .gap(XS)
+                    .child(kit::row_control(div().flex_none().child(check)))
+                    .child(label),
+            );
         items.push(
             kit::v_flex()
-                .child(
-                    kit::h_flex()
-                        .gap(XS)
-                        .child(
-                            Checkbox::new(id("content-use", module), "", checked)
-                                .name(format!("Use {}", row.name))
-                                .mixed(mixed)
-                                .hint(if checked {
-                                    format!("{}. Stop using {}.", row.detail, row.name)
-                                } else {
-                                    format!(
-                                        "{}. Choose the whole package, including future additions.",
-                                        row.detail
-                                    )
-                                })
-                                .on_click(kit::clicked(cx, move |root| {
-                                    root.app
-                                        .campaign_content
-                                        .toggle_package(campaign, module, !checked);
-                                })),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Row::new(id("content-package", module), spoken)
-                                    .listed(press.listed())
-                                    .height(Density::Glance.row() + XS)
-                                    .selected(row.selected)
-                                    .on_click(cx.listener(move |root, _, window, cx| {
-                                        press.act(root, at, window, cx);
-                                    }))
-                                    .child(
-                                        kit::v_flex()
-                                            .min_w_0()
-                                            .child(kit::text::one_line(
-                                                if row.selected {
-                                                    Type::Strong
-                                                } else {
-                                                    Type::Body
-                                                },
-                                                c.text,
-                                                row.name.clone(),
-                                            ))
-                                            .child(detail),
-                                    ),
-                            ),
-                        ),
-                )
+                .child(package)
                 .children(row.note.clone().map(|note| {
                     div()
                         .pl(px(48.0))

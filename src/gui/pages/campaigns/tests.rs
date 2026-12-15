@@ -685,6 +685,38 @@ fn run_settings_read(shell: &mut Shell) {
     }));
 }
 
+fn expect_package_highlight(shell: &mut Shell) {
+    let id = shell.read_app(|app| {
+        app.campaign_content
+            .package_rows(&app.campaigns)
+            .into_iter()
+            .find(|row| row.selected)
+            .unwrap()
+            .id
+    });
+    let row = shell.expect_unclipped(&format!("id:content-package-{id}"));
+    let check = shell.expect_unclipped(&format!("id:content-use-{id}"));
+    let menu = shell.expect_unclipped(Query::child(
+        "content-packages",
+        format!("menu:{id}"),
+        "More actions for the selected row",
+    ));
+    // Sample above the text and icons, just inside the keyboard ring.
+    let image = shell.screenshot();
+    let scale = image.width() as f32 / f32::from(shell.size().width);
+    let pixel = |p| (f32::from(p) * scale) as u32;
+    let selected = gpui::Rgba::from(crate::gui::theme::colors().selected);
+    let rgb = [selected.r, selected.g, selected.b].map(|c| (c * 255.).round() as u8);
+    for x in [check.center().x, row.center().x, menu.center().x] {
+        let fill = image.get_pixel(pixel(x), pixel(row.top() + gpui::px(4.)));
+        assert_eq!(
+            &fill.0[..3],
+            &rgb,
+            "selection covers the checkbox, name and menu at {x:?}"
+        );
+    }
+}
+
 /// At each size, measure the same populated package and forms. Both forms
 /// stop widening when their fields reach the design system's form width.
 #[test]
@@ -699,6 +731,7 @@ fn campaign_tab_layouts() {
             shell.click_starting("D&D 2024 · SRD");
         },
         |shell| {
+            expect_package_highlight(shell);
             let reload = shell.expect_unclipped(Query::under("content-reload", "Reload from disk"));
             assert!(
                 reload.bottom()
@@ -733,6 +766,31 @@ fn campaign_tab_layouts() {
             && entries.desktop.width < entries.full_4k.width
     );
     assert_eq!(entries.tall.height, entries.full_4k.height);
+
+    // An unused package has no required entries, so its checkbox can be completely empty.
+    let mut shell = Shell::sized("campaign-package-selection", Seed::Campaign, 960., 640.);
+    let spare =
+        crate::library::create_module(&shell.home().join("spare"), "Spare", "spare").unwrap();
+    let id = spare.id;
+    shell.update_app(|app| app.campaigns.register_module(spare).unwrap());
+    shell.show_page(Page::Campaign);
+    shell.expect_campaign_content();
+    shell.click_starting("D&D 2024 · SRD");
+    shell.click("Use Spare");
+    shell.expect_unclipped("Entries in this package");
+    shell.click(Query::child(
+        "content-packages",
+        format!("menu:{id}"),
+        "More row actions",
+    ));
+    shell.click(Query::menu("Stop using Spare"));
+    shell.expect_unclipped("Entries in this package");
+    shell.click_starting("Ashen Marches · ");
+    shell.press("end up enter");
+    assert!(shell.shows_text("Not used"));
+    expect_package_highlight(&mut shell);
+    shell.capture("campaign-package-selection__unchecked__960x640");
+
     for (name, tab, field, next) in [
         (
             "campaign-folders",

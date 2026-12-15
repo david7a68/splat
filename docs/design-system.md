@@ -2666,7 +2666,9 @@ what it requires stays ticked and locked, `needed by Old Tower (Notes/Old Tower.
 first edit in the repair moves nothing.
 
 Needed by your entries sits below packages in the left column. Its right pane has one search and list; rows
-open Lookup. Short package lists fit their rows. Only a whole package has a full tick and
+open Lookup. Short package lists fit their rows. A package row shares one hover and selection
+fill across the checkbox, name and menu. The checkbox changes inclusion, the name shows the
+entries and the menu opens the package actions. Only a whole package has a full tick and
 `All chosen · 2,065 entries`. Choosing every current entry by hand leaves a mixed box and
 `6 of 6 chosen`. Count required entries separately (`5 of 6 chosen · 1 required`). Keep
 those entries ticked and locked, even when a package has only required entries. Name the
