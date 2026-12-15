@@ -38,6 +38,12 @@ enum BodyScroll {
     Ruled(ScrollHandle),
 }
 
+enum Padding {
+    Flush,
+    Sides,
+    All,
+}
+
 /// One pane: a header, a scrolling body and a footer.
 #[derive(IntoElement)]
 pub struct Pane {
@@ -47,7 +53,7 @@ pub struct Pane {
     review: Option<super::QuietSection>,
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
-    padded: bool,
+    padding: Padding,
     /// The find in the pane's text. A placeholder asks for a bar above the scroll.
     /// Without it, the host swaps its own header for the bar.
     find: Option<(super::FindHandle, Option<SharedString>)>,
@@ -64,7 +70,7 @@ impl Pane {
             review: None,
             footer: Vec::new(),
             scroll: BodyScroll::default(),
-            padded: true,
+            padding: Padding::Sides,
             find: None,
             scope: None,
         }
@@ -162,18 +168,24 @@ impl Pane {
     /// The note fills the space its neighbours leave. Only those neighbours
     /// have splitters. The pane keeps its own scrolling, menu bounds and F6 stop.
     pub fn note_column(self) -> gpui::Div {
-        div().size_full().flex_1().min_w_0().child(self.flush())
+        div().size_full().flex_1().min_w_0().child(self)
+    }
+
+    /// Keep all four gutters inside the pane's focus and Undo surface.
+    pub fn inset(mut self) -> Self {
+        self.padding = Padding::All;
+        self
     }
 
     /// A standalone form outside a page's own gutters.
     pub fn padded(mut self) -> Self {
-        self.padded = true;
+        self.padding = Padding::Sides;
         self
     }
 
     /// No `M` padding at the sides (a pane whose rows reach its edges).
     pub fn flush(mut self) -> Self {
-        self.padded = false;
+        self.padding = Padding::Flush;
         self
     }
 }
@@ -257,12 +269,16 @@ impl RenderOnce for Pane {
             Some(scope) => scope.surface(pane),
             None => super::pane_step::stop(self.id.to_string(), pane),
         };
+        let pane = match self.padding {
+            Padding::Flush => pane,
+            Padding::Sides => pane.px(M),
+            Padding::All => pane.p(M),
+        };
         pane.flex()
             .flex_col()
             .relative()
             .size_full()
             .min_h_0()
-            .when(self.padded, |pane| pane.px(M))
             .when_some(reader, |pane, focus| pane.track_focus(&focus))
             .when_some(find, |pane, find| {
                 pane.relative()

@@ -870,19 +870,11 @@ fn entry(
         .messages(footer);
     // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
     // Keep the scroll bar next to the last column, unless a wide table needs the room.
-    kit::tabs::scope(div(), "library-mode")
+    let reader = kit::layer::scroll_room(pane.note_column(), px(0.));
+    kit::tabs::scope(reader, "library-mode")
         .when_some(span.limit(), |reader, limit| reader.max_w(limit))
         .on_scroll(cx.listener(|root, _, _, _| root.app.library.use_reader()))
-        .flex()
-        .flex_col()
-        .size_full()
         .min_h_0()
-        .relative()
-        // The header is outside the pane body's menu room. Give it the
-        // full reader height and keep its menu clear of the scroll bar.
-        .child(kit::layer::scroll_room_start(px(0.)))
-        .child(pane)
-        .child(kit::layer::room_end())
         .into_any_element()
 }
 
