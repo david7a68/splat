@@ -761,7 +761,7 @@ impl Markdown {
     }
 
     /// The headings that fold in a note (`HeadingFolds`): each heading of the note's own words
-    /// with words under it draws a fold control beside its title, and the rows of a section
+    /// with words under it draws a fold control before its title, and the rows of a section
     /// the caller hides take no room. The blocks, the controls, the find and the jumps keep the
     /// whole note: a fold only hides rows. The hidden sections are compared by their revision.
     pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
@@ -2246,14 +2246,8 @@ impl RenderOnce for Markdown {
                 let element = if let Some((at, table, laid, quotes)) = active {
                     quoted(draw.table(at, table, &laid, Some(area), window, cx), quotes)
                 } else if let Some((at, p, fold)) = heading {
-                    let heading = draw.folding(
-                        at,
-                        (&p.words.text, p.words.line, true),
-                        fold,
-                        area,
-                        window,
-                        cx,
-                    );
+                    let heading =
+                        draw.folding(at, (&p.words.text, p.words.line), fold, area, window, cx);
                     div()
                         .w_full()
                         .relative()
@@ -2274,7 +2268,13 @@ impl RenderOnce for Markdown {
                             act(cell, table::Action::Fallback, window, cx)
                         });
                     }
-                    area
+                    // A literal selection has one input. Keep its first line at
+                    // the heading's edge when it starts on a heading.
+                    if !covered.is_empty() && draw.heading_row(&rows[covered.start]) {
+                        super::fold::title(area, None)
+                    } else {
+                        area
+                    }
                 };
                 (
                     Some(hole.range),
@@ -3042,6 +3042,15 @@ impl Draw {
         was
     }
 
+    /// The heading marker is present even before the section has a body to fold.
+    fn heading_row(&self, row: &Row) -> bool {
+        self.on_heading_fold.is_some()
+            && row.quotes == 0
+            && self.blocks[row.blocks.clone()]
+                .iter()
+                .any(|block| matches!(block, Block::Heading(_)))
+    }
+
     /// One row: its blocks, in the block quotes that hold it, or nothing when none of its blocks
     /// draws. A row of one element is that element. A row in a hole (`hidden`) draws no words,
     /// but a linked paragraph keeps its links' boxes and a table its columns, at no height.
@@ -3059,6 +3068,7 @@ impl Draw {
             stops: _,
         } = row;
         let mut elements = Vec::with_capacity(blocks.len());
+        let heading_row = self.heading_row(row);
         for at in blocks.clone() {
             let block = &self.blocks[at];
             let source = self.source_of(at);
@@ -3189,7 +3199,7 @@ impl Draw {
                                 .border_color(colors().rule)
                                 .px(S)
                         })
-                        .child(self.paragraph(at, paragraph, hidden, window, cx))
+                        .child(self.paragraph(at, paragraph, hidden, heading_row, window, cx))
                         .when(own_spacing, |block| {
                             block.pb(self.spacing).child(super::gap(paragraph.after))
                         })
@@ -3231,12 +3241,13 @@ impl Draw {
                     let heading = match fold {
                         Some(fold) => self.folding(
                             at,
-                            (title, Type::Section.line_px(), false),
+                            (title, Type::Section.line_px()),
                             fold,
                             heading.into_any_element(),
                             window,
                             cx,
                         ),
+                        None if heading_row => super::fold::title(heading.into_any_element(), None),
                         None => heading.into_any_element(),
                     };
                     Some(
@@ -3482,14 +3493,12 @@ impl Draw {
         )
     }
 
-    /// A callout's title words (`words`) after its fold control: a caret that points right
-    /// while it is closed and down while it is open. The control is a Tab stop, and acts at the
-    /// release of a press on it, or at Enter or Space: the reader holds the callout the other
-    /// way (`Folds::press`) and makes its blocks again, so the rows below are placed again.
+    /// A heading or callout keeps its fold control to the left of the first line,
+    /// including while the DM edits the title.
     fn folding(
         &self,
         at: usize,
-        (title, line, editing): (&str, Pixels, bool),
+        (title, line): (&str, Pixels),
         fold: &parse::FoldMark,
         words: AnyElement,
         window: &mut Window,
@@ -3512,7 +3521,7 @@ impl Draw {
                 .is_err(),
             _ => fold.open,
         };
-        let caret = if open { icons::DOWN } else { icons::NEXT };
+        let caret = super::fold::caret(open);
         let control = div()
             .id(self.part(Part::Fold(id)))
             .relative()
@@ -3521,7 +3530,9 @@ impl Draw {
             .items_center()
             .justify_center()
             .size(MIN_TARGET)
-            .mt(((line - MIN_TARGET) / 2.0).max(px(0.0)))
+            .when(!heading, |control| {
+                control.mt(((line - MIN_TARGET) / 2.0).max(px(0.0)))
+            })
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .text_color(c.muted)
@@ -3569,66 +3580,9 @@ impl Draw {
         };
         let control = super::target(control, name);
         if heading {
-            // Keep the control beside the title, reserving its target even on a
-            // wrapped heading. The words start at the same edge as the input.
-            let width = match &self.blocks[at] {
-                // A Setext heading or an edited title can span source lines.
-                // GPUI shapes one line at a time. The control follows the first one.
-                Block::Paragraph(p) if title.contains('\n') => {
-                    let first = title.lines().next().unwrap_or_default();
-                    let mut left = first.len();
-                    let mut runs = runs(&p.words);
-                    runs.retain_mut(|run| {
-                        run.len = run.len.min(left);
-                        left -= run.len;
-                        run.len > 0
-                    });
-                    window
-                        .text_system()
-                        .shape_line(first.to_owned().into(), p.size, &runs, None)
-                        .width
-                        .ceil()
-                }
-                Block::Paragraph(p) => window
-                    .text_system()
-                    .shape_line(p.words.text.clone().into(), p.size, &runs(&p.words), None)
-                    .width
-                    .ceil(),
-                _ => super::measure::width(
-                    window,
-                    Type::Section,
-                    title.lines().next().unwrap_or_default(),
-                ),
-            };
-            let lift = ((line - MIN_TARGET) / 2.0).min(px(0.0));
-            if editing {
-                // Leave the input full width as the DM types. Only the control's
-                // position follows the shaped words.
-                return div()
-                    .relative()
-                    .w_full()
-                    .pr(MIN_TARGET)
-                    .child(words)
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top(lift)
-                            .w_full()
-                            .max_w(width + MIN_TARGET + S)
-                            .child(div().absolute().right_0().child(control)),
-                    )
-                    .into_any_element();
-            }
-            return div()
-                .relative()
-                .max_w(width + MIN_TARGET + S)
-                .pr(MIN_TARGET)
-                .child(words)
-                .child(div().absolute().right_0().top(lift).child(control))
-                .into_any_element();
+            return super::fold::title(words, Some((line, control.into_any_element())));
         }
-        crate::gui::kit::flex_row()
+        flex_row()
             .items_start()
             .child(control)
             .child(div().flex_1().min_w_0().child(words))
@@ -3641,6 +3595,7 @@ impl Draw {
         at: usize,
         paragraph: &Paragraph,
         hidden: bool,
+        heading_row: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -3648,12 +3603,13 @@ impl Draw {
         let words = match (&paragraph.fold, hidden) {
             (Some(fold), false) => self.folding(
                 at,
-                (&paragraph.words.text, paragraph.words.line, false),
+                (&paragraph.words.text, paragraph.words.line),
                 fold,
                 words,
                 window,
                 cx,
             ),
+            _ if heading_row && paragraph.depth == 0 => super::fold::title(words, None),
             _ => words,
         };
         if paragraph.lead.is_none() && paragraph.depth == 0 {

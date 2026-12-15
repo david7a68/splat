@@ -8,10 +8,9 @@
 //!     .on_toggle(cx.listener(|root, open: &bool, _, cx| { root.pages.settings.cookie_help = *open; cx.notify() }))
 //!     .child(kit::body_text("1. Sign in…"))
 //! ```
-use super::{button::element_name, target};
 use crate::gui::icons;
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{Density, ICON_SLOT, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, ICON_SLOT, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,
@@ -82,31 +81,22 @@ impl RenderOnce for Section {
             (Type::Strong, c.text)
         };
         let keyboard = super::focus::own_handle(&self.id, window, cx);
-        let header = div()
-            .id(self.id.clone())
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(Density::Read.control())
-            .pr(S)
-            .rounded(RADIUS_CONTROL)
-            .text_color(color)
-            .role(gpui::Role::Button)
-            .aria_label(self.title.clone())
-            .aria_expanded(open)
-            .child(div().icon_font(Type::Small).w(ICON_SLOT).flex_none().child(
-                SharedString::new_static(if open { icons::DOWN } else { icons::NEXT }),
-            ))
-            .when(self.warning, |header| {
-                header.child(
-                    div()
-                        .icon_font(ty)
-                        .pr(XS)
-                        .flex_none()
-                        .child(SharedString::new_static(icons::WARN)),
-                )
-            })
-            .child(div().ty(ty).child(self.title.clone()));
+        let header = super::fold::header(self.id, self.title.clone(), open, |header| {
+            header
+                .when(self.warning, |header| {
+                    header.child(
+                        div()
+                            .icon_font(ty)
+                            .pr(XS)
+                            .flex_none()
+                            .child(SharedString::new_static(icons::WARN)),
+                    )
+                })
+                .child(div().ty(ty).child(self.title))
+        })
+        .h(Density::Read.control())
+        .pr(S)
+        .text_color(color);
         let header = super::button::action(
             header,
             keyboard,
@@ -129,8 +119,6 @@ impl RenderOnce for Section {
                     })
             },
         );
-        let header = target(header, self.title.clone());
-        let header = target(header, element_name(&self.id));
         v_flex().child(header).when(open, |section| {
             section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
         })

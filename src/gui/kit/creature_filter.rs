@@ -12,11 +12,10 @@
 //!     .entries("spells")
 //!     .on_change(cx.listener(|root, filter: &Filter, _, cx| { root.app.library.set_filter(filter.clone()); cx.notify() }))
 //! ```
-use super::button::element_name;
-use super::{Button, Checkbox, Popover, target};
+use super::{Button, Checkbox, Popover};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
-use crate::gui::theme::{Density, RADIUS_CONTROL, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, ICON_SLOT, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -313,43 +312,23 @@ fn menu(
         let row_id = child(id, format!("fact:{}", facet.label()));
         let keyboard = heading_focus(id, facet, window, cx).tab_stop(true);
         let heading = keyboard.clone();
-        let row =
-            div()
-                .id(row_id.clone())
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .h(Density::Read.control())
-                .px(S)
-                .rounded(RADIUS_CONTROL)
-                .when(here, |row| row.bg(c.selected))
-                .cursor_pointer()
-                .aria_expanded(here)
-                .child(
-                    div()
-                        .ty(Type::Strong)
-                        .text_color(c.text)
-                        .child(word.clone()),
-                )
-                .child(div().icon_font(Type::Body).text_color(c.muted).child(
-                    SharedString::new_static(if here { icons::DOWN } else { icons::NEXT }),
-                ))
-                .on_click(move |_, window, cx| {
-                    if open_facts(&bar, cx).contains(&facet) {
-                        collapse(&bar, facet, &heading, window, cx);
-                    } else {
-                        let open = cx.default_global::<OpenFacts>();
-                        open.0.entry(bar.clone()).or_default().push(facet);
-                        window.refresh();
-                    }
-                });
+        let row = super::fold::header(row_id, word.clone(), here, |row| {
+            row.child(super::text(Type::Strong, c.text, word))
+        })
+        .h(Density::Read.control())
+        .px(S)
+        .when(here, |row| row.bg(c.selected))
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            if open_facts(&bar, cx).contains(&facet) {
+                collapse(&bar, facet, &heading, window, cx);
+            } else {
+                let open = cx.default_global::<OpenFacts>();
+                open.0.entry(bar.clone()).or_default().push(facet);
+                window.refresh();
+            }
+        });
         let row = super::focus::tab_stop(row, &keyboard, super::focus::Ring::Border, window, cx);
-        let row = super::named_target(row, gpui::Role::Button, word);
-        let row = target(
-            row,
-            element_name(&child(id, format!("fact:{}", facet.label()))),
-        );
         // Its hover is its layer's (`kit::surface`), chosen as the layer draws it.
         rows = rows.child(super::surface::hovered(row, true));
         if here {
@@ -360,7 +339,7 @@ fn menu(
             } else {
                 values_block(id, facet, filter, values, on_change).into_any_element()
             };
-            rows = rows.child(div().pl(S).pb(XS).child(block));
+            rows = rows.child(div().pl(S + ICON_SLOT).pb(XS).child(block));
         }
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.

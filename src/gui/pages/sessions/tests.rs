@@ -1346,6 +1346,8 @@ fn plan_scenes_and_their_fold() {
         assert_eq!(scene_rows(), 3, "the scenes show");
         shell.click("3 scenes");
         assert_eq!(folded(&mut shell), Some((3, true)));
+        shell.click("Fold caret: 3 scenes");
+        assert_eq!(scene_rows(), 3, "the caret also opens the scenes");
     }
 }
 
@@ -10209,7 +10211,10 @@ fn editor_find_and_cell_menu_layout() {
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, "The river crossing");
-            set_note(shell, &long_note("## What happened\n"));
+            set_note(
+                shell,
+                &long_note("## What happened\n\n## Camp\n\nAt dusk.\n\n## Next"),
+            );
             shell.click("Note text");
             shell.press("ctrl-home ctrl-f");
             let close = shell.expect_unclipped("Close find");
@@ -10234,7 +10239,23 @@ fn editor_find_and_cell_menu_layout() {
             shell.press("escape");
             shell.click("Note text");
             shell.press("ctrl-home ctrl-shift-[");
-            shell.expect_unclipped("Section: What happened");
+            let active = shell.expect_unclipped("Section: What happened");
+            let next = shell.expect_unclipped("Section: Camp");
+            let title = shell
+                .text_bounds(|text| text == "Camp")
+                .expect("Camp heading");
+            assert!(
+                active.left() == next.left() && next.right() <= title.left(),
+                "fold controls line up before the titles: {active:?} {next:?} {title:?}"
+            );
+            let empty = shell
+                .text_bounds(|text| text == "Next")
+                .expect("empty section");
+            assert_eq!(
+                empty.left(),
+                title.left(),
+                "empty and foldable headings line up"
+            );
             assert!(!painted(shell, "The ferryman waits by the reeds."));
             shell.capture(&format!("editor-find-and-fold__closed__{dims}"));
             set_note(shell, "At dusk.\n\n| Watch |\n| --- |\n| brdge |");

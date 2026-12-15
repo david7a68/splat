@@ -551,11 +551,7 @@ fn stock_row(
             cx,
         );
         if let Some((_, label)) = toggle {
-            let icon = if inv.collapsed(id) {
-                icons::NEXT
-            } else {
-                icons::DOWN
-            };
+            let icon = kit::fold::caret(!inv.collapsed(id));
             line = line.child(
                 kit::IconButton::new(
                     ElementId::Name(format!("inventory-toggle-{id}").into()),

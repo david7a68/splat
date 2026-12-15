@@ -644,11 +644,7 @@ fn roster_column(
         let label = party_label(&party);
         column = column.child(kit::button::inset_toolbar(
             kit::Button::quiet("roster-party", label.clone())
-                .icon(if open {
-                    icons::DOWN
-                } else {
-                    icons::phosphor::CARET_RIGHT
-                })
+                .icon(kit::fold::caret(open))
                 .name(format!(
                     "{} {label}",
                     if open { "Collapse" } else { "Expand" }
