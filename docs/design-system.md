@@ -5547,8 +5547,9 @@ Timeline work.
   the NPC and links it at the command. The image command opens the system file chooser. The chosen images replace the
   command in one edit. Cancel leaves the command as typed. The command list uses compact rows
   (`MIN_TARGET`, 24 px) so all four commands fit below the caret in the session note.
-  The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
-  line. `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.
+  The letters typed after the `/` narrow the list (`/generate n` too). Up from the first match selects
+  the last. Down from the last selects the first. With only the `/` and no selection, Enter ends the line.
+  `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.
   Type `/table` for three rows and three columns or `/4x3` or `/table 4x3` for four rows and three columns.
   The first row holds the headings. Show the size once, beside the grid when it fits and in the
   command hint otherwise. The picker accepts up to 10,000 cells.

@@ -37,6 +37,7 @@ pub(super) fn walking(window: &Window) -> bool {
 pub struct KeyList {
     scroll: UniformListScrollHandle,
     active: Option<usize>,
+    pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
     /// A page list's objects (`Keys::rows`), kept apart so a list stays small in a page's state.
     objects: Box<Objects>,
@@ -234,6 +235,13 @@ impl KeyList {
         from_field: bool,
     ) -> Option<ListEffect> {
         let command = ListCommand::from_key(keystroke, from_field)?;
+        let command = match (command, self.active(count)) {
+            (ListCommand::Up, Some(0)) if self.wrap_arrows => ListCommand::Last,
+            (ListCommand::Down, Some(row)) if self.wrap_arrows && row + 1 == count => {
+                ListCommand::First
+            }
+            _ => command,
+        };
         let effect = command.effect(self.active.into(), count, page)?;
         self.apply(effect);
         Some(effect)

@@ -11423,6 +11423,12 @@ fn the_link_picker() {
         words(&pair),
         "Met and/ [[Creatures/Cinder Wolf|Cinder Wolf]]"
     );
+    shell.type_text(" /");
+    shell.press("up down enter");
+    assert!(
+        words(&pair).ends_with(" [["),
+        "Down wraps from the last command to Link a note"
+    );
     // Ctrl+K on selected words: the link shows them exactly; white space stays outside it.
     pair.reset(&mut shell, Which::Note, "We saw the wolf .", 10..16, false);
     shell.press("ctrl-k");
@@ -11610,6 +11616,14 @@ fn table_cells_in_a_note() {
     assert!(!pair.note_words.borrow().contains("Third"));
     shell.press("ctrl-shift-z ctrl-shift-z");
     assert!(pair.note_words.borrow().contains("| Third |  |  |"));
+
+    pair.reset_note_at(&mut shell, original, 8);
+    shell.type_text("/i");
+    shell.press("up enter");
+    assert!(
+        pair.note_words.borrow().contains("| --- | --- | --- |"),
+        "Up wraps from Image to Insert table in the filtered commands"
+    );
 }
 
 #[test]
