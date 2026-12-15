@@ -21,7 +21,7 @@ pub(crate) mod test_rows;
 
 #[cfg(test)]
 pub(super) use section::editor_of;
-pub(crate) use section::{Composing, Offered, composing};
+pub(crate) use section::{Composing, Offered, poll_editor};
 pub(super) use section::{composing_in, save_key};
 
 #[cfg(test)]

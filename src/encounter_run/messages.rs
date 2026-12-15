@@ -39,7 +39,7 @@ impl Run {
                 None
             }
             RunPress::ToPackages => {
-                self.page.wants_packages = true;
+                self.page.request_packages();
                 None
             }
             RunPress::DismissUnread => {

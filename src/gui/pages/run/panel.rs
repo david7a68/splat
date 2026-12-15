@@ -3,7 +3,9 @@
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::ad_hoc::ArrivalFocus;
-use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
+use crate::encounter_run::{
+    Command, FocusTarget, MAX_FROM_SHEET, Panel, Participant, Phase, RowFocus, Run, view,
+};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -38,7 +40,7 @@ pub(super) fn creature_list(
     cx: &mut Context<SplatRoot>,
 ) -> Option<CreatureList> {
     let run = root.app.encounters.run().filter(|run| {
-        run.page.panel == Panel::Groups && !run.page.hide_panel && run.ad_hoc.picked.is_none()
+        run.page.panel() == Panel::Groups && !run.page.hide_panel() && run.ad_hoc.picked.is_none()
     })?;
     let (matches, shown) = run.creature_matches();
     let count = matches.len();
@@ -125,7 +127,7 @@ pub(super) fn render(
     panel: Panel,
     width: Pixels,
     arrival_lines: Vec<PlainLine<view::ArrivalPress>>,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -134,7 +136,7 @@ pub(super) fn render(
     let index = if panel == Panel::Reference {
         run.panel_row()
     } else {
-        run.page.selected
+        run.page.selected()
     };
     let Some(p) = run.state().participants.get(index) else {
         return div().into_any_element();
@@ -170,7 +172,7 @@ pub(super) fn render(
             top = top.children(reading.shortcuts(&scroll, |name| {
                 kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
             }));
-        } else if panel == Panel::Reference && run.page.sheet_page == 1 {
+        } else if panel == Panel::Reference && run.page.sheet_page() == 1 {
             actions = !run.chips(index).is_empty();
         }
         if panel == Panel::Reference {
@@ -262,13 +264,20 @@ pub(super) fn render(
     };
     body = match panel {
         Panel::Reference => body.child(reference(root, run, index, cx)),
-        Panel::Conditions => body.child(conditions(
-            run,
-            index,
-            inner - theme::SCROLL_BAR_WIDTH,
-            root.pages.run.conditions_focus.as_ref(),
-            cx,
-        )),
+        Panel::Conditions => {
+            if run.page.wants_row(&p.key, RowFocus::Conditions)
+                && let Some(handle) = &root.pages.run.conditions_focus
+            {
+                window.focus(handle, cx);
+            }
+            body.child(conditions(
+                run,
+                index,
+                inner - theme::SCROLL_BAR_WIDTH,
+                root.pages.run.conditions_focus.as_ref(),
+                cx,
+            ))
+        }
         Panel::Record => body
             .children(changes_block(p))
             .child(record(run, index, window, cx)),
@@ -338,10 +347,10 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         format!("Close {title}"),
     )
     .on_click(on_run(cx, |run| {
-        if run.page.panel == Panel::Groups {
+        if run.page.panel() == Panel::Groups {
             run.close_arrivals();
         } else {
-            run.page.panel = Panel::Reference;
+            run.page.show(Panel::Reference);
         }
     }))
 }
@@ -388,17 +397,17 @@ fn tabs<const N: usize>(
     let chosen = panels
         .iter()
         .position(|panel| {
-            !run.page.hide_panel
-                && (*panel == run.page.panel
-                    || (run.page.reading_column
+            !run.page.hide_panel()
+                && (*panel == run.page.panel()
+                    || (run.page.reading_column()
                         && *panel == Panel::Reference
-                        && matches!(run.page.panel, Panel::Log | Panel::Encounter)))
+                        && matches!(run.page.panel(), Panel::Log | Panel::Encounter)))
         })
         .unwrap_or(usize::MAX);
     kit::Segmented::new(id, labels, chosen).on_select(kit::on_edit(cx, move |root, at: &usize| {
         if let Some(run) = root.app.encounters.run_mut() {
-            run.page.panel = panels[*at];
-            run.page.close_lookup |= run.page.hide_panel;
+            run.page.show(panels[*at]);
+            run.page.make_room();
         }
     }))
 }
@@ -495,7 +504,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
     if run.state().phase == Phase::Setup {
         names.sort_by_key(|(index, _)| {
             (
-                *index != run.page.selected,
+                *index != run.page.selected(),
                 run.syncs()[index].state() != SyncState::Conflict,
             )
         });
@@ -721,10 +730,10 @@ fn sheet(
         .copied()
         .filter(|(page, _)| *page != 2 || spells)
         .collect();
-    let page = if !spells && run.page.sheet_page == 2 {
+    let page = if !spells && run.page.sheet_page() == 2 {
         0
     } else {
-        run.page.sheet_page
+        run.page.sheet_page()
     };
     let chosen = pages.iter().position(|(at, _)| *at == page).unwrap_or(0);
     let numbers: Vec<usize> = pages.iter().map(|(at, _)| *at).collect();
@@ -741,7 +750,7 @@ fn sheet(
                 if let Some(run) = root.app.encounters.run_mut()
                     && let Some(page) = numbers.get(*at)
                 {
-                    run.page.sheet_page = *page;
+                    run.page.show_sheet_page(*page);
                 }
             })),
         )
@@ -890,7 +899,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
             .pl(theme::S)
             .child(armed_controls(&armed, cx));
         let mut detail = kit::h_flex().gap(theme::XS);
-        if actor != run.page.selected {
+        if actor != run.page.selected() {
             let kind = if sheet { "sheet" } else { "stat block" };
             let label = format!("{} · {kind}", run.state().participants[actor].shown_name());
             detail = detail.child(kit::target(
@@ -1031,7 +1040,7 @@ pub(super) fn compact_actions(
             .into_any_element();
     }
     let chips = run.chips(row);
-    let death_saves = run.state().participants[run.page.selected].shows_death_saves();
+    let death_saves = run.state().participants[run.page.selected()].shows_death_saves();
     let mut line = kit::h_flex()
         .relative()
         .child(kit::markdown::select::entry(
@@ -1044,7 +1053,7 @@ pub(super) fn compact_actions(
     if death_saves {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
-            .on_click(on_run(cx, |run| run.page.close_lookup = true));
+            .on_click(on_run(cx, |run| run.page.request_close_lookup()));
         room -= saves.leading_width(window) + theme::XS;
         line = line.child(kit::button::toolbar(saves));
     }
@@ -1232,14 +1241,13 @@ fn conditions(
                         )
                         .placeholder("Other effect…")
                         .name("Other effect")
-                        .focus(run.page.focus_other_effect)
+                        .focus(run.page.wants_row(&key, RowFocus::OtherEffect))
                         .on_change(kit::on_edit(cx, move |root, words: &str| {
                             if let Some(run) = root.app.encounters.run_mut() {
                                 run.effect_fields
                                     .entry(typing.clone())
                                     .or_default()
                                     .edit(words);
-                                run.page.focus_other_effect = false;
                             }
                         }))
                         .on_enter(super::plain(cx, move |root, _, cx| add(root, cx)))
@@ -1247,7 +1255,8 @@ fn conditions(
                         .on_escape(super::plain(cx, move |root, _, cx| {
                             if let Some(run) = root.app.encounters.run_mut() {
                                 run.effect_fields.remove(&escaping);
-                                run.page.focus_amount = run.state().phase == Phase::Running;
+                                run.page.focus = (run.state().phase == Phase::Running)
+                                    .then_some(FocusTarget::Amount);
                             }
                             cx.notify();
                         })),
@@ -1450,9 +1459,7 @@ fn record(
                                 text,
                             )
                             .placeholder("Total")
-                            .focus_selected(
-                                run.page.focus_field == Some(index) && !run.initiative_open(),
-                            )
+                            .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
                             .name(format!("Initiative for {}", p.name))
                             .on_change(kit::on_edit(cx, move |root, words: &str| {
                                 if let Some(run) = root.app.encounters.run_mut() {
@@ -1498,7 +1505,7 @@ fn record(
                         )
                         .placeholder("What happened")
                         .name("DM note")
-                        .focus(run.page.focus_note)
+                        .focus(run.page.wants_row(&p.key, RowFocus::Note))
                         .on_change(kit::on_edit(cx, move |root, words: &str| {
                             if let Some(run) = root.app.encounters.run_mut() {
                                 run.note_fields.insert(note_key.clone(), words.to_owned());
@@ -1549,8 +1556,6 @@ fn submit_note(run: &mut Run, index: usize, key: &str) {
         .filter(|note| !note.trim().is_empty())
     {
         run.run_command(Command::Note(index, note.clone()));
-        run.page.focus_amount = false;
-        run.page.focus_note = true;
     }
 }
 
@@ -1589,7 +1594,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                 )
                 .placeholder("Amount")
                 .name(format!("Heal {} by", p.name))
-                .focus(run.page.focus_heal)
+                .focus(run.page.wants_row(&p.key, RowFocus::Heal))
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         run.heal_fields.insert(typing.clone(), words.to_owned());
@@ -1655,7 +1660,7 @@ fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEle
                 )
                 .placeholder("Red base")
                 .name(format!("Tag for {}", p.name))
-                .focus(run.page.focus_tag)
+                .focus(run.page.wants_row(&p.key, RowFocus::Tag))
                 .on_change(
                     cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
                         if let Some(run) = root.app.encounters.run_mut() {
@@ -1781,7 +1786,7 @@ fn sync_settings(
             .gap(theme::XS)
             .child(
                 kit::Link::new("run-sync-connect", "Connect D&D Beyond")
-                    .on_click(on_run(cx, |run| run.page.wants_sign_in = true)),
+                    .on_click(on_run(cx, |run| run.page.request_sign_in())),
             )
             .into_any_element();
     }
@@ -1805,10 +1810,10 @@ pub(super) fn reading_column(
     height: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    let (id, top) = match run.page.panel {
+    let (id, top) = match run.page.panel() {
         Panel::Log | Panel::Encounter => (
-            body_id(run, run.page.panel, run.page.selected),
-            heading(run.page.panel, cx),
+            body_id(run, run.page.panel(), run.page.selected()),
+            heading(run.page.panel(), cx),
         ),
         _ => (
             format!("run-recent-log-{}", run.id()),
@@ -1818,7 +1823,7 @@ pub(super) fn reading_column(
         ),
     };
     let scroll = root.pages.run.panel_scroll(&id);
-    let body = match run.page.panel {
+    let body = match run.page.panel() {
         Panel::Log => log(&root.pages.run, run, cx),
         Panel::Encounter => prep(run, &scroll, cx),
         _ => {
@@ -1963,13 +1968,22 @@ fn arrivals_list(
         .pages
         .run
         .arrivals_list(offer.serial, 1 + offer.items().len());
-    if run.ad_hoc.focus.get().is_some() {
-        state.scroll_to(gpui::ListOffset {
+    // The virtual list builds its fields after the rest of this frame.
+    let focus = match run.page.focus {
+        Some(FocusTarget::Arrival(target)) => Some(target),
+        _ => None,
+    };
+    match focus {
+        Some(ArrivalFocus::Search | ArrivalFocus::Hp) => state.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: Pixels::ZERO,
-        });
-    } else if let Some(at) = offer.focus.get().and_then(|id| offer.item_of(id)) {
-        state.scroll_to_reveal_item(1 + at);
+        }),
+        Some(ArrivalFocus::Group(id)) => {
+            if let Some(at) = offer.item_of(id) {
+                state.scroll_to_reveal_item(1 + at);
+            }
+        }
+        None => {}
     }
     let entity = cx.entity().downgrade();
     kit::virtual_list::measured_column("run-arrivals", &state, move |at, window, cx| {
@@ -1987,8 +2001,8 @@ fn arrivals_list(
                         return div().into_any_element();
                     };
                     match at.checked_sub(1) {
-                        None => arrivals_top(run, creatures, room, window, cx),
-                        Some(at) => arrival_item(run, at, room, window, cx),
+                        None => arrivals_top(run, creatures, focus, room, window, cx),
+                        Some(at) => arrival_item(run, at, focus, room, window, cx),
                     }
                 })
             })
@@ -2007,6 +2021,7 @@ fn arrival_block(room: Pixels) -> Pixels {
 fn arrivals_top(
     run: &mut Run,
     creatures: Option<CreatureList>,
+    focus: Option<ArrivalFocus>,
     room: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -2018,7 +2033,7 @@ fn arrivals_top(
         .gap(theme::XS)
         .pb(theme::XS)
         .max_w(theme::LIST_MEASURE);
-    column = column.child(creature_form(run, creatures, window, cx));
+    column = column.child(creature_form(run, creatures, focus, window, cx));
     if run.arrival_now() == Some(crate::encounter_run::Arrival::Creature) {
         column = column.child(kit::target(
             kit::v_flex().children(arrivals_footer(super::arrival_result(run), cx)),
@@ -2051,7 +2066,7 @@ fn arrivals_top(
                             .opens_form()
                             .plain()
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.page.wants_new_group = true)),
+                            .on_click(on_run(cx, |run| run.page.request_new_group())),
                     ),
             )
             .into_any_element();
@@ -2071,7 +2086,7 @@ fn arrivals_top(
                     if let kit::picker::Pick::Row(id) = pick
                         && let Some(run) = root.app.encounters.run_mut()
                     {
-                        run.arrival_offer.pick(id);
+                        run.pick_group(id);
                     }
                     cx.notify();
                     kit::Answer::Took
@@ -2084,6 +2099,7 @@ fn arrivals_top(
 fn arrival_item(
     run: &Run,
     at: usize,
+    focus: Option<ArrivalFocus>,
     room: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -2098,7 +2114,14 @@ fn arrival_item(
             .child(kit::group_heading(title, *count, false))
             .into_any_element(),
         Some(crate::encounter_run::ArrivalItem::Group(group)) => item
-            .child(group_row(run, group, arrival_block(room), window, cx))
+            .child(group_row(
+                run,
+                group,
+                focus == Some(ArrivalFocus::Group(group.id)),
+                arrival_block(room),
+                window,
+                cx,
+            ))
             .child(kit::rule())
             .into_any_element(),
         None => div().into_any_element(),
@@ -2287,6 +2310,7 @@ pub(super) fn group_drop_zone(
 fn group_row(
     run: &Run,
     group: &crate::encounter_run::RunGroup,
+    focus: bool,
     block: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -2298,11 +2322,6 @@ fn group_row(
     let blocked = run.add_waits_words(group);
     let blank = run.group_blank_initiative(group);
     let total = run.group_totals.get(&id).cloned().unwrap_or_default();
-    // A group just chosen in Find a group: its total takes the keyboard, for one frame.
-    let focus = run.arrival_offer.focus.get() == Some(id);
-    if focus {
-        run.arrival_offer.focus.set(None);
-    }
     let small = |words: &str| super::measure::width(window, Type::Small, words);
     // A title leads with the drag glyph, drawn as its own icon before the name (`grip`): it is
     // measured as it is drawn, the icon, the gap, then the name.
@@ -2547,12 +2566,12 @@ fn escape_arrival(
 fn creature_form(
     run: &Run,
     creatures: Option<CreatureList>,
+    focus: Option<ArrivalFocus>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
-    let focus = run.ad_hoc.focus.take();
     if let Some(picked) = run.ad_hoc.picked.clone() {
         column = column
             .child(
@@ -2566,7 +2585,7 @@ fn creature_form(
                         kit::Button::quiet("run-creature-change", "Change")
                             .name("Choose another creature")
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.ad_hoc.change_creature())),
+                            .on_click(on_run(cx, Run::change_creature)),
                     ),
             )
             .child(kit::secondary_text(picked.detail.clone()));
@@ -2583,14 +2602,14 @@ fn creature_form(
                         icons::CLOSE,
                         "Clear the creature search",
                     )
-                    .on_click(on_run(cx, |run| run.ad_hoc.change_creature()))
+                    .on_click(on_run(cx, Run::change_creature))
                 })))
                 .focus(focus == Some(ArrivalFocus::Search))
                 .on_escape(escape_arrival(cx, |run| {
                     if run.ad_hoc.query.is_empty() {
                         return false;
                     }
-                    run.ad_hoc.change_creature();
+                    run.change_creature();
                     true
                 }))
                 .on_change(kit::on_edit(cx, |root, words: &str| {

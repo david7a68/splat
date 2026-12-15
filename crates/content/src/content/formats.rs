@@ -742,6 +742,47 @@ impl Readable {
         self.resolve_kept(raw, &keep)
     }
 
+    fn link_target(raw: &str) -> Option<&str> {
+        let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
+        Some(
+            link.split(['|', '#'])
+                .next()?
+                .trim()
+                .trim_end_matches(".md"),
+        )
+    }
+
+    /// Copying a folder used to apply one redirect per entry in order. Keep
+    /// the first match across all spellings, including names shared by two
+    /// files. Ordinary editing still rejects ambiguous names in `resolve`.
+    pub fn first_copy_target(&self, mut raw: &str) -> Option<usize> {
+        let mut first = None;
+        while let Some(target) = Self::link_target(raw) {
+            first = first
+                .into_iter()
+                .chain(
+                    self.by_file
+                        .get(&fold(target))
+                        .and_then(|v| v.first())
+                        .copied(),
+                )
+                .min();
+            raw = target;
+        }
+        [
+            first.as_ref(),
+            self.by_key.get(raw).and_then(|v| v.first()),
+            uuid::Uuid::parse_str(raw)
+                .ok()
+                .and_then(|id| self.by_id.get(&id)?.first()),
+            self.by_name.get(&fold(raw)).and_then(|v| v.first()),
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .min()
+    }
+
     fn resolve_kept(
         &self,
         raw: &str,
@@ -749,13 +790,7 @@ impl Readable {
     ) -> Result<uuid::Uuid, String> {
         let ambiguous =
             |many: usize| format!("Requirement {raw} matches {many} entries; use a link");
-        if let Some(link) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-            let target = link
-                .split(['|', '#'])
-                .next()
-                .unwrap_or(link)
-                .trim()
-                .trim_end_matches(".md");
+        if let Some(target) = Self::link_target(raw) {
             return match self.found(&self.by_file, target, keep).as_slice() {
                 [entry] => Ok(entry.id),
                 [] => self.resolve_kept(target, keep),

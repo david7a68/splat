@@ -385,11 +385,11 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | HP (`hp`) | `hp::readout(hp, max, current: Type, max: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | HP at a glance. Colour is never the only sign |
 | Portrait (`portrait`) | `portrait(Option<&Path>, name, size) -> Div` | A round picture, or the name's initial on a quiet disc |
 | Empty state (`empty`) | `empty_state(glyph, title, body, Option<action>)`, `empty::with_link(glyph, title, (before, link, after), action)`, `empty::beside_form(glyph, title)`, `empty::steps(buttons)` | An empty pane or page: icon, serif title with no full stop (`Nothing planned yet`), purpose and one next step, at the top with normal padding. Keep punctuation with a link. Omit the invitation to create while the creation form is open. Separate first steps by `L` across and `S` down. A page’s own empty state comes from `pages::page_empty(page, …)`: its body starts with the page’s purpose line (`Page::purpose`, one line per page), and the no-campaign state uses the same line |
-| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::page_header_for(heading, actions, last_column)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
+| Page header (`title`) | `page_header(title, Option<context>, Vec<title::Action>)`, `page_header_with(title, Option<AnyElement>, actions)`, `title::planned_header(heading, actions, last_column, extra_rows)` | Use a text context, a status or a custom heading such as the session picker. The header includes the rule and `L` below it. See [Title lines](#title-lines) |
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (Packages' column, the run's arrivals; a page list of such rows is a key list's `keys.measured`; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, \|root, row, window, cx\| Option<Row>, cx)` (it marks each row `listed`; the row says whether it is `selected`), `keys.list_of(id, name, root, row_height, rows, cx)` (rows the caller makes whole, such as a package's entries with their boxes), `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column), `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights) or `keys.column(id, name, root, rows, window, cx)` (a few rows made whole, as tall as they are: Lookup's recent entries, the Library's sections); `.opens_as_it_moves(\|root, row, window, cx\| …)` opens each row as the arrows reach it (Lookup's results); `keys.set_active(root, row)` makes a row active from outside (a new search's opened match); `keys.page_key(root, keystroke, window, cx)` gives the list a key the page heard while nothing had the keyboard (the Library's page area); `.rows` takes any `RowIds` (a page's own index of its rows, such as the Library's `ListRows`); the page keeps a `KeyList` in its GPUI state and calls `reset()` when the rows change | Every list of a page (World, Timeline, Party, the Encounters ledger, Sessions and its templates, Library and its sections, Lookup's results and recent entries, Packages and a package's entries, the run's creature search, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). A row is `listed` only with the mark a key list gives (`keys.listed()`, a `kit::Listed`), so a list of listed rows is a key list. The design lint counts the ways around it (`list-row-by-hand`): a page's pressed `Row` that is not `listed`, the mark made by hand (`Listed::by_hand`, for a list whose keys another part owns), and a page's own column of rows (`uniform_column`, `measured_column`); the allowlist names each exception. One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. The active row comes into view. Tab leaves the list. Its rows are `Row::listed(keys.listed())`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, \|root, row, window, cx\| Option<Row>, cx)` (it marks each row `listed`; the row says whether it is `selected`), `keys.list_of(id, name, root, row_height, rows, cx)` (rows the caller makes whole, such as a package's entries with their boxes), `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column), `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights) or `keys.column(id, name, root, rows, window, cx)` (a few rows made whole, as tall as they are: Lookup's recent entries, the Library's sections); `.opens_as_it_moves(\|root, row, window, cx\| …)` opens each row as the arrows reach it (Lookup's results); `keys.set_active(root, row)` makes a row active and brings it into view, while `keys.track_active(root, row)` sets it without scrolling; `keys.page_key(root, keystroke, window, cx)` gives the list a key the page heard while nothing had the keyboard (the Library's page area); `.rows` takes any `RowIds` (a page's own index of its rows, such as the Library's `ListRows`); the page keeps a `KeyList` in its GPUI state and calls `reset()` to clear the active row when starting a new list or search | Every list of a page (World, Timeline, Party, the Encounters ledger, Sessions and its templates, Library and its sections, Lookup's results and recent entries, Packages and a package's entries, the run's creature search, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). A row is `listed` only with the mark a key list gives (`keys.listed()`, a `kit::Listed`), so a list of listed rows is a key list. The design lint counts the ways around it (`list-row-by-hand`): a page's pressed `Row` that is not `listed`, the mark made by hand (`Listed::by_hand`, for a list whose keys another part owns), and a page's own column of rows (`uniform_column`, `measured_column`); the allowlist names each exception. One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. Keyboard navigation brings the active row into view. Refreshing the list keeps the scroll position. Tab leaves the list. Its rows are `Row::listed(keys.listed())`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
 | Key table (`key_table`) | Use `kit::key_table::actions! { pub(super) Action, KEYS { Next [Chord::Plain("n")] => "Next turn", } }` for one row per action. For several rows per action use `KeyRow::new(action, chords, words)` in a constant slice. Use `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`; `Section::in_field` for a text field's own keys) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `CtrlAlt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, `CtrlAltArrows`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; a text field's own rows, bound in its own deepest context, meet only that field's other rows; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).flush().child(..)`, `Pane::form(id, &scope).child(..).messages(lines)`, `Pane::editor(id, &scope, header, body).messages(lines)`. Use `.note_column()` for the Session draft, the Notes panel, World notes and file repair, and the open Library entry. The pane fills the width its neighbours leave. They own the splitters. Keep the Notes panel’s gutters inside its Undo scope with `.inset()`. Use `.fixed()` when the body owns its scroll or `.scroll(&ScrollHandle)` for a tracked column. Use `.scroll_ruled(&ScrollHandle)` for a tracked column with a foot rule. `ListDetail::new(id, ListSize::new(key, width, min..max), list).detail(reader)` | Task columns with splitters; messages in the footer. `ListSize` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `ListDetail` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, `.groups(first, second)`, `FormLayout::pair(first, second)`, `.with_instructions(fields, instructions)`, `.settings(first, second, together, scroll)` | Use groups for a single scroll, pairs for related fields and settings for two groups that can scroll separately. Pass the settings layout’s scopes to the groups before calling `.draw(first, second)`. |
@@ -425,7 +425,9 @@ window's state does not go in one.
 - A menu knows each choice by its identity, never by its place. A choice of the app's own words is
   its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
   (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
-  encounters of one name stay two choices. Two choices of one menu with one identity stop a debug
+  encounters of one name stay two choices. An open drop-down gives each key one element id for
+  both the row and its keyboard focus. Reordering or renaming a choice keeps this id.
+  Two choices of one menu with one identity stop a debug
   build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
   a key can act on the choice in its place.
 - A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
@@ -446,16 +448,13 @@ window's state does not go in one.
   (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
 - On Session, keep the title picker and the view selector over the first column. Align Record and
   its consent with the draft, even on a second line. The comparison picker stays in its reader.
-  During recording, the clock and Stop use the page header. Reserve a second line before
-  recording when the header has less than three minimum panel widths available. If the DM
-  hid the party bar, first set aside the width of Show party and its gap. Otherwise, starting
-  play can remove that button. Longer titles, elapsed times and warnings can still wrap.
-  With two lines, put Templates, Show party and Play beside the title to leave the second line
-  for recording controls and More. Give the title editor a full line. On a page narrower than
-  two panels, keep the actions below the picker until recording starts. Then drop their leading
-  icons beside the title and shorten Return to play and Stop recording to Return and Stop.
-  Keep their full names for hover and keyboard focus. Open the
-  live More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
+  [Measure both recording states](#recording-and-processing) before drawing the header.
+  Include Show party when the party bar can be hidden. Keep the actions together below the
+  title when they fit there. If they need more room, move Templates, Show party and Play
+  beside the title when the session number still fits. Give the title editor a full line.
+  In tight space, drop the leading icons beside the title and shorten Return to play and
+  Stop recording to Return and Stop. Keep their full names for hover and keyboard focus.
+  Open the More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
   strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
   In a wider strip, let the menu text wrap.
 - A menu is never wider than its room. A menu that opens at a place rather than a control (the note
@@ -466,7 +465,9 @@ window's state does not go in one.
   at any width. Each row opens and closes on its own, so a press moves no row above it and the pressed row
   stays under the pointer (G1b). The rows scroll in the menu when the open ones are taller than 60% of the
   window. Each row tells a screen reader whether it is open, and Tab reaches each row and then its open
-  choices. A click inside keeps the menu open; a click outside it closes it. Escape closes the last opened
+  choices. Each checkbox uses the caret column. Keep the count visible. When a value needs more room,
+  shorten it with an ellipsis and show the full value and count on hover and keyboard focus.
+  A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
   row first, one per press, and the menu when none is open. The rows open again as the DM left them.
 - One submenu in a menu (Move to) matches quiet `Read` actions: `S` horizontal padding, `Strong` type and
   `Read` height. It ends with the icon set's muted caret (`icons::NEXT`).
@@ -608,6 +609,9 @@ window's state does not go in one.
 - The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
   DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
   kit draws its own over it (`field::caret_mark`); a part that shows a text area adds the mark.
+- A press in a one-line field belongs to that field. It does not select a row around it.
+  Use `kit::row_control` for a control inside a clickable row. Releasing on the rest of
+  the row cancels the press.
 - A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height, so a field and the button
   beside it share a top and a bottom. Its words start `S` inside the edge, where a drop-down's do
   (`XS` in a `tight` field: an amount, dice).
@@ -809,6 +813,11 @@ Use the following order for Add folder, Create package and Register a copy in Ma
 
 ### Lists and rows
 
+- Use `kit::Pager` for a list with several pages. Give each section a stable key.
+  Keep Previous and Next in that order, then the count. Disable a direction at its end
+  and give the reason on hover and keyboard focus. Omit both buttons for one page.
+  Put the controls above rows that can change height or in a fixed pane footer.
+  A page turn must not put a different action under the pointer.
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
 - A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
@@ -867,7 +876,11 @@ Use the following order for Add folder, Create package and Register a copy in Ma
   once. The window keeps 256 places; the least recently used leaves first.
 - A long list that builds only its rows in view and is walked by the keyboard (a search's matches) is a
   key list (`kit::key_list`): one Tab stop, one active row that the arrows, Page Up, Page Down, Home and
-  End move into view, and Enter or Space acts on it. A page does not keep a second active row or scroll
+  End move into view, and Enter or Space acts on it. When rows move after a fold or a data refresh,
+  keep the keyboard on the same object without scrolling to it. This also applies to open pickers and
+  Lookup results. Use `KeyList::replace_results` when the source restores the chosen row from a new
+  set of results. Only a new search or an explicit open scrolls to the choice. When resizing changes
+  the column count, keep a visible active row in view. A page does not keep a second active row or scroll
   for such a list. Every list of a page uses `kit::Keys`. F1 shows navigation and how to find actions.
   Shift+F10, the Menu key and a right-click show the selected row’s commands and shortcuts when it has
   any. On rows that support Lookup, Ctrl+click or a middle click opens the object beside the page.
@@ -1548,6 +1561,8 @@ than a form with many fields.
 - **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
   write. Use quiet status text for progress and success. Keep the last confirmed status during a
   quick write. Show `Saving draft` if a write still runs at the next one-second poll.
+  If a note reaches disk but the system cannot confirm the folder change, show a warning and
+  offer a retry. Keep the warning beside any later save error until a write or reload succeeds.
   `Draft saved locally` in the rail means a copy is safe on this computer. For a single settings
   draft, put that confirmation in its link’s hint. Keep all fields of a form together until Save writes them to the
   file. Its row can still say `Unsaved` or `Invalid`. Only a successful file save earns `Saved`. In the rail, `Draft not read` and `Draft not saved` open
@@ -2116,8 +2131,9 @@ menu, link each file problem to its entry or the package's About row. Use the re
 when available and keep the original error on hover. Wrap long links. Leave problems without a
 file as text. List files with broken links last, one link per file with the path and count.
 Show up to five issues per page, even when several belong to one file. For multiple pages, show
-`Page N`, `Previous` and `Next`. Only the popover scrolls. Cap its width at `READER_MEASURE`
-and open it under the count. Keep this menu and `Packages` inside the column, clear of the
+`Previous`, `Next` and `Page N`. Only the popover scrolls. Cap its width at `READER_MEASURE`
+and open it under the count. On multiple pages, keep the same width and put the controls
+above the files. Keep this menu and `Packages` inside the column, clear of the
 scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
 and list the files as text. For a draft, name the entry that needs a decision. Check again
 on press so a stale row cannot open a different file.
@@ -2501,7 +2517,10 @@ says `Undo`. Its hint and accessible name give the full action. For one repair, 
 name. The full action is `Undo separate entry` in Library, `Undo separate session` in Sessions and
 `Undo separate <file>` in the encounter and group editors. For several repairs, the message and the
 full action give the path from the folder. Use full paths when two folders have the same relative path.
-In Sessions, refuse a repair if the copy is outside the current session folder. Say why.
+Each repair choice keeps the campaign or package, its folder, the relative path and the ID the file claimed.
+Check these before saving a draft and again in the bytes to change. Check every file of a folder repair before
+writing the first one. If a copy no longer matches, name the file and leave it alone. In Sessions, also refuse
+a copy outside the current session folder.
 A successful Undo, a new action on that file, a save of that file or a reload that confirms a change
 ends its result. A failed Undo keeps the result and says why. In the encounter and group editors, the creature search shows the
 campaign’s repairs and any failure in the editor’s footer. Folder repairs use `separate
@@ -2828,6 +2847,7 @@ Tab reaches the selected view. Left and Right switch views. Keep the open note w
 Each view remembers its own search and filters. Outline and Storylines also remember their grouping.
 **Places** nests entries under their current place. Align sibling names at every level.
 Reserve the fold column for leaves too. Omit that column in the flat **No place** group after the tree.
+Opening or closing a location or group keeps the list in place and the same note open.
 Omit the **Places** heading when the tree stands alone. With other groups, count all notes in
 the tree, including those under folded places. **Types** groups entries by kind or folder.
 **Directory** shows summaries, types and immediate places in a wider list. **Only here** filters to
@@ -5184,8 +5204,11 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   loses the keyboard, or the window is no longer the active one. At the release the head is the character
   under the pointer on that frame. In Source, select exactly the Markdown between the two ends.
   In Formatted, take both marks of a pair or neither (a link, a wikilink, an image, emphasis,
-  strong, strikethrough, a code span). Take an HTML block, a comment or a managed block whole,
-  and a table's rows whole at the ends. List and heading marks are no pairs. Then, in one move, it
+  strong, strikethrough, a code span). A drag between two drawn rows takes a link whole even
+  when another paragraph is open. A drag from or to the open paragraph can stop inside a link label.
+  Cut only the selected words and keep the target with the rest of the label.
+  Take an HTML block, a comment or a managed block whole, and a table's rows whole at the ends.
+  List and heading marks are no pairs. Then, in one move, it
   is the selection and the blocks it touches open; the column scrolls only when the head's line is out of
   view. Any keystroke in the window during a press or a hold ends it the same way first, before the key
   acts (also a key bound to another action, as Ctrl+J, and also while the editor is hidden), so a key of
@@ -5405,9 +5428,12 @@ Timeline work.
   original words and selection return. Redo cannot put the failed link back.
   A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
   with `Undo add “X”`. The line keeps the edit itself: the words the link replaced and the range it
-  wrote, carried through later edits. Before removing a new note or image, check the editor's revision,
+  wrote, carried through later edits in any view. Editing the link or reloading the host ends Undo.
+  Before removing a new note or image, check the editor's revision,
   the link or embed at that range, the note or event that holds it on disk and the new file's exact
-  bytes. A new World note must also have no unsaved edits. If a check fails, keep both and say why.
+  bytes. A new World note must also have no unsaved edits or known duplicate ID. If a check fails,
+  keep both and say why. Keep Undo available for a retry if either file cannot be read or if
+  the target has unsaved edits or a duplicate. A confirmed change to the target ends Undo.
   Undo removes the file, puts the replaced words back and ends the editor's typing history, so neither
   Ctrl+Z nor Redo can bring back a link to the removed file. Never search the note for the link.
   Show the latest addition with the editor’s results. Keep older results and their own Undo buttons
@@ -5418,7 +5444,8 @@ Timeline work.
 - Ctrl+V embeds a clipboard image with no words. A list of local image files or one `file://` URL per
   line also goes in as images when every path names an existing PNG, JPEG or WebP file. A mix of URLs
   and other words stays text. Ctrl+Shift+V always pastes words only. The same rules apply beside the
-  Notes panel when no other control has the keyboard. A paste puts the embeds over the selected
+  Notes panel when no other control has the keyboard. If the note, selection, cell or mode changes
+  while a paste waits, cancel it. A paste puts the embeds over the selected
   words, else at the caret, else at the end of what the editor shows (`NoteModel::insert_place`).
   For a drop, show an insertion caret at the pointer. Insert at the release point within that editor
   (`NoteModel::drop_place`). Never replace selected text on a drop.
@@ -6614,7 +6641,8 @@ identified, ask the DM to choose a section in the play bar.
   in the tab menu. Also show an outline icon beside the title when space permits.
   For a missing note, open the full form directly.
   In a populated section, **Open note** goes to the session or the note in Lookup.
-  Its tooltip identifies a read-only section.
+  Its tooltip identifies a read-only section. If Enter cannot open the editor there,
+  the footer says why. Giving the keyboard to any section editor ends that message.
   The list starts at the current heading or the first heading.
   Up and Down move the choice, Enter selects it, and Escape closes the picker.
 - One function finds the tile's note by its file: the note's one open draft when there is one (the note
@@ -7167,7 +7195,8 @@ Check the item, count and destination against the confirmation before sending a 
 Keep the catalogue search after a confirmed add and the inventory filter on return.
 Back from another page returns to the open inventory, its filter and scroll without sending a change.
 Opening a member keeps the inventory and pending count. Where both panes cannot fit, show the
-member and restore the adjustment when the DM returns to inventory.
+member. Returning by the roster or history restores the same list, search, destination and
+adjustment. If an item was selected, the keyboard returns to that item.
 If an add is uncertain, clear the filter and expand its destination for inspection.
 Escape cancels a question, leaves the catalogue or returns to the roster. A background read
 keeps the rows in place and the active stack follows its id.
@@ -7248,8 +7277,16 @@ for rules not yet read or supported.
 
 ## Recording and processing
 
-Keep the party bar below the Session page. On a narrow page, give recording controls their own
-line before recording starts so the note stays in place when Stop and the clock appear.
+Keep the party bar below the Session page. Measure the header with both Record and the live
+clock, microphone detail and Stop. Reserve the larger number of lines so starting or stopping
+leaves the note in place. With Lookup closed, use compact controls when that puts
+both states on one line. Beside Lookup, keep full labels while dragging the splitter
+unless a group cannot fit on its own line. A warning can use more lines.
+Keep the actions menu in the column under its button, clear of the scroll bar.
+If a column cannot hold the menu, use the nearest column that can.
+Allow one line for the name of another session. Switching play can remove that name as
+recording starts. Shorten a long name with an ellipsis. Show the full name on hover
+and when Stop has the keyboard. Keep the microphone detail separate.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
 remind the DM to tell the table and explain that audio stays local until Process. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
@@ -7508,7 +7545,7 @@ full page of files and the delete action. Hide the old list and delete action wh
 Name the campaign and full folder and show the count for the selected age.
 When it is zero, suggest an age with matches when one exists.
 Show more files as the window grows taller. For long lists put quiet Previous and Next actions beside the count. Show the
-page number between them and reserve space for a full page on the last page. Show read
+page number after both buttons and reserve space for a full page on the last page. Show read
 errors first. Group the filenames under their relative folder, repeating the folder at the
 start of a new page. Keep the warning close to the delete action. Give the number going to
 the Trash or being deleted for good across all pages. When both apply, mark each file with

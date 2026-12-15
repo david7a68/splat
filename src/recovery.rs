@@ -1,6 +1,6 @@
 //! The two local files a window can change. Editors own the values and their
 //! baselines. The window owns the timer, the checked writes and the close decision.
-use crate::{CloseWork, SettingsForm, StateContext};
+use crate::{SettingsForm, StateContext};
 use crate::{
     design::{Status, colors, icons},
     ui_state::Store,
@@ -9,7 +9,7 @@ use splat_campaign::campaign::Campaign;
 use splat_campaign::file_batch::{self, Written};
 use splat_content::recovery::Drafts;
 #[cfg(test)]
-use splat_content::recovery::key;
+use splat_content::recovery::{Editor, Kind, key};
 use std::{
     fs,
     path::PathBuf,
@@ -270,15 +270,12 @@ impl Recovery {
 
     /// The close prompt lists direct writes still awaiting a decision. End
     /// only their fallback copies. Successfully kept forms stay recoverable.
-    pub fn discard_failed_writes(&mut self, items: &[(String, CloseWork)]) {
+    pub fn discard_failed_writes(&mut self, backups: &[splat_content::recovery::Discard]) {
         let Some(file) = &mut self.campaign else {
             return;
         };
-        for (_, work) in items {
-            let Some(key) = work.fallback() else { continue };
-            if file.drafts.is_open(key) {
-                file.drafts.keep::<()>(key, None);
-            }
+        for backup in backups {
+            file.drafts.discard(backup);
         }
         file.save(None);
     }
@@ -398,13 +395,20 @@ mod tests {
         recovery.open(&store, None);
         let ctx = StateContext::new();
         let file = recovery.global.as_mut().unwrap();
-        file.drafts.keep(key::RECORDING, Some("my prompt"));
+        let editor = Editor::default();
+        let edit = |file: &mut File, words: &str| {
+            file.drafts
+                .claim::<String>(&editor, Kind::RECORDING)
+                .0
+                .update(&mut file.drafts, words)
+        };
+        edit(file, "my prompt");
         file.save(Some(&ctx));
         assert!(recovery.status().is_none());
         recovery.finish_writes(true);
         assert_eq!(recovery.sole_saved_form(), Some(SettingsForm::Recording));
         let file = recovery.global.as_mut().unwrap();
-        file.drafts.keep(key::RECORDING, Some("new prompt"));
+        edit(file, "new prompt");
         file.save(Some(&ctx));
         assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
         // Hold a result over the next poll while a third edit arrives.
@@ -414,7 +418,7 @@ mod tests {
         let result = std::mem::replace(&mut pending.result, receive)
             .recv()
             .unwrap();
-        file.drafts.keep(key::RECORDING, Some("third prompt"));
+        edit(file, "third prompt");
         file.save(Some(&ctx));
         assert_eq!(recovery.status().unwrap().word, "Saving draft");
         assert_eq!(recovery.sole_saved_form(), None);
@@ -422,7 +426,11 @@ mod tests {
         recovery.global.as_mut().unwrap().save(None);
         let mut reopened = File::read(&store, None).unwrap();
         assert_eq!(
-            reopened.drafts.restore::<String>(key::RECORDING).as_deref(),
+            reopened
+                .drafts
+                .claim::<String>(&editor, Kind::RECORDING)
+                .1
+                .as_deref(),
             Some("third prompt")
         );
     }
@@ -439,46 +447,64 @@ mod tests {
         let a = Some(campaign.id);
         let b = Some(Uuid::from_u128(2));
         let mut file = File::read(&store, a).unwrap();
-        file.drafts.keep("first", Some("first draft"));
-        file.drafts.keep("other", Some(42));
+        let editor = Editor::default();
+        let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_FOLDER);
+        let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
+        first(&mut file.drafts)
+            .0
+            .update(&mut file.drafts, "first draft");
+        other(&mut file.drafts).0.update(&mut file.drafts, 42);
         file.save(Some(&StateContext::new()));
-        file.drafts.keep::<()>("other", None);
+        other(&mut file.drafts).0.resolved(&mut file.drafts);
         file.save(None);
         assert!(file.error.is_none());
         assert!(File::read(&store, b).unwrap().drafts.is_empty());
         let mut window = Recovery::default();
         window.open(&store, Some(&campaign));
         let drafts = window.drafts_mut().unwrap();
-        drafts.keep("first", Some("first draft"));
+        first(drafts).0.unchanged(drafts);
         drafts.finish();
         assert!(!window.follow(&store, Some(&campaign)));
-        assert!(window.drafts_mut().unwrap().is_open("first"));
+        assert!(window.drafts_mut().unwrap().is_open(key::SESSION_FOLDER));
         campaign.path = dir.path().join("moved");
         assert!(window.follow(&store, Some(&campaign)));
         let mut reopened = window.campaign.unwrap();
         assert_eq!(
-            reopened.drafts.restore::<String>("first").as_deref(),
+            first(&mut reopened.drafts).1.as_deref(),
             Some("first draft")
         );
-        assert_eq!(reopened.drafts.restore::<u32>("other"), None);
+        assert_eq!(other(&mut reopened.drafts).1, None);
         // A bad entry must survive another editor's successful write. That
         // success cannot clear the warning or turn the bad entry into a default.
         let mut mixed = File::read(&store, a).unwrap();
-        assert!(mixed.drafts.restore::<u32>("first").is_none());
-        mixed.drafts.keep("other", Some("more words"));
+        assert!(
+            mixed
+                .drafts
+                .claim::<u32>(&editor, Kind::SESSION_FOLDER)
+                .1
+                .is_none()
+        );
+        mixed
+            .drafts
+            .claim::<String>(&editor, Kind::WORLD_NPC)
+            .0
+            .update(&mut mixed.drafts, "more words");
         mixed.save(None);
         assert!(mixed.error.is_some());
         let mut intact = File::read(&store, a).unwrap();
         assert_eq!(
-            intact.drafts.restore::<String>("other").as_deref(),
+            intact
+                .drafts
+                .claim::<String>(&editor, Kind::WORLD_NPC)
+                .1
+                .as_deref(),
             Some("more words")
         );
-        assert_eq!(
-            intact.drafts.restore::<String>("first").as_deref(),
-            Some("first draft")
-        );
+        assert_eq!(first(&mut intact.drafts).1.as_deref(), Some("first draft"));
         fs::write(&file.path, "outside").unwrap();
-        reopened.drafts.keep("first", Some("new words"));
+        first(&mut reopened.drafts)
+            .0
+            .update(&mut reopened.drafts, "new words");
         reopened.save(None);
         assert!(reopened.error.is_some() && reopened.drafts.changed());
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "outside");

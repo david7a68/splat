@@ -126,6 +126,7 @@ enum Availability {
 }
 
 pub struct CopyDialog {
+    draft_editor: splat_content::recovery::Editor,
     source: CopySource,
     destination: Option<(bool, Uuid)>,
     name: String,
@@ -151,46 +152,64 @@ impl CopyDialog {
         campaigns: &Campaigns,
         ctx: &StateContext,
     ) {
-        if let Some(draft) = drafts.restore::<CopyDraft>("library-copy") {
-            if open.is_some()
-                || draft
-                    .campaign
-                    .is_some_and(|id| campaigns.active_id() != Some(id))
-            {
+        use splat_content::recovery::Kind;
+        if let Some(dialog) = open {
+            let (copy, waiting) =
+                drafts.claim::<CopyDraft>(&dialog.draft_editor, Kind::LIBRARY_COPY);
+            if waiting.is_some() {
                 return;
             }
-            let Ok(entry) = splat::content::Entry::parse(&draft.path, &draft.text) else {
-                return;
-            };
-            let source = CopySource {
-                entry,
-                text: draft.text,
-                root: draft.root,
-                campaign: draft.campaign.and_then(|_| campaigns.active_campaign()),
-            };
-            *open = Some(Self {
-                destination: draft.destination,
-                name: draft.name,
-                folder: draft.folder,
-                not_used: draft.not_used,
-                ..Self::new(source, campaigns, ctx)
+            copy.changes(drafts, !matches!(dialog.stage, Stage::Saved(_)), || {
+                CopyDraft {
+                    path: dialog.source.entry.path.clone(),
+                    text: dialog.source.text.clone(),
+                    root: dialog.source.root.clone(),
+                    campaign: dialog.source.campaign.as_ref().map(|c| c.id),
+                    destination: dialog.destination,
+                    name: dialog.name.clone(),
+                    folder: dialog.folder.clone(),
+                    not_used: dialog.not_used,
+                }
             });
+            return;
         }
-        drafts.keep(
-            "library-copy",
-            open.as_ref()
-                .filter(|d| !matches!(d.stage, Stage::Saved(_)))
-                .map(|d| CopyDraft {
-                    path: d.source.entry.path.clone(),
-                    text: d.source.text.clone(),
-                    root: d.source.root.clone(),
-                    campaign: d.source.campaign.as_ref().map(|c| c.id),
-                    destination: d.destination,
-                    name: d.name.clone(),
-                    folder: d.folder.clone(),
-                    not_used: d.not_used,
-                }),
-        );
+        let editor = Default::default();
+        let (copy, Some(draft)) = drafts.claim::<CopyDraft>(&editor, Kind::LIBRARY_COPY) else {
+            return;
+        };
+        if draft
+            .campaign
+            .is_some_and(|id| campaigns.active_id() != Some(id))
+        {
+            return;
+        }
+        let Ok(entry) = splat::content::Entry::parse(&draft.path, &draft.text) else {
+            return;
+        };
+        let source = CopySource {
+            entry,
+            text: draft.text,
+            root: draft.root,
+            campaign: draft.campaign.and_then(|_| campaigns.active_campaign()),
+        };
+        *open = Some(Self {
+            draft_editor: editor,
+            destination: draft.destination,
+            name: draft.name,
+            folder: draft.folder,
+            not_used: draft.not_used,
+            ..Self::new(source, campaigns, ctx)
+        });
+        copy.unchanged(drafts);
+    }
+
+    pub fn dismiss(&self, drafts: &mut splat_content::recovery::Drafts) {
+        if let Some(copy) = drafts.open(
+            &self.draft_editor,
+            splat_content::recovery::Kind::LIBRARY_COPY,
+        ) {
+            copy.resolved(drafts);
+        }
     }
 
     pub fn prefer_package(&mut self, package: Uuid) {
@@ -204,6 +223,7 @@ impl CopyDialog {
     pub fn new(source: CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
         let dependencies = Dependencies::load(&source, campaigns, ctx);
         Self {
+            draft_editor: Default::default(),
             name: source.entry.name.clone(),
             // The likeliest place is the active campaign, unless the entry is already there.
             destination: campaigns
@@ -466,7 +486,7 @@ pub struct Destination {
     id: Uuid,
     campaign: bool,
     pub path: PathBuf,
-    pub label: String,
+    label: String,
 }
 
 impl Destination {
@@ -484,6 +504,10 @@ impl Destination {
 
     pub fn key(&self) -> (bool, Uuid) {
         (self.is_campaign(), self.id)
+    }
+
+    pub fn preview_path(&self, relative: &str) -> String {
+        format!("Will create {}/{}", self.label, relative)
     }
 
     pub fn words(&self) -> String {

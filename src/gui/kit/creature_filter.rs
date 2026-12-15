@@ -339,7 +339,8 @@ fn menu(
             } else {
                 values_block(id, facet, filter, values, on_change).into_any_element()
             };
-            rows = rows.child(div().pl(S + ICON_SLOT).pb(XS).child(block));
+            // The checkbox uses the heading's caret column. Keep the rest for the value and count.
+            rows = rows.child(div().pl(S).pb(XS).child(block));
         }
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
@@ -424,9 +425,11 @@ fn value_box(
     let chosen = value.to_owned();
     Checkbox::new(
         child(id, format!("value:{label}:{value}")),
-        format!("{value} ({count})"),
+        value.to_owned(),
         filter.is_chosen(facet, value),
     )
+    // Offer the full label even when a long list needs its own scrollbar.
+    .counted(count, MENU_WIDTH - S - SCROLL_BAR_WIDTH)
     .name(format!("Filter {label}: {value}"))
     .on_click(press(filter, on_change, move |filter| {
         filter.toggle(facet, &chosen)
@@ -456,7 +459,7 @@ fn challenge(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let mut block = v_flex().gap(XS);
+    let mut block = v_flex().pl(ICON_SLOT).gap(XS);
     for (title, high) in [("Lowest", false), ("Highest", true)] {
         let bound = if high {
             filter.challenge.1

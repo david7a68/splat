@@ -2,7 +2,7 @@
 //! several frames. Until it completes, the on-disk draft is the only copy.
 use super::*;
 use serde::{Deserialize, Serialize};
-use splat_content::recovery::{Drafts, key::LIBRARY_SOURCE};
+use splat_content::recovery::{Drafts, Kind};
 
 #[derive(PartialEq)]
 pub(super) struct SourceStamp {
@@ -23,7 +23,8 @@ struct Source {
 
 impl Library {
     pub fn recover(&mut self, drafts: &mut Drafts, campaigns: &Campaigns) {
-        if let Some((form, entry, package)) = drafts.restore("library-forms") {
+        let (forms, forms_work) = drafts.claim(&self.draft_editor, Kind::LIBRARY_FORMS);
+        if let Some((form, entry, package)) = forms_work {
             self.form = form;
             self.new_entry = entry;
             self.package = package;
@@ -31,11 +32,9 @@ impl Library {
         if self.new_entry.changed() && self.new_entry.destination.is_none() {
             self.new_entry.destination = self.new_place_now(campaigns).map(|owner| owner.key());
         }
-        drafts.keep(
-            "library-forms",
-            self.form_dirty()
-                .then_some((self.form, &self.new_entry, &self.package)),
-        );
+        forms.changes(drafts, self.form_dirty(), || {
+            (self.form, &self.new_entry, &self.package)
+        });
 
         // The active campaign can change before the next Library frame loads
         // its catalogue. Never attach a recovered note to the previous one.
@@ -50,27 +49,29 @@ impl Library {
         }
         // One source editor, but more than one draft can be waiting. A package
         // that is no longer registered must not prevent recovery in the others.
-        let keys = drafts.keys(LIBRARY_SOURCE);
-        let key = keys.iter().find(|key| drafts.is_open(key)).or_else(|| {
-            if keys.is_empty()
-                || self.dirty()
-                || self
-                    .load_key
-                    .as_ref()
-                    .is_some_and(|key| *key != load_key(campaigns))
-            {
-                return None;
-            }
-            keys.iter().find(|key| {
-                drafts
-                    .restore::<Source>(key)
-                    .and_then(|source| self.restore_source(source))
-                    .is_some()
-            })
-        });
+        let sources = drafts.sources();
+        let claim = sources
+            .iter()
+            .find_map(|&slot| drafts.open(&self.draft_editor, Kind::source(slot)))
+            .or_else(|| {
+                if self.dirty()
+                    || self
+                        .load_key
+                        .as_ref()
+                        .is_some_and(|key| *key != load_key(campaigns))
+                {
+                    return None;
+                }
+                sources.iter().find_map(|&slot| {
+                    let (claim, saved) =
+                        drafts.claim::<Source>(&self.draft_editor, Kind::source(slot));
+                    self.restore_source(saved?)?;
+                    Some(claim)
+                })
+            });
         let Some(at) = self.unsaved_entry() else {
-            if let Some(key) = key {
-                drafts.keep::<Source>(key, None);
+            if let Some(claim) = claim {
+                claim.resolved(drafts);
             }
             self.checkpoint = None;
             return;
@@ -87,32 +88,27 @@ impl Library {
             baseline: note.text.revision(),
             draft: self.draft.key(),
         };
-        if let Some(key) = key
-            && drafts.is_open(key)
-            && self.checkpoint.as_ref() == Some(&stamp)
+        if self.checkpoint.as_ref() == Some(&stamp)
+            && let Some(claim) = claim
         {
-            drafts.unchanged(key);
+            claim.unchanged(drafts);
             return;
         }
-        let key = key.cloned().unwrap_or_else(|| {
-            let mut slot = 0;
-            while keys
-                .binary_search(&format!("{LIBRARY_SOURCE}{slot}"))
-                .is_ok()
-            {
-                slot += 1;
-            }
-            format!("{LIBRARY_SOURCE}{slot}")
+        let claim = claim.unwrap_or_else(|| {
+            let slot = drafts.free_source();
+            drafts
+                .claim::<Source>(&self.draft_editor, Kind::source(slot))
+                .0
         });
-        drafts.keep(
-            &key,
-            Some(Source {
+        claim.update(
+            drafts,
+            Source {
                 file: stamp.file.clone(),
                 unique_id: stamp.unique_id,
                 baseline: note.text.to_string(),
                 manifest_gone: note.manifest_gone,
                 words: self.draft.as_str().to_owned(),
-            }),
+            },
         );
         self.checkpoint = Some(stamp);
     }

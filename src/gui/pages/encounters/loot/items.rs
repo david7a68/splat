@@ -46,11 +46,10 @@ fn linked_reward(
         .and_then(|_| loot_editor::shown(line))
         .unwrap_or(line)
         .to_owned();
-    let label = if ledger
-        && let Some((count, name)) = label.split_once("× ")
-        && count.parse::<u32>().is_ok()
-    {
-        format!("{count} × {name}")
+    let label = if ledger {
+        loot_editor::Reward::parse(line)
+            .ledger_label()
+            .unwrap_or(label)
     } else {
         label
     };
@@ -193,7 +192,7 @@ impl List {
                         state.reason = Some("Set quantity to 1 before adding a roll.".to_owned());
                         return;
                     }
-                    line = loot_editor::with_quantity(n, &line);
+                    line = loot_editor::Reward::new(&line).line(n);
                 }
                 if list.add(lines, state, vec![line], None) {
                     state.clear_item();
@@ -261,6 +260,7 @@ impl List {
         name: &str,
         state: &LootState,
         catalog: Option<&Catalogue>,
+        beside: bool,
         cx: &mut Context<SplatRoot>,
     ) -> (Div, Option<Div>) {
         let browse = state.mode == Mode::Items;
@@ -368,6 +368,26 @@ impl List {
                 )));
             }
         }
+        let mut pager = if browse {
+            self.pages(
+                "items",
+                page_start(state.item_page, total, self.page),
+                total,
+                |s, p| {
+                    s.item_page = p;
+                    s.highlight = None;
+                    s.reveal_item.set(true);
+                },
+                cx,
+            )
+        } else {
+            None
+        };
+        // The separate pane has a fixed footer. Inline, keep the arrows
+        // after the search controls and before any title that can wrap.
+        if !beside {
+            block = block.children(pager.take());
+        }
         let mut previous = None;
         for row in rows {
             let kind = if row.table { "table" } else { "item" };
@@ -425,19 +445,6 @@ impl List {
                 );
             }
         }
-        let pager = (browse && total > self.page).then(|| {
-            self.pages(
-                "items",
-                page_start(state.item_page, total, self.page),
-                total,
-                |s, p| {
-                    s.item_page = p;
-                    s.highlight = None;
-                    s.reveal_item.set(true);
-                },
-                cx,
-            )
-        });
         (block, pager)
     }
 }

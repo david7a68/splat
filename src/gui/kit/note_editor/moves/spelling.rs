@@ -1,7 +1,8 @@
 //! Right-click and Shift+F10 act on the same selection, link or spelling mark.
 //! Keep the menu tied to the words and selection the DM saw when it opened.
 use super::{
-    Input, NoteState, Selection, Stamped, TableCell, TableEditor, field, library, links, table,
+    Input, InputTarget, NoteState, Selection, Stamped, TableCell, TableEditor, field, library,
+    links, table,
 };
 use crate::gui::{
     kit::{
@@ -29,39 +30,15 @@ pub(super) enum Menu {
     Open(Popup),
 }
 
-/// A menu action belongs to an actual caret or selection in one presentation.
-/// Switching to Source or opening a cell can change what a paste means even
-/// when neither the Markdown nor the selection bytes changed.
-#[derive(Clone, Copy, PartialEq)]
-struct MenuTarget {
-    selection: Stamped<Selection>,
-    cell: Option<TableCell>,
-    source: bool,
-}
-
-impl MenuTarget {
-    fn capture(model: &NoteModel) -> Option<Self> {
-        Some(Self {
-            selection: model.stamp(model.selection()?),
-            cell: model.active_cell(),
-            source: model.is_source(),
-        })
-    }
-
-    fn current(self, model: &NoteModel) -> bool {
-        Self::capture(model) == Some(self)
-    }
-}
-
 /// Resolve the menu's owner before a composition ends or focus changes.
 /// Only a press in the selection or the input's own keys can keep that selection.
 enum Destination {
-    Input(MenuTarget),
+    Input(InputTarget),
     Caret(Stamped<Selection>, Bounds<Pixels>),
 }
 
 pub(super) struct Popup {
-    stamp: MenuTarget,
+    stamp: InputTarget,
     line: Bounds<Pixels>,
     selection: Option<Format>,
     link: Option<Link>,
@@ -181,10 +158,10 @@ impl NoteState {
     ) -> bool {
         let model = self.note.read();
         let Some(
-            stamp @ MenuTarget {
+            stamp @ InputTarget {
                 cell: Some(cell), ..
             },
-        ) = MenuTarget::capture(model)
+        ) = InputTarget::capture(model)
         else {
             return false;
         };
@@ -276,7 +253,7 @@ impl NoteState {
                 Destination::Caret(model.stamp(model.caret(at.get())), line)
             }
             _ => {
-                let Some(target) = MenuTarget::capture(model) else {
+                let Some(target) = InputTarget::capture(model) else {
                     return false;
                 };
                 Destination::Input(target)
@@ -311,7 +288,7 @@ impl NoteState {
                 let caret = *model.read(&caret)?;
                 model.set_selection(caret);
                 model.resume_cell();
-                MenuTarget::capture(model)
+                InputTarget::capture(model)
             }),
         };
         let Some(stamp) = stamp else { return false };
@@ -374,7 +351,7 @@ impl NoteState {
 
     fn correct(
         &mut self,
-        stamp: MenuTarget,
+        stamp: InputTarget,
         mark: &Mark,
         word: &str,
         with: &str,
@@ -402,7 +379,7 @@ impl NoteState {
 /// when the note does not take a plain Cut, Copy or Paste.
 fn command(
     state: &Entity<NoteState>,
-    stamp: MenuTarget,
+    stamp: InputTarget,
     item: menu::MenuItem,
     action: impl Action,
 ) -> menu::MenuItem {

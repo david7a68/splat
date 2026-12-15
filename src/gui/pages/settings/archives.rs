@@ -429,35 +429,23 @@ fn rows(
     let end = (first + per_page).min(total);
     let c = colors();
     let mut heading = kit::wrapping_row()
-        .justify_between()
         .gap(S)
         .child(kit::text(Type::Strong, c.text, summary));
     if total > per_page {
-        let go = |page| {
-            kit::clicked(cx, move |root| {
+        heading = heading.child(
+            kit::Pager::new(
+                "archives",
+                page.checked_sub(1),
+                (end < total).then_some(page + 1),
+            )
+            .density(Density::Read)
+            .count(format!("Page {} of {}", page + 1, total.div_ceil(per_page)))
+            .on_turn(kit::on_edit(cx, |root, &page| {
                 if let Some(cleanup) = &mut root.pages.settings.archives {
                     cleanup.page = page;
                 }
-            })
-        };
-        heading = heading.child(
-            kit::button::toolbar(
-                Button::quiet("archives-prev", "Previous")
-                    .density(Density::Read)
-                    .blocked((first == 0).then_some("First page."))
-                    .on_click(go(page.saturating_sub(1))),
-            )
-            .child(kit::secondary_text(format!(
-                "Page {} of {}",
-                page + 1,
-                total.div_ceil(per_page)
-            )))
-            .child(
-                Button::quiet("archives-next", "Next")
-                    .density(Density::Read)
-                    .blocked((end == total).then_some("Last page."))
-                    .on_click(go(page + 1)),
-            ),
+            }))
+            .pl(S),
         );
     }
     frame = frame.child(heading);

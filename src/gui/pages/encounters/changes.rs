@@ -507,51 +507,31 @@ pub(super) fn replacement(
         cx,
     );
     let mut block = kit::v_flex().gap(XS).pb(S).child(field);
-    let mut controls = kit::h_flex().gap(S);
     if total == 0 {
         block = block.child(kit::help(crate::design::no_matches("creatures")));
     }
     if total > PAGE {
-        controls = controls.child(kit::secondary_text(format!(
-            "{}–{} of {total}",
-            start + 1,
-            start + rows.len()
-        )));
-        for (name, icon, target) in [
-            (
-                "Previous replacements",
-                icons::PREVIOUS,
+        let owner = key.to_owned();
+        let end = start + rows.len();
+        block = block.child(
+            kit::Pager::new(
+                ElementId::Name(format!("replacements:{key}").into()),
                 start.checked_sub(PAGE),
+                (end < total).then_some(end),
+            )
+            .count(format!("{}–{end} of {total}", start + 1))
+            .icons(
+                "replacements",
+                kit::on_edit(cx, move |root, &target| {
+                    root.pages
+                        .encounters
+                        .replacing
+                        .entry(owner.clone())
+                        .or_insert_with(|| (String::new(), true, 0))
+                        .2 = target;
+                }),
             ),
-            (
-                "Next replacements",
-                icons::NEXT,
-                (start + PAGE < total).then_some(start + PAGE),
-            ),
-        ] {
-            let owner = key.to_owned();
-            controls = controls.child(
-                kit::IconButton::new(ElementId::Name(format!("{name}:{key}").into()), icon, name)
-                    .blocked(
-                        target
-                            .is_none()
-                            .then_some("No more results in this direction."),
-                    )
-                    .on_click(kit::clicked(cx, move |root| {
-                        if let Some(target) = target {
-                            root.pages
-                                .encounters
-                                .replacing
-                                .entry(owner.clone())
-                                .or_insert_with(|| (String::new(), true, 0))
-                                .2 = target;
-                        }
-                    })),
-            );
-        }
-    }
-    if total > PAGE {
-        block = block.child(controls);
+        );
     }
     if count > 1 {
         let toggling = key.to_owned();

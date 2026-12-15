@@ -234,12 +234,15 @@ impl super::Encounters {
     /// Each draft already carries the values the DM edited over. Use the same reconciliation
     /// after a restart as after a fresh read in this window.
     pub fn recover_settings(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        const KEY: &str = splat_content::recovery::key::RUN_SETTINGS;
         let Some(active) = &self.active else { return };
         if Some(active.id) != drafts.campaign() {
             return;
         }
-        if let Some(mut restored) = drafts.restore::<SettingsDrafts>(KEY) {
+        let (draft, draft_work) = drafts.claim::<SettingsDrafts>(
+            &self.draft_editor,
+            splat_content::recovery::Kind::RUN_SETTINGS,
+        );
+        if let Some(mut restored) = draft_work {
             if let Some(snapshot) = &self.snapshot {
                 restored.read(&snapshot.saved_options);
             }
@@ -250,7 +253,7 @@ impl super::Encounters {
         let keep = self.settings_unsaved()
             || self.settings.rules.previous_party.is_some()
             || self.edited_folder().is_some();
-        drafts.keep(KEY, keep.then_some(&self.settings));
+        draft.changes(drafts, keep, || &self.settings);
     }
 }
 

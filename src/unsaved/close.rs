@@ -1,11 +1,13 @@
 use super::*;
 use crate::CloseState;
+use splat_content::recovery::{Backup as DirectWrite, Discard};
 use uuid::Uuid;
 /// Only a decision on the current prompt can retire fallback copies. No
 /// approval follows a campaign switch or a change of warnings during Apply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloseReview {
     opening: crate::design::memo::Revision,
+    backups: Vec<Discard>,
     campaign: Option<Uuid>,
     items: Vec<(String, CloseWork)>,
     saved_party: bool,
@@ -20,8 +22,19 @@ impl CloseReview {
         let (items, run_warning) = app.close_work();
         let saved_party = app.recovery.campaign_saved()
             && items.iter().any(|(_, work)| work.effect == Effect::Sheet);
+        let backups = items
+            .iter()
+            .filter_map(|(_, work)| {
+                app.recovery
+                    .campaign
+                    .as_ref()?
+                    .drafts
+                    .review(work.fallback()?)
+            })
+            .collect();
         Some(Self {
             opening,
+            backups,
             campaign: app.campaigns.active_id(),
             items,
             saved_party,
@@ -66,7 +79,7 @@ impl CloseReview {
             app.close_state = CloseState::AfterApply(Some(Box::new(self.clone())));
             return false;
         }
-        app.recovery.discard_failed_writes(&self.items);
+        app.recovery.discard_failed_writes(&self.backups);
         true
     }
 }
@@ -178,10 +191,10 @@ impl CloseWork {
         }
     }
 
-    pub(crate) fn fallback(&self) -> Option<&'static str> {
+    fn fallback(&self) -> Option<DirectWrite> {
         match self.protection {
             Protection::Backup(key) => Some(key),
-            Protection::Reader(..) => Some(key::WORLD_TEXT),
+            Protection::Reader(..) => Some(DirectWrite::World),
             Protection::Draft(_) | Protection::Decision | Protection::Credential => None,
         }
     }
@@ -195,7 +208,7 @@ pub(crate) fn resume(root: &mut SplatRoot, work: &CloseWork) {
 pub(super) enum Protection {
     Credential,
     Draft(&'static str),
-    Backup(&'static str),
+    Backup(DirectWrite),
     Reader(&'static Reader, uuid::Uuid),
     Decision,
 }
@@ -537,14 +550,25 @@ mod tests {
         let mut app = Splat::default();
         app.recovery.open(&store, Some(&campaign));
         let file = app.recovery.campaign.as_mut().unwrap();
-        file.drafts.keep(key::PARTY_CHARACTER, Some("Ael"));
+        use splat_content::recovery::{Editor, Kind};
+        let editor = Editor::default();
+        file.drafts
+            .claim::<String>(&editor, Kind::PARTY_CHARACTER)
+            .0
+            .update(&mut file.drafts, "Ael");
         file.save(None);
         assert!(app.recovery.campaign_saved());
         assert_eq!(app.recovery.status().unwrap().word, "Draft saved locally");
         let file = app.recovery.campaign.as_mut().unwrap();
         // Both editors are still open at the next checkpoint.
-        file.drafts.unchanged(key::PARTY_CHARACTER);
-        file.drafts.keep(key::WORLD_NPC, Some("Mae"));
+        file.drafts
+            .open(&editor, Kind::PARTY_CHARACTER)
+            .unwrap()
+            .unchanged(&mut file.drafts);
+        file.drafts
+            .claim::<String>(&editor, Kind::WORLD_NPC)
+            .0
+            .update(&mut file.drafts, "Mae");
         file.save(None);
         assert_eq!(app.recovery.status().unwrap().word, "Drafts saved locally");
         let mut items = [

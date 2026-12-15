@@ -24,10 +24,11 @@
 use super::super::link_source::{
     BEST, Made, MadeFile, MadeKind, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
-use super::{Key, NoteState, field};
+use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
+use crate::world::UnmakeError;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -475,29 +476,83 @@ enum NpcReminder {
     Discarded(uuid::Uuid),
 }
 
-/// A note the picker made and the link it wrote to it: the result line under the note.
-struct MadeLink {
-    /// Names this line's Undo button and press.
-    serial: u64,
-    made: MadeFile,
-    /// The link as written, and the words it replaced (the picker's range).
+/// What the draft accepted, before the picker tries to create a file.
+struct WrittenLink {
+    base: BodyRevision,
+    range: Range<usize>,
+    replaced: String,
+    before: Selection,
+}
+
+/// The target receipt and the entire inverse edit travel together. Positions
+/// belong to the draft's history, including edits made in other views.
+struct LinkUndo {
+    target: MadeFile,
+    base: BodyRevision,
+    range: Range<usize>,
     link: String,
     replaced: String,
+}
+
+impl LinkUndo {
+    fn follow(&mut self, now: &Snapshot) -> bool {
+        let Some(writes) = now.since(self.base) else {
+            return false;
+        };
+        for change in writes.iter().flat_map(|write| write.changes.iter()) {
+            self.range = change.covering(self.range.clone());
+        }
+        self.base = now.revision;
+        now.words.get(self.range.clone()) == Some(self.link.as_str())
+    }
+
+    fn remove(&self, state: &NoteState, cx: &mut App) -> Result<Option<String>, UnmakeError> {
+        let model = state.note.read();
+        let links = state
+            .links_source(cx)
+            .filter(|_| {
+                state.cache == Some(self.base)
+                    && model.source().get(self.range.clone()) == Some(self.link.as_str())
+                    && model.can_pick(&self.range)
+            })
+            .ok_or_else(|| UnmakeError::Ended(self.target.kind.words_changed(&self.target.name)))?;
+        links.check_host(self.base, self.link.trim_start(), cx)?;
+        (self.target.unmake)(cx)
+    }
+}
+
+struct MadeLink {
+    serial: u64,
     stage: MadeStage,
 }
 
-/// Where a made note's Undo is.
-#[derive(Clone, Debug, PartialEq, Eq)]
 enum MadeStage {
-    /// The link still has a range carried through each edit.
-    Linked(Stamped<Range<NoteByte>>),
-    /// Undo on a changed note link explains why the note must stay.
-    ChangedNote,
-    /// The Undo ended, for this reason (the file changed, or could not be removed).
+    Linked {
+        undo: LinkUndo,
+        warning: Option<String>,
+    },
     Ended(String),
 }
 
 impl Links {
+    /// A change inside the link collapses its range. Never search for another
+    /// occurrence of the same link, even after Undo or a reload.
+    pub(super) fn follow(&mut self, now: &Snapshot) {
+        for line in &mut self.made {
+            if let MadeStage::Linked { undo, .. } = &mut line.stage
+                && !undo.follow(now)
+            {
+                let name = &undo.target.name;
+                line.stage = MadeStage::Ended(match &undo.target.kind {
+                    MadeKind::Note => undo.target.kind.words_changed(name),
+                    MadeKind::Image { folder } => {
+                        format!("The embed changed or was removed. “{name}” stays in {folder}.")
+                    }
+                });
+            }
+        }
+    }
+
     fn can_resume(&self, model: &NoteModel) -> bool {
         let at = model
             .selection()
@@ -764,7 +819,6 @@ impl NoteState {
     /// card: the words did not change (and for Ctrl+K the selection is the range). The rows
     /// follow the typed words.
     pub(super) fn links_check(&mut self, cx: &mut Context<Self>) {
-        self.links_carry_made();
         if self.links_state.refused.as_deref() == Some(LINK_SELECTION)
             && self
                 .note
@@ -871,12 +925,12 @@ impl NoteState {
             }
             Pick::Row(LinkKey::Command(Command::Link)) => {
                 // The `/` and its letters become `[[`: the picker lists notes from there.
-                if let Some((start, ..)) = self.links_write_keep("[[", window, cx) {
-                    self.links_restage(Stage::Link, start..start + 2, cx);
+                if let Some(written) = self.links_write_keep("[[", window, cx) {
+                    self.links_restage(Stage::Link, written.range, cx);
                 }
             }
             Pick::Row(LinkKey::Command(Command::GenerateNpc)) => {
-                if let Some((start, ..)) = self.links_write_keep("", window, cx) {
+                if let Some(written) = self.links_write_keep("", window, cx) {
                     let card = match links.held_npc() {
                         Some(card) => Ok(card),
                         None => links
@@ -888,7 +942,7 @@ impl NoteState {
                                 card
                             }),
                     };
-                    self.links_restage(Stage::Npc(card), start..start, cx);
+                    self.links_restage(Stage::Npc(card), written.range, cx);
                 }
             }
             Pick::Row(LinkKey::Command(Command::Image)) => {
@@ -989,7 +1043,13 @@ impl NoteState {
                 new.link.insert(0, ' ');
             }
         }
-        let Some((written, replaced, before)) = self.links_write_keep(&new.link, window, cx) else {
+        let Some(WrittenLink {
+            base,
+            range,
+            replaced,
+            before,
+        }) = self.links_write_keep(&new.link, window, cx)
+        else {
             self.links_close(cx);
             return;
         };
@@ -998,20 +1058,21 @@ impl NoteState {
                 if let Some(id) = saved {
                     links.npc_action(NpcAction::Saved(id));
                 }
-                // The result keeps its one edit: where the link went, and the words it replaced.
-                let model = self.note.read();
-                let at = model.stamp(model.byte(written)..model.byte(written + new.link.len()));
-                self.links_made(made, new.link.clone(), replaced, at);
+                self.links_made(LinkUndo {
+                    target: made,
+                    base,
+                    range,
+                    link: new.link,
+                    replaced,
+                });
                 self.links_close(cx);
             }
             Err(error) => {
-                if !self.write_exact(
-                    written..written + new.link.len(),
-                    &replaced,
-                    LinkEdit::Cancel(before),
-                    window,
-                    cx,
-                ) {
+                let written = range.start;
+                if self
+                    .write_exact(range, &replaced, LinkEdit::Cancel(before), window, cx)
+                    .is_none()
+                {
                     self.links_close(cx);
                     return;
                 }
@@ -1063,7 +1124,7 @@ impl NoteState {
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(usize, String, Selection)> {
+    ) -> Option<WrittenLink> {
         // The model takes the text area before the range is read (no composition: keys that
         // pick wait for it).
         self.dm(window, cx, |_, _, _| ());
@@ -1077,11 +1138,16 @@ impl NoteState {
         let before = model.selection().unwrap_or_else(|| model.caret(start));
         let made = self.write_exact(range, text, LinkEdit::Insert, window, cx);
         self.keyboard_to_note(window, cx);
-        if !made {
+        let Some(base) = made else {
             self.links_close(cx);
             return None;
-        }
-        Some((start, replaced, before))
+        };
+        Some(WrittenLink {
+            base,
+            range: start..start + text.len(),
+            replaced,
+            before,
+        })
     }
 
     /// One path for insertion, Undo add and cancellation. The draft decides which enter the
@@ -1093,12 +1159,14 @@ impl NoteState {
         action: LinkEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(edit) = self.dm(window, cx, |model, _, _| model.pick(range, text, action)) else {
-            return false;
-        };
+    ) -> Option<BodyRevision> {
+        let edit = self.dm(window, cx, |model, _, _| model.pick(range, text, action))?;
         self.note.edited(edit);
-        self.flush(window, cx)
+        if self.flush(window, cx) {
+            self.cache
+        } else {
+            None
+        }
     }
 
     /// The note `key`'s link, where `insert_place` puts words from outside (over the
@@ -1153,7 +1221,10 @@ impl NoteState {
         })?;
         let link = write(&links, context)?;
         let written = format!("{before}{}{then}", link.text());
-        if self.write_exact(range, &written, LinkEdit::Insert, window, cx) {
+        if self
+            .write_exact(range, &written, LinkEdit::Insert, window, cx)
+            .is_some()
+        {
             Ok(())
         } else {
             Err("The note changed as the link went in, so nothing was written.".to_owned())
@@ -1183,103 +1254,63 @@ impl NoteState {
         cx.notify();
     }
 
-    /// A note the picker made, and its one edit (the link at `at`, over `replaced`): its result
-    /// line, with Undo. Lines whose Undo ended go now.
-    fn links_made(
-        &mut self,
-        made: MadeFile,
-        link: String,
-        replaced: String,
-        at: Stamped<Range<NoteByte>>,
-    ) {
+    fn links_made(&mut self, undo: LinkUndo) {
         let state = &mut self.links_state;
         state
             .made
-            .retain(|line| !matches!(line.stage, MadeStage::Ended(_)));
+            .retain(|line| matches!(line.stage, MadeStage::Linked { .. }));
         state.earlier = false;
         state.serial += 1;
         state.made.push(MadeLink {
             serial: state.serial,
-            made,
-            link,
-            replaced,
-            stage: MadeStage::Linked(at),
+            stage: MadeStage::Linked {
+                undo,
+                warning: None,
+            },
         });
     }
 
-    /// Each made note's link range, carried through the change made since (`carry_range`): after
-    /// every input and every frame, so through every change. A change inside the link loses it.
-    fn links_carry_made(&mut self) {
-        let model = self.note.read();
-        for line in &mut self.links_state.made {
-            if let MadeStage::Linked(at) = &line.stage {
-                line.stage = match model.carry_range(at) {
-                    Some(at) => MadeStage::Linked(at),
-                    None => match &line.made.kind {
-                        MadeKind::Note => MadeStage::ChangedNote,
-                        MadeKind::Image { folder } => MadeStage::Ended(format!(
-                            "The embed changed or was removed. “{}” stays in {folder}.",
-                            line.made.name
-                        )),
-                    },
-                };
-            }
-        }
-    }
-
-    /// Undo of the note `serial` names: the inverse of its one edit, and its file. It checks
-    /// first, and changes nothing when a check fails (the Undo ends, and its line says why):
-    /// the link's range still holds exactly the link written, and the file the bytes Splat
-    /// wrote. Then the file goes, then the replaced words go back over the link.
-    pub(super) fn links_unmake(
-        &mut self,
-        serial: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(at) =
-            self.links_state.made.iter().position(|line| {
-                line.serial == serial && !matches!(line.stage, MadeStage::Ended(_))
-            })
+    /// Settle the host first. The same state that supplies the button must
+    /// still hold this inverse. Only a completed removal changes text history.
+    fn links_unmake(&mut self, serial: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.dm(window, cx, |_, _, _| ());
+        let Some(at) = self
+            .links_state
+            .made
+            .iter()
+            .position(|line| line.serial == serial)
         else {
             return;
         };
-        // The model takes the text area before the words are read.
-        self.dm(window, cx, |_, _, _| ());
-        self.links_carry_made();
-        let line = &self.links_state.made[at];
-        let name = line.made.name.clone();
-        let model = self.note.read();
-        let range = match &line.stage {
-            MadeStage::Linked(kept) => model.read(kept),
-            MadeStage::ChangedNote => None,
-            MadeStage::Ended(_) => return,
-        }
-        .map(|range| range.start.get()..range.end.get())
-        .filter(|range| model.source().get(range.clone()) == Some(line.link.as_str()));
-        let kind = line.made.kind.clone();
-        let checked = range
-            .filter(|range| model.can_pick(range))
-            .zip(self.cache)
-            .zip(self.links_source(cx))
-            .ok_or_else(|| kind.words_changed(&name))
-            .and_then(|((range, base), links)| {
-                links.check_host(base, line.link.trim_start(), cx)?;
-                (line.made.check)(cx)?;
-                Ok(range)
-            });
-        let (unmake, replaced) = (line.made.unmake.clone(), line.replaced.clone());
-        let ended = match checked.and_then(|range| unmake(cx).map(|()| range)) {
-            Err(reason) => Some(reason),
-            Ok(range) => (!self.write_exact(range, &replaced, LinkEdit::UndoFile, window, cx))
-                .then(|| kind.words_stay(&name)),
+        // Take it out before the inverse edit moves the other ranges.
+        let line = self.links_state.made.remove(at);
+        let MadeStage::Linked { undo, .. } = line.stage else {
+            self.links_state.made.insert(at, line);
+            return;
         };
-        match ended {
-            Some(reason) => self.links_state.made[at].stage = MadeStage::Ended(reason),
-            None => {
-                self.links_state.made.remove(at);
+        let stage = match undo.remove(self, cx) {
+            Err(UnmakeError::Retry(reason)) => MadeStage::Linked {
+                undo,
+                warning: Some(reason),
+            },
+            Err(UnmakeError::Ended(reason)) => MadeStage::Ended(reason),
+            Ok(warning) => {
+                let ended = if self
+                    .write_exact(undo.range, &undo.replaced, LinkEdit::UndoFile, window, cx)
+                    .is_none()
+                {
+                    Some(undo.target.kind.words_stay(&undo.target.name))
+                } else {
+                    warning
+                };
+                let Some(reason) = ended else {
+                    cx.notify();
+                    return;
+                };
+                MadeStage::Ended(reason)
             }
-        }
+        };
+        self.links_state.made.insert(at, MadeLink { serial, stage });
         cx.notify();
     }
 
@@ -1393,11 +1424,13 @@ impl NoteState {
         if let Some(last) = spans.last_mut() {
             last.end = written.len();
         }
-        if !self.write_exact(place.range.clone(), &written, LinkEdit::Insert, window, cx) {
+        let Some(base) =
+            self.write_exact(place.range.clone(), &written, LinkEdit::Insert, window, cx)
+        else {
             let kept: Vec<String> = attached
                 .iter()
                 .filter_map(|done| done.made.as_ref())
-                .filter_map(|made| (made.unmake)(cx).err())
+                .filter_map(|made| (made.unmake)(cx).unwrap_or_else(|error| Some(error.reason())))
                 .collect();
             return Err(if kept.is_empty() {
                 "The note changed as the images went in, so nothing was added.".to_owned()
@@ -1407,16 +1440,9 @@ impl NoteState {
                     kept.join(" ")
                 )
             });
-        }
-        let model = self.note.read();
+        };
         let at = place.range.start;
-        let stamped: Vec<_> = spans
-            .iter()
-            .map(|span| model.stamp(model.byte(at + span.start)..model.byte(at + span.end)))
-            .collect();
-        for (count, ((done, span), stamp)) in
-            attached.into_iter().zip(spans).zip(stamped).enumerate()
-        {
+        for (count, (done, span)) in attached.into_iter().zip(spans).enumerate() {
             if let Some(made) = done.made {
                 // The replaced words go back with the first embed's Undo.
                 let replaced = if count == 0 {
@@ -1424,7 +1450,13 @@ impl NoteState {
                 } else {
                     String::new()
                 };
-                self.links_made(made, written[span].to_owned(), replaced, stamp);
+                self.links_made(LinkUndo {
+                    target: made,
+                    base,
+                    range: at + span.start..at + span.end,
+                    link: written[span].to_owned(),
+                    replaced,
+                });
             }
         }
         refused.map_or(Ok(()), Err)
@@ -1777,41 +1809,42 @@ pub(super) fn made_lines(
     }
     let message = |line: &MadeLink| {
         let serial = line.serial;
-        let name = &line.made.name;
-        let (tone, words) = match &line.stage {
-            MadeStage::Linked(_) | MadeStage::ChangedNote => {
-                (kit::Tone::Success, line.made.kind.done(name))
+        let (undo, warning) = match &line.stage {
+            MadeStage::Linked { undo, warning } => (undo, warning),
+            MadeStage::Ended(reason) => {
+                let dismisses = state.clone();
+                return kit::Message::new(kit::Tone::Warning, reason.clone())
+                    .small()
+                    .dismiss(
+                        kit::IconButton::new(
+                            child(format!("made-dismiss-{serial}")),
+                            crate::gui::icons::CLOSE,
+                            "Dismiss",
+                        )
+                        .on_click(move |_, _, cx| {
+                            dismisses.update(cx, |state, cx| state.links_dismiss_made(serial, cx));
+                        }),
+                    );
             }
-            MadeStage::Ended(reason) => (kit::Tone::Warning, reason.clone()),
         };
-        let mut message = kit::Message::new(tone, words).small();
-        if matches!(line.stage, MadeStage::Ended(_)) {
-            let dismisses = state.clone();
-            message = message.dismiss(
-                kit::IconButton::new(
-                    child(format!("made-dismiss-{serial}")),
-                    crate::gui::icons::CLOSE,
-                    "Dismiss",
-                )
-                .on_click(move |_, _, cx| {
-                    dismisses.update(cx, |state, cx| state.links_dismiss_made(serial, cx));
-                }),
-            );
-        } else {
-            let undoes = state.clone();
-            let label = UndoStep::of(Verb::Add, format!("“{name}”")).label();
-            // It may start a line (under the words): its words start at the text edge, and
-            // beside the words the gap takes its hang back (the message reads the hang from
-            // its first action).
-            let button = kit::undo_key::look(
-                kit::Button::quiet(child(format!("made-undo-{serial}")), label)
-                    .density(theme::Density::Read),
-            );
-            message = message.action(kit::Undo::new(&scope, None, button, move |window, cx| {
-                undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
-            }));
+        let name = &undo.target.name;
+        let message = match warning {
+            Some(reason) => kit::Message::new(kit::Tone::Warning, reason.clone()),
+            None => kit::Message::new(kit::Tone::Success, undo.target.kind.done(name)),
         }
-        message
+        .small();
+        let undoes = state.clone();
+        let label = UndoStep::of(Verb::Add, format!("“{name}”")).label();
+        // It may start a line (under the words): its words start at the text edge, and
+        // beside the words the gap takes its hang back (the message reads the hang from
+        // its first action).
+        let button = kit::undo_key::look(
+            kit::Button::quiet(child(format!("made-undo-{serial}")), label)
+                .density(theme::Density::Read),
+        );
+        message.action(kit::Undo::new(&scope, None, button, move |window, cx| {
+            undoes.update(cx, |state, cx| state.links_unmake(serial, window, cx));
+        }))
     };
     // Paint the latest Undo last so it keeps Ctrl+Z even with the history open.
     // Keep that line outside the scroll column and visible at all times.

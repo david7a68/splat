@@ -121,7 +121,7 @@ impl<S: PartialEq, T> Stamped<S, T> {
     }
 
     /// What it was made from, and the value: for a reader that must find a value whatever it
-    /// was made from (a composition in an editor, `tiles::composing`).
+    /// was made from (a composition in an editor, `tiles::poll_editor`).
     pub fn parts(&self) -> (&S, &T) {
         (&self.stamp, &self.value)
     }
@@ -610,7 +610,7 @@ fn own_press_as<C: InRow, E: IntoElement>(
     div()
         .flex()
         .min_w_0()
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .map(kit::row_control)
         .child(draw(control.pressed(cx.listener(
             move |root, _, window, cx| {
                 cx.stop_propagation();

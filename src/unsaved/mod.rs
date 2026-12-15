@@ -1,5 +1,5 @@
 //! Each editor provides its checkpoint and the decisions that depend on its work.
-//! Keep and restore share one call because they share the editor's baseline.
+//! Each editor restores and checkpoints its work against the same baseline.
 #![deny(
     clippy::wildcard_enum_match_arm,
     clippy::match_wildcard_for_single_variants
@@ -943,7 +943,10 @@ fn register(editor: Editor) -> Registration {
 }
 
 fn timeline_file() -> CloseWork {
-    CloseWork::page(Page::Timeline, Backup(key::TIMELINE_FAILED))
+    CloseWork::page(
+        Page::Timeline,
+        Backup(splat_content::recovery::Backup::Timeline),
+    )
 }
 
 fn add_campaign() -> CloseWork {
@@ -977,8 +980,8 @@ fn session(item: Session) -> CloseWork {
         Session::Form => Draft(key::SESSION_FORM),
         Session::NewTemplate => Draft(key::SESSION_TEMPLATE),
         Session::Scene => Draft(key::SESSION_SCENES),
-        Session::Note => Backup(key::SESSION_NOTE),
-        Session::Template => Backup(key::TEMPLATE_BODY),
+        Session::Note => Backup(splat_content::recovery::Backup::Session),
+        Session::Template => Backup(splat_content::recovery::Backup::Template),
     };
     let mut work = CloseWork::new(Page::Sessions.name(), protection, move |root| {
         root.app.page = Page::Sessions;

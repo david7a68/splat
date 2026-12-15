@@ -183,6 +183,7 @@ impl LootState {
 /// campaign data. A replacement needs the same list it was reviewed against.
 #[derive(Default)]
 pub(super) struct Rolls {
+    draft_editor: splat_content::recovery::Editor,
     pub(super) campaign: Option<Uuid>,
     open: Option<(Uuid, Uuid)>,
     waiting: BTreeMap<Uuid, tables::Tables>,
@@ -227,26 +228,28 @@ pub(super) fn recover(
     page: &Encounters,
     drafts: &mut Drafts,
 ) -> DraftChoices {
-    const WAITING: &str = "encounter-loot-rolls";
     if rolls.campaign != drafts.campaign() {
         *rolls = Rolls {
             campaign: drafts.campaign(),
             ..Rolls::default()
         };
     }
-    if let Some(restored) = drafts.restore(WAITING) {
+    let (waiting, waiting_work) = drafts.claim(
+        &rolls.draft_editor,
+        splat_content::recovery::Kind::ENCOUNTER_LOOT_ROLLS,
+    );
+    if let Some(restored) = waiting_work {
         rolls.waiting = restored;
         rolls.open = None;
     }
     rolls.follow(page, lists);
-    drafts.keep(
-        WAITING,
-        (!rolls.waiting.is_empty()).then_some(&rolls.waiting),
+    waiting.changes(drafts, !rolls.waiting.is_empty(), || &rolls.waiting);
+    let (loot, restored) = drafts.claim::<BTreeMap<String, LootState>>(
+        &rolls.draft_editor,
+        splat_content::recovery::Kind::LOOT,
     );
-    const KEY: &str = "loot";
-    let restored = drafts.restore::<BTreeMap<String, LootState>>(KEY);
     if restored.is_none() && !lists.values().any(LootState::pending) {
-        drafts.keep::<()>(KEY, None);
+        loot.resolved(drafts);
         return DraftChoices::None;
     }
     let owners = page.loot_watches();
@@ -278,7 +281,7 @@ pub(super) fn recover(
         }
         _ => DraftChoices::Editing(PendingChoice::Loot),
     };
-    drafts.keep(KEY, (!active.is_empty()).then_some(active));
+    loot.changes(drafts, !active.is_empty(), || active);
     choices
 }
 
@@ -439,48 +442,25 @@ impl List {
         len: usize,
         set: fn(&mut LootState, usize),
         cx: &mut Context<SplatRoot>,
-    ) -> Div {
-        let mut row = kit::h_flex().gap(S);
+    ) -> Option<Div> {
         let page = self.page;
-        if len > page {
-            for (label, icon, target) in [
-                ("Previous", icons::PREVIOUS, start.checked_sub(page)),
-                (
-                    "Next",
-                    icons::NEXT,
-                    (start + page < len).then_some(start + page),
-                ),
-            ] {
-                if label == "Next" {
-                    row = row.child(kit::secondary_text(format!(
-                        "{}–{} of {len}",
-                        start + 1,
-                        (start + page).min(len)
-                    )));
-                }
-                row = row.child(
-                    kit::IconButton::new(
-                        self.id(&format!("{kind}:{label}")),
-                        icon,
-                        format!("{label} {kind}"),
-                    )
-                    .blocked(target.is_none().then_some(if label == "Next" {
-                        "This is the last page."
-                    } else {
-                        "This is the first page."
-                    }))
-                    .on_click(kit::clicked(
-                        cx,
-                        self.update(move |s| {
-                            if let Some(at) = target {
-                                set(s, at)
-                            }
-                        }),
-                    )),
-                );
-            }
+        if len <= page {
+            return None;
         }
-        row
+        let list = self.clone();
+        let end = (start + page).min(len);
+        Some(
+            kit::Pager::new(
+                self.id(kind),
+                start.checked_sub(page),
+                (end < len).then_some(end),
+            )
+            .count(format!("{}–{end} of {len}", start + 1))
+            .icons(
+                kind,
+                kit::on_edit(cx, move |root, &at| set(list.state(root), at)),
+            ),
+        )
     }
 }
 
@@ -624,14 +604,14 @@ pub(super) fn list(
             },
             None,
         ),
-        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), cx),
+        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), beside, cx),
     };
     if let Some(words) = &state.reason {
         picker = picker.child(reason(words.clone()));
     }
     if !beside || state.mode == Mode::Quick {
         return LootList {
-            rows: body.child(picker).children(pager).children(local),
+            rows: body.child(picker).children(local),
             picker: None,
             receipt,
         };
@@ -695,7 +675,10 @@ impl List {
         let editing = edit.is_some();
         let (qty, reward) = match edit {
             Some(n) if n == 1 || line.trim().is_empty() => (n, line.to_owned()),
-            _ => loot_editor::quantity(line),
+            _ => {
+                let reward = loot_editor::Reward::parse(line);
+                (reward.count, reward.line(1))
+            }
         };
         let max = count_limit(&parsed);
         let (count, label) = match &parsed {
@@ -738,7 +721,7 @@ impl List {
                 }
                 *line = match Loot::parse(line) {
                     Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
-                    Loot::Text(_) => loot_editor::with_quantity(n, &loot_editor::quantity(line).1),
+                    Loot::Text(_) => loot_editor::Reward::parse(line).line(n),
                 };
             })
         };
@@ -883,7 +866,7 @@ impl List {
                                     if target.owner.one_cell() && words.contains(SEPARATOR) {
                                         s.reason = Some(loot_editor::NO_SEPARATOR.into());
                                     } else if let Some(line) = lines.get_mut(at) {
-                                        *line = loot_editor::with_quantity(qty, words);
+                                        *line = loot_editor::Reward::new(words).line(qty);
                                         s.reason = None;
                                     }
                                 })

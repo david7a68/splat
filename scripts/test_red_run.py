@@ -1,0 +1,118 @@
+"""Run the real mutation command against a small, dependency-free Cargo workspace."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from build_inputs import prepare
+
+RED = Path(__file__).with_name("red_run.py").resolve()
+SOURCE = """fn value() -> u8 { 1 }
+#[test] fn intended() {
+    if let Ok(path) = std::env::var("SPLAT_PROOF_TARGET") {
+        let dir = std::path::Path::new(&path);
+        if dir.ends_with("base") { std::fs::write(dir.join("base-only"), "").unwrap(); }
+    }
+    assert_eq!(value(), 1, "wrong value");
+}
+#[test] fn neighbour() { assert_ne!(value(), 3, "wrong value"); }
+"""
+
+
+class Proof(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.src = self.root / "src/lib.rs"
+        self.src.parent.mkdir()
+        self.src.write_text(SOURCE)
+        (self.root / "Cargo.toml").write_text('[package]\nname="example"\nversion="1.0.0"\nedition="2024"\n')
+        (self.root / ".gitignore").write_text("/target/\n/artifacts/\n")
+        self.cmd("git", "init", "-q")
+        self.cmd("cargo", "generate-lockfile")
+        self.cmd("git", "add", ".")
+        self.cmd("git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "clean")
+
+    def cmd(self, *args, check=True, **kw):
+        return subprocess.run(args, cwd=self.root, check=check, capture_output=True, text=True, **kw)
+
+    def proof(self, value, *extra, name="intended", expect="wrong value", test_filter=""):
+        self.src.write_text(SOURCE.replace("{ 1 }", "{ " + value + " }"))
+        patch = self.root / "fault.diff"
+        patch.write_text(self.cmd("git", "diff").stdout)
+        self.src.write_text(SOURCE)
+        return self.cmd(sys.executable, RED, "--patch", patch, "--test", name, "--expect", expect,
+                        *extra, "--", "cargo", "test", "--locked", "--lib", test_filter,
+                        env=dict(os.environ, CARGO_TARGET_DIR=str(self.root / "outside")), check=False)
+
+    def test_isolated_builds(self):
+        # Put a broken executable in the seed with newer timestamps than clean source.
+        self.src.write_text(SOURCE.replace("{ 1 }", "{ 2 }"))
+        self.cmd("cargo", "test", "--locked", "--lib", "--no-run")
+        result = self.proof("2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "outside").exists(), "a redirected target escaped the proof")
+        log = (self.root / "artifacts/screenshots/red-fault.log").read_text()
+        self.assertEqual([line.split()[1] for line in log.splitlines() if line.startswith("PROOF ")],
+                         ["base", "mutant", "restored"])
+        self.assertEqual(len(set(line for line in log.splitlines() if line.startswith("EXECUTABLE "))), 2)
+
+        # A change to a patched external dependency must start without any
+        # copied outputs, even those outside the workspace.
+        (self.root / "target/seed-marker").touch()
+        (self.root / "nix").mkdir()
+        patch = self.root / "nix/gpui.patch"
+        patch.write_text("original")
+        self.cmd("git", "add", "nix")
+        self.cmd("git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "dependency")
+        patch.write_text("changed")
+        result = self.proof("2", "--keep")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target = self.root / "artifacts/screenshots/red/fault/target"
+        markers = [path.relative_to(target).as_posix() for name in ("seed-marker", "base-only")
+                   for path in target.glob("*/" + name)]
+        self.assertEqual(markers, ["base/base-only"])
+
+    def test_equal_size_edits_with_restored_times(self):
+        listing = self.root / "files"
+        listing.write_bytes(b"Cargo.toml\0Cargo.lock\0src/lib.rs\0")
+        original = self.src.stat().st_mtime_ns
+
+        def run(value, status):
+            self.src.write_text(SOURCE.replace("{ 1 }", "{ " + value + " }"))
+            os.utime(self.src, ns=(original, original))
+            prepare(self.root, listing)
+            result = self.cmd("cargo", "test", "--locked", "--lib", check=False)
+            self.assertEqual(result.returncode, status, result.stderr)
+            return result.stdout
+
+        run("1", 0)
+        self.assertIn("intended ... FAILED", run("2", 101))
+        run("1", 0)
+        # An older checkout can build without updating our record. Restoring
+        # the verified bytes and mtime must still retire that executable.
+        self.src.write_text(SOURCE.replace("{ 1 }", "{ 2 }"))
+        self.cmd("cargo", "test", "--locked", "--lib", "--no-run")
+        run("1", 0)
+        self.assertIn("neighbour ... FAILED", run("3", 101))
+
+    def test_rejects_false_proofs(self):
+        for value, options, reason in [
+            ("2", dict(test_filter="absent"), "no passing test"),
+            ("2", dict(name="neighbour"), "intended"),
+            ("3", {}, "neighbour"),
+            ("2", dict(expect="absent"), "expected assertion"),
+            ("1 + 0", {}, "mutant passed"),
+            ("unknown", {}, "compile"),
+        ]:
+            with self.subTest(reason=reason):
+                result = self.proof(value, **options)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

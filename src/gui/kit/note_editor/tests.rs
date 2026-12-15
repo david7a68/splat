@@ -6,8 +6,8 @@
 )]
 use super::{EditAnswer, NoteEditor, NoteHandle, SET_VALUES};
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::v_flex;
 use crate::gui::kit::{EditorHandle, TextEditor};
 use crate::gui::theme::Type;
@@ -136,7 +136,12 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
-    fn check_host(&self, _: super::BodyRevision, _: &str, _: &gpui::App) -> Result<(), String> {
+    fn check_host(
+        &self,
+        _: super::BodyRevision,
+        _: &str,
+        _: &gpui::App,
+    ) -> Result<(), crate::world::UnmakeError> {
         Ok(())
     }
 
@@ -295,29 +300,21 @@ impl TestLinks {
         let name = name.to_owned();
         self.created.borrow_mut().push(name.clone());
         let (created, made) = (self.created.clone(), name.clone());
-        let (seen, checked) = (self.created.clone(), name.clone());
         super::MadeFile {
-            name: name.clone(),
+            name,
             kind,
-            check: Rc::new(move |_| {
-                if seen.borrow().contains(&checked) {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "“{checked}” changed or moved since Splat made it, so it stays."
-                    ))
-                }
-            }),
             unmake: Rc::new(move |_| {
                 let mut created = created.borrow_mut();
                 let at = created
                     .iter()
                     .position(|other| *other == made)
                     .ok_or_else(|| {
-                        format!("“{made}” changed or moved since Splat made it, so it stays.")
+                        crate::world::UnmakeError::Ended(format!(
+                            "“{made}” changed or moved since Splat made it, so it stays."
+                        ))
                     })?;
                 created.remove(at);
-                Ok(())
+                Ok(None)
             }),
         }
     }
@@ -1103,6 +1100,46 @@ fn formatted_words_stay_in_place_while_editing() {
         pair.note_text(&mut shell),
         format!("{note}{moved}"),
         "Copy keeps link targets in a note"
+    );
+
+    // From the open paragraph into part of a drawn label. Source and Formatted
+    // must agree on the selection, including the two hidden bold marks.
+    let cross = "Keep **bold** here.\n\nSee [Gate](east.md) and *rest*.";
+    let end = cross.find("Gate").unwrap() + 2;
+    pair.reset_note_at(&mut shell, cross, 3);
+    let (start, stop) = shell.inspect(|cx| {
+        let start = pair.note.caret_bounds(cx).unwrap().center();
+        let mut stop = pair.note.drawn_point(end, cx).unwrap();
+        stop.y += Type::Prose.line_px() / 2.;
+        (start, stop)
+    });
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    for (step, point) in [(Down, start), (Move, stop), (Up, stop)] {
+        shell.mouse(step, point, gpui::Modifiers::default());
+    }
+    shell.press("ctrl-e ctrl-e");
+    let selected = pair.note_selection(&mut shell);
+    shell.press("ctrl-x");
+    let cut = pair.note_text(&mut shell);
+    shell.press("ctrl-end ctrl-v");
+    let pasted = pair.note_text(&mut shell);
+    shell.press("ctrl-z ctrl-z");
+    let restored = pair.note_text(&mut shell);
+    pair.loaded_words(&mut shell, &restored);
+    assert_eq!(
+        (
+            selected,
+            cut.as_str(),
+            pasted.as_str(),
+            pair.note_text(&mut shell).as_str()
+        ),
+        (
+            3..end,
+            "Kee[te](east.md) and *rest*.",
+            "Kee[te](east.md) and *rest*.p **bold** here.\n\nSee Ga",
+            cross
+        ),
+        "a partial drag keeps the target and moves only the selected words and marks"
     );
 
     // The very next input after a closing mark uses the new caret position.
@@ -3084,9 +3121,7 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     // The words drawn in this editor's column (World and Lookup can show one note).
     let drawn = |shell: &mut Shell, words: &str| {
         shell
-            .texts()
-            .into_iter()
-            .find(|(drawn, bounds)| drawn.contains(words) && column.contains(&bounds.center()))
+            .unique_text(|drawn, bounds| drawn.contains(words) && column.contains(&bounds.center()))
             .map(|(_, bounds)| bounds)
             .unwrap_or_else(|| panic!("{words:?} is drawn in the column {column:?}"))
     };
@@ -8920,7 +8955,7 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         .collect();
     let pair = show(&mut shell, &note);
     let at = note.find("Words on line 290.").unwrap();
-    let focused = || crate::gui::kit::probe::first_name(|name| name.starts_with(FOCUSED));
+    let focused = || crate::gui::kit::probe::unique_name(|name| name.starts_with(FOCUSED));
     for (key, link) in [("tab", "Ford 380"), ("shift-tab", "Ford 200")] {
         pair.reset_note_at(&mut shell, &note, at);
         let (visible, view) = LAST_PLACED
@@ -9643,9 +9678,7 @@ fn the_held_pointer_review_cases() {
                 none,
             );
             shown = shell
-                .texts()
-                .into_iter()
-                .find(|(text, bounds)| {
+                .unique_text(|text, bounds| {
                     text.starts_with("Lantern")
                         && !text.starts_with("Lantern0 ")
                         && bounds.contains(&at)
@@ -9962,7 +9995,12 @@ fn a_hold_over_a_long_table(shell: &mut Shell) {
         );
         let pair = show(shell, &words);
         let from = drawn(shell, "At the ford.").center();
-        let to = drawn(shell, "Long rope").center();
+        let to = shell
+            .expect_text(Query::under(
+                "table-cell-1-0",
+                "Long rope and the other gear of the ferry",
+            ))
+            .center();
         shell.mouse(Down, from, Default::default());
         shell.mouse(Move, to, Default::default());
         assert!(shell.inspect(|cx| pair.note.model(cx, |m| m.holding())));
@@ -11010,6 +11048,22 @@ fn the_link_picker() {
         assert_eq!(pair.draft.borrow().versions.steps(), (0, 0));
     };
     no_history(&mut shell, "[[Ash Tower");
+    // A second view changes both ends before this editor sees either edit.
+    pair.reset_note_at(&mut shell, "At dawn ", 8);
+    shell.type_text("[[Ash Tower");
+    shell.press("enter");
+    let now = pair.write(|draft| {
+        let TestDraft { words, versions } = draft;
+        versions.own(words, "By dusk [[Ash Tower]]", None);
+        versions.own(words, "By dusk [[Ash Tower]] fell.", None);
+    });
+    shell.update(|_, window, cx| pair.note.follow(&now, window, cx));
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(
+        words(&pair),
+        "By dusk [[Ash Tower fell.",
+        "Undo follows the link through every edit from the other view"
+    );
     // The file appears between planning and creating it. No Redo of that failed link, and
     // the earlier typing stays undoable.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
@@ -11106,8 +11160,19 @@ fn the_link_picker() {
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Cold Ford");
     shell.press("enter");
-    pair.reset(&mut shell, Which::Note, "Cold", 0..0, false);
-    shell.click("Undo add “Cold Ford”");
+    let undo = shell.scroll_into_view("Undo add “Cold Ford”");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Down,
+        undo,
+        gpui::Modifiers::default(),
+    );
+    pair.loaded_words(&mut shell, "Cold");
+    shell.expect_no_target("Undo add “Cold Ford”", "a change ends Undo before release");
+    shell.mouse(
+        crate::gui::harness::MouseInput::Up,
+        undo,
+        gpui::Modifiers::default(),
+    );
     assert_eq!(words(&pair), "Cold");
     assert_eq!(
         links.created.borrow().as_slice(),
@@ -11815,7 +11880,7 @@ fn note_link_and_selection_menus() {
         };
         // The entire paragraph and its only link have the same accessible
         // name. Aim at the first word, away from the empty end of the line.
-        let row = shell.expect_unclipped("Verori");
+        let row = shell.expect_unclipped(Query::link("Verori"));
         let open = gpui::point(row.left() + px(6.), row.center().y);
         hover(&mut shell, open);
         shell.capture(&format!("note-actions__01-preview__{width}x1080"));

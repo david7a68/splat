@@ -50,6 +50,7 @@ pub(super) fn unread_rows(
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {
+    draft_editor: splat_content::recovery::Editor,
     /// The editors that actually have Save buttons in this frame.
     saves: Option<SaveForms>,
     list_width: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
@@ -143,12 +144,14 @@ impl State {
         drafts: &mut splat_content::recovery::Drafts,
     ) {
         page.recover(drafts, |page, drafts| {
-            const KEY: &str = "encounter-choices";
-            if let Some((side, effects)) = drafts.restore::<(
+            let (draft, draft_work) = drafts.claim::<(
                 Option<(String, String)>,
                 std::collections::HashMap<String, String>,
-            )>(KEY)
-            {
+            )>(
+                &self.draft_editor,
+                splat_content::recovery::Kind::ENCOUNTER_CHOICES,
+            );
+            if let Some((side, effects)) = draft_work {
                 self.other_side = side;
                 self.other_effects = effects;
             }
@@ -163,7 +166,7 @@ impl State {
                 .as_ref()
                 .filter(|(_, words)| !words.is_empty());
             let pending = side.is_some() || !self.other_effects.is_empty();
-            drafts.keep(KEY, pending.then_some((side, &self.other_effects)));
+            draft.changes(drafts, pending, || (side, &self.other_effects));
             let choices = loot::recover(&mut self.loot, &mut self.rolls, page, drafts);
             if pending {
                 use splat_encounters_ui::encounters::model::{DraftChoices, PendingChoice};

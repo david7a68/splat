@@ -6,8 +6,8 @@
 )]
 use crate::Page;
 use crate::fixtures::Seed;
-use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::gui::harness::{Query, Shell};
 use crate::library::model::ListHeading;
 use gpui::px;
 
@@ -28,7 +28,7 @@ pub(crate) fn loaded(shell: &mut Shell) {
 /// Choose a scope in the scope drop-down by its words.
 fn scope(shell: &mut Shell, words: &str) {
     shell.click("id:library-scope");
-    shell.click(words);
+    shell.click(Query::menu(words));
 }
 
 fn scope_label_fits(shell: &mut Shell, label: &str) {
@@ -56,7 +56,7 @@ fn search(shell: &mut Shell, words: &str) {
 
 /// Open the list row whose words start with `start`.
 fn open_row(shell: &mut Shell, start: &str) {
-    let row = crate::gui::kit::probe::first_name(|name| name.starts_with(start))
+    let row = crate::gui::kit::probe::unique_name(|name| name.starts_with(start))
         .unwrap_or_else(|| panic!("no row starts with {start:?}"));
     shell.click(&row);
 }
@@ -805,7 +805,8 @@ fn library_author() {
     );
     shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(form(&mut shell).1, "");
-    shell.click_through(&["Suggestions for Folder", "Creatures"]);
+    shell.click("Suggestions for Folder");
+    shell.click(Query::menu("Creatures"));
     shell.capture("library-author__10-new-entry-form__1200x800");
     let preview = shell
         .text_bounds(|s| s.starts_with("Will create "))
@@ -1468,7 +1469,7 @@ fn library_file_fault() {
     scope(&mut shell, "Ashen Marches");
     search(&mut shell, "Cinder Wolf");
     let row =
-        crate::gui::kit::probe::first_name(|name| name.starts_with("Creatures/Cinder Wolf.md · "))
+        crate::gui::kit::probe::unique_name(|name| name.starts_with("Creatures/Cinder Wolf.md · "))
             .expect("the unreadable file's row, named by its path");
     shell.click(&row);
     // The reader names the fault, with Try again; Edit Markdown waits.
@@ -1510,7 +1511,7 @@ fn library_file_fault() {
     // The unreadable wolf leaves Bridge Ambush without a creature. Both files
     // need fixing. Select the package file by name, independent of row order.
     shell.click("2 files need fixing");
-    let issue = crate::gui::kit::probe::first_name(|name| {
+    let issue = crate::gui::kit::probe::unique_name(|name| {
         name.starts_with("Ashen Marches · Creatures/Cinder Wolf.md: ")
     })
     .expect("the issue names the owner of the unreadable file");
@@ -1543,7 +1544,16 @@ fn library_file_fault() {
     // page, step back and reach the last file without switching to the pointer.
     let folder = package_folder(&mut shell);
     for n in 0..11 {
-        std::fs::write(folder.join(format!("Creatures/Fault {n:02}.md")), [0xff]).unwrap();
+        let suffix = if (5..10).contains(&n) {
+            " with a long path that wraps onto another line in the file problems menu"
+        } else {
+            ""
+        };
+        std::fs::write(
+            folder.join(format!("Creatures/Fault {n:02}{suffix}.md")),
+            [0xff],
+        )
+        .unwrap();
     }
     reload(&mut shell);
     search(&mut shell, "Ash Exposure");
@@ -1551,16 +1561,18 @@ fn library_file_fault() {
     let page = || names_starting("Creatures/Fault ");
     let first = page();
     assert_eq!(first.len(), 5, "only the first page builds links");
-    shell.expect_unclipped("Next");
+    let next = shell.expect_unclipped("Next").center();
     shell.capture("library-file-fault__02-first-page__1200x800");
-    shell.press("up enter");
+    shell.press("down enter");
     let second = page();
     assert_eq!(second.len(), 5);
+    assert_eq!(shell.expect_unclipped("Next").center(), next);
     shell.press("up space");
     assert_eq!(page(), first);
     shell.press("down enter enter");
     let last = page();
     assert_eq!(last.len(), 1);
+    assert_eq!(shell.expect_unclipped("Next").center(), next);
     assert_eq!(
         first
             .iter()
@@ -1611,7 +1623,7 @@ fn package_manifest_broken() {
     shell.press("escape");
     scope(&mut shell, "Everything");
     shell.click("1 file needs fixing");
-    let issue = crate::gui::kit::probe::first_name(|name| {
+    let issue = crate::gui::kit::probe::unique_name(|name| {
         name.contains("Module.md: Line ") && name.contains("opens a list")
     })
     .expect("the menu names the file and the correction");
@@ -2195,7 +2207,7 @@ fn open_found(shell: &mut Shell, name: &str) {
     shell.click("id:library-search");
     shell.press("ctrl-a");
     shell.type_text(name);
-    let row = crate::gui::kit::probe::first_name(|row| row.starts_with(&format!("{name} · ")))
+    let row = crate::gui::kit::probe::unique_name(|row| row.starts_with(&format!("{name} · ")))
         .unwrap_or_else(|| panic!("no row for {name}"));
     shell.click(&row);
     assert_eq!(
@@ -2560,11 +2572,17 @@ fn creature_filter() {
     // builds only the rows in view, and a frame shares the kept choices.
     let spells = campaign.campaign().path.join("Spells");
     std::fs::create_dir_all(&spells).unwrap();
+    let long = "Ancient Order Of The Keepers Of The Seven Hidden Gates";
     for n in 0..40 {
+        let class = if n == 0 {
+            long.to_owned()
+        } else {
+            format!("Order {n:02}")
+        };
         let text = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: spell\nsplat_name: Ward {n:02}\n---\n\
              # Ward {n:02}\n\n## Spell\n\n| Field | Value |\n| --- | --- |\n| Level | 1 |\n\
-             | School | Abjuration |\n| Classes | Order {n:02} |\n| Casting Time | Action |\n\
+             | School | Abjuration |\n| Classes | {class} |\n| Casting Time | Action |\n\
              | Range | Self |\n| Components | V |\n| Duration | Instantaneous |\n\
              | Ritual | No |\n| Concentration | No |\n",
             crate::hermetic::new_uuid()
@@ -2585,6 +2603,19 @@ fn creature_filter() {
         "48 classes, and only the rows in view are built: {built}"
     );
     campaign.capture("creature-filter__04-long-classes__1200x800");
+    let name = format!("Filter Class: {long}");
+    let choice = campaign.expect_unclipped(&name);
+    let count = campaign.expect_bounds(&format!("Count for {long}"), "the class count");
+    assert!(
+        count.right() <= choice.right() - crate::gui::theme::XS,
+        "the class count {count:?} must stay inside its row {choice:?}"
+    );
+    campaign.screen_reader();
+    assert_eq!(
+        campaign.accessible("CheckBox", &name)["description"],
+        format!("{long} (1)"),
+        "the hint keeps the full class name and count"
+    );
     let sorted = || crate::library::index::CHOICES_SORTED.get();
     let before = sorted();
     campaign.update(|_, _, cx| cx.notify());
@@ -3775,9 +3806,7 @@ fn package_duplicate_id() {
     );
     shell.capture("package-duplicate-id__03-duplicate-package-in-roster__1200x800");
     // 04: Open in Library opens the copy; its reader names the duplicate with both choices.
-    let open = crate::gui::kit::probe::first_name(|name| name.starts_with("id:roster-repair:"))
-        .expect("the row's Open in Library");
-    shell.click(&open);
+    shell.click("id:roster-repair:actor_wolf_1");
     loaded(&mut shell);
     if shell.library_source_open() {
         shell.click("Read");
@@ -3948,7 +3977,7 @@ fn open_paused_encounter(shell: &mut Shell) {
         shell.click("id:encounter-back");
     }
     {
-        let edit = crate::gui::kit::probe::first_name(|name| {
+        let edit = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("id:edit:") && name.contains("Encounter Runs")
         })
         .expect("the paused run's Edit");
@@ -4258,9 +4287,7 @@ fn package_file_changed() {
     );
     shell.capture("package-file-changed__11-invalid-package-blocks-new-fight__1200x800");
     // 12: Open in Library opens the file in its editor, with its error.
-    let open = crate::gui::kit::probe::first_name(|name| name.starts_with("id:roster-repair:"))
-        .expect("the row's Open in Library");
-    shell.click(&open);
+    shell.click("id:roster-repair:actor_wolf_1");
     loaded(&mut shell);
     assert!(shell.library_source_open());
     assert!(reader_shows(&mut shell, "Line 4 opens a list"));
@@ -4395,10 +4422,7 @@ fn library_navigation() {
     reload(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     // The link's own target (the paragraph's, of the same words, is wider).
-    let link = crate::gui::kit::probe::find_all("Watch by id")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the wiki link by id");
+    let link = shell.expect_bounds(Query::link("Watch by id"), "the wiki link by id");
     shell.click_at(link.center());
     assert_eq!(
         open_name(&mut shell).as_deref(),
@@ -4426,10 +4450,10 @@ fn library_navigation() {
         (scroll.offset().y, scroll.max_offset().y)
     });
     assert!(room > gpui::px(0.0), "the rule scrolls");
-    let link = crate::gui::kit::probe::find_all("Watch to recovery")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the wiki link to a heading");
+    let link = shell.expect_bounds(
+        Query::link("Watch to recovery"),
+        "the wiki link to a heading",
+    );
     shell.click_at(link.center());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
     assert_eq!(
@@ -4441,10 +4465,10 @@ fn library_navigation() {
     // and path is no choice, and the spell jumps to the heading.
     open_row(&mut shell, "Ashfall · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
-    let own = crate::gui::kit::probe::find_all("Down to the embers")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the link to the spell's own heading");
+    let own = shell.expect_bounds(
+        Query::link("Down to the embers"),
+        "the link to the spell's own heading",
+    );
     shell.click_at(own.center());
     let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
     assert_eq!(
@@ -4494,10 +4518,7 @@ fn library_navigation() {
         ("Watch to embers", "Embers"),
         ("Watch to recovery", "Recovery"),
     ] {
-        let target = crate::gui::kit::probe::find_all(link)
-            .into_iter()
-            .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-            .expect("the wiki link to a heading");
+        let target = shell.expect_bounds(Query::link(link), "the wiki link to a heading");
         shell.click_at(target.center());
         assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
         assert!(
@@ -4525,10 +4546,10 @@ fn library_navigation() {
     std::fs::write(&path, text).unwrap();
     reload(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
-    let old_name = crate::gui::kit::probe::find_all("1: Choose Abilities")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .expect("the link by the step's old name");
+    let old_name = shell.expect_bounds(
+        Query::link("1: Choose Abilities"),
+        "the link by the step's old name",
+    );
     shell.click_at(old_name.center());
     assert_eq!(
         open_name(&mut shell).as_deref(),
@@ -4838,7 +4859,14 @@ fn book_to_package() {
     wait_for_copy_plan(&mut shell);
     shell.click("Destination");
     shell.capture("book-to-package__05-same-name-destinations__1200x800");
-    shell.click("Package · other-ashes · Ashen Marches");
+    shell.press("home down");
+    // The first package moves behind the second while the list is open.
+    shell.update_app(|app| {
+        let first = app.campaigns.modules()[0].clone();
+        app.campaigns.unregister_module(&first).unwrap();
+        app.campaigns.register_module(first).unwrap();
+    });
+    shell.press("enter");
     wait_for_copy_plan(&mut shell);
     shell.click("Copy");
     wait_for_copy(&mut shell);
@@ -6053,7 +6081,7 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
     // The description line's first link (its id ends `spell-link-0`).
     let link_id = || {
-        crate::gui::kit::probe::first_name(|name| {
+        crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("id:") && name.ends_with("spell-link-0")
         })
         .expect("the Spell descriptions link")
@@ -6067,7 +6095,7 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     );
     for _ in 0..80 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::first_name(|name| {
+        let focused = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(crate::gui::kit::markdown::FOCUSED)
         });
         if let Some(focused) = focused {
@@ -6099,10 +6127,7 @@ fn a_heading_added_on_disk_does_not_jump() {
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
     open_row(&mut shell, "Ash Exposure · ");
-    let at = crate::gui::kit::probe::find_all("Find ford")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
+    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
     shell.click_at(at.center());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     let start = shell.read(|root| root.pages.library.reader_scroll.offset().y);
@@ -6134,10 +6159,7 @@ fn a_second_copy_with_the_heading_does_not_jump() {
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
     open_row(&mut shell, "Ash Exposure · ");
-    let at = crate::gui::kit::probe::find_all("Find ford")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
+    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
     shell.click_at(at.center());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     let second = spell.with_file_name("Ashfall Copy.md");
@@ -6163,10 +6185,7 @@ fn a_second_copy_with_the_heading_does_not_jump() {
         end > px(-500.),
         "selecting a second file with the same id must not scroll to the first file's missing heading"
     );
-    let at = crate::gui::kit::probe::find_all("Down to the ford")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
+    let at = shell.expect_bounds(Query::link("Down to the ford"), "the heading link");
     shell.click_at(at.center());
     let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
     assert_eq!(
@@ -6205,10 +6224,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     let press = |shell: &mut Shell| {
         search(shell, "Ashfall");
         open_row(shell, "Ashfall · ");
-        let at = crate::gui::kit::probe::find_all("Find beacon")
-            .into_iter()
-            .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-            .unwrap();
+        let at = shell.expect_bounds(Query::link("Find beacon"), "the heading link");
         shell.click_at(at.center());
         assert_eq!(open_name(shell).as_deref(), Some("Ash Exposure"));
         assert_eq!(
@@ -6282,10 +6298,7 @@ fn a_link_to_a_missing_heading_ends_at_once() {
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
     open_row(&mut shell, "Ash Exposure · ");
-    let at = crate::gui::kit::probe::find_all("Find ford")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
+    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
     shell.click_at(at.center());
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
 
@@ -6303,10 +6316,7 @@ fn a_link_to_a_missing_heading_ends_at_once() {
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     assert_eq!(wanted(&mut shell), None);
     shell.press("alt-left");
-    let at = crate::gui::kit::probe::find_all("Find ford")
-        .into_iter()
-        .min_by(|a, b| f32::from(a.size.width).total_cmp(&f32::from(b.size.width)))
-        .unwrap();
+    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
     shell.click_at(at.center());
     assert_eq!(wanted(&mut shell), None);
     search(&mut shell, "Fireball");
@@ -6314,7 +6324,7 @@ fn a_link_to_a_missing_heading_ends_at_once() {
     assert_eq!(wanted(&mut shell), None);
     scope(&mut shell, "Everything");
     search(&mut shell, "Fireball");
-    open_row(&mut shell, "Fireball · ");
+    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     assert_eq!(wanted(&mut shell), None);
 }
@@ -6494,7 +6504,7 @@ fn reader_more_follows_the_open_file() {
                 shell.read_run(|run| run.state().participants.len()),
                 before + 1
             );
-            let undo = crate::gui::kit::probe::first_name(|name| {
+            let undo = crate::gui::kit::probe::unique_name(|name| {
                 name.starts_with("Undo") && name.contains("add Ember Cultist")
             })
             .expect("the run owns Undo after adding from the Library");

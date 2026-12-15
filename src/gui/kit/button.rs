@@ -708,11 +708,11 @@ impl RenderOnce for Button {
         } else {
             button
         };
-        let button = target(button, self.label.clone());
+        let button = super::target_as(button, self.label.clone(), Some(gpui::Role::Button));
         // A button whose accessible name says more than its words (`Add Long rest`, `Change
         // Place`) is found by that name too.
         let button = match self.name.clone().filter(|name| *name != self.label) {
-            Some(name) => target(button, name),
+            Some(name) => super::target_as(button, name, Some(gpui::Role::Button)),
             None => button,
         };
         target(button, element_name(&self.id))
@@ -989,7 +989,7 @@ impl RenderOnce for IconButton {
                 enable,
             )
         };
-        let button = target(button, self.name.clone());
+        let button = super::target_as(button, self.name.clone(), Some(gpui::Role::Button));
         target(button, element_name(&self.id))
     }
 }

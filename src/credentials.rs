@@ -1,4 +1,4 @@
-use crate::auth::{self, Session};
+use crate::auth::{self, Credentials};
 use crate::processing::{Config, KeyService};
 
 #[path = "credentials/recording.rs"]
@@ -73,7 +73,7 @@ impl Vault for DesktopVault {
 }
 
 /// An API key for later processing of a recording, one for each service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Hash)]
 pub enum KeySlot {
     Speech,
     Llm,
@@ -149,7 +149,7 @@ pub enum Action {
 }
 
 pub struct Outcome {
-    pub session: Option<Session>,
+    pub session: Option<Credentials>,
     pub warning: Option<String>,
 }
 

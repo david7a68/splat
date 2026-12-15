@@ -4,6 +4,7 @@ use crate::design::memo::Revision;
 use crate::design::text_draft::DraftId;
 use crate::gui::{SplatRoot, kit, links};
 use crate::timeline::{Book, OfEvent};
+use crate::world::UnmakeError;
 use gpui::{App, Context, Div, ElementId, ParentElement, Pixels, WeakEntity, Window, div};
 use splat_content_ui::note_draft::NoteBody;
 use splat_content_ui::note_editor::history::BodyRevision;
@@ -37,7 +38,11 @@ impl Draft {
 
 /// An event may have changed in the book since the last frame, or on disk since the last
 /// poll. The link is only safe to take back if the editor, its draft and the event agree.
-pub(crate) fn check_host(root: &SplatRoot, id: &str, base: BodyRevision) -> Result<(), String> {
+pub(crate) fn check_host(
+    root: &SplatRoot,
+    id: &str,
+    base: BodyRevision,
+) -> Result<(), UnmakeError> {
     let book = &root.app.timeline;
     let current = root
         .pages
@@ -53,13 +58,13 @@ pub(crate) fn check_host(root: &SplatRoot, id: &str, base: BodyRevision) -> Resu
                     .is_some_and(|at| draft.body.same_words(&book.events()[at].notes))
         });
     if book.not_saved() {
-        return Err(
+        return Err(UnmakeError::Ended(
             "Timeline.md could not be saved. The linked file stays. Check the Timeline first."
                 .to_owned(),
-        );
+        ));
     }
-    if !current || !book.event_unchanged_on_disk(id) {
-        return Err("Splat could not verify this event in Timeline.md. The file stays. Check the event before removing it.".to_owned());
+    if !current || !book.check_event_on_disk(id).map_err(UnmakeError::Retry)? {
+        return Err(UnmakeError::Ended("Splat could not verify this event in Timeline.md. The file stays. Check the event before removing it.".to_owned()));
     }
     Ok(())
 }

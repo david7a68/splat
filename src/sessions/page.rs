@@ -28,8 +28,11 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
+use splat_content::recovery::Kind as DraftKind;
+#[cfg(test)]
 use splat_content::recovery::key as draft_key;
 use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
+use splat_content_ui::note_draft::ReadError;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -957,7 +960,7 @@ struct LinkWrite {
     before: Draft,
     /// The words the update took and left in this note (its Undo's record).
     act: super::note_body::ActUndo,
-    /// The bytes before the update and the bytes it wrote (`Draft::saved_act`): Undo puts back
+    /// The bytes before the update and the bytes it wrote (`Draft::write_act`): Undo puts back
     /// exactly the bytes from before.
     saved: super::WriteUndo,
     bytes: String,
@@ -1165,6 +1168,7 @@ struct TonightLinks {
 
 #[derive(Default)]
 pub struct Sessions {
+    draft_editor: splat_content::recovery::Editor,
     /// `<file> is now a separate session.` and its Undo.
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
     /// The DM showed or hid the party bar. Otherwise it shows while a session is played.
@@ -1656,7 +1660,7 @@ enum RecordingLook {
 
 impl RecordingStatus {
     /// A live recording that saves audio.
-    fn live() -> Self {
+    pub fn live() -> Self {
         let kind = design::StatusKind::Recording;
         Self {
             icon: kind.icon(),
@@ -2056,9 +2060,7 @@ impl Sessions {
         }
         match act {
             DraftAct::Overwrite => {
-                if draft.state.is_conflict()
-                    && draft.overwrite()
-                    && let Some(write) = draft.last_write().and_then(super::WriteUndo::of)
+                if let Some(write) = draft.overwrite()
                     && write.written() != write.replaced()
                 {
                     self.overwrites
@@ -2074,9 +2076,7 @@ impl Sessions {
                 }
             }
             DraftAct::Reload => {
-                if draft.reload_keeping_undo().is_err() {
-                    draft.gone();
-                }
+                drop(draft.reload_keeping_undo());
             }
             DraftAct::SaveAgain => draft.save_again(),
             DraftAct::SaveMoved => draft.save_moved(),
@@ -2728,6 +2728,7 @@ impl Sessions {
 
     fn open_campaign(&mut self, active: Option<&Campaign>) {
         self.flush();
+        self.draft_editor = Default::default();
         // A live recording blocks a campaign switch, so none is lost here.
         self.draft = None;
         self.template_draft = None;
@@ -3883,19 +3884,19 @@ impl Sessions {
             // An act with its own result line and Undo, written as that act: the text history
             // ends here, and so does the note's rewards record (`Draft::write_act`).
             // The DM's unsaved words are saved first; a failed save stops the update here.
-            let act = next.write_act(body);
-            let act = match act {
-                Ok(act) if !next.unsaved() => act,
-                _ => {
+            let (act, saved) = match next.write_act(body) {
+                Ok(written) => written,
+                Err(reason) => {
                     let name = next
                         .path
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    let why = match &next.state {
-                        DraftState::Failed(error) => error.clone(),
-                        _ => "It changed on disk.".to_owned(),
+                    let why = if reason.is_empty() {
+                        "It changed on disk.".to_owned()
+                    } else {
+                        reason
                     };
                     failed = Some(format!("{name} was not written. {why}"));
                     break;
@@ -3909,11 +3910,7 @@ impl Sessions {
                 // The act wrote a copy of the open note, which takes its place.
                 self.draft = Some(next.clone());
             }
-            let bytes = next.file_text().unwrap_or_default().to_owned();
-            let Some(saved) = next.saved_act(&act) else {
-                failed = Some("A note changed while it was written.".to_owned());
-                break;
-            };
+            let bytes = saved.written().to_owned();
             written.push(LinkWrite {
                 id: super::note_identity(&next.path, &bytes),
                 before,
@@ -4000,7 +3997,7 @@ impl Sessions {
             // is an error; an outside change, a missing file, another note or an edit since the
             // update is a warning.
             let by_state = |draft: &Draft| match &draft.state {
-                DraftState::Failed(_) => Some((
+                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => Some((
                     Cause::NotSaved(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
@@ -4016,23 +4013,21 @@ impl Sessions {
             };
             let why = match current {
                 // Another session's file at the path: its draft is not made.
-                Err(error) if error == splat_content_ui::note_draft::UNREADABLE => Some((
+                Err(ReadError::Properties | ReadError::Inaccessible(_)) => Some((
                     Cause::Unreadable(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(error) if error == splat_content_ui::note_draft::OTHER_NOTE => Some((
+                Err(ReadError::Other) => Some((
                     Cause::Replaced(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(_) if !write.before.path.exists() => Some((
+                Err(ReadError::Missing(_)) => Some((
                     Cause::Gone(File::SessionNote),
                     Recovery::First(Step::Check(File::SessionNote)),
                 )),
-                Err(_) => Some((
-                    Cause::Unreadable(File::SessionNote),
-                    Recovery::First(Step::Check(File::SessionNote)),
-                )),
-                Ok(draft) if draft.needs_attention() => by_state(&draft),
+                Ok(draft) if draft.needs_attention() && draft.has_unwritten_changes() => {
+                    by_state(&draft)
+                }
                 Ok(draft)
                     if draft
                         .file_text()
@@ -4067,7 +4062,7 @@ impl Sessions {
                         }
                     }
                     // A save that did not finish says why in the draft's state.
-                    let why = current.unsaved().then(|| {
+                    let why = current.has_unwritten_changes().then(|| {
                         by_state(&current).unwrap_or((
                             Cause::NotSaved(File::SessionNote),
                             Recovery::First(Step::Check(File::SessionNote)),
@@ -4407,13 +4402,12 @@ impl Sessions {
             return;
         }
 
-        if let Some(folder) = drafts.restore::<String>(draft_key::SESSION_FOLDER) {
+        let (location, location_work) =
+            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_FOLDER);
+        if let Some(folder) = location_work {
             self.set_folder_text(&folder);
         }
-        drafts.keep(
-            draft_key::SESSION_FOLDER,
-            self.folder_unsaved().then_some(&self.folder_text),
-        );
+        location.changes(drafts, self.folder_unsaved(), || &self.folder_text);
 
         // A missing folder can only show its repair. Leave the other drafts
         // pending until there is a place to show them.
@@ -4421,7 +4415,9 @@ impl Sessions {
             return;
         };
         type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
-        if let Some((active, mut others)) = drafts.restore::<Lines>(draft_key::SESSION_SCENES) {
+        let (scenes, scenes_work) =
+            drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
+        if let Some((active, mut others)) = scenes_work {
             if let Some((id, words)) = active {
                 others.insert(id, words);
                 if self.gv_note_of(id).is_some() {
@@ -4431,14 +4427,16 @@ impl Sessions {
             }
             self.scene_drafts.restore(others, self.selected);
         }
-        if let Some(name) = drafts.restore::<String>(draft_key::SESSION_TEMPLATE) {
+        let (new_template, new_template_work) =
+            drafts.claim::<String>(&self.draft_editor, DraftKind::SESSION_TEMPLATE);
+        if let Some(name) = new_template_work {
             self.new_template = Some(name);
             self.keep_editing(CloseWork::NewTemplate);
         }
 
-        if let Some((active, others)) =
-            drafts.restore::<(Option<Form>, Vec<Form>)>(draft_key::SESSION_FORM)
-        {
+        let (session, session_work) =
+            drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
+        if let Some((active, others)) = session_work {
             *self.parked_forms_mut() = others;
             if let Some(form) = active {
                 if let Some(note) = &form.editing
@@ -4454,22 +4452,23 @@ impl Sessions {
         self.recover_note(drafts, &folder);
         self.recover_template(drafts, &folder.join(super::TEMPLATES));
         let forms = self.unsent_forms();
-        drafts.keep(
-            draft_key::SESSION_FORM,
-            (forms.session.is_some() || !self.other_forms.is_empty())
-                .then_some((forms.session, &self.other_forms)),
+        session.changes(
+            drafts,
+            forms.session.is_some() || !self.other_forms.is_empty(),
+            || (forms.session, &self.other_forms),
         );
-        drafts.keep(draft_key::SESSION_TEMPLATE, forms.template);
-        drafts.keep(draft_key::SESSION_SCENES, self.scene_drafts.backup());
+        new_template.changes(drafts, forms.template.is_some(), || forms.template);
+        let lines = self.scene_drafts.backup();
+        scenes.changes(drafts, lines.is_some(), || lines);
     }
 
     /// Files can move while the app is closed. Look up a note by its ID.
     /// For a duplicate or missing note, try only its last relative path.
     fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         use splat_content_ui::note_draft::{Backup, FileDraft};
-        if let Some((id, relative, backup)) =
-            drafts.restore::<(Uuid, PathBuf, Backup)>(draft_key::SESSION_NOTE)
-        {
+        let (note_copy, note_copy_work) =
+            drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
+        if let Some((id, relative, backup)) = note_copy_work {
             let path = self
                 .gv_note_of(id)
                 .filter(|note| note.also.is_empty())
@@ -4491,23 +4490,22 @@ impl Sessions {
             .selected
             .zip(self.draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        drafts.keep(
-            draft_key::SESSION_NOTE,
+        note_copy.changes(drafts, note.is_some(), || {
             note.map(|(id, draft)| {
                 (
                     id,
                     draft.path.strip_prefix(folder).unwrap_or(&draft.path),
                     draft.backup(),
                 )
-            }),
-        );
+            })
+        });
     }
 
     fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
         use splat_content_ui::note_draft::{Backup, FileDraft};
-        if let Some((name, file_name, backup)) =
-            drafts.restore::<(String, PathBuf, Backup)>(draft_key::TEMPLATE_BODY)
-        {
+        let (template_copy, template_copy_work) =
+            drafts.claim::<(String, PathBuf, Backup)>(&self.draft_editor, DraftKind::TEMPLATE_BODY);
+        if let Some((name, file_name, backup)) = template_copy_work {
             let path = folder.join(file_name);
             if path.parent() != Some(folder)
                 || self
@@ -4528,16 +4526,15 @@ impl Sessions {
             .as_ref()
             .zip(self.template_draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        drafts.keep(
-            draft_key::TEMPLATE_BODY,
+        template_copy.changes(drafts, template.is_some(), || {
             template.map(|(name, draft)| {
                 (
                     name,
                     draft.path.strip_prefix(folder).unwrap_or(&draft.path),
                     draft.backup(),
                 )
-            }),
-        );
+            })
+        });
     }
 
     fn unsent_forms(&self) -> UnsentForms<'_> {
@@ -4602,16 +4599,19 @@ impl Sessions {
         }
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let mut line = if matches!(item, CloseWork::Note) {
+            let mut line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
+                format!("“{name}” needs a retry.")
+            } else if matches!(item, CloseWork::Note) {
                 let label = self.note_name().unwrap_or_else(|| name.to_string());
                 format!("Notes in “{label}” are not saved.")
             } else {
                 format!("Template “{name}” is not saved.")
             };
             match &draft.state {
-                DraftState::Failed(error) => {
+                DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
+                    let error = draft.problem().unwrap_or_default();
                     line.push(' ');
-                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(error));
+                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(&error));
                 }
                 DraftState::Conflict { .. } => {
                     line.push_str(" The file changed on disk. Compare both copies before saving.")
@@ -5049,6 +5049,15 @@ impl Sessions {
             // A moved or gone note keeps the draft safe and offers a choice, so it is a warning
             // here, in the rail and in its banner alike. A failed write stays an error (FM5).
             DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.document.external),
+            DraftState::Unconfirmed { edited } => (
+                icons::WARN,
+                if *edited {
+                    SaveWord::Unsaved
+                } else {
+                    SaveWord::Saved
+                },
+                c.document.external,
+            ),
             DraftState::Failed(_) => return SaveWord::NotSaved.status(),
         };
         Status {
@@ -7644,7 +7653,9 @@ mod tests {
         fs::set_permissions(dir.path(), writable).unwrap();
         assert_eq!(
             draft.state,
-            DraftState::Failed(splat_content_ui::library::ReadOnly::Folder.reason().into()),
+            DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+                splat_content_ui::library::ReadOnly::Folder.reason().into()
+            )),
             "Z6: the campaign root"
         );
         assert_eq!(fs::read(note.path).unwrap(), before);
@@ -7756,10 +7767,14 @@ mod tests {
         sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
         splat_campaign::file_batch::fail_folder_sync(false);
         sessions.end_dropped();
-        assert!(matches!(
-            sessions.template_draft.as_ref().unwrap().state,
-            DraftState::Failed(_)
-        ));
+        let replaced = sessions.template_draft.as_ref().unwrap();
+        assert!(
+            matches!(replaced.state, DraftState::Unconfirmed { edited: false })
+                && replaced
+                    .problem()
+                    .is_some_and(|why| why.contains("did not confirm")),
+            "a published Overwrite keeps its folder warning"
+        );
         assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
         assert!(
             sessions.overwrites.contains_key(&a),
@@ -7876,10 +7891,16 @@ mod tests {
         fs::write(&path, &before).unwrap();
         // Round 30 B7e: a refused write says plain words, never the system's, and leaves the
         // file's bytes as they were.
+        let target = |path: &Path| super::super::SessionCopy {
+            campaign: None,
+            folder: dir.path().into(),
+            path: path.into(),
+            expected,
+        };
         let failing = |code: Option<i32>| super::super::FAILING_WRITES.with(|c| c.set(code));
         failing(Some(13));
         assert_eq!(
-            super::super::new_identity(dir.path(), &path, expected)
+            super::super::new_identity(dir.path(), None, &target(&path))
                 .err()
                 .as_deref(),
             Some(
@@ -7888,7 +7909,7 @@ mod tests {
         );
         failing(None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        let (id, undo) = super::super::new_identity(dir.path(), &path, expected).unwrap();
+        let (id, undo) = super::super::new_identity(dir.path(), None, &target(&path)).unwrap();
         let after = fs::read(&path).unwrap();
         failing(Some(28));
         assert_eq!(
@@ -7909,26 +7930,33 @@ mod tests {
         fs::write(&first, &before).unwrap();
         let separate = |sessions: &mut Sessions| {
             let _ = sessions.gv_banner_act(
-                super::gpui_facade::BannerAct::Separate {
-                    copy: first.clone(),
-                    expected,
-                },
+                super::gpui_facade::BannerAct::Separate(target(&first)),
                 &StateContext::new(),
                 &ProcessingSettings::default(),
                 &Book::default(),
             );
         };
         let elsewhere = tempfile::tempdir().unwrap();
-        sessions.folder = Some(elsewhere.path().into());
+        // The old path can still be inside the new folder.
+        for folder in [first.parent().unwrap(), elsewhere.path()] {
+            sessions.folder = Some(folder.into());
+            separate(&mut sessions);
+            assert!(
+                sessions.notice().is_some_and(|notice| notice.words
+                    == "The campaign or session folder changed. Splat left Earlier/Copy.md alone.")
+                    && sessions.separate.is_empty()
+                    && fs::read_to_string(&first).unwrap() == before,
+                "duplicate-session-root: a stale banner explains the folder change and leaves the copy alone"
+            );
+        }
+        sessions.folder = Some(dir.path().into());
+        sessions.campaign = Some(Campaign::local(Uuid::new_v4(), "Other", dir.path()));
         separate(&mut sessions);
         assert!(
-            sessions.notice().is_some_and(
-                |notice| notice.words == "This copy is outside the current session folder."
-            ) && sessions.separate.is_empty()
-                && fs::read_to_string(&first).unwrap() == before,
-            "A stale banner explains the folder change and leaves the copy alone"
+            sessions.separate.is_empty() && fs::read_to_string(&first).unwrap() == before,
+            "duplicate-session-scope: another campaign can use the same folder"
         );
-        sessions.folder = Some(dir.path().into());
+        sessions.campaign = None;
         for replacement in [
             "---\n{}\n---\nMy notes\n".to_owned(),
             format!(
@@ -7947,7 +7975,7 @@ mod tests {
                 (
                     replacement,
                     true,
-                    Some("This file no longer belongs to that session. Nothing was changed."),
+                    Some("Earlier/Copy.md no longer belongs to that session. Nothing was changed."),
                 ),
                 "a stale copy choice leaves the replacement unchanged and records no result"
             );
@@ -8117,7 +8145,7 @@ mod tests {
             let edit = dir.path().join(filename);
             fs::write(&edit, &before).unwrap();
             let (saved_id, saved) =
-                super::super::new_identity(dir.path(), &edit, expected).unwrap();
+                super::super::new_identity(dir.path(), None, &target(&edit)).unwrap();
             let note = super::super::note_identity(&edit, saved.written()).unwrap();
             let other = super::super::note_identity(&path, undo.written()).unwrap();
             sessions.refresh();
@@ -8211,7 +8239,9 @@ mod tests {
             (moved.icon, moved.word, moved.color),
             (icons::WARN, "Not saved", colors().document.external)
         );
-        draft.state = DraftState::Failed("This file is read only.".into());
+        draft.state = DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
+            "This file is read only.".into(),
+        ));
         let failed = Sessions::note_save_status(&draft);
         assert_eq!(
             (failed.icon, failed.word, failed.color),
@@ -8372,6 +8402,27 @@ mod tests {
                 })
                 .collect()
         };
+        // The first write was published even if its folder could not be
+        // confirmed. Keep the warning and the exact Undo for every publication.
+        splat_campaign::file_batch::fail_folder_sync(true);
+        sessions.update_event_link_notes(prepare(), title(), &book);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let receipt = (
+            sessions.link_writes(),
+            sessions
+                .event_link_problem()
+                .is_some_and(|why| why.contains("did not confirm")),
+        );
+        sessions.undo_links();
+        assert_eq!(
+            (
+                receipt,
+                fs::read(&notes[0].path).unwrap(),
+                fs::read(&notes[1].path).unwrap()
+            ),
+            ((Some(2), true), original[0].clone(), original[1].clone()),
+            "folder warnings keep the link update and its Undo"
+        );
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
@@ -9321,6 +9372,11 @@ mod tests {
         sessions.poll(&ctx, Some(&b), &mut book);
         sessions.recover(&mut drafts);
         assert!(!sessions.has_unsent_forms());
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        // The editor can be rebuilt between two polls, without a pass that sees it absent.
+        drafts.finish();
+        sessions = Sessions::default();
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
         assert_eq!(sessions.folder_text(), "Elsewhere");

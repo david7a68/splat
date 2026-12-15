@@ -57,11 +57,12 @@ pub struct State {
     focus_inventory: bool,
     /// A narrower window can temporarily replace inventory with a member, without
     /// abandoning a stack count or the current catalogue search.
-    inventory_visible: bool,
+    inventory_view: inventory::View,
 }
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    inventory::poll(root);
     // Follow the actual selection. A refresh can also replace the selected character.
     // A page change leaves the inventory, its filter and its scroll with this
     // party. A new campaign or sign-in replaces the reader and its inventory.
@@ -195,16 +196,13 @@ pub(crate) fn render(
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let widths = Widths::new(root.page_width(window, cx), cx);
-    root.pages.party.inventory_visible = root.app.party.reader.inventory.open()
-        && !reviewing
-        && root.app.party.by_hand.form.is_none()
-        && (!root.app.party_sheet_open || widths.beside_inventory());
+    inventory::show(root, widths.beside_inventory(), window, cx);
     let header = PartyHeader::of(
         &root.app.party,
         connected,
         linked,
         !reviewing
-            && (!root.pages.party.inventory_visible || widths.beside_inventory())
+            && (!root.pages.party.inventory_view.visible() || widths.beside_inventory())
             && (!widths.narrow() || root.app.party_sheet_open),
     );
     let color = match header.icon {
@@ -410,7 +408,7 @@ fn body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let narrow = widths.narrow();
-    let inventory_open = root.pages.party.inventory_visible;
+    let inventory_open = root.pages.party.inventory_view.visible();
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
@@ -483,7 +481,7 @@ fn body(
             .name("Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
-                if root.pages.party.inventory_visible {
+                if root.pages.party.inventory_view.visible() {
                     inventory::close(root);
                 }
                 root.app.party.by_hand.leave();

@@ -247,7 +247,7 @@ pub(super) fn list(
     }
     let shared = connected && reader.local_scope().is_some();
     let count = rows.len() + usize::from(shared);
-    let inventory = root.pages.party.inventory_visible;
+    let inventory = root.pages.party.inventory_view.visible();
     let summary = reader.inventory.count().map_or_else(
         || "D&D Beyond".to_owned(),
         |n| {

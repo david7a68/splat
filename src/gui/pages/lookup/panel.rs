@@ -396,11 +396,12 @@ pub(crate) fn open_action(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let words = lookup.open_action_label()?;
+    let target = lookup.reader_target()?;
     let action = Button::quiet("lookup-open", words)
         .density(Density::Read)
         .blocked(lookup.open_reason())
-        .on_click(kit::clicked(cx, |root| {
-            root.app.lookup.press_open();
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.lookup.press_open(&target);
         }));
     Some(if own_line {
         kit::button::flush_line([action]).into_any_element()
@@ -783,6 +784,8 @@ fn result_keys(
     page: usize,
     focus: crate::lookup::SearchFocus,
 ) -> kit::Keys<SplatRoot> {
+    let requested =
+        root.app.lookup.take_result_request() || focus == crate::lookup::SearchFocus::Selected;
     let lookup = &root.app.lookup;
     let made = lookup.results();
     let count = made.count;
@@ -791,8 +794,17 @@ fn result_keys(
             .map(|row| lookup.result_id(row).map(SharedString::from))
             .collect()
     });
+    // A result id is local to its index. Lookup restores the same address
+    // across indexes. Leave a row menu's keyboard choice alone between changes.
+    if new || requested {
+        root.pages.lookup.result_keys.replace_results(
+            lookup.highlighted(),
+            Some(&index),
+            requested,
+        );
+    }
     let rows = std::rc::Rc::clone(&index);
-    let keys = kit::Keys::new(
+    kit::Keys::new(
         count,
         page,
         |root: &mut SplatRoot| &mut root.pages.lookup.result_keys,
@@ -818,16 +830,7 @@ fn result_keys(
             rows.row_of(id)
                 .map_or_else(Vec::new, |row| result_commands(root, id, row))
         },
-    );
-    // Reopening can reuse the same matches. Restore the selected row then, and
-    // let a context menu on another row keep its keyboard position between frames.
-    if new || focus == crate::lookup::SearchFocus::Selected {
-        root.pages.lookup.result_keys.reset();
-        if let Some(open) = lookup.highlighted().filter(|&row| row < count) {
-            keys.set_active(root, open);
-        }
-    }
-    keys
+    )
 }
 
 /// What a result's row does from its keys and its menu: the one list of its commands.
@@ -846,11 +849,15 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
         )
     {
         let link = link.text().to_owned();
+        let shown = root.app.lookup.results();
         let owner = SharedString::from(id.to_owned());
         commands.push(kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             "Copy link",
             move |root: &mut SplatRoot, window, cx| {
+                if shown != root.app.lookup.results() {
+                    return;
+                }
                 root.pages
                     .lookup
                     .result_keys
@@ -1093,7 +1100,7 @@ fn written(
 ) -> AnyElement {
     let c = colors();
     let SplatRoot { app, pages, .. } = root;
-    let Some(note) = app.lookup.written_at(at) else {
+    let (Some(note), Some(target)) = (app.lookup.written_at(at), app.lookup.reader_target()) else {
         return div().into_any_element();
     };
     let find = pages.lookup.jump.find.clone();
@@ -1127,7 +1134,7 @@ fn written(
                 .icon(icons::OPEN_OUT)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
-                    root.app.lookup.open_written_place(at);
+                    root.app.lookup.press_open(&target);
                 })),
         )
         .child(kit::gap(L));

@@ -2447,7 +2447,7 @@ impl Sessions {
             .or_else(|| {
                 editor
                     .filter(|d| d.is_waiting())
-                    .and_then(|draft| draft.save_failure())
+                    .and_then(|draft| draft.save_notice())
                     .filter(|why| !why.is_empty())
             });
         let undo = self
@@ -2931,7 +2931,7 @@ impl Sessions {
                 } else {
                     // R45: only the exact file the act recorded (its path, its session's id and the
                     // words the act left), through the note's checked path.
-                    let other = crate::sessions::Draft::open(&planned.path, planned.note);
+                    let other = crate::sessions::Draft::open_for(&planned.path, Some(planned.note));
                     match other.map(|other| other.in_campaign(root.as_deref())) {
                         Ok(mut other) => undo.undo(&mut other),
                         Err(error) => Err(ActFault::opening(&error)),
@@ -3249,7 +3249,9 @@ impl Sessions {
             }
             let holds = match source {
                 NoteSource::Draft(_) => draft.is_some_and(|draft| {
-                    selected == Some(planned.note) && !draft.unsaved() && planned.undo.live(draft)
+                    selected == Some(planned.note)
+                        && !draft.has_unwritten_changes()
+                        && planned.undo.live(draft)
                 }),
                 NoteSource::Disk(_) => watched
                     .get(&planned.note)
@@ -3400,7 +3402,7 @@ impl Sessions {
                 )
                 .map_err(|words| format!("{NOT_ADDED} {words}"));
         }
-        let mut other = crate::sessions::Draft::open(&path, note)
+        let mut other = crate::sessions::Draft::open_for(&path, Some(note))
             .map(|other| other.in_campaign(self.campaign_root().as_deref()))
             .map_err(|error| format!("{NOT_ADDED} {}", ActFault::opening(&error).words()))?;
         let written = write_plan_line(

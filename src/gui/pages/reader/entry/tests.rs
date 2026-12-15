@@ -181,9 +181,7 @@ fn creature_stat_block_and_its_dice() {
     let action = crate::rolls::plain::actions_of(&dragon.body)[0].clone();
     let skill = RollLink::d20(D20::Skill, 11, "Perception");
     // An ability's number, an action's tile and a Skills dice link, each pressed in its view.
-    let skills = crate::gui::kit::probe::first_name(|name| name.starts_with("Perception"))
-        .expect("the Skills row")
-        .to_string();
+    let skills = shell.target_starting(crate::gui::harness::Query::link("Perception"));
     let presses = [
         (
             &check,
@@ -277,7 +275,7 @@ fn creature_stat_block_and_its_dice() {
     let mut reached = Vec::new();
     for _ in 0..90 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::first_name(|name| {
+        let focused = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(crate::gui::kit::markdown::FOCUSED)
         });
         if let Some(name) = focused {
@@ -378,7 +376,7 @@ fn class_traits_and_features_open_their_entries() {
     let ring = format!("{}{name}", crate::gui::kit::markdown::FOCUSED);
     for _ in 0..120 {
         shell.press("tab");
-        let focused = crate::gui::kit::probe::first_name(|focused| {
+        let focused = crate::gui::kit::probe::unique_name(|focused| {
             focused.starts_with(crate::gui::kit::markdown::FOCUSED)
         });
         if let Some(focused) = focused {

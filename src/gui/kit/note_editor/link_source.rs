@@ -62,15 +62,12 @@ pub struct NewNote {
     pub link: String,
 }
 
-/// A file the editor made (a note `LinkSource::make` made, an image `LinkSource::attach` saved):
-/// its name, what it is, the check that its file still holds the bytes Splat wrote (it changes
-/// nothing), and its Undo, which removes the file only while it holds them. Each refuses with
-/// why, in the DM's words.
+/// A new file and the guarded removal of exactly that receipt. An existing
+/// image has no receipt and cannot acquire an Undo.
 #[derive(Clone)]
 pub struct MadeFile {
     pub name: String,
     pub kind: MadeKind,
-    pub check: Check,
     pub unmake: Unmake,
 }
 
@@ -135,11 +132,8 @@ pub struct Attached {
     pub made: Option<MadeFile>,
 }
 
-/// A made note's check (`MadeFile::check`).
-pub type Check = Rc<dyn Fn(&App) -> Result<(), String>>;
-
-/// A made note's Undo (`MadeFile::unmake`): `Err` is why it refused, in the DM's words.
-pub type Unmake = Rc<dyn Fn(&mut App) -> Result<(), String>>;
+/// A folder warning means the file was removed. The host edit must still follow.
+pub type Unmake = Rc<dyn Fn(&mut App) -> Result<Option<String>, crate::world::UnmakeError>>;
 
 /// All editors of one note share a card. Each roll, recovery or Undo
 /// starts a new draft, even if every word is the same as before.
@@ -230,8 +224,13 @@ pub trait LinkSource: 'static {
 
     /// Before removing a file made by this editor, check the note that contains its link or
     /// embed. The editor checked `link` at `base`. A host with its own store must still
-    /// be able to take the link back.
-    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String>;
+    /// be able to take the link back. A failed read leaves Undo available.
+    fn check_host(
+        &self,
+        base: BodyRevision,
+        link: &str,
+        cx: &App,
+    ) -> Result<(), crate::world::UnmakeError>;
 
     /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
     /// saved, whole and under a free name, where

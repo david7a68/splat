@@ -8,6 +8,8 @@ use super::super::{Hit, Landing, Lookup, Matches, WaitingFor};
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
+    /// A search or history request remains pending until its results are shown.
+    pub(super) requested: bool,
     pub(in crate::lookup) state: SearchState,
 }
 
@@ -16,8 +18,8 @@ pub(in crate::lookup) enum SearchState {
     #[default]
     Idle,
     Pending {
-        generation: u64,
-        answer: std::sync::mpsc::Receiver<(Vec<Hit>, bool)>,
+        source: super::super::SearchSnapshot,
+        answer: std::sync::mpsc::Receiver<Matches>,
     },
     Ready(Matches),
 }
@@ -32,6 +34,7 @@ impl SearchWords {
 
     fn replace(&mut self, words: &str) {
         self.state = SearchState::Idle;
+        self.requested = !words.trim().is_empty();
         words.clone_into(&mut self.text);
     }
 
@@ -93,11 +96,21 @@ impl Lookup {
             return;
         }
         self.results_open = self.hits().len() != 1;
-        match self.hits().first().copied() {
-            Some(hit) => self.preview_result(&self.index.clone().unwrap(), hit),
-            None => self.show_nothing_typed(),
+        if !self.preview_row(0) {
+            self.show_nothing_typed();
         }
         self.remember_result(0);
+    }
+
+    pub(super) fn preview_row(&mut self, row: usize) -> bool {
+        let Some(found) = self.query.matches() else {
+            return false;
+        };
+        let Some(&hit) = found.hits.get(row) else {
+            return false;
+        };
+        self.preview_result(&found.source.index.clone(), hit);
+        true
     }
 
     pub(in crate::lookup) fn preview_result(

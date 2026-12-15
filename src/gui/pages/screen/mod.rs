@@ -58,6 +58,7 @@ pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
 
 /// A campaign switch starts fresh. A new read drops state for grids, tiles and tabs that left.
 pub(crate) struct Loaded {
+    draft_editor: splat_content::recovery::Editor,
     campaign: Option<uuid::Uuid>,
     file: screen::ScreenFile,
     /// The revision of the read it was matched to.
@@ -71,6 +72,7 @@ pub(crate) struct Loaded {
 impl Loaded {
     fn new(file: screen::ScreenFile, campaign: Option<uuid::Uuid>) -> Self {
         Self {
+            draft_editor: Default::default(),
             file,
             campaign,
             seen: None,
@@ -328,7 +330,7 @@ pub(crate) fn key_sections() -> Vec<crate::gui::kit::key_table::Section> {
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     // A composition in a section tile holds its note and its draft: the tile's own state, and
     // Sessions' open note for this session's (`Sessions::gv_composing`).
-    let composing = tiles::composing(root, window, cx);
+    let composing = tiles::poll_editor(root, window, cx);
     root.app
         .sessions
         .gv_composing(composing.as_ref().and_then(tiles::Composing::session));
