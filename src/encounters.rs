@@ -4112,9 +4112,8 @@ struct HistoryRead {
     rewards: splat_session_records::rewards::Rewards,
 }
 
-#[derive(Default)]
 pub struct Encounters {
-    world_texts: Option<crate::world::texts::Texts>,
+    world_texts: crate::world::texts::Texts,
     active: Option<Campaign>,
     snapshot: Option<Snapshot>,
     /// One replacement form is open. Reuse its full ranking across repaints and pages.
@@ -4479,17 +4478,112 @@ impl design::DraftOwner for Encounters {
     }
 }
 
+/// Standalone unit tests have no window to supply the store.
+#[cfg(test)]
+impl Default for Encounters {
+    fn default() -> Self {
+        Self::with_world_notes(&Default::default())
+    }
+}
+
 impl Encounters {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
-            world_texts: Some(notes.texts().clone()),
-            ..Self::default()
+            world_texts: notes.texts().clone(),
+            active: None,
+            snapshot: None,
+            replacements: None,
+            row_focus: None,
+            run_facts: Default::default(),
+            plan_fights_read: Default::default(),
+            plan_kept: Default::default(),
+            plan_kept_builds: 0,
+            ledger_inputs: Default::default(),
+            ledger: Default::default(),
+            ledger_clock: Default::default(),
+            ledger_search: Default::default(),
+            filter_choices: None,
+            ready_lines: Default::default(),
+            ready_lines_seen: None,
+            reading: Default::default(),
+            draft: None,
+            staged: None,
+            search: String::new(),
+            group_finder: Default::default(),
+            result_sort: Default::default(),
+            recent_creatures: Vec::new(),
+            runs_known: None,
+            error: None,
+            start_refused: None,
+            validation_path: None,
+            refusal_watch: false,
+            plan_refusal_check: None,
+            #[cfg(any(test, feature = "test-support"))]
+            hold_reads: false,
+            #[cfg(any(test, feature = "test-support"))]
+            gate_reads: false,
+            edit_epoch: 0,
+            edited_last_frame: false,
+            validated: None,
+            group_check: None,
+            owned_group_check: None,
+            difficulty: None,
+            #[cfg(any(test, feature = "test-support"))]
+            difficulty_counts: Default::default(),
+            message: None,
+            discarded: None,
+            discarded_rules: None,
+            settings: Default::default(),
+            runs_left: None,
+            made_rule: None,
+            rules_saved: None,
+            saved: false,
+            run: None,
+            save_refused: false,
+            history_read: Default::default(),
+            history_reveal: false,
+            history_blocked: None,
+            continue_key: None,
+            go_to_run: false,
+            peek: None,
+            focus_name: false,
+            focus_search: false,
+            editor_pane: Default::default(),
+            expanded: None,
+            group_draft: None,
+            discarded_group: None,
+            creature: None,
+            discarded_creature: None,
+            from_session: None,
+            plan_on_save: false,
+            saved_for_plan: None,
+            renamed_group: None,
+            group_in_plan: false,
+            wants_session: None,
+            wants_run_folder: false,
+            run_folder_focus: false,
+            run_from_session: false,
+            carry: None,
+            deleted_run: None,
+            removed: BTreeMap::new(),
+            duplicated: BTreeMap::new(),
+            kept_ready: BTreeMap::new(),
+            made_creatures: BTreeMap::new(),
+            removals: Default::default(),
+            kept_seen: None,
+            kept: Default::default(),
+            separations: Default::default(),
+            separation_error: None,
+            dead_keys_seen: 0,
+            member_results: Default::default(),
+            editor_results: Default::default(),
+            search_ranked: None,
         }
     }
 
     #[cfg(feature = "test-support")]
-    pub fn world_texts(&self) -> Option<&crate::world::texts::Texts> {
-        self.world_texts.as_ref()
+    pub fn world_texts(&self) -> &crate::world::texts::Texts {
+        &self.world_texts
     }
 
     pub fn refocus_draft(&mut self) {
@@ -7413,15 +7507,12 @@ impl Encounters {
         ticket: design::results::Ticket,
         active: &Campaign,
     ) {
-        let Some(texts) = self.world_texts.clone() else {
-            return;
-        };
         match self.separations.undo_in(&active.path, ticket, |result| {
             let separation = &result.data;
             separation
                 .change
                 .0
-                .undo(&texts, active)
+                .undo(&self.world_texts, active)
                 .map(|()| separation.path.clone())
                 .map_err(|error| (separation.path.clone(), error))
         }) {
@@ -10185,12 +10276,18 @@ mod tests {
             }
         }
         let ctx = StateContext::new();
-        let mut page = Encounters::with_world_notes(&Default::default());
+        let notes = crate::world::texts::WorldNotes::default();
+        let mut page = Encounters::with_world_notes(&notes);
         page.active = Some(active.clone());
         let earlier = "Folder 1/Copy.md";
         let later = "Folder 2/Copy.md";
         page.separate_copy(&ctx, earlier);
         page.separate_copy(&ctx, later);
+        assert_eq!(
+            notes.texts().writes(),
+            2,
+            "both separations write through the window's World store"
+        );
         let saved = fs::read(active.path.join(later)).unwrap();
         let frame = design::outcome::PaneFrame::new();
         let lines: Vec<_> = page
@@ -10228,6 +10325,11 @@ mod tests {
         );
         page.active = Some(active.clone());
         page.undo_separation(&ctx, ticket(1), &active);
+        assert_eq!(
+            notes.texts().writes(),
+            3,
+            "Undo writes through the window's World store once"
+        );
         assert!(
             fs::read_to_string(active.path.join(earlier)).unwrap() == text
                 && page.separations.get_by(&ticket(1)).is_none()
