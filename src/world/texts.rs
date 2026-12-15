@@ -1166,7 +1166,7 @@ impl Texts {
         if after != before {
             #[allow(
                 clippy::disallowed_methods,
-                reason = "Texts has checked the open draft or the repair's exact baseline"
+                reason = "Texts has checked the open draft or the exact baseline for repair"
             )]
             let (_, wrote) =
                 crate::file_act::save_entry(&campaign.path, relative, Some(&before), &after)?;

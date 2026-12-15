@@ -7438,10 +7438,14 @@ mod tests {
                 .unwrap()
         };
         let locked = line(Some(CHANGED_FILE_FIRST.clone()));
+        // A fresh press must take one more share of the original batch.
+        let copies = batch(&first);
+        let held = std::sync::Arc::strong_count(&copies);
+        let _next = batch(&line(None));
         assert!(
             locked.choices.len() == first.choices.len()
                 && (0..locked.choices.len()).all(|at| locked.press_choice(at).is_none())
-                && std::sync::Arc::ptr_eq(&batch(&first), &batch(&line(None))),
+                && std::sync::Arc::strong_count(&copies) == held + 1,
             "a changing draft lock reuses the displayed repair batch"
         );
         let mut messages = Messages::<LibraryPress>::new();
