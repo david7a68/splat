@@ -982,7 +982,7 @@ mod fixture {
     }
 
     impl Inventory {
-        pub fn simulate_containers(&mut self, names: &[&str]) {
+        pub fn simulate_containers(&mut self, names: &[&str], loose_scrolls: usize) {
             let mut shop = Shop::new(names);
             let mut bag = shop.catalog[0].clone();
             bag.container = true;
@@ -1003,6 +1003,7 @@ mod fixture {
                     0..=1 => continue,
                     2..=4 => 201,
                     5..=6 => 202,
+                    _ if i - 7 < loose_scrolls => continue,
                     _ => 204,
                 };
                 item["containerEntityId"] = json!(id);
@@ -1029,7 +1030,10 @@ mod tests {
     #[test]
     fn a_bag_add_requires_the_same_destination_before_and_after() {
         let mut inv = Inventory::default();
-        inv.simulate_containers(&["Chalk", "Rope", "Lantern", "Oil", "Piton", "Ration", "Ring"]);
+        inv.simulate_containers(
+            &["Chalk", "Rope", "Lantern", "Oil", "Piton", "Ration", "Ring"],
+            0,
+        );
         let shop = inv.fixture.as_mut().unwrap();
         let before = shop.read().unwrap();
         let bag = Bag {

@@ -181,6 +181,16 @@ impl KeyList {
             .unwrap_or(row)
     }
 
+    /// Focus and tree keys start on the first object of the top visible line.
+    fn top_row(&self, state: &gpui::ListState) -> usize {
+        let top = state.logical_scroll_top().item_ix;
+        self.objects
+            .columns
+            .as_ref()
+            .and_then(|plan| plan.lines.get(top))
+            .map_or(top, |line| line.first)
+    }
+
     /// A measured list can only give focus to a row it draws.
     fn visible_active(&self) -> Option<usize> {
         let row = self.active?;
@@ -994,12 +1004,8 @@ impl<V: 'static> Keys<V> {
 
     fn tree_key(&self, view: &mut V, tree: &Tree<V>, key: TreeKey) -> bool {
         let Some(at) = self.active(view).or_else(|| {
-            let top = (self.owner)(view)
-                .objects
-                .measured
-                .as_ref()?
-                .logical_scroll_top()
-                .item_ix;
+            let list = (self.owner)(view);
+            let top = list.top_row(list.objects.measured.as_ref()?);
             (top < self.count).then(|| self.object_row(view, top, true))
         }) else {
             return false;
@@ -1708,14 +1714,9 @@ impl<V: 'static> Keys<V> {
             list.reveal(row);
         }
         // The list must still receive keys if the active row is offscreen.
-        let top = state.logical_scroll_top().item_ix;
-        let first = columns
-            .as_ref()
-            .and_then(|plan| plan.lines.get(top))
-            .map_or(top, |line| line.first);
         let holder = list
             .visible_active()
-            .map_or(Holder::Top(first), Holder::Active);
+            .map_or_else(|| Holder::Top(list.top_row(state)), Holder::Active);
         let rows = self.framed(
             &id,
             view,

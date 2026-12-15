@@ -2901,6 +2901,10 @@ fn party_bar_more_takes_keyboard_focus() {
 }
 
 fn shared_inventory(shell: &mut Shell) {
+    inventory_with_loose_scrolls(shell, 0);
+}
+
+fn inventory_with_loose_scrolls(shell: &mut Shell, loose_scrolls: usize) {
     shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
     shell.click("Party");
     shell.wait_until("a linked party", sheet_ready);
@@ -2918,7 +2922,10 @@ fn shared_inventory(shell: &mut Shell) {
             .map(|n| format!("Spell scroll {n}"))
             .collect::<Vec<_>>();
         names.extend(scrolls.iter().map(String::as_str));
-        app.party.reader.inventory.simulate_containers(&names);
+        app.party
+            .reader
+            .inventory
+            .simulate_containers(&names, loose_scrolls);
     });
     shell.click("Party inventory");
     shell.settle();
@@ -3158,6 +3165,26 @@ fn shared_inventory_layout() {
     shell.expect_unclipped("Increase Spell scroll 80 count in Scroll case");
     shell.press("delete");
     assert!(shell.shows_text("Remove Spell scroll 80 from party inventory?"));
+
+    // With no active row, Left starts at the first bag below two columns of loose items.
+    let mut shell = Shell::sized("party-columns-fold", Seed::Campaign, 1920., 1080.);
+    inventory_with_loose_scrolls(&mut shell, 12);
+    shell.update(|root, window, cx| {
+        let party = &root.pages.party;
+        let bag = party.stacks.row_of("201").unwrap();
+        party
+            .stock_list
+            .as_ref()
+            .unwrap()
+            .scroll_to(gpui::ListOffset {
+                item_ix: party.inventory.line_for(bag),
+                offset_in_item: px(0.),
+            });
+        party.inventory.focus(window, cx);
+        cx.notify();
+    });
+    shell.press("left");
+    shell.expect_unclipped("Expand Backpack #201");
 
     let mut shell = Shell::sized("party-resize", Seed::Campaign, 1600., 900.);
     shared_inventory(&mut shell);
