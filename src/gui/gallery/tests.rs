@@ -34,7 +34,16 @@ fn gallery_list_and_editor_share_the_window() {
             let editor = shell.expect_unclipped("Session notes");
             let rows = shell.whole_rows("g-session-");
             assert!(rows > 0);
-            (editor.size, rows, shell.shows_text("Preview"))
+            let preview = shell.shows_text("Preview");
+            let size = shell.size();
+            let (width, height) = (f32::from(size.width), f32::from(size.height));
+            shell.type_in("Find a session", "the");
+            shell.capture(&format!("gallery-editor__places__{width}x{height}"));
+            shell.expect_unclipped("The north road");
+            shell.press("down enter");
+            shell.capture(&format!("gallery-editor__place__{width}x{height}"));
+            shell.expect_unclipped("Remove filter The north road");
+            (editor.size, rows, preview)
         },
     );
     assert!(sizes.minimum.0.width < sizes.compact.0.width);

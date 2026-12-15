@@ -41,6 +41,10 @@ pub struct Clause {
 }
 
 impl Clause {
+    pub fn label(&self) -> String {
+        format!("{}{}", self.op.prefix(), self.value)
+    }
+
     /// Even if the name so far is a real one, a quote still needs its partner.
     pub fn complete(&self) -> bool {
         self.closed && !self.value.trim().is_empty()

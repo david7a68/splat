@@ -1,6 +1,6 @@
 //! One search field owns the words, caret and typing history. The menu,
 //! completions and removable filters all make edits in that same field.
-use crate::gui::kit::{self, field::SearchEdit, picker::Hosted};
+use crate::gui::kit::{self, creature_filter, field::SearchEdit, picker::Hosted};
 use crate::gui::theme::{Density, XS};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::{
@@ -152,7 +152,7 @@ fn controls(
                 for (at, filter) in parsed.filters.iter().enumerate() {
                     let input = input.clone();
                     let parsed = parsed.clone();
-                    let label = format!("Remove filter {}{}", filter.op.prefix(), filter.value);
+                    let label = creature_filter::remove_label(&filter.label());
                     items.push(
                         kit::MenuItem::keyed(format!("remove-{at}"), label)
                             .icon(icons::CLOSE)
@@ -181,16 +181,11 @@ fn controls(
     if !in_menu && query.filtered() {
         let mut chips = kit::wrapping_row().gap(XS).min_w_0();
         for (at, clause) in query.filters.iter().enumerate() {
-            let words = format!("{}{}", clause.op.prefix(), clause.value);
+            let words = clause.label();
             let input = edit.clone();
             let query = query.clone();
             chips = chips.child(
-                kit::Button::quiet(host.id(&format!("chip-{at}")), words.clone())
-                    .icon(icons::CLOSE)
-                    .name(format!("Remove filter {words}"))
-                    .density(Density::Scan)
-                    .selected(true)
-                    .fit()
+                creature_filter::chip(host.id(&format!("chip-{at}")), &words)
                     .on_click(move |_, window, cx| input.replace(query.without(at), window, cx)),
             );
         }

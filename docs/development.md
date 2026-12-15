@@ -364,9 +364,11 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, messages, menus, a dialog and Markdown.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-- **List and editor** lets you search, filter by the open session’s place,
-  choose a session with the arrows and Enter,
-  edit its Markdown and move the splitter. At desktop width a live preview appears.
+- **List and editor** lets you search, choose a session with the arrows and Enter,
+  edit its Markdown and move the splitter. Type `the` to try place suggestions.
+  Press Escape to dismiss them or select a place with Down and Enter. Remove the
+  chip to clear the filter. The filter button uses the open session’s place.
+  At desktop width a live preview appears.
 - **Sample settings** lets you edit, save with Ctrl+S and discard. Resize the
   window to see the groups stack while the save row stays in view.
 

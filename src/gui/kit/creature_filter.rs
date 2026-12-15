@@ -169,12 +169,17 @@ fn press(
 }
 
 /// A chosen value's chip: its words after a close icon; a press removes it.
-fn chip(id: ElementId, label: &str) -> Button {
+pub(crate) fn chip(id: ElementId, label: &str) -> Button {
     Button::quiet(id, label.to_owned())
         .icon(icons::CLOSE)
         .density(Density::Scan)
         .selected(true)
-        .name(format!("Remove filter {label}"))
+        .name(remove_label(label))
+        .fit()
+}
+
+pub(crate) fn remove_label(label: &str) -> String {
+    format!("Remove filter {label}")
 }
 
 impl RenderOnce for FilterBar {

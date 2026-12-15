@@ -65,7 +65,8 @@ Enter. To type a filter directly, put quotes around names with spaces.
   `type:"River Pilot"`.
 - `mentions:"Mara Venn"` finds notes that name or link to Mara.
 
-Combine them with words from the note. For example, `in:Ixdoash type:npc reliquary`
+Combine filters with text. The words must match as one phrase.
+For example, `in:Ixdoash type:npc reliquary`
 finds NPCs in the city or its districts whose notes match “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
