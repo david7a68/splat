@@ -1614,7 +1614,7 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
                 Some(
                     kit::v_flex()
                         .items_start()
-                        .child(kit::button::line([copy]))
+                        .child(kit::button::flush_line([copy]))
                         .children(change)
                         .into_any_element(),
                 )

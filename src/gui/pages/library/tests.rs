@@ -2144,7 +2144,12 @@ fn library_find() {
         "Find takes the toolbar row without moving the text"
     );
     shell.type_text("THE");
-    let count = |shell: &mut Shell| shell.visible_words().find(|words| words.contains(" of "));
+    let count = |shell: &mut Shell| {
+        let bounds = shell.bounds("Find count")?;
+        shell
+            .unique_text(|_, at| bounds.contains(&at.center()))
+            .map(|(words, _)| words)
+    };
     let first = count(&mut shell).expect("the count");
     assert!(
         first.starts_with("1 of "),
