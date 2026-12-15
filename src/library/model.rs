@@ -1433,7 +1433,7 @@ impl Library {
             }),
             manifest: self.kept.manifest().is_some(),
             locked: self.undo_lock(),
-            identities: self.kept.identities().is_some(),
+            identities: true,
         }
     }
 
@@ -1478,17 +1478,28 @@ impl Library {
             (LibraryPress::Undo, Some(KeptKind::Heading)) => self.heading_press(false),
             (LibraryPress::Undo, Some(KeptKind::Vital)) => self.undo_vital(),
             (LibraryPress::Undo, Some(KeptKind::Identities)) => {
-                let result = match self.kept.identities() {
-                    Some((undo, _)) => undo.undo().map(|()| {
-                        let _ = self.kept.take_identities();
-                        self.stale = true;
-                        self.content_changed
-                            .reload(campaigns.active_campaign().map(|campaign| campaign.path));
-                    }),
-                    None => Ok(()),
+                let Some(at) = press
+                    .ticket
+                    .as_ref()
+                    .and_then(|ticket| self.kept.identities_at(ticket))
+                else {
+                    return;
                 };
-                if let Err(error) = result {
-                    self.error = Some(error.into());
+                let repair = &self.kept.identities()[at];
+                if !repair.key.current(campaigns) {
+                    return;
+                }
+                if let Some(reason) = self.undo_lock() {
+                    self.error = Some(PageError::Own(reason.clone()));
+                    return;
+                }
+                match repair.edits.undo() {
+                    Ok(()) => {
+                        let repair = self.kept.take_identities(at);
+                        self.stale = true;
+                        self.content_changed.reload(Some(repair.key.root));
+                    }
+                    Err(error) => self.error = Some(error.into()),
                 }
             }
             (LibraryPress::Undo, Some(KeptKind::Copy)) => {
@@ -1528,10 +1539,10 @@ impl Library {
                     let owner = &loaded.notes[loaded.at(*note)?].owner;
                     loaded
                         .duplicate_folder_paths(owner)
-                        .zip(owner.root().map(Path::to_path_buf))
+                        .map(|paths| (paths, owner.clone()))
                 });
-                if let Some((paths, root)) = paths
-                    && let Err(error) = self.separate_entries(root, &paths)
+                if let Some((paths, owner)) = paths
+                    && let Err(error) = self.separate_entries(&owner, &paths)
                 {
                     self.error = Some(error.into());
                 }
@@ -3219,59 +3230,82 @@ impl Library {
             });
         match result {
             Ok(((entry, wrote), usage)) => {
-                let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
-                let used = Self::entry_choice(usage);
-                // What Create entry made, for its Undo: the note, then the choice.
-                if note_path(&root, &path).is_ok() {
-                    let made = crate::content_workspace::Made::new(wrote.into_act(), campaigns);
-                    self.kept.set_made((
-                        match used.as_ref().ok().cloned().flatten() {
-                            Some(choice) => made.with_choice(choice),
-                            None => made,
-                        },
-                        crate::sentence!("Created “{}”.", entry.name),
-                        crate::design::outcome::UndoStep::of(
-                            crate::design::outcome::Verb::Create,
-                            entry.name.clone(),
-                        ),
-                    ));
-                }
-                let l = self.loaded.as_mut().unwrap();
-                if active && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen) {
-                    uses.insert(entry.id);
-                    chosen.insert(entry.id);
-                }
-                let at = l.apply(NoteChange::Add(Note::from_entry(
-                    entry,
-                    text.clone(),
-                    owner,
-                )));
-                let opened = at.note();
-                self.matches = None;
-                self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
-                self.list_move = Some(ListMove::Reveal);
-                self.search.clear();
-                self.section = Section::All;
-                self.source = true;
-                let _ = self.draft.replace(text);
-                self.focus_hp = self.new_entry.kind == "creature";
-                self.focus_body = !self.focus_hp;
-
-                self.error = used.err();
-                if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
-                    self.scope = Scope::All;
-                }
-                if let Some(index) = opened {
-                    self.reveal_through_filters(index);
-                }
-                self.finish_new_entry();
-                self.content_changed.reload(Some(root));
+                self.created_entry(owner, entry, wrote, usage, campaigns)
             }
             Err(e) => {
                 self.stale |= self.whole_package(&owner);
                 self.new_error = Some(e.into());
             }
         }
+    }
+
+    /// A completed write owns its Undo even if the destination changed before we could open it.
+    pub(super) fn created_entry(
+        &mut self,
+        owner: Owner,
+        entry: Entry,
+        wrote: splat_content_ui::file_act::Wrote,
+        usage: crate::content_workspace::EntryUse,
+        campaigns: &Campaigns,
+    ) {
+        let root = owner.root().expect("a writable owner").to_path_buf();
+        let active = matches!(usage, crate::content_workspace::EntryUse::Active(..));
+        let text = wrote.written().to_owned();
+        let made = crate::content_workspace::Made::new(wrote.into_act(), &root, campaigns);
+        let made = match Self::entry_choice(usage) {
+            Ok(Some(choice)) => {
+                self.error = None;
+                made.with_choice(choice)
+            }
+            used => {
+                self.error = used.err();
+                made
+            }
+        };
+        self.kept.set_made(kept::MadeResult {
+            made,
+            words: crate::sentence!("Created “{}”.", entry.name),
+            step: UndoStep::of(Verb::Create, entry.name.clone()),
+        });
+        self.content_changed.reload(Some(root.clone()));
+        if let Err(reason) = note_path(&root, &entry.path) {
+            self.error = Some(match self.error.take() {
+                Some(PageError::Because { own, cause, .. }) => {
+                    PageError::because(&own, format!("{cause} {reason}"))
+                }
+                _ => reason.into(),
+            });
+            self.finish_new_entry();
+            return;
+        }
+        let l = self.loaded.as_mut().unwrap();
+        if active && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen) {
+            uses.insert(entry.id);
+            chosen.insert(entry.id);
+        }
+        let at = l.apply(NoteChange::Add(Note::from_entry(
+            entry,
+            text.clone(),
+            owner,
+        )));
+        let opened = at.note();
+        self.matches = None;
+        self.open_note = opened.map(|i| OpenNote::new(l.note_at(i)));
+        self.list_move = Some(ListMove::Reveal);
+        self.search.clear();
+        self.section = Section::All;
+        self.source = true;
+        let _ = self.draft.replace(text);
+        self.focus_hp = self.new_entry.kind == "creature";
+        self.focus_body = !self.focus_hp;
+
+        if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
+            self.scope = Scope::All;
+        }
+        if let Some(index) = opened {
+            self.reveal_through_filters(index);
+        }
+        self.finish_new_entry();
     }
 
     /// Manage packages, this frame. It also ends a copied folder's state when the path left it.

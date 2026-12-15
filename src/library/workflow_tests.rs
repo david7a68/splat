@@ -71,37 +71,37 @@ pub fn iter14_e_changed_files_end_every_undo_result(
 
     // `Undo separate entries`: the batch.
     let mut library = Library::default();
-    library.kept.set_identities((
-        edit("batch"),
-        crate::sentence!("2 files are now separate entries."),
-    ));
-    library.forget_changed_undos();
-    assert!(
-        library.kept.identities().is_some() && library.kept.marks() == 1,
-        "unchanged files keep Undo, and its mark"
-    );
-    change_outside(&mut library);
-    // M-L0.4a: the mark (the footer order) ends with its data.
-    assert!(library.kept.identities().is_none() && library.kept.marks() == 0);
-    // A deleted file of the batch also ends the result.
-    library.kept.set_identities((
-        edit("deleted"),
-        crate::sentence!("2 files are now separate entries."),
-    ));
-    library.forget_changed_undos();
-    assert!(
-        library.kept.identities().is_some(),
-        "fixture: Undo before the delete"
-    );
-    let target = root.join(&paths[1]);
-    let kept = fs::read(&target).unwrap();
-    let first = fs::read(root.join(&paths[0])).unwrap();
-    fs::remove_file(&target).unwrap();
-    library.forget_changed_undos();
-    assert!(library.kept.identities().is_none() && library.kept.marks() == 0);
-    assert!(!target.exists(), "the reload wrote nothing");
-    assert_eq!(fs::read(root.join(&paths[0])).unwrap(), first);
-    fs::write(&target, kept).unwrap();
+    for deleted in [false, true] {
+        library.kept.set_identities(kept::FolderRepair {
+            key: kept::RepairKey {
+                owner: OwnerKey::Package(original.id),
+                root: root.clone(),
+            },
+            edits: edit(if deleted { "deleted" } else { "batch" }),
+            words: crate::sentence!("2 files are now separate entries."),
+        });
+        library.forget_changed_undos();
+        assert!(
+            library.kept.identities().len() == 1 && library.kept.marks() == 1,
+            "unchanged files keep Undo, and its mark"
+        );
+        if deleted {
+            let target = root.join(&paths[1]);
+            let kept = fs::read(&target).unwrap();
+            let first = fs::read(root.join(&paths[0])).unwrap();
+            fs::remove_file(&target).unwrap();
+            library.forget_changed_undos();
+            assert!(!target.exists(), "the reload wrote nothing");
+            assert_eq!(fs::read(root.join(&paths[0])).unwrap(), first);
+            fs::write(&target, kept).unwrap();
+        } else {
+            change_outside(&mut library);
+        }
+        assert!(
+            library.kept.identities().is_empty() && library.kept.marks() == 0,
+            "A change or removal ends the folder repair and its mark"
+        );
+    }
 
     // `Undo separate entry`: one file.
     let text = fs::read_to_string(root.join(&paths[1])).unwrap();
@@ -151,7 +151,7 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         library.kept.push_copy(DependencyUndo {
             root: root.clone(),
             path: paths[0].clone(),
-            made: crate::content_workspace::Made::new(act, campaigns),
+            made: crate::content_workspace::Made::new(act, &root, campaigns),
             copied_path: paths[1].clone(),
             name: "Copied".into(),
             package: "Package".into(),

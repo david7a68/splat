@@ -3237,6 +3237,7 @@ impl CopyPlan {
         self.save_together(Some((path, before, &after)))
             .map(|(_, act)| Made {
                 act,
+                root: self.root.clone(),
                 scope: EntryScope::Library,
             })
     }
@@ -4847,7 +4848,16 @@ impl EntryScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     act: FileAct<Option<String>, String>,
+    /// The notes' destination. A choice can belong to a different folder.
+    root: PathBuf,
     scope: EntryScope,
+}
+
+/// A confirmed change ends the ticket. A refusal lets the DM retry.
+#[derive(Debug)]
+pub enum MadeRefusal {
+    Changed(String),
+    Retry(String),
 }
 
 impl Made {
@@ -4855,11 +4865,15 @@ impl Made {
         &self.act
     }
 
-    pub fn new(act: FileAct<Option<String>, String>, campaigns: &Campaigns) -> Self {
+    pub fn new(act: FileAct<Option<String>, String>, root: &Path, campaigns: &Campaigns) -> Self {
         let scope = campaigns
             .active_campaign()
             .map_or(EntryScope::Library, |c| EntryScope::Campaign(c.id, c.path));
-        Self { act, scope }
+        Self {
+            act,
+            root: root.to_owned(),
+            scope,
+        }
     }
 
     pub fn undo_linked(&self, root: &Path, path: &str) -> Result<Option<String>, String> {
@@ -4886,6 +4900,7 @@ impl Made {
         let (id, root) = choice.campaign;
         Self {
             act: choice.write.into_act(),
+            root: root.clone(),
             scope: EntryScope::Choice(id, root),
         }
     }
@@ -4910,11 +4925,28 @@ impl Made {
             .map(Path::to_path_buf)
     }
 
-    pub fn check(&self) -> Result<(), String> {
-        self.act
-            .file_state()
-            .changed_file()
-            .map_or(Ok(()), |path| Err(made_note_changed(path)))
+    /// A choice is one campaign file, either on its own or joined after the notes.
+    fn destinations(&self) -> impl Iterator<Item = (&Path, &str)> {
+        let files = self.act.files();
+        files.iter().enumerate().map(|(at, file)| {
+            let root = match &self.scope {
+                EntryScope::Choice(_, campaign) if at + 1 == files.len() => campaign,
+                _ => &self.root,
+            };
+            // An empty relative path fails the same guard as any other invalid destination.
+            let relative = file
+                .path
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .unwrap_or_default();
+            (root.as_path(), relative)
+        })
+    }
+
+    pub fn paths_changed(&self) -> bool {
+        self.destinations()
+            .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
@@ -4924,14 +4956,28 @@ impl Made {
     /// Takes back what it wrote, as one batch: the notes go and the campaign file gets its exact
     /// bytes back, while each file holds what it wrote; else nothing changes. `Ok(Some(words))`:
     /// done, but a folder was not confirmed. `Err`: why nothing changed, in words.
-    pub fn undo(&self, campaigns: &Campaigns) -> Result<Option<String>, String> {
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<Option<String>, MadeRefusal> {
+        use MadeRefusal::{Changed, Retry};
         if !self.belongs_to(campaigns) {
-            return Err("The campaign changed. Nothing was undone.".into());
+            return Err(Retry("The campaign changed. Nothing was undone.".into()));
+        }
+        // Validate every destination before even the first byte comparison.
+        for (root, relative) in self.destinations() {
+            crate::library::checked_note_path(root, relative, || {
+                format!(
+                    "{} is a symbolic link. Restore the folder before Undo.",
+                    root.display()
+                )
+            })
+            .map_err(Retry)?;
+        }
+        if let Some(path) = self.act.file_state().changed_file() {
+            return Err(Changed(made_note_changed(path)));
         }
         if matches!(self.scope, EntryScope::Choice(..)) {
-            campaigns.check_choice()?;
+            campaigns.check_choice().map_err(Retry)?;
         }
-        self.act.undo()
+        self.act.undo().map_err(Retry)
     }
 }
 

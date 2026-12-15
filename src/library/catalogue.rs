@@ -3483,15 +3483,22 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
 }
 
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    checked_note_path(root, relative, || {
+        "The package folder was replaced with a symbolic link. Register the actual folder.".into()
+    })
+}
+
+pub(crate) fn checked_note_path(
+    root: &Path,
+    relative: &str,
+    linked_root: impl FnOnce() -> String,
+) -> Result<PathBuf, String> {
     if fs::symlink_metadata(root)
         .map_err(|error| crate::world::file_fault::FileFault::read(root, &error).message())?
         .file_type()
         .is_symlink()
     {
-        return Err(
-            "The package folder was replaced with a symbolic link. Register the actual folder."
-                .into(),
-        );
+        return Err(linked_root());
     }
     if let Some(rule) = note_path_rule(relative) {
         return Err(rule.into());
