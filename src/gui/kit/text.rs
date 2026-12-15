@@ -85,8 +85,8 @@ pub fn icon(glyph: &'static str, ty: Type, color: Hsla) -> Div {
         .child(SharedString::new_static(glyph))
 }
 
-/// A column or compact group heading: `Label` capitals in the text colour, then a nonzero count
-/// in muted (`CAMPAIGNS 3`).
+/// A column heading or compact caption in capitals with a muted nonzero count.
+/// Use [`group_label`] for a group heading such as `Campaigns 3`.
 pub fn label(words: impl Into<SharedString>, count: usize) -> Div {
     counted_label(Type::Label, words.into(), count)
 }

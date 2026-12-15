@@ -40,8 +40,7 @@ fn max_slot(window: &Window, glance: &Glance) -> Pixels {
     )
 }
 
-/// The width of the HP readout (`kit::hp::readout_in_slot` at `Numeral` over `Small`): the
-/// current HP, then the maximum's measured slot.
+/// Measure current HP in the same type as `kit::hp::readout_in_slot`, then add the maximum's slot.
 fn hp_width(window: &Window, glance: &Glance) -> Pixels {
     kit::measure::width(
         window,

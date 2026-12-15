@@ -667,7 +667,8 @@ window's state does not go in one.
 - A field has an accessible name and at least a 24 px target. Numbers are left-aligned, so the caret
   stays off digits. Placeholders use faint `Body` words.
 - A form input or a fixed number of editor rows uses a well and a hairline edge. An editor that
-  fills its pane uses the surrounding surface without an outline at rest. Both keep the same inset
+  fills its pane uses the surrounding surface without an outline at rest. This includes the
+  height-limited package repair pane and the read-only recording comparison. Both styles keep the same inset
   and show a 2 px focus edge (`field::frame`). Focus moves nothing on the page.
 - The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
   DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
@@ -2214,7 +2215,7 @@ scroll bar and splitters. While a load or draft blocks opening a file, show the 
 and list the files as text. For a draft, name the entry that needs a decision. Check again
 on press so a stale row cannot open a different file.
 When two owners have the same path, the message and link name the owner first (`Ashen Marches ·
-Rules/Watch.md`). Unreadable notes use CANNOT BE READ. Rows name
+Rules/Watch.md`). Unreadable notes use `Cannot be read`. Rows name
 their kind, path and error line; the owner line says Cannot be read. The reader's title is the file name, and its
 error says `this file` (`Splat cannot read this file as text.`): the file line names the path once. Messages away
 from the reader keep the path. An entry row marks every fault the header counts in its file, one mark for each
@@ -2243,8 +2244,8 @@ deleted manifest, a file that is not text) stays until the file changes. Repair 
 messages also update after encounter or group edits.
 Other readable files stay available.
 
-A deleted draft says `This entry’s file was deleted on disk. Your draft is safe until you choose.` and shows YOUR
-DRAFT, `Save my draft again` and red `Close entry and lose draft`. Show `Closed “Ash Exposure” and discarded its draft.` with `Undo close Ash Exposure`. Its file line keeps
+A deleted draft says `This entry’s file was deleted on disk. Your draft is safe until you choose.` and shows
+`Your draft`, `Save my draft again` and red `Close entry and lose draft`. Show `Closed “Ash Exposure” and discarded its draft.` with `Undo close Ash Exposure`. Its file line keeps
 the path and offers `Show folder` for the nearest folder still there: no link offers the missing file, and no
 Edit in Obsidian. The message names entries that need the deleted note. Undo close gives back the draft, the
 entry's campaign use and the header count as one step. A moved draft shows the new path, then the muted old folder (`moved from Rules/`), then
@@ -2423,11 +2424,11 @@ A tracker or action match shows the whole group. Escape clears the filter and ke
 holds an entry and `Close Trackers panel`.
 The Lookup tile has its own heading and no Close. Use a single scroll area. Ctrl+T restores
 its position and the last tracker control. Focus the search when that control is gone.
-Show `DUE N` above the notices. Leave `S` above the first heading. Show pinned trackers
-first in note order. Use `PINNED` and `MORE TRACKERS N` only when both groups exist and
+Show `Due N` above the notices. Leave `S` above the first heading. Show pinned trackers
+first in note order. Use `Pinned` and `More trackers N` only when both groups exist and
 the filter is empty. Start both open. Keep an invalid tracker in place with its name and
-warning. Name the note, the field and what it accepts. Under `COMING UP`, give each day
-mark without a current notice its next known day and History. Use `DAY MARKS` when a next day
+warning. Name the note, the field and what it accepts. Under `Coming up`, give each day
+mark without a current notice its next known day and History. Use `Day marks` when a next day
 is unavailable. Name a note with no members and
 offer `Open note`. With no campaign open, offer `Add campaign` or `Choose a campaign`.
 
@@ -2533,7 +2534,7 @@ returns to the same History button. Keep Trackers out of Recent. Histories follo
 of each house rule note in play.
 Show the note's problems first as `row_fault` warnings. Include unusable definitions, values
 below `min` and notes that moved or disappeared. Give each tracker and day mark a collapsed
-`<NAME> HISTORY N` heading with its entry count. Folding belongs to the reader.
+`<name> history N` heading with its entry count. Folding belongs to the reader.
 Show `Start: <value>` or each instance's start value in muted `Small`. Group consecutive
 entries by session in a fixed column. Leave the column empty on subsequent lines. Mark
 the current session, entries with no session and a `Missing session`. Give the full session
@@ -2739,7 +2740,7 @@ result. Limit the repair editor to one third of the window height or 320 px, whi
 to keep the save row and the first entries in view.
 Below the repair's save row, an `L` gap and the package list's one hairline
 separate the repair from the list; the repair adds no second rule. Invalid YAML uses plain words and marks the line to fix.
-The reason above names the file, so the `REPAIR` heading has no path. A repair draft's save-row state comes from
+The reason above names the file, so the `Repair` heading has no path. A repair draft's save-row state comes from
 the draft as Save checks it, as in Library: while Save would refuse it, the state says Invalid and Save is blocked
 with the cause; Unsaved and a primary Save come only when Save would write it. Save's check without writing is the one World's repair uses (the path rule, YAML, identity,
 campaign ownership). Each repair keeps its answer and asks again only when its draft changes, so the page never
@@ -4053,7 +4054,7 @@ puts `Edit group` in its row menu; a group none of whose members can join keeps 
 could add nothing. Changed summaries also name the base creature. Wrap between members, never inside names; a member
 wider than its line breaks first before its `(as …)`, then at its own spaces, never inside a word, and `(line 15)`
 stays whole. When no member can join, the summary ends at the count (`Enemies · 0 of 1 can join`): no XP and no
-`Will add: none`. `Will add:` stays on a line with its first member whenever the two fit one line. The editor's members heading says how many can join when not all can (`MEMBERS 3 · 2 can join ·
+`Will add: none`. `Will add:` stays on a line with its first member whenever the two fit one line. The editor's members heading says how many can join when not all can (`Members 3 · 2 can join ·
 XP 100`).
 
 Every change field shows printed value and result, including changes added by hand. Editors, run cards and
@@ -4066,7 +4067,7 @@ stay within `FORM_WIDTH` at the pane's left edge, in the run and in Starting con
 `conditions_grid`. Each column has a fixed width: its longest choice in the selected (bordered) form, measured once per
 font size. Columns are `S` apart, so they sit near each other in a wide pane, and turning a condition on or off never
 moves another toggle. Other effects use the run's
-function: the `OTHER EFFECTS` label, each effect in Body text with its row menu, and the `Other effect…` field. Attack and damage changes sit below the affected action, with `XS`
+function: the `Other effects` label, each effect in Body text with its row menu, and the `Other effect…` field. Attack and damage changes sit below the affected action, with `XS`
 above and `L` below. Changed Speed uses stat-table label and value columns.
 
 ### Loot lists
@@ -4125,7 +4126,7 @@ table. In a run, a standing creature's card has one muted `Loot · …` line, an
 on a table. Each occurrence has its own keyboard target. A result
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
-Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, separate counts of lines ready to roll and lines that need a table,
+Final state first, so the whole party's HP is in view, then `L`, then `Loot`, separate counts of lines ready to roll and lines that need a table,
 secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
 For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
 beside the line. Skip that table in `Roll all`.
@@ -4484,7 +4485,7 @@ Roll records the die only. The DM marks the result. Correct lets the DM set eith
 count from 0 through 3, one Undo step at a time. Keep linked counts with the linked HP controls. Sheet
 shows live death saves once, with correct singular and plural words. A character's sheet panel starts with its sync status and facts on one line, one blank before each `·`
 (`Not connected · Last read 3 h ago · HP from this fight`). Correct has no duplicate fields; HP owns
-its help, temporary HP and the death-save controls. Initiative has its own `INITIATIVE` heading in setup (the bonus) and in live play (the total), so one
+its help, temporary HP and the death-save controls. Initiative has its own `Initiative` heading in setup (the bonus) and in live play (the total), so one
 form has one grouping. Show the current total unless the field has a draft of its own.
 Validate the whole signed number in each field. Leave malformed words in place with a reason
 and keep the last valid total. Put `This row moves. The current turn stays.` below the initiative
@@ -4803,7 +4804,7 @@ control is absent, and one muted `Small` sentence stands in its place and says
 why, the result first (R23): `This fight cannot go on: a later fight or rest was played. Start another fight to play it again.` It is a sentence and not a blocked
 button, because no step in this view makes the control work. In the ended header the sentence wraps to at most
 `15 × L` wide, so Close fight and the title keep their places; on the two-line header it follows Undo on the second
-line. In History it is the line under Read-only, `S` below it and `M` above `FINAL STATE`. Neither is modal, and Undo names the step: `Undo: continue fight`. End fight… opens a dialog with an optional Outcome. After Continue fight,
+line. In History it is the line under Read-only, `S` below it and `M` above `Final state`. Neither is modal, and Undo names the step: `Undo: continue fight`. End fight… opens a dialog with an optional Outcome. After Continue fight,
 start with the previous outcome. Select existing words. Enter submits the outcome. Put Back to fight
 first and the primary End fight second. Escape in the field or the dialog does what Back to fight
 does. Keep the unfinished words.
@@ -7645,7 +7646,7 @@ returned nothing` beside Raw transcript. Never both. Keep `L` between the row's 
 
 ## Settings
 
-The account column ends with ABOUT SPLAT and `Splat 0.1.0` (the version), then `Keys` (F1),
+The account column ends with `About Splat` and `Splat 0.1.0` (the version), then `Keys` (F1),
 `Report a problem` and `Copy system details`. Align the controls at the top, and reserve one
 line for the result. `Report a problem` opens the
 project’s issue page in the browser and preserves the clipboard. Only `Copy system details`
@@ -7655,7 +7656,7 @@ Keep the issue link available. Splat sends nothing itself.
 Use Campaigns and D&D Beyond account group headings in both layouts. With at least 1016 px of
 available page width, give each group its own pane. Split the width equally up to `FORM_WIDTH` plus the
 scroll lane for Campaigns. The account gets the remaining space after an `XL` gap. Below that
-breakpoint stack the groups, campaigns first. Keep this order during a run. State the lock reason below CAMPAIGNS. Keep the campaign count in the
+breakpoint stack the groups, campaigns first. Keep this order during a run. State the lock reason below `Campaigns`. Keep the campaign count in the
 list heading and the page header context empty. Put Reload from disk last in the page header on
 Campaigns and account. With no campaigns, hide Reload from disk unless
 settings need repair. Account help and trust text keep `READER_MEASURE`.
