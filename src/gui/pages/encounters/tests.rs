@@ -4432,9 +4432,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     // The made creature's result outlives the encounter draft: its note is still there.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
-    let older = crate::gui::kit::probe::unique_name(|name| name.contains(" older result"))
-        .expect("the earlier creature result");
-    shell.click(&older);
+    shell.click(Query::from("2 older results").role(gpui::Role::Button));
     assert!(shown(&mut shell, "Made creature “Bone Rat”."));
     shell.click("Undo make creature Bone Rat");
     assert!(!rat.exists(), "Undo removes the note it made");
