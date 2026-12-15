@@ -226,6 +226,10 @@ impl crate::world::OfCampaign for Tick {
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
+    /// Last known path for a completed tick when a partial index omits its note.
+    /// An answer draft resolves the current path at the write.
+    #[serde(skip)]
+    path: String,
     /// The body line that holds the box, and that line before the tick.
     at: usize,
     line: String,
@@ -909,19 +913,19 @@ impl WorldPage {
         self.kept_empty.clear();
         // A tick's Undo lives while its note holds the ticked line where the tick wrote it.
         self.ticks.disk_changed(|tick| {
-            index
-                .position(tick.note)
-                .and_then(|at| read(&index.items[at].entry.path))
-                .is_none_or(|read| match read {
-                    Ok(text) => {
-                        decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_some()
-                    }
-                    Err(fault) => !matches!(
-                        fault.kind,
-                        crate::world::file_fault::Kind::Gone
-                            | crate::world::file_fault::Kind::NotText
-                    ),
-                })
+            if self.campaign != Some(tick.campaign) {
+                return true;
+            }
+            if let Some(at) = index.position(tick.note) {
+                tick.path.clone_from(&index.items[at].entry.path);
+            }
+            read(&tick.path).is_none_or(|read| match read {
+                Ok(text) => decide_file(&text, tick.at, &tick.line, &tick.answer, false).is_some(),
+                Err(fault) => !matches!(
+                    fault.kind,
+                    crate::world::file_fault::Kind::Gone | crate::world::file_fault::Kind::NotText
+                ),
+            })
         });
         self.broken_details = index
             .broken_world
@@ -1216,6 +1220,7 @@ impl WorldPage {
         let tick = Tick {
             campaign,
             note: item.entry.id,
+            path: String::new(),
             at,
             line,
             answer: String::new(),
@@ -1326,12 +1331,15 @@ impl WorldPage {
         self.can_tick(&tick) && self.commit_tick(index, campaign, tick)
     }
 
-    fn commit_tick(&mut self, index: &ContentIndex, campaign: &Campaign, tick: Tick) -> bool {
-        let result = Self::write_tick(&self.reader, campaign, index, &tick, true);
-        self.tick_error = result.err().map(|error| (tick.note, error));
-        if self.tick_error.is_some() {
-            return false;
+    fn commit_tick(&mut self, index: &ContentIndex, campaign: &Campaign, mut tick: Tick) -> bool {
+        match Self::write_tick(&self.reader, campaign, index, &tick, true) {
+            Ok(path) => tick.path = path.to_owned(),
+            Err(error) => {
+                self.tick_error = Some((tick.note, error));
+                return false;
+            }
         }
+        self.tick_error = None;
         self.reload.add(index.changed_note(tick.note));
         self.discarded_answers
             .owner_changed(&design::results::Kept::owner(&tick));
@@ -1363,13 +1371,13 @@ impl WorldPage {
 
     /// Set one question's box in its note through the World's one write path, which writes
     /// only when the file still holds what this act read.
-    fn write_tick(
+    fn write_tick<'a>(
         reader: &Reader,
         campaign: &Campaign,
-        index: &ContentIndex,
+        index: &'a ContentIndex,
         tick: &Tick,
         done: bool,
-    ) -> Result<(), String> {
+    ) -> Result<&'a str, String> {
         let campaign = crate::world::owned(tick, campaign)?.campaign();
         let at = index
             .position(tick.note)
@@ -1386,7 +1394,8 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
-        reader.write_question(campaign, item, tick.at, &tick.line, &tick.answer, done)
+        reader.write_question(campaign, item, tick.at, &tick.line, &tick.answer, done)?;
+        Ok(&item.entry.path)
     }
 
     /// Open questions' footer: each tick's result with its Undo, newest first (`Done` with
@@ -3663,6 +3672,10 @@ mod tests {
             !page.ticks.is_empty(),
             "a temporary read failure keeps Undo tick"
         );
+        std::fs::remove_file(dir.path().join("NPCs/Rook.md")).unwrap();
+        let deleted = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        page.refresh(&deleted, &campaign);
+        assert!(page.ticks.is_empty(), "a confirmed deletion ends Undo tick");
     }
 
     #[test]

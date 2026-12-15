@@ -1317,6 +1317,12 @@ impl Campaigns {
             .is_some_and(|shown| matches!(shown.value(), FormKept::CopyRegistered { .. }))
     }
 
+    pub fn end_superseded(&mut self) {
+        self.results.end_unreachable(
+            |result| !matches!(result, FormKept::CopyRegistered { copy, .. } if copy.superseded()),
+        );
+    }
+
     /// `Undo add campaign`: the copy's own files go back and its registration goes. Other
     /// settings, including changes made since, stay. The active campaign goes back only while
     /// it is still the copy. The result that the Undo followed ends; a failed Undo keeps it.

@@ -2737,7 +2737,7 @@ impl view::Links for Loaded {
 /// Whose a copied package's registration result is: the copy (its package id) in the campaign
 /// it was registered in. The store keeps one result per owner, shows it only in its campaign,
 /// and keys the copy's `Use the copy in encounters` result by the same owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RegistrationOwner {
     pub package: Uuid,
     pub campaign: Option<Uuid>,

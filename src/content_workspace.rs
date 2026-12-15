@@ -476,11 +476,12 @@ impl PackageCopy {
         self.edits.on_disk()
     }
 
-    pub fn undo_with(
-        &self,
-        mut extra: Vec<(PathBuf, String, String, String)>,
-    ) -> Result<ContentEdits, String> {
-        extra.extend(self.edits.inverse_files());
+    pub fn superseded(&self) -> bool {
+        self.edits.act().superseded()
+    }
+
+    pub fn undo_with(&self, mut extra: Vec<FileEdit>) -> Result<ContentEdits, String> {
+        extra.extend(self.edits.inverse_files()?);
         ContentEdits::write(extra)
     }
 
@@ -526,6 +527,9 @@ pub fn holds(root: &Path, path: &str, text: &str) -> bool {
         .is_some_and(|bytes| bytes == text.as_bytes())
 }
 
+/// Root, relative path, previous words and replacement words.
+pub type FileEdit = (PathBuf, String, String, String);
+
 /// Names stay relative to the content root for links and messages.
 pub struct ContentEdits {
     files: Vec<(PathBuf, String)>,
@@ -538,7 +542,9 @@ impl ContentEdits {
     }
 
     pub fn on_disk(&self) -> bool {
-        !self.paths_changed() && self.act.file_state().changed_file().is_none()
+        !self.act.superseded()
+            && !self.paths_changed()
+            && self.act.file_state().changed_file().is_none()
     }
 
     fn entries(&self) -> impl Iterator<Item = (&Path, &str, &str, &str)> {
@@ -561,8 +567,13 @@ impl ContentEdits {
             .any(|(root, path)| crate::library::note_path_changed(root, path))
     }
 
-    pub fn inverse_files(&self) -> Vec<(PathBuf, String, String, String)> {
-        self.entries()
+    pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
+        // A combined Undo builds a new batch, so check the original receipt here.
+        if self.act.superseded() {
+            return Err(UNDO_ENDED_REASON.as_str().to_owned());
+        }
+        Ok(self
+            .entries()
             .map(|(root, path, before, after)| {
                 (
                     root.to_owned(),
@@ -571,7 +582,7 @@ impl ContentEdits {
                     before.to_owned(),
                 )
             })
-            .collect()
+            .collect())
     }
 
     pub fn new_identities(
@@ -609,14 +620,11 @@ impl ContentEdits {
         Ok((Self::write(files)?, folder.clone()))
     }
 
-    pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
+    pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
         Self::write_batch(files, true)
     }
 
-    fn write_batch(
-        files: Vec<(PathBuf, String, String, String)>,
-        check_writable: bool,
-    ) -> Result<Self, String> {
+    fn write_batch(files: Vec<FileEdit>, check_writable: bool) -> Result<Self, String> {
         let mut names = Vec::with_capacity(files.len());
         let mut changes = Vec::with_capacity(files.len());
         for (root, path, before, after) in files {
@@ -3764,6 +3772,10 @@ mod tests {
             "Name the package member whose folder refused the write"
         );
         repair.undo().unwrap();
+        assert!(
+            repair.inverse_files().is_err(),
+            "a combined Undo cannot reuse a spent repair"
+        );
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             broken,

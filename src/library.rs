@@ -1095,7 +1095,7 @@ impl Library {
             .into_iter()
             .collect();
         if let Some(source) = rosters.get(owner) {
-            extra.extend(source.value().edits.inverse_files());
+            extra.extend(source.value().edits.inverse_files()?);
         }
         let edits = registered.copy.undo_with(extra)?;
         if let Err(error) = campaigns.unregister_module(&registered.copy.module) {
@@ -1190,6 +1190,21 @@ impl Library {
     pub fn end_superseded(&mut self) {
         self.kept
             .sweep_files(&design::results::FileEvent::Superseded);
+        // A registration still happened. Keep its other choices and block only Undo.
+        let mut blocked = std::collections::HashSet::new();
+        self.rosters.disk_changed(|source| {
+            source.blocked |= source.edits.act().superseded();
+            if source.blocked {
+                blocked.insert(source.owner);
+            }
+            true
+        });
+        self.registrations.disk_changed(|registration| {
+            use design::results::Kept;
+            registration.blocked |=
+                registration.copy.superseded() || blocked.contains(&registration.owner());
+            true
+        });
     }
 
     /// On reload, each result with an Undo checks that its files still hold what its action

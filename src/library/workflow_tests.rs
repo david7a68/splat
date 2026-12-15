@@ -600,7 +600,8 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         .unwrap()
         .value()
         .edits
-        .inverse_files();
+        .inverse_files()
+        .unwrap();
 
     // Point 1: A's source change, then copy C registered and its registration undone: A's
     // source change stays on disk and with A.
