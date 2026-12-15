@@ -795,6 +795,8 @@ pub enum ContentPress {
 enum ContentFault<'a> {
     /// Save's or a load's error, or the change check's (the system's or the workspace's words).
     Error(&'a str),
+    /// The write completed, but the system did not confirm it.
+    Unsynced(&'a str),
     /// Campaign.md is missing: what Splat can write (the campaigns' preview words). A missing
     /// file is a warning (R41), as the missing manifests and folders are.
     MissingCampaign(&'a str),
@@ -845,7 +847,8 @@ impl design::outcome::Fault for ContentFault<'_> {
                 _ => Severity::NeedsFixing,
             },
             Self::Manifest { on_disk: true, .. } => Severity::CannotRead,
-            Self::MissingCampaign(_)
+            Self::Unsynced(_)
+            | Self::MissingCampaign(_)
             | Self::Manifest { on_disk: false, .. }
             | Self::Unavailable { .. }
             | Self::LeftWithout(_)
@@ -881,7 +884,7 @@ impl design::outcome::Fault for ContentFault<'_> {
             }
         };
         match self {
-            Self::Error(error) => {
+            Self::Error(error) | Self::Unsynced(error) => {
                 outside(error).unwrap_or(crate::sentence!("Something went wrong."))
             }
             Self::MissingCampaign(preview) => {
@@ -979,9 +982,7 @@ pub struct CampaignContent {
     /// so their searches follow what the campaign uses now.
     pub choices_written: bool,
     error: Option<String>,
-    /// The newest failed answer to an act of the DM (ruling Q-x): a refused folder pick, a
-    /// failed Undo or write, a repair's failed Save. First in the footer. See [`Answer`] for its
-    /// owner and ends.
+    /// The newest failure or warning leads the footer (ruling Q-x). See [`Answer`].
     answer: Option<Answer>,
     disabled_selections: std::collections::BTreeMap<Uuid, Selection>,
     refresh_pending: bool,
@@ -994,23 +995,16 @@ pub struct CampaignContent {
     /// repair's Discard keeps the first one's Undo.
     repair_stamp: u64,
 }
-/// The rule: the answer is the result of the LAST act; any later act, failed or successful,
-/// replaces or ends it. A failed one is held here; a successful one ends it (its own result, if
-/// it has one, is a kept result). The newest failed answer to an act of the DM, in one campaign:
-/// the footer's one ordering rule is that it comes first, before the kept results, which are
-/// older answers. A newer act
-/// ends or replaces it: a new result (`new_result!`), the next press of a package choice, another
-/// failure (`Self::fail`), the package found again (`apply_package_change`). A load of the page and a
-/// change of campaign (`forget_discards_of_other_campaigns`, also while the page is hidden) end
-/// it too. It shows only while its cause stands: a refused pick while its package is missing, a
-/// repair's failure while that repair still has it.
+/// The last action's failure or warning leads the footer while its cause stands.
+/// The next action or a change of campaign ends it. A reload clears failures
+/// but keeps a completed write's warning through the refresh it requested.
 struct Answer {
     campaign: Uuid,
     cause: Cause,
     words: String,
 }
 
-/// The newest failed answer of an act in the `active` campaign.
+/// The last action's answer in the `active` campaign.
 fn answer_in(active: &Option<Campaign>, cause: Cause, words: String) -> Option<Answer> {
     Some(Answer {
         campaign: active.as_ref().map_or(Uuid::nil(), |active| active.id),
@@ -1026,6 +1020,8 @@ enum Cause {
     Refused { package: String },
     /// An Undo, a write or a removal that failed.
     Failed,
+    /// A completed write, still shown after the refresh it requested.
+    Unsynced,
     /// A repair's Save that failed, by the repair's path; the repair keeps the failure as its
     /// state, and the footer says it here while this is the newest answer.
     NotSaved { path: String },
@@ -2061,7 +2057,10 @@ impl CampaignContent {
         self.active = Some(campaign.clone());
         self.snapshot = None;
         self.error = None;
-        self.answer = None;
+        self.answer = self
+            .answer
+            .take()
+            .filter(|answer| matches!(answer.cause, Cause::Unsynced));
         self.pending = Some(ctx.background(move || load_snapshot(&campaign, &modules)));
     }
 
@@ -2171,7 +2170,7 @@ impl CampaignContent {
                         .unavailable
                         .iter()
                         .any(|missing| missing.selection.package.label() == *package),
-                    Cause::Failed => true,
+                    Cause::Failed | Cause::Unsynced => true,
                     Cause::NotSaved { path } => self.repairs.iter().any(|repair| {
                         &repair.path == path && repair.failure.as_ref() == Some(&answer.words)
                     }),
@@ -2187,6 +2186,7 @@ impl CampaignContent {
                     path,
                     cause: &answer.words,
                 }),
+                Cause::Unsynced => FaultMessage::new(&ContentFault::Unsynced(&answer.words)),
                 Cause::Refused { .. } | Cause::Failed => {
                     FaultMessage::new(&ContentFault::Error(&answer.words))
                 }
@@ -2342,13 +2342,18 @@ impl CampaignContent {
         ticket: design::outcome::Ticket,
     ) -> Result<(), ()> {
         match payload {
-            Payload::CampaignWrite(write) => match write.undo() {
-                Ok(_) => self.refresh_pending = true,
-                Err(error) => {
-                    self.fail(Cause::Failed, undo_failed(&error));
-                    return Err(());
+            Payload::CampaignWrite(write) | Payload::ManifestWrite { write, .. } => {
+                match write.undo() {
+                    Ok((_, warning)) => {
+                        self.manifest_changed(warning);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        self.fail(Cause::Failed, undo_failed(&error));
+                        return Err(());
+                    }
                 }
-            },
+            }
             Payload::Recovered { module, previous } => {
                 // Keep the result until the settings write succeeds.
                 self.package_change = Some(PackageChange::Undo {
@@ -2388,14 +2393,6 @@ impl CampaignContent {
                     snapshot.conflicting_choices.clone_from(conflicting_choices);
                 }
             }
-            // This package's write only; the others keep theirs.
-            Payload::ManifestWrite { write, .. } => match write.undo() {
-                Ok(_) => self.refresh_pending = true,
-                Err(error) => {
-                    self.fail(Cause::Failed, undo_failed(&error));
-                    return Err(());
-                }
-            },
             Payload::Removed(removed) => {
                 if let Some(snapshot) = self.snapshot.as_mut() {
                     let document = &mut snapshot.document;
@@ -2441,12 +2438,18 @@ impl CampaignContent {
         self.removal_text_preparations
     }
 
+    fn manifest_changed(&mut self, warning: Option<String>) {
+        self.refresh_pending = true;
+        self.answer = warning.and_then(|words| answer_in(&self.active, Cause::Unsynced, words));
+    }
+
     /// Write Campaign.md again from the copy Splat last read.
     pub fn write_campaign_now(&mut self, campaigns: &Campaigns, active: &Campaign) {
         match campaigns.write_campaign_again(active) {
             Ok(write) => {
+                let warning = write.act().warning().map(str::to_owned);
                 new_result!(self, Payload::CampaignWrite(write));
-                self.refresh_pending = true;
+                self.manifest_changed(warning);
             }
             Err(error) => self.fail_or_content(error),
         }
@@ -2733,6 +2736,7 @@ impl CampaignContent {
                                 kind: PageResult::ManifestWrite(module.id),
                             });
                         }
+                        let warning = write.act().warning().map(str::to_owned);
                         new_result!(
                             self,
                             Payload::ManifestWrite {
@@ -2741,7 +2745,7 @@ impl CampaignContent {
                                 write,
                             }
                         );
-                        self.refresh_pending = true;
+                        self.manifest_changed(warning);
                     }
                     Err(error) => self.answer = answer_in(&self.active, Cause::Failed, error),
                 }

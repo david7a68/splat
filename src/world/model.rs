@@ -1475,9 +1475,7 @@ impl Reader {
                 .and_then(|ticket| self.held.results.get_by(ticket))
                 .and_then(|shown| match shown.value() {
                     ReaderResult::FileRename(owner, rename) if owner.campaign == campaign.id => {
-                        Some(Effect::Copy(crate::link_rename::kept_words(
-                            rename.links.kept(),
-                        )))
+                        Some(Effect::Copy(rename.links.report.words()))
                     }
                     _ => None,
                 }),

@@ -677,20 +677,21 @@ impl Campaigns {
         after.active_campaign_id = Some(campaign.id);
         after.campaigns.push(campaign);
         if let Err(error) = self.persist(after) {
-            copy.undo()?;
-            return Err(error);
+            return Err(copy.roll_back(error));
         }
         let name = self
             .labeled_campaigns()
             .find(|(c, _)| c.id == id)
             .map(|(_, label)| label)
             .unwrap_or_else(|| self.name.clone());
+        let warning = copy.warning().map(str::to_owned);
         self.finish_add(FormKept::CopyRegistered {
             words: copy_registered(&name),
             copy,
             id,
             before: before.active_campaign_id,
         });
+        self.error = warning;
         Ok(())
     }
 
@@ -1326,8 +1327,9 @@ impl Campaigns {
         });
         self.results = results;
         match undone {
-            Ok((_, data)) => {
+            Ok((_, (data, warning))) => {
                 self.saved(data);
+                self.error = warning;
                 Ok(())
             }
             Err(design::results::ByTicket::Failed(error)) => Err(error),
@@ -1397,7 +1399,7 @@ impl Campaigns {
         copy: &crate::content_workspace::PackageCopy,
         id: Uuid,
         active: Option<Uuid>,
-    ) -> Result<UserData, String> {
+    ) -> Result<(UserData, Option<String>), String> {
         let mut data = self.data.clone();
         data.campaigns.retain(|campaign| campaign.id != id);
         if data.active_campaign_id == Some(id) {
@@ -1409,10 +1411,10 @@ impl Campaigns {
         }
         let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
         store.check_save(&data)?;
-        copy.undo()?;
+        let warning = copy.undo()?;
         // Only the registration changes. The other campaigns keep their manifests.
         store.save_with(&data, Vec::new())?;
-        Ok(data)
+        Ok((data, warning))
     }
 
     /// Round 26: the campaign form's and the campaign list's messages, in the footer of the pane

@@ -1488,7 +1488,8 @@ impl Library {
                     return;
                 }
                 match self.kept.identities()[at].edits.undo() {
-                    Ok(()) => {
+                    Ok(warning) => {
+                        self.error = warning.map(PageError::AfterWrite);
                         let repair = self.kept.take_identities(at);
                         self.stale = true;
                         self.content_changed.reload(Some(repair.key.root));
@@ -1704,7 +1705,8 @@ impl Library {
         self.content_changed.reload(Some(root.clone()));
         self.kept.remove_copy(at);
         self.stale = true;
-        unsynced.map_or(Ok(()), Err)
+        self.error = unsynced.map(PageError::AfterWrite);
+        Ok(())
     }
 
     /// `Copy <entry> to <package>`: the campaign entry `id` that the open package entry links to.
@@ -1718,7 +1720,8 @@ impl Library {
             .notes
             .iter()
             .find(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
-            && let Some(root) = Self::copy_dependency(&mut self.kept, note, source, campaigns)?
+            && let Some(root) =
+                Self::copy_dependency(&mut self.kept, &mut self.error, note, source, campaigns)?
         {
             self.content_changed.reload(Some(root));
             self.stale = true;
@@ -3214,6 +3217,14 @@ impl Library {
                 made
             }
         };
+        if let Some(warning) = made.act().warning() {
+            self.error = Some(match self.error.take() {
+                Some(PageError::Because { own, cause, .. }) => {
+                    PageError::because(&own, format!("{cause} {warning}"))
+                }
+                _ => PageError::after_write(warning),
+            });
+        }
         self.kept.set_made(kept::MadeResult {
             made,
             words: crate::sentence!("Created “{}”.", entry.name),
@@ -3225,6 +3236,7 @@ impl Library {
                 Some(PageError::Because { own, cause, .. }) => {
                     PageError::because(&own, format!("{cause} {reason}"))
                 }
+                Some(PageError::AfterWrite(warning)) => format!("{reason} {warning}").into(),
                 _ => reason.into(),
             });
             self.finish_new_entry();
@@ -3534,6 +3546,7 @@ impl Library {
             Ok(CreatedPackage {
                 module,
                 choice_failure,
+                warning,
             }) => {
                 if let Some((campaign, reason)) = choice_failure {
                     let words = crate::sentence!(
@@ -3551,6 +3564,7 @@ impl Library {
                 if self.package.path.is_empty() {
                     self.open_new_entry();
                 }
+                self.error = warning;
                 self.stale = true;
             }
             Err(error) => self.error = Some(error.into()),

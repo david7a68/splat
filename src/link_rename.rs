@@ -5,11 +5,12 @@
 //!   World the notes its link index says link to the renamed one. Nothing here lists a folder.
 //! - **Each file is its own write.** A file is replaced only while it holds the bytes that were
 //!   read (`file_act::replace`), whole (a temporary file, then a rename). A file that
-//!   changed, or that the system refused, is kept as it is and named (`LinkEdits::kept`); the
+//!   changed, or that the system refused, is kept as it is and named (`LinkEdits::report`); the
 //!   others are written. The whole rename is not one unit after a kill (AGENTS.md, Not
 //!   guaranteed).
 //! - **Undo puts back the exact bytes** of each file it changed that still holds what it wrote,
 //!   and names each file that changed since, which keeps its words (`LinkEdits::undo`).
+use crate::design::results::FileEvent;
 use std::path::{Path, PathBuf};
 
 /// A file that a rename looks at: its root, its path in the root, and the bytes read.
@@ -42,10 +43,40 @@ pub struct Kept {
 /// What a rename of links wrote, for its result and its Undo.
 pub struct LinkEdits {
     written: Vec<Written>,
-    /// Files the rename left as they were, with why.
-    kept: Vec<Kept>,
+    pub report: LinkReport,
     /// Files it changed that left its Undo (`check`), with why.
     left: Vec<Kept>,
+}
+
+/// A file we skipped and a completed write with a folder warning need different words.
+#[derive(Default, Debug)]
+pub struct LinkReport {
+    pub kept: Vec<Kept>,
+    warnings: Vec<String>,
+}
+
+impl LinkReport {
+    pub(crate) fn warn(&mut self, path: &str, warning: Option<&str>) {
+        if let Some(words) = warning {
+            self.warnings.push(format!("{path}: {words}"));
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.kept.len() + self.warnings.len()
+    }
+
+    pub(crate) fn details(&self) -> impl Iterator<Item = String> + '_ {
+        self.warnings.iter().cloned().chain(
+            self.kept
+                .iter()
+                .map(|file| format!("Kept {}: {}", file.path, file.reason)),
+        )
+    }
+
+    pub fn words(&self) -> String {
+        self.details().collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// What a rename changes in the notes that link to it. Each rule is the caller's, by the
@@ -129,18 +160,24 @@ impl PlannedEdits {
     pub fn write(self, check: impl FnOnce() -> Result<(), String>) -> Result<LinkEdits, String> {
         let mut edits = LinkEdits {
             written: Vec::new(),
-            kept: self.kept,
+            report: LinkReport {
+                kept: self.kept,
+                ..Default::default()
+            },
             left: Vec::new(),
         };
         check()?;
         for change in self.changes {
             match write(&change.root, &change.path, &change.before, &change.after) {
-                Ok(undo) => edits.written.push(Written {
-                    root: change.root,
-                    path: change.path,
-                    undo,
-                }),
-                Err(reason) => edits.kept.push(Kept {
+                Ok(undo) => {
+                    edits.report.warn(&change.path, undo.act().warning());
+                    edits.written.push(Written {
+                        root: change.root,
+                        path: change.path,
+                        undo,
+                    });
+                }
+                Err(reason) => edits.report.kept.push(Kept {
                     path: change.path,
                     reason,
                 }),
@@ -396,72 +433,64 @@ impl LinkEdits {
             .map(|file| file.undo.written())
     }
 
-    /// The files the rename left as they were, and why.
-    pub fn kept(&self) -> &[Kept] {
-        &self.kept
+    pub fn written_paths(&self) -> impl Iterator<Item = &Path> {
+        self.written.iter().map(|file| file.undo.path())
     }
 
-    /// The files were read again (a reload): each file it changed that holds other bytes now
+    /// Each file written again or found to hold other bytes on reload
     /// leaves its Undo for good, even if it later holds what the rename wrote again (another
     /// rename's Undo, a sync), and is named with why. True while its Undo still owns a file.
-    pub fn check(&mut self) -> bool {
-        self.retain(|file| {
-            !crate::library::note_path_changed(&file.root, &file.path) && file.undo.on_disk()
-        })
-    }
-
-    /// Only the members written again leave this Undo.
-    pub fn retain_current(&mut self) -> bool {
-        self.retain(|file| !file.undo.act().superseded())
-    }
-
-    fn retain(&mut self, keep: impl Fn(&Written) -> bool) -> bool {
-        let (owned, left): (Vec<Written>, Vec<Written>) = std::mem::take(&mut self.written)
-            .into_iter()
-            .partition(keep);
-        self.written = owned;
-        self.left.extend(left.into_iter().map(|file| Kept {
-            path: file.path,
-            reason: LEFT_UNDO.to_owned(),
-        }));
+    pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
+        self.written.retain(|file| {
+            let holds = match event {
+                FileEvent::Written(_) | FileEvent::Superseded => !event.ends(file.undo.act()),
+                FileEvent::Reload => {
+                    !crate::library::note_path_changed(&file.root, &file.path)
+                        && !event.ends(file.undo.act())
+                }
+            };
+            if !holds {
+                self.left.push(Kept {
+                    path: file.path.clone(),
+                    reason: LEFT_UNDO.to_owned(),
+                });
+            }
+            holds
+        });
         !self.written.is_empty()
     }
 
     /// Put back the bytes of each file its Undo still owns. A file that changed since keeps its
     /// words and is named, with why, and so is each file that left the Undo (`check`). Err: no
     /// file could be put back.
-    pub fn undo(&self) -> Result<Vec<Kept>, String> {
-        let mut kept = self.left.clone();
-        let mut restored = 0;
-        let mut refused = 0;
+    pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {
+        let mut report = LinkReport {
+            kept: self.left.clone(),
+            ..Default::default()
+        };
+        let mut restored = Vec::new();
         for file in &self.written {
             use crate::file_act::Restore;
             match Restore::Entry(&file.undo, &file.root, &file.path)
                 .put_back(|error| error.link_words(&file.path))
             {
-                Ok(_) => restored += 1,
+                Ok(warning) => {
+                    restored.push(file.undo.path().to_owned());
+                    report.warn(&file.path, warning.as_deref());
+                }
                 Err(reason) => {
-                    refused += 1;
-                    kept.push(Kept {
+                    report.kept.push(Kept {
                         path: file.path.clone(),
                         reason,
                     });
                 }
             }
         }
-        if restored == 0 && refused > 0 {
-            return Err(kept_words(&kept));
+        if restored.is_empty() && !self.written.is_empty() {
+            return Err(report);
         }
-        Ok(kept)
+        Ok((restored, report))
     }
-}
-
-/// `Kept <path>: <reason>` for each file, one sentence each, for a result's line.
-pub fn kept_words(kept: &[Kept]) -> String {
-    kept.iter()
-        .map(|kept| format!("Kept {}: {}", kept.path, kept.reason))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
@@ -528,7 +557,8 @@ mod tests {
         assert_eq!(edits.files(), 2);
         assert_eq!(
             edits
-                .kept()
+                .report
+                .kept
                 .iter()
                 .map(|kept| kept.path.as_str())
                 .collect::<Vec<_>>(),
@@ -538,12 +568,12 @@ mod tests {
         // even when it later holds the rename's bytes again (the sync is undone).
         #[allow(clippy::disallowed_methods, reason = "an outside edit")]
         std::fs::write(root.join("B.md"), "B meets [[New#^gate]] by boat.\n").unwrap();
-        assert!(edits.check(), "A is still the rename's");
+        assert!(edits.check(&FileEvent::Reload), "A is still the rename's");
         #[allow(clippy::disallowed_methods, reason = "an outside edit")]
         std::fs::write(root.join("B.md"), "B meets [[New#^gate]].\n").unwrap();
-        assert!(edits.check());
+        assert!(edits.check(&FileEvent::Reload));
         assert_eq!(edits.files(), 1, "B left the Undo");
-        let kept = edits.undo().unwrap();
+        let kept = edits.undo().unwrap().1.kept;
         assert_eq!(on_disk("A.md"), files[0].1);
         assert_eq!(
             on_disk("B.md"),
@@ -557,7 +587,10 @@ mod tests {
                 reason: LEFT_UNDO.into()
             }]
         );
-        assert!(!edits.check(), "the Undo owns no file now");
+        assert!(
+            !edits.check(&FileEvent::Reload),
+            "the Undo owns no file now"
+        );
         // Rename A changes X and Y; an unrelated rename B then changes X too. Undo of A puts
         // back Y, and X keeps B's change (and A's, which B's bytes hold): A names X.
         #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
@@ -580,8 +613,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
-        assert!(a.check());
-        let kept = a.undo().unwrap();
+        assert!(a.check(&FileEvent::Reload));
+        let kept = a.undo().unwrap().1.kept;
         assert_eq!(on_disk("Y.md"), "Y: [[Old]].\n", "A's Undo puts back Y");
         assert_eq!(
             on_disk("X.md"),

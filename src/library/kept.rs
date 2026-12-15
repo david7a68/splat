@@ -170,6 +170,7 @@ pub(super) struct LibraryKept {
     files: FileIndex,
     linked: FooterIndex<(), Copies>,
     pub(super) names: splat_content_ui::file_act::SeparationIndex<ResultScope>,
+    pub(super) link_edits: design::Results<super::LinkOwner, super::LinkResult>,
     scope_notice: Option<ScopeWidened>,
     unregistered: Option<Module>,
     package_use: Option<SelectionUndo>,
@@ -313,6 +314,8 @@ impl LibraryKept {
                 (!(reload && repair.edits.paths_changed())).then_some(repair.edits.act())
             });
         self.separations.sweep_files(event);
+        self.link_edits
+            .disk_changed(|result| result.edits.check(event));
         self.marks
             .sweep_marked(event, &mut self.made, made_key, |value| {
                 (!(reload && value.made.paths_changed())).then_some(value.made.act())

@@ -550,6 +550,8 @@ impl Loaded {
 pub enum PageError {
     Own(Sentence),
     Outside(String),
+    /// A completed write's warning survives the reload that the write requested.
+    AfterWrite(String),
     /// The app's own words, then the outside words that say why (`because`).
     Because {
         own: Sentence,
@@ -565,6 +567,22 @@ impl From<String> for PageError {
 }
 
 impl PageError {
+    pub fn after_write(words: &str) -> Self {
+        Self::AfterWrite(words.to_owned())
+    }
+
+    /// Registering a package can also write its choice in the campaign.
+    pub fn package_warnings(package: Option<&str>, campaign: Option<&str>) -> Option<Self> {
+        match (package, campaign) {
+            (None, None) => None,
+            (Some(words), None) => Some(Self::after_write(words)),
+            (None, Some(words)) => Some(Self::AfterWrite(format!("Campaign.md: {words}"))),
+            (Some(first), Some(next)) => {
+                Some(Self::AfterWrite(format!("{first} Campaign.md: {next}")))
+            }
+        }
+    }
+
     /// The app's own words `own`, then the outside words `cause`.
     pub fn because(own: &Sentence, cause: String) -> Self {
         Self::Because {
@@ -579,7 +597,7 @@ impl PageError {
     pub fn words(&self) -> &str {
         match self {
             Self::Own(words) => words.as_str(),
-            Self::Outside(words) | Self::Because { words, .. } => words,
+            Self::Outside(words) | Self::AfterWrite(words) | Self::Because { words, .. } => words,
         }
     }
 }
@@ -635,6 +653,7 @@ impl<'a> From<&'a PageError> for LibraryFault<'a> {
         match error {
             PageError::Own(words) => Self::Own(words),
             PageError::Outside(words) => Self::Error(words),
+            PageError::AfterWrite(words) => Self::Repair(words, Tone::Warning),
             PageError::Because { own, cause, .. } => Self::Because(own, cause),
         }
     }
@@ -3163,9 +3182,9 @@ pub struct OfferSource {
 /// A link update's result and its Undo. It belongs to the renamed entry and shows only in its
 /// reader: while another entry is open it is hidden, not ended. It ends on its owner's next link
 /// update or saved edit, its Undo, or when its Undo owns no file: a file leaves its Undo for
-/// good at the first reload that sees other bytes in it (`link_rename::LinkEdits::check`). Its Undo gives back
-/// the rename's offer, so the links that say the old name again can be changed again (round 26
-/// FD6).
+/// good on another write or the first reload that sees other bytes in it.
+/// Undo gives back the rename's offer, so the links that say the old name again
+/// can be changed again (round 26 FD6).
 pub struct LinkResult {
     pub owner: Uuid,
     /// The offer's source version, which its Undo gives back to the offer.
@@ -3468,6 +3487,7 @@ pub fn package_path_problem(path: &Path, name: &str, namespace: &str) -> Option<
 pub struct CreatedPackage {
     pub module: Module,
     pub choice_failure: Option<(Uuid, String)>,
+    pub warning: Option<PageError>,
 }
 
 impl Campaigns {
@@ -3490,19 +3510,29 @@ impl Campaigns {
         }
         let parent = path.parent().ok_or("Choose a parent folder.")?;
         fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
-        let module = write_module(path, name, namespace)?;
+        let (module, wrote) = write_module(path, name, namespace)?;
         self.register_module(module.clone()).map_err(|reason| format!(
             "Created {} but could not register it. Add this folder after fixing the problem. {reason}",
             path.display()
         ))?;
-        let choice_failure = campaign.and_then(|id| {
-            self.choose_in_campaign(id, module.id, None)
-                .err()
-                .map(|reason| (id, reason))
-        });
+        let choice = campaign
+            .map(|id| {
+                self.choose_in_campaign(id, module.id, None)
+                    .map_err(|reason| (id, reason))
+            })
+            .transpose();
+        let warning = PageError::package_warnings(
+            wrote.unsynced(),
+            choice
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|choice| choice.warning()),
+        );
         Ok(CreatedPackage {
             module,
-            choice_failure,
+            choice_failure: choice.err(),
+            warning,
         })
     }
 }
@@ -3513,22 +3543,25 @@ pub fn create_module(path: &Path, name: &str, namespace: &str) -> Result<Module,
     if let Some(problem) = package_path_problem(path, name, namespace) {
         return Err(problem.into());
     }
-    write_module(path, name, namespace)
+    write_module(path, name, namespace).map(|(module, _)| module)
 }
 
-fn write_module(path: &Path, name: &str, namespace: &str) -> Result<Module, String> {
+fn write_module(
+    path: &Path,
+    name: &str,
+    namespace: &str,
+) -> Result<(Module, crate::file_act::Wrote), String> {
     fs::create_dir(path).map_err(splat_content::file_fault::on_make_folder(path))?;
     let text = note_text(name.trim(), "package", Some(namespace));
     #[allow(
         clippy::disallowed_methods,
         reason = "create the manifest of a new package"
     )]
-    let result = crate::file_act::save_entry(path, "Package.md", None, &text);
-    if let Err(error) = result {
-        let _ = fs::remove_dir(path);
-        return Err(error);
-    }
-    local_module(path)
+    let (_, wrote) =
+        crate::file_act::save_entry(path, "Package.md", None, &text).inspect_err(|_| {
+            let _ = fs::remove_dir(path);
+        })?;
+    Ok((local_module(path)?, wrote))
 }
 
 // Refuse traversal and symlinks, and preserve external edits before atomic replacement.

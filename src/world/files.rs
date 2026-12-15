@@ -772,18 +772,20 @@ pub(super) fn move_retitled(
     to: &str,
     before: &str,
     after: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     writable(root, from)?;
     super::move_note(root, from, to, before, || {})?;
-    if before != after
-        && let Err(reason) = crate::link_rename::write(root, to, before, after)
-    {
-        return Err(match super::move_note(root, to, from, before, || {}) {
-            Ok(()) => format!("{from} kept its name. {reason}"),
-            Err(why) => format!("Check {from} and {to}. {reason} {why}"),
-        });
+    if before == after {
+        return Ok(None);
     }
-    Ok(())
+    crate::link_rename::write(root, to, before, after)
+        .map(|write| write.act().warning().map(str::to_owned))
+        .map_err(
+            |reason| match super::move_note(root, to, from, before, || {}) {
+                Ok(()) => format!("{from} kept its name. {reason}"),
+                Err(why) => format!("Check {from} and {to}. {reason} {why}"),
+            },
+        )
 }
 
 #[cfg(test)]
@@ -1033,9 +1035,11 @@ mod tests {
             fs::remove_file(&new).unwrap();
             case.files.rename(case.note.clone(), case.world.texts());
             case.files.submit(case.index.clone(), &StateContext::new());
+            splat_campaign::file_batch::fail_folder_sync(true);
             let Some(Change::Renamed { from, to }) = case.finish() else {
                 panic!("{:?}", case.files.error(case.campaign.id));
             };
+            splat_campaign::file_batch::fail_folder_sync(false);
             assert_eq!(from == to, !kind.is_none());
             assert!(!case.path().exists());
             let after = fs::read_to_string(&new).unwrap();
@@ -1049,6 +1053,25 @@ mod tests {
             let item = &index.items[index.position(to).unwrap()];
             assert_eq!(item.entry.name, "Rook");
             let owner = NoteOwner::of(item, &case.campaign).unwrap();
+            let ticket = case
+                .world
+                .held
+                .results
+                .get(&Slot::Note(owner.clone()))
+                .unwrap()
+                .ticket_for_caller_test();
+            let (_, effect) = case.world.footer_press(
+                crate::design::outcome::Press {
+                    id: FooterAct::CopyKeptLinks,
+                    ticket: Some(ticket),
+                },
+                Some(to),
+                &case.campaign,
+            );
+            let written = match effect {
+                Some(crate::world::model::Effect::Copy(words)) => words,
+                _ => String::new(),
+            };
             let texts = case.world.texts().clone();
             let type_in = |path: &str| {
                 let item = &index.items[index.at_path(path).unwrap()];
@@ -1106,9 +1129,20 @@ mod tests {
                 .get(&Slot::Note(owner))
                 .unwrap()
                 .ticket_for_caller_test();
+            splat_campaign::file_batch::fail_folder_sync(true);
             case.world
                 .undo_result(ticket, Some(to), &case.campaign)
                 .unwrap();
+            splat_campaign::file_batch::fail_folder_sync(false);
+            let undone = case.world.error.as_deref().unwrap_or_default();
+            assert!(
+                [(&written[..], "Rook.md"), (undone, case.note.path.as_str())]
+                    .into_iter()
+                    .all(|(words, title)| words.contains(title)
+                        && words.contains("Paths.md")
+                        && words.matches("Saved, but").count() == 2),
+                "World names both the title and the linking file on write and Undo: {written} / {undone}"
+            );
             assert_eq!(texts.words(case.campaign.id, b).as_deref(), Some("Unsent"));
             assert_eq!(
                 texts.rename_draft(case.campaign.id, b).as_deref(),

@@ -1395,6 +1395,26 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
             .is_none(),
         "the old folder no longer offers Undo"
     );
+
+    // The automatic read after each write must leave its own warning visible.
+    let manifest = replacement.path.join("Package.md");
+    fs::remove_file(&manifest).unwrap();
+    page.content.refresh_destination(&replacement.path);
+    page.settle();
+    splat_content_ui::file_batch::fail_folder_sync(true);
+    page.press_choice("Write the manifest again");
+    page.settle();
+    let written = page.message("the system did not confirm it");
+    page.press_undo("Undo write Package.md");
+    page.settle();
+    splat_content_ui::file_batch::fail_folder_sync(false);
+    assert!(
+        written.is_some()
+            && page.message("the system did not confirm it").is_some()
+            && page.undo("Undo write Package.md").is_none()
+            && !manifest.exists(),
+        "Package manifest warnings survive refresh and Undo is spent"
+    );
 }
 
 /// AD1: `Undo package removal` goes when the file's package choices changed after it.

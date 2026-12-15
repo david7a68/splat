@@ -2715,7 +2715,7 @@ impl Owned<'_, '_, FileRename> {
                 batch::Refusal::Changed.explain(Path::new(&rename.to), batch::Action::Rename)
             );
         }
-        if let Some(after) = &rename.retitled {
+        let title_warning = if let Some(after) = &rename.retitled {
             if texts.writing_files(
                 campaign.id,
                 rename.links.paths().chain([rename.to.as_str()]),
@@ -2728,13 +2728,15 @@ impl Owned<'_, '_, FileRename> {
                 &rename.from,
                 after,
                 &rename.text,
-            )?;
-        }
-        let kept = match rename.links.undo() {
-            Ok(kept) if kept.is_empty() => None,
-            Ok(kept) => Some(crate::link_rename::kept_words(&kept)),
-            Err(words) => Some(words),
+            )?
+        } else {
+            None
         };
+        let mut report = match rename.links.undo() {
+            Ok((_, report)) | Err(report) => report,
+        };
+        report.warn(&rename.from, title_warning.as_deref());
+        let kept = (report.len() > 0).then(|| report.words());
         if rename.retitled.is_none() {
             move_note(
                 &campaign.path,
@@ -2742,7 +2744,11 @@ impl Owned<'_, '_, FileRename> {
                 &rename.from,
                 &rename.text,
                 || {},
-            )?;
+            )
+            .map_err(|reason| match &kept {
+                Some(words) => format!("{reason} {words}"),
+                None => reason,
+            })?;
         }
         texts.moved(
             campaign,
@@ -3042,14 +3048,16 @@ impl FileRename {
             retitled,
             edits,
         } = plan;
-        if let Some(after) = &retitled {
-            files::move_retitled(&campaign.path, &from, &to, &seen, after)?;
+        let title_warning = if let Some(after) = &retitled {
+            files::move_retitled(&campaign.path, &from, &to, &seen, after)?
         } else {
             move_note(&campaign.path, &from, &to, &seen, || {})?;
-        }
+            None
+        };
         // The note's text draft follows its file.
         texts.moved(campaign, splat::content::file_id(&seen).whole(), &to);
-        let links = edits.write(|| Ok(()))?;
+        let mut links = edits.write(|| Ok(()))?;
+        links.report.warn(&to, title_warning.as_deref());
         Ok(Self {
             campaign: campaign.id,
             from,
@@ -3088,7 +3096,7 @@ impl FileRename {
 
     /// The files were read again: each linking file that holds other bytes leaves its Undo.
     pub(crate) fn links_read_again(&mut self) {
-        let _ = self.links.check();
+        let _ = self.links.check(&crate::design::results::FileEvent::Reload);
     }
 
     /// Puts back each linking file that still holds what the rename wrote (the moved file's own
@@ -3116,11 +3124,12 @@ impl FileRename {
             notes => words.push_str(&format!(" Links in {notes} notes now name it.")),
         }
         // Only one detail belongs on the result line. Copy the full list on demand.
-        if let Some((first, rest)) = self.links.kept().split_first() {
+        if let Some(first) = self.links.report.details().next() {
             words.push(' ');
-            words.push_str(&crate::link_rename::kept_words(std::slice::from_ref(first)));
-            if !rest.is_empty() {
-                words.push_str(&format!(" {} more.", rest.len()));
+            words.push_str(&first);
+            let rest = self.links.report.len() - 1;
+            if rest > 0 {
+                words.push_str(&format!(" {rest} more."));
             }
         }
         words
@@ -5161,7 +5170,7 @@ impl Reader {
                 ReaderResult::FileRename(_, rename) => {
                     let mut line = Said::new(said(&rename.message()))
                         .undo(UndoStep::of(Verb::Rename, if rename.retitled.is_some() { &item.entry.name } else { "file" }).pressed_as(FooterAct::Undo));
-                    if rename.links.kept().len() > 1 {
+                    if rename.links.report.len() > 1 {
                         line = line.choice(Choice::new(MessageChoice::Choice("Copy file list"), FooterAct::CopyKeptLinks));
                     }
                     line.into()

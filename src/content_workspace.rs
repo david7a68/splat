@@ -371,8 +371,7 @@ impl PackageCopy {
         campaigns.check_package(root, None)?;
         let copy = Self::write_owner(root, name, "package")?;
         if let Err(error) = campaigns.register_module(copy.module.clone()) {
-            copy.undo()?;
-            return Err(error);
+            return Err(copy.roll_back(error));
         }
         Ok(copy)
     }
@@ -458,8 +457,19 @@ impl PackageCopy {
         })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
+    pub fn warning(&self) -> Option<&str> {
+        self.edits.act().warning()
+    }
+
+    pub fn undo(&self) -> Result<Option<String>, String> {
         self.edits.undo_batch(false)
+    }
+
+    pub fn roll_back(&self, error: String) -> String {
+        match self.undo() {
+            Ok(None) => error,
+            Ok(Some(words)) | Err(words) => format!("{error} {words}"),
+        }
     }
 
     pub fn on_disk(&self) -> bool {
@@ -633,11 +643,11 @@ impl ContentEdits {
         Ok(Self { files: names, act })
     }
 
-    pub fn undo(&self) -> Result<(), String> {
+    pub fn undo(&self) -> Result<Option<String>, String> {
         self.undo_batch(true)
     }
 
-    fn undo_batch(&self, check_writable: bool) -> Result<(), String> {
+    fn undo_batch(&self, check_writable: bool) -> Result<Option<String>, String> {
         for (root, path) in &self.files {
             let file = note_path(root, path)?;
             if check_writable {
@@ -646,7 +656,6 @@ impl ContentEdits {
         }
         self.act
             .undo_with(|i, _| FileAction::Edit(&self.files[i].1))
-            .map(drop)
     }
 }
 
@@ -755,12 +764,13 @@ impl ManifestWrite {
     pub fn path_changed(&self) -> bool {
         crate::library::note_path_changed(&self.root, &self.path)
     }
-    pub fn undo(&self) -> Result<PathBuf, String> {
+    pub fn undo(&self) -> Result<(PathBuf, Option<String>), String> {
         note_path(&self.root, &self.path)?;
-        self.write
+        let warning = self
+            .write
             .act()
             .undo_with(|_, _| FileAction::Manifest(&self.path))?;
-        Ok(self.root.clone())
+        Ok((self.root.clone(), warning))
     }
 }
 
@@ -774,6 +784,12 @@ pub fn use_in_campaign(
 ) -> Result<(), String> {
     let mut document = CampaignDocument::load(campaign)?;
     add_choice(&mut document, package, package_name, entry).map(|_| ())
+}
+
+pub struct PackageChoice {
+    pub before: Vec<PackageSelection>,
+    pub after: Vec<PackageSelection>,
+    pub write: Wrote,
 }
 
 impl Campaigns {
@@ -826,12 +842,16 @@ impl Campaigns {
         &self,
         owner: Uuid,
         package: Uuid,
-    ) -> Result<(Vec<PackageSelection>, Vec<PackageSelection>), String> {
+    ) -> Result<PackageChoice, String> {
         let (mut document, module) = self.choice_document(owner, package)?;
         let before = document.selections.clone();
-        add_choice(&mut document, module.id, &module.name, None)?;
+        let write = add_choice(&mut document, module.id, &module.name, None)?;
         let after = selections_in(&document.path, &document.text)?;
-        Ok((before, after))
+        Ok(PackageChoice {
+            before,
+            after,
+            write,
+        })
     }
 
     fn choice_document(
@@ -2793,7 +2813,7 @@ impl CampaignDocument {
     }
 
     /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
-    fn save_wrote(&mut self) -> Result<Wrote, String> {
+    pub fn save_wrote(&mut self) -> Result<Wrote, String> {
         let narrows = selections_in(&self.path, &self.text)
             .map_or(true, |old| narrows(&old, &self.selections));
         // The files as they are now: an outside edit since the page loaded counts.
@@ -5316,4 +5336,10 @@ impl Made {
 pub struct ChoiceWrite {
     campaign: (Uuid, PathBuf),
     write: Wrote,
+}
+
+impl ChoiceWrite {
+    pub(crate) fn warning(&self) -> Option<&str> {
+        self.write.unsynced()
+    }
 }

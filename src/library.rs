@@ -318,8 +318,6 @@ pub struct Library {
     rosters: design::Results<RegistrationOwner, RostersUse>,
     /// Offers to change links after a rename, each owned by the renamed entry.
     renamed_links: design::Results<LinkOwner, LinkOffer>,
-    /// Link updates and the names their links now say, each owned by the renamed entry.
-    link_edits: design::Results<LinkOwner, LinkResult>,
     /// A save was refused because the file changed. The draft waits for the DM's choice.
     disk_change: Option<DiskChange>,
     /// The note on screen was saved, and has not changed since.
@@ -757,7 +755,10 @@ impl Library {
                 }));
             }
         }
-        if let Some(shown) = open.as_ref().and_then(|owner| self.link_edits.get(owner)) {
+        if let Some(shown) = open
+            .as_ref()
+            .and_then(|owner| self.kept.link_edits.get(owner))
+        {
             messages.kept(shown.outcome(frame, |result| {
                 Said::new(crate::sentence!("Links now say “{}”.", result.new))
                     .undo(LINK_UPDATE_UNDO.pressed_as(LibraryPress::UndoLinks))
@@ -983,6 +984,7 @@ impl Library {
             &self.package.copy_name,
         )?;
         let mut written = None;
+        let mut campaign_write = None;
         let mut choices = Vec::new();
         if let Some(mut document) = campaign_document {
             let before = document.text.clone();
@@ -992,15 +994,13 @@ impl Library {
                     Some(copy.module.name.clone()),
                     copy.module.id,
                 ));
-            if let Err(error) = document.save() {
+            campaign_write = Some(document.save_wrote().map_err(|error| {
                 let unregister = campaigns.unregister_module(&copy.module);
-                let restore = copy.undo();
-                return Err(format!(
-                    "Could not use the copy: {error}. {} {}",
-                    unregister.err().unwrap_or_default(),
-                    restore.err().unwrap_or_default()
-                ));
-            }
+                copy.roll_back(format!(
+                    "Could not use the copy: {error}. {}",
+                    unregister.err().unwrap_or_default()
+                ))
+            })?);
             choices = copy_choices(&document, copy.module.id, &package_manifests(campaigns));
             written = Some((document.path, before, document.text));
         }
@@ -1018,6 +1018,10 @@ impl Library {
             self.registrations.owner_changed(owner);
             self.rosters.owner_changed(owner);
         }
+        self.error = PageError::package_warnings(
+            copy.warning(),
+            campaign_write.as_ref().and_then(|w| w.unsynced()),
+        );
         self.registrations.record(Registration {
             copy,
             campaign,
@@ -1051,13 +1055,14 @@ impl Library {
         let manifests = package_manifests(campaigns);
         Self::registration_in_use(&owner, campaigns, &manifests)?;
         let rosters = &self.rosters;
-        let registered = match self.registrations.undo_by(ticket, |registered| {
+        let (registered, warning) = match self.registrations.undo_by(ticket, |registered| {
             Self::registration_undo(registered, rosters, &owner, &manifests, campaigns)
         }) {
-            Ok((registered, ())) => registered,
+            Ok(done) => done,
             Err(ByTicket::Gone) => return Ok(()),
             Err(ByTicket::Failed(error)) => return Err(error),
         };
+        self.error = warning.map(PageError::AfterWrite);
         self.registration_undone(&owner, &registered, &manifests);
         Ok(())
     }
@@ -1084,7 +1089,7 @@ impl Library {
         owner: &RegistrationOwner,
         manifests: &[Entry],
         campaigns: &mut Campaigns,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let mut extra: Vec<_> = registered
             .campaign_undo(manifests, campaigns)?
             .into_iter()
@@ -1095,11 +1100,12 @@ impl Library {
         let edits = registered.copy.undo_with(extra)?;
         if let Err(error) = campaigns.unregister_module(&registered.copy.module) {
             return Err(match edits.undo() {
-                Ok(()) => error,
+                Ok(None) => error,
+                Ok(Some(warning)) => format!("{error} {warning}"),
                 Err(restore) => format!("{error}. Could not restore the copy: {restore}"),
             });
         }
-        Ok(())
+        Ok(edits.act().warning().map(str::to_owned))
     }
 
     /// The registration's Undo worked. The source change it reversed ends with it; so does the
@@ -1184,8 +1190,6 @@ impl Library {
     pub fn end_superseded(&mut self) {
         self.kept
             .sweep_files(&design::results::FileEvent::Superseded);
-        self.link_edits
-            .disk_changed(|result| result.edits.retain_current());
     }
 
     /// On reload, each result with an Undo checks that its files still hold what its action
@@ -1204,8 +1208,6 @@ impl Library {
         }) {
             let _ = self.kept.take_package_use();
         }
-        // A linking file that holds other bytes leaves its Undo for good (`LinkEdits::check`).
-        self.link_edits.disk_changed(|result| result.edits.check());
     }
 
     /// Keep the saved note even if the separate campaign write failed.
@@ -1225,6 +1227,7 @@ impl Library {
     fn write_manifest(&mut self, module: Module, path: &str, exists: bool) {
         match crate::content_workspace::ManifestWrite::write_as(&module, path, exists) {
             Ok(write) => {
+                self.error = write.act().warning().map(PageError::after_write);
                 self.kept.set_manifest(write);
                 self.stale = true;
                 self.content_changed.reload(Some(module.path));
@@ -1240,11 +1243,12 @@ impl Library {
             return;
         };
         match campaigns.choose_whole_package(campaign.id, module.id) {
-            Ok((before, after)) => {
+            Ok(choice) => {
+                self.error = choice.write.unsynced().map(PageError::after_write);
                 self.kept.set_package_use(SelectionUndo {
                     campaign: campaign.clone(),
-                    before,
-                    after,
+                    before: choice.before,
+                    after: choice.after,
                 });
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
@@ -1273,6 +1277,7 @@ impl Library {
         let (edits, key) = crate::content_workspace::ContentEdits::new_identities(copies)?;
         let root = key.root.clone();
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
+        self.error = edits.act().warning().map(PageError::after_write);
         self.kept.set_identities(kept::FolderRepair {
             key,
             edits,
@@ -1301,6 +1306,7 @@ impl Library {
     /// result. The package's folder, which changed; `None` when `note` is not a package's.
     fn copy_dependency(
         kept: &mut LibraryKept,
+        error: &mut Option<PageError>,
         note: &Note,
         source: &Note,
         campaigns: &Campaigns,
@@ -1330,6 +1336,7 @@ impl Library {
             &catalogue,
         )?;
         let made = plan.save_linked(&source.entry, &note.path, &note.text)?;
+        *error = made.act().warning().map(PageError::after_write);
         kept.push_copy(DependencyUndo {
             root: package.path.clone(),
             path: note.path.clone(),
@@ -1358,6 +1365,7 @@ impl Library {
         let (updated, write) =
             splat_content_ui::file_act::replace_entry(&root, &note.path, &note.text, &after)
                 .map_err(|error| format!("{}: {error}", note.path))?;
+        let warning = write.act().warning().map(PageError::after_write);
         self.kept.set_identity(
             id,
             IdentityUndo {
@@ -1367,6 +1375,7 @@ impl Library {
             },
         );
         self.open_entry(index);
+        self.error = warning;
         self.loaded.as_mut().unwrap().edit(index, |note| {
             note.entry = Some(updated);
             note.text = crate::design::memo::Revised::new(after.clone().into());
@@ -1412,9 +1421,7 @@ impl Library {
                 let _ = self.draft.replace(undo.write.replaced());
             }
         }
-        if let Some(warning) = warning {
-            self.report_error(warning);
-        }
+        self.error = warning.map(PageError::AfterWrite);
         Ok(())
     }
 
@@ -2081,7 +2088,12 @@ impl Library {
         } else if (self.loaded.is_none() && self.error.is_none())
             || ((changed || self.stale) && !self.dirty())
         {
+            let warning = self.error.take().filter(|e| {
+                self.load_key.as_ref().is_some_and(|known| known.0 == key.0)
+                    && matches!(e, PageError::AfterWrite(_))
+            });
             self.reload(ctx, campaigns);
+            self.error = warning;
         }
         if self.pending.is_none() && !self.stale && !changed {
             self.open_pending(campaigns.active_id());
@@ -2215,18 +2227,17 @@ impl Library {
         });
         match written {
             Ok(edits) => {
-                // Start the reload before reporting skipped files. A reload clears
-                // the previous error, and a skipped file must still be named.
-                if edits.files() > 0 {
-                    self.reload(ctx, campaigns);
-                }
-                if !edits.kept().is_empty() {
-                    self.error = Some(crate::link_rename::kept_words(edits.kept()).into());
-                }
+                let details = edits.report.words();
                 if edits.files() == 0 {
+                    self.error = (!details.is_empty()).then(|| details.into());
                     return;
                 }
-                self.link_edits.record(LinkResult {
+                self.kept.sweep_files(&design::results::FileEvent::Written(
+                    edits.written_paths().collect(),
+                ));
+                self.reload(ctx, campaigns);
+                self.error = (!details.is_empty()).then_some(PageError::AfterWrite(details));
+                self.kept.link_edits.record(LinkResult {
                     owner: offer.owner,
                     source: offer.source,
                     edits,
@@ -2291,6 +2302,7 @@ impl Library {
         {
             match registered.value().copy.use_in_rosters(&campaign) {
                 Ok(edits) => {
+                    self.error = edits.act().warning().map(PageError::after_write);
                     self.rosters.record(RostersUse {
                         owner,
                         edits,
@@ -2343,17 +2355,20 @@ impl Library {
             },
             LibraryPress::UndoLinks => {
                 match self
+                    .kept
                     .link_edits
                     .undo_by(ticket, |result| result.edits.undo())
                 {
-                    Ok((result, kept)) => {
-                        // A file that changed since keeps its words, and the page says which.
-                        if !kept.is_empty() {
-                            self.error = Some(crate::link_rename::kept_words(&kept).into());
-                        }
+                    Ok((result, (restored, report))) => {
+                        self.kept.sweep_files(&design::results::FileEvent::Written(
+                            restored.iter().map(PathBuf::as_path).collect(),
+                        ));
+                        let details = report.words();
+                        self.error =
+                            (!details.is_empty()).then_some(PageError::AfterWrite(details));
                         self.links_undone(result, campaigns)
                     }
-                    Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
+                    Err(ByTicket::Failed(report)) => self.error = Some(report.words().into()),
                     Err(ByTicket::Gone) => {}
                 }
             }
@@ -2381,7 +2396,10 @@ impl Library {
                     registration.value().check_campaign(campaigns)?;
                     source.edits.undo()
                 }) {
-                    Ok(_) => self.rosters_undone(campaigns),
+                    Ok((_, warning)) => {
+                        self.error = warning.map(PageError::AfterWrite);
+                        self.rosters_undone(campaigns);
+                    }
                     Err(ByTicket::Failed(error)) => self.error = Some(error.into()),
                     Err(ByTicket::Gone) => {}
                 }
@@ -2720,7 +2738,7 @@ impl Library {
                     id: entry.id,
                     root: root.clone(),
                 };
-                self.link_edits.owner_changed(&owner);
+                self.kept.link_edits.owner_changed(&owner);
                 self.renamed_links.owner_changed(&owner);
                 if let Some(old) = &l.notes[i].entry
                     && old.name != entry.name
@@ -2761,7 +2779,7 @@ impl Library {
                 self.just_saved = true;
                 self.save_failure = None;
                 self.content_changed.saved(root, &l.notes[i]);
-                self.error = None;
+                self.error = wrote.unsynced().map(PageError::after_write);
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
             }
@@ -2816,10 +2834,11 @@ impl Library {
                     return Err(NotUndone::Changed);
                 }
                 document.selections = undo.before.clone();
-                document.save().map_err(NotUndone::Failed)
+                document.save_wrote().map_err(NotUndone::Failed)
             });
         match result {
-            Ok(()) => {
+            Ok(wrote) => {
+                self.error = wrote.unsynced().map(PageError::after_write);
                 let path = undo.campaign.path.clone();
                 let _ = self.kept.take_package_use();
                 self.stale = true;
@@ -2859,9 +2878,7 @@ impl Library {
                 let _ = self.kept.take_made(at);
                 self.stale = true;
                 self.content_changed.reload(folder);
-                if let Some(words) = unsynced {
-                    self.error = Some(words.into());
-                }
+                self.error = unsynced.map(PageError::AfterWrite);
             }
             Err(MadeRefusal::Changed(reason)) => {
                 let _ = self.kept.take_made(at);
@@ -2906,9 +2923,7 @@ impl Library {
             splat_campaign::file_batch::Action::Write,
         ) {
             Ok(act) => {
-                if let Some(words) = act.warning() {
-                    self.error = Some(words.to_owned().into());
-                }
+                self.error = act.warning().map(PageError::after_write);
                 self.kept.set_deleted((path, act, words, name, scope, file));
                 self.stale = true;
                 self.content_changed.reload(Some(campaign_path));
@@ -2933,25 +2948,22 @@ impl Library {
             taken = matches!(refusal, Refusal::Exists | Refusal::Changed);
             splat_campaign::file_batch::Action::RestoreEntry
         });
-        let words = match result {
+        self.error = match result {
             Ok(warning) => {
                 let _ = self.kept.take_deleted(at);
                 self.open_after_load = Some(file);
                 self.stale = true;
                 self.content_changed
                     .reload(path.parent().map(Path::to_path_buf));
-                warning
+                warning.map(PageError::AfterWrite)
             }
             Err(words) => {
                 if taken {
                     let _ = self.kept.take_deleted(at);
                 }
-                Some(words)
+                Some(words.into())
             }
         };
-        if let Some(words) = words {
-            self.error = Some(words.into());
-        }
     }
 
     /// A copy the copy dialog made: the newest kept result, with Undo (`undo_made`).
@@ -2961,6 +2973,7 @@ impl Library {
         name: String,
         destination: String,
     ) {
+        self.error = made.act().warning().map(PageError::after_write);
         self.kept.set_made(kept::MadeResult {
             made,
             words: crate::sentence!("Copied “{}” to {}.", name, destination),
@@ -2977,8 +2990,10 @@ impl Library {
         let result = campaigns.choose_in_campaign(campaign.id, module.id, Some(entry.id));
         match result {
             Ok(choice) => {
+                let made = crate::content_workspace::Made::choice(choice);
+                self.error = made.act().warning().map(PageError::after_write);
                 self.kept.set_made(kept::MadeResult {
-                    made: crate::content_workspace::Made::choice(choice),
+                    made,
                     words: crate::sentence!("{} is now chosen for this campaign.", entry.name),
                     step: PACKAGE_CHOICE_UNDO,
                 });
@@ -3000,7 +3015,8 @@ impl Library {
             return;
         };
         match write.undo() {
-            Ok(root) => {
+            Ok((root, warning)) => {
+                self.error = warning.map(PageError::AfterWrite);
                 self.content_changed.reload(Some(root));
                 let _ = self.kept.take_manifest();
                 self.stale = true;
@@ -4028,7 +4044,7 @@ mod tests {
         library.cancel_link_check();
         library.begin(&ctx, &mut campaigns);
         assert!(library.renamed_links.get(&owner).is_some());
-        assert!(library.link_edits.is_empty());
+        assert!(library.kept.link_edits.is_empty());
 
         // A delayed check belongs to the reader that started it.
         press(&mut library, &mut campaigns);
@@ -4057,7 +4073,7 @@ mod tests {
         library.renamed_links.record(offer.clone());
         library.begin(&ctx, &mut campaigns);
         assert!(
-            library.link_edits.is_empty(),
+            library.kept.link_edits.is_empty(),
             "a replaced offer cannot write"
         );
 
@@ -4077,9 +4093,57 @@ mod tests {
             "the source changed after the check"
         );
         fs::write(root.join("Ward.md"), &offer.source.text).unwrap();
+        // Two earlier copies and a link update cover both targets. The checked
+        // writer sees the same bytes as the catalogue until Road changes.
+        let targets = ["Pier.md", "Road.md"];
+        let link_result = || {
+            let files = targets.map(|path| {
+                let text = fs::read_to_string(root.join(path)).unwrap();
+                (root.clone(), path.into(), text.clone(), text)
+            });
+            LinkResult {
+                owner: Uuid::new_v4(),
+                source: offer.source.clone(),
+                edits: crate::link_rename::LinkEdits::fixture(files.into()),
+                old: "Ash".into(),
+                new: "Oak".into(),
+            }
+        };
+        let prior = |page: &mut Library, campaigns: &Campaigns| {
+            for path in targets {
+                let text = fs::read_to_string(root.join(path)).unwrap();
+                let (_, wrote) =
+                    splat_content_ui::file_act::save_entry(&root, path, Some(&text), &text)
+                        .unwrap();
+                let made = crate::content_workspace::Made::new(wrote.into_act(), &root, campaigns);
+                page.copy_made(made, path.into(), "Book".into());
+            }
+            page.kept.link_edits.record_ticketed(link_result())
+        };
+        let remaining = |page: &Library, ticket: &Ticket| {
+            let links = &page.kept.link_edits.get_by(ticket).unwrap().value().edits;
+            targets.map(|path| {
+                (
+                    page.kept
+                        .made()
+                        .iter()
+                        .any(|made| made.made.file() == Some(root.join(path).as_path())),
+                    links.wrote(&root, path).is_some(),
+                )
+            })
+        };
+        let earlier = prior(&mut library, &campaigns);
+        let road = fs::read(root.join("Road.md")).unwrap();
         press(&mut library, &mut campaigns);
         fs::write(root.join("Road.md"), "Outside words").unwrap();
-        library.begin(&ctx, &mut campaigns);
+        splat_campaign::file_batch::fail_folder_sync(true);
+        library.finish_link_check(&ctx, &campaigns);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert_eq!(
+            remaining(&library, &earlier),
+            [(false, false), (true, true)],
+            "Before reload only the written file leaves earlier results"
+        );
         library.wait_for_load();
         library.begin(&ctx, &mut campaigns);
         assert_eq!(library.open_link_owner().as_ref(), Some(&owner));
@@ -4099,7 +4163,14 @@ mod tests {
                 .is_some_and(|e| e.words().contains("Road.md")),
             "a skipped file stays named through the reload"
         );
+        let warning_count = |page: &Library| {
+            page.error.as_ref().map_or(0, |error| {
+                error.words().matches("Pier.md: Saved, but").count()
+            })
+        };
+        let forward = warning_count(&library);
         let result = library
+            .kept
             .link_edits
             .get(&owner)
             .expect("the renamed entry owns the result");
@@ -4116,9 +4187,55 @@ mod tests {
         );
         use crate::lookup::Changed::Everything;
         assert_eq!(
-            (edited, library.content_changed.lookup),
+            (edited, std::mem::take(&mut library.content_changed).lookup),
             (Everything, Everything),
             "a package link edit and its Undo refresh Lookup even without a campaign"
+        );
+
+        // A second update owns both files. Its Undo restores identical bytes
+        // in Pier and refuses Road. Neither outcome needs a reload to be known.
+        fs::write(root.join("Road.md"), road).unwrap();
+        let earlier = prior(&mut library, &campaigns);
+        let ticket = library.kept.link_edits.record_ticketed(link_result());
+        fs::write(root.join("Road.md"), "New outside words").unwrap();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let pressed = library
+            .kept
+            .link_edits
+            .get_by(&ticket)
+            .unwrap()
+            .ticket_for_caller_test();
+        library.press_footer(
+            Press {
+                id: LibraryPress::UndoLinks,
+                ticket: Some(pressed),
+            },
+            &ctx,
+            &mut campaigns,
+        );
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert_eq!(
+            (
+                remaining(&library, &earlier),
+                library.kept.link_edits.get_by(&ticket).is_none()
+            ),
+            ([(false, false), (true, true)], true),
+            "Only restored paths end earlier results and a partial Undo is spent"
+        );
+        library.begin(&ctx, &mut campaigns);
+        library.wait_for_load();
+        library.begin(&ctx, &mut campaigns);
+        assert_eq!(
+            (
+                forward,
+                warning_count(&library),
+                library
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.words().contains("Kept Road.md"))
+            ),
+            (1, 1, true),
+            "Link warnings and refusals survive each reload once"
         );
     }
 
@@ -4229,6 +4346,22 @@ mod tests {
         assert!(repair.replaced());
         assert_eq!(content::read_directory(&module.path).unwrap().0.len(), 1);
         repair.undo().unwrap();
+        let mut page = Library::default();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        page.write_manifest(module.clone(), &entries[0].path, true);
+        let written = page.error.take();
+        page.undo_manifest();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            [written, page.error].iter().all(|error| error
+                .as_ref()
+                .is_some_and(|e| e.words().contains("the system did not confirm it")))
+                && page.kept.manifest().is_none()
+                && fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("splat_namespace: ["),
+            "A manifest warning preserves completion in both directions"
+        );
         fs::write(&path, valid).unwrap();
         assert_eq!(local_module(&module.path).unwrap().id, module.id);
     }
@@ -4582,7 +4715,17 @@ mod tests {
         );
         library.set_open(Some(copy_index));
         let _ = library.draft.replace(format!("{copy}\nEdited copy.\n"));
+        splat_campaign::file_batch::fail_folder_sync(true);
         library.save_selected(false);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            !library.dirty()
+                && library
+                    .error
+                    .take()
+                    .is_some_and(|e| e.words().contains("the system did not confirm it")),
+            "A saved entry moves its baseline and reports the warning"
+        );
         let original = fs::read_to_string(module.path.join("Wolf.md")).unwrap();
         let saved_copy = library.draft.as_str().to_owned();
         assert!(
@@ -4597,7 +4740,16 @@ mod tests {
             .unwrap()
             .duplicate_entry(copy_index)
             .unwrap();
+        splat_campaign::file_batch::fail_folder_sync(true);
         library.give_new_identity(&shown, &campaigns).unwrap();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            library
+                .error
+                .take()
+                .is_some_and(|e| e.words().contains("the system did not confirm it")),
+            "A single separation reports a failed folder sync"
+        );
         assert_ne!(crate::content_workspace::note_id(&library.draft), Some(id));
         let repaired = Entry::parse("Wolf copy.md", &library.draft).unwrap();
         assert_eq!(repaired.name, "Wolf copy");
@@ -6233,7 +6385,16 @@ mod tests {
             "duplicate namespace checked before writing"
         );
         library.set_package_name("Atlas");
+        splat_campaign::file_batch::fail_folder_sync(true);
         library.create_package(&mut campaigns);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            library
+                .error
+                .take()
+                .is_some_and(|error| error.words().contains("the system did not confirm it")),
+            "A new package keeps its manifest warning"
+        );
         assert!(folder.join("atlas/Package.md").is_file());
         library.recover(&mut drafts, &campaigns);
         drafts.restart();
@@ -6372,8 +6533,10 @@ mod tests {
                 let text = note_text("Watch", "rule", None);
                 page.open_new_entry();
                 page.set_new_name("Watch");
+                splat_campaign::file_batch::fail_folder_sync(true);
                 let (entry, wrote) =
                     splat_content_ui::file_act::save_entry(&root, path, None, &text).unwrap();
+                splat_campaign::file_batch::fail_folder_sync(false);
                 let usage = if failed {
                     EntryUse::ChoiceFailed(campaign.id, "Choice failed.".into())
                 } else if choose {
@@ -6398,6 +6561,11 @@ mod tests {
                 };
                 let undo = press();
                 let words = footer_words(&lines).join(" ");
+                assert_eq!(
+                    words.matches("the system did not confirm it").count(),
+                    1,
+                    "Show the creation warning alongside any path and choice faults"
+                );
                 assert!(
                     page.open_file().is_none()
                         && !page.entry_draft()
@@ -7097,10 +7265,23 @@ mod tests {
                     == later_bytes,
             "Undo restores only the original folder and keeps the copy and its ticket"
         );
+        splat_campaign::file_batch::fail_folder_sync(true);
         separate(&mut repairs, &campaigns, &later[..1]);
         assert!(
             repairs.kept.identities_at(&later_ticket).is_none(),
             "A write to one shared file ends the other owner’s batch"
+        );
+        let written = repairs.error.take();
+        let undo = batch(&repairs, &campaigns).unwrap();
+        repairs.press_footer(undo, &StateContext::new(), &mut campaigns);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            [written, repairs.error.take()].iter().all(|error| error
+                .as_ref()
+                .is_some_and(|e| e.words().contains("the system did not confirm it")))
+                && batch(&repairs, &campaigns).is_none()
+                && fs::read(campaign.path.join(&later[0])).unwrap() == later_bytes[0],
+            "Bulk separation and Undo report folder warnings and spend the ticket"
         );
         // Discarded, by `reload_note_from_disk` of a changed file under a draft (twice), then by
         // the editor's Discard (twice); Removed, by the reload of a file that has gone under a
@@ -7254,11 +7435,23 @@ mod tests {
             "The same package ID at another path cannot show the repair"
         );
         // PackageUse, by `Choose all` (`choose_all`) for the open campaign.
+        splat_campaign::file_batch::fail_folder_sync(true);
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::PackageUse);
             library.choose_all(&m, &campaigns);
             replaced(&library, KeptKind::PackageUse, before);
         }
+        let chosen = library.error.take();
+        library.undo_package_use(&campaigns);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            [chosen, library.error.take()].iter().all(|error| error
+                .as_ref()
+                .is_some_and(|e| e.words().contains("the system did not confirm it")))
+                && library.kept.package_use().is_none(),
+            "Choose all and Undo keep the campaign manifest warnings"
+        );
+        library.choose_all(&m, &campaigns);
         // Copy, by `copy_dependency`: one result per copy, the newest first, the first kept.
         let copies = |library: &Library| {
             library
@@ -7282,6 +7475,7 @@ mod tests {
             };
             let root = Library::copy_dependency(
                 &mut library.kept,
+                &mut library.error,
                 find(encounter),
                 find(creature),
                 &campaigns,
