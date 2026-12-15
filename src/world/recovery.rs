@@ -127,8 +127,8 @@ impl Reader {
         let (draft, draft_work) = drafts.claim::<ReaderDraft>(&self.draft_editor, key);
         if let Some(saved) = draft_work {
             for (id, edit) in saved.forms {
-                if edit.campaign == campaign {
-                    self.edits.entry(id).or_insert(edit);
+                if edit.campaign == campaign && !self.edits.contains_key(&id) {
+                    self.edits.insert(id, edit);
                 }
             }
             self.status_drafts.extend(saved.statuses);
