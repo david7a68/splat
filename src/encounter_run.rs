@@ -8204,6 +8204,8 @@ mod tests {
         let undo = run.fight.history.len();
         reconnect(&mut run);
         assert_eq!(run.sync_word(0), Some(SyncState::FirstRead));
+        // A sheet update ends a notice from before it.
+        run.notice = Some("Undo for Damage stops here.".into());
         read_sheet(&mut run, max, 5);
 
         // The DM's number stands, the choice is theirs, and nothing was blamed on the sheet.
@@ -8211,7 +8213,11 @@ mod tests {
         assert_eq!(run.sync_word(0), Some(SyncState::Conflict));
         assert_eq!(run.fight.syncs[&0].conflict_keys(), vec!["hp"]);
         assert_eq!(run.fight.syncs[&0].values()["hp"]["removedHitPoints"], 9);
-        assert!(run.notice.is_none());
+        assert!(
+            run.notice.is_none(),
+            "a sheet update ends an earlier notice: {:?}",
+            run.notice
+        );
         assert_eq!(run.fight.history.len(), undo, "undo is kept");
         assert!(
             run.close_block().is_some(),
