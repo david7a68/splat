@@ -524,6 +524,112 @@ fn row_shown(shell: &mut Shell, name: &str) -> bool {
         .any(|shown| shown.starts_with(&prefix))
 }
 
+/// A place includes the rooms inside it. Having a home there is a different fact.
+#[test]
+fn world_search_filters_layout() {
+    let views = crate::gui::harness::layout(
+        "world-search-filters",
+        Seed::Campaign,
+        |shell| {
+            entry(shell, "Places/Ixdoash.md", "Ixdoash", "location", "");
+            flat_entry(
+                shell,
+                "Places/Old Gate.md",
+                "Old Gate",
+                "splat_type: location\nsplat_in: '[[Ixdoash]]'",
+                "The reliquary passed through this gate.\n",
+            );
+            for (name, place, words) in [
+                (
+                    "Serrin",
+                    "splat_in: '[[Old Gate]]'",
+                    "Guards the reliquary.",
+                ),
+                ("Taper", "splat_in: '[[Ixdoash]]'", "Lost the reliquary."),
+                ("Rook", "splat_home: '[[Ixdoash]]'", "Sold the reliquary."),
+                ("Nell", "splat_in: '[[Ixdoash]]'", "Sold the key."),
+            ] {
+                flat_entry(
+                    shell,
+                    &format!("NPCs/{name}.md"),
+                    name,
+                    &format!("splat_type: npc\n{place}"),
+                    words,
+                );
+            }
+            shell.show_page(Page::World);
+            shell.reload_index(None);
+            let taper = note_id(shell, "Taper");
+            shell.update_app(|app| app.world_page.press_note(taper));
+            shell.click("Search the world");
+            shell.insert_text("in:Ixdoash type:npc reliquary");
+        },
+        |shell| {
+            shell.expect_unclipped("Remove filter in:Ixdoash");
+            shell.expect_unclipped("Remove filter type:npc");
+            let width = shell.expect_unclipped("Search the world").size.width;
+            let height = shell.update(|root, _, _| {
+                let id = root.app.world_page.selected().unwrap();
+                root.pages.world.jump.scroll(id).bounds().size.height
+            });
+            assert!(
+                row_shown(shell, "Serrin")
+                    && row_shown(shell, "Taper")
+                    && shell.whole_rows("world-note-") == 2,
+                "only the two NPCs in Ixdoash with the word reliquary"
+            );
+            shell.click("Clear world search");
+            shell.click("Filter notes");
+            shell.expect_unclipped("In place…");
+            let window = shell.size();
+            let suffix = format!("{}x{}", f32::from(window.width), f32::from(window.height));
+            shell.capture(&format!("world-search-filters__menu__{suffix}"));
+            if window == small_size() {
+                shell.click("In place…");
+                shell.type_text("Old Gate");
+                shell.press("enter");
+                shell.insert_text("type:npc reliquary");
+                assert!(
+                    shell.read_app(
+                        |app| app.world_page.search() == "in:\"Old Gate\" type:npc reliquary"
+                    ) && row_shown(shell, "Serrin")
+                        && !row_shown(shell, "Taper"),
+                    "completing a place with spaces keeps the search ready for another term"
+                );
+                shell.click("Remove filter in:Old Gate");
+                assert!(
+                    shell.read_app(|app| app.world_page.search() == "type:npc reliquary")
+                        && row_shown(shell, "Rook"),
+                    "removing Place keeps the type and words"
+                );
+                shell.click_through(&["Clear world search", "Filter notes", "In place…"]);
+                let at = shell.expect_unclipped("Old Gate · Places").center();
+                shell.pointer_batch(vec![crate::gui::harness::pointer::hover(at)]);
+                shell.mouse(
+                    crate::gui::harness::MouseInput::Down,
+                    at,
+                    Default::default(),
+                );
+                shell.release(at);
+                assert!(
+                    shell.read_app(|app| app.world_page.search() == "in:\"Old Gate\" ")
+                        && row_shown(shell, "Serrin")
+                        && !row_shown(shell, "Taper"),
+                    "clicking a place suggestion completes the filter and shows its notes"
+                );
+            }
+            size(width, height)
+        },
+    );
+    assert!(
+        views.desktop.width > views.narrow.width
+            && views.full_4k.width > views.tall.width
+            && views.narrow.height > views.minimum.height
+            && views.tall.height > views.desktop.height,
+        "more search text and more space to read the filtered note: {views:?}"
+    );
+}
+
 /// The list's tools (scenario `world-list`): a group folds and opens by a press and by its keys,
 /// a filter by status keeps its notes, and a search's row shows the words around its match, as
 /// Lookup's result does, reading only the rows it draws.

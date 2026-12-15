@@ -71,6 +71,8 @@ pub const AREA: &str = "\u{E242}";
 pub const CAMPAIGN: &str = "\u{E622}";
 /// Phosphor `FOOTPRINTS`.
 pub const TRAVEL: &str = "\u{EA88}";
+/// Phosphor `FUNNEL`.
+pub const FILTER: &str = "\u{E266}";
 /// Phosphor `GEAR`.
 pub const SETTINGS: &str = "\u{E270}";
 /// Phosphor `GLOBE_HEMISPHERE_WEST`.

@@ -24,6 +24,14 @@ pub(super) fn render(
 ) -> AnyElement {
     let held = root.app.world_page.held_name().map(str::to_owned);
     let pane = match root.app.world_page.pane(index) {
+        Pane::Canvases => {
+            return crate::gui::pages::canvas::render(
+                root,
+                root.page_width(window, cx),
+                window,
+                cx,
+            );
+        }
         Pane::Repair => repair(root, campaign, window, cx),
         Pane::Unread => unread(root, campaign, index, cx),
         Pane::Creation => creation(root, index, cx),

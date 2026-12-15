@@ -343,6 +343,7 @@ impl std::ops::IndexMut<Connection> for ConnectionPages {
 pub enum View {
     #[default]
     Reader,
+    Canvases,
     Questions,
     Answer,
     Problems,
@@ -513,6 +514,7 @@ impl Place {
     /// The visit’s title in the window history. A checks view can still have a note selected.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
         match self.view {
+            View::Canvases => Some("Canvases".into()),
             View::Questions | View::Answer => Some("Questions".into()),
             View::Problems => Some(PROBLEMS_TITLE.into()),
             View::Reader => Some(index.shown_name(index.position(self.note?)?)),
@@ -1012,7 +1014,12 @@ impl WorldPage {
         }
         self.selected = Some(id);
         self.reveal = Some(id);
-        self.set_view(View::Reader);
+        self.open_view(View::Reader);
+    }
+
+    /// A new view takes the whole pane. Keep unfinished work for a return visit.
+    fn open_view(&mut self, view: View) {
+        self.set_view(view);
         self.keep_repair();
         self.hide_new();
         self.leave_card();
@@ -1499,6 +1506,7 @@ pub struct ListGroup {
 
 /// What the page's larger part shows now, in the order `show` decides it.
 pub enum Pane {
+    Canvases,
     Repair,
     Unread,
     /// A creation form, the held NPC's card, or the page's error in place of the body.
@@ -1661,6 +1669,12 @@ impl WorldPage {
         self.show_list(self.list_view().map_or(Layout::Places, |view| view.outline));
     }
 
+    /// A canvas uses the space of both columns. Leave the list, its search and
+    /// the selected note together so a return to the list restores all three.
+    pub fn show_canvases(&mut self) {
+        self.open_view(View::Canvases);
+    }
+
     pub fn show_journal(&mut self, index: &ContentIndex) {
         let layout = self
             .list_view()
@@ -1749,7 +1763,7 @@ impl WorldPage {
         }
         self.connection_start = place.connection_start;
         if place.view != View::Reader {
-            self.press_check_row(place.view);
+            self.open_view(place.view);
         }
     }
 
@@ -1937,7 +1951,8 @@ impl WorldPage {
 
     /// The page has nothing at all: no note, no search, no form, no NPC and no error.
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
-        index.broken_world.is_empty()
+        self.view != View::Canvases
+            && index.broken_world.is_empty()
             && !self.campaign.is_some_and(|id| self.files.has_result(id))
             && !self
                 .campaign
@@ -2047,11 +2062,7 @@ impl WorldPage {
 
     /// A press on a check row: its page becomes the view.
     pub fn press_check_row(&mut self, view: View) {
-        self.set_view(view);
-        self.keep_repair();
-        self.hide_new();
-        self.leave_card();
-        self.error = None;
+        self.open_view(view);
     }
 
     /// The notes that cannot be read and match the search: path, row words and hover words, and
@@ -2099,7 +2110,9 @@ impl WorldPage {
 
     /// What the page's larger part shows.
     pub fn pane(&self, index: &ContentIndex) -> Pane {
-        if self.repair.is_some() {
+        if self.view == View::Canvases {
+            Pane::Canvases
+        } else if self.repair.is_some() {
             Pane::Repair
         } else if matches!(self.error, Some(PageError::Unread(..))) {
             Pane::Unread

@@ -395,7 +395,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. The trigger opens a search over a key list. Its usual frame matches a drop-down. Use `.title()` when the chosen object is the page title. Show one line of `Title` text with a caret after the words, an ellipsis when needed, the full name on hover and a border only on keyboard focus. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's. Escape clears typed words first. From an empty search or the list, it closes and gives the keyboard back to the trigger. Show `clear` first for no choice. In a picker that also offers `create`, typing puts matches first, followed by Clear and `Create “words”`. No match says `No choices match. Try fewer words.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(..)` puts World’s search choices in the same menu. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, window, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, window, cx)`, `menu::any_open(window, cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, window, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))` | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
@@ -2276,6 +2276,28 @@ was deleted.
 
 ### Lookup and copies
 
+Use the same search controls for World, Lookup, its tile and the canvas’s
+**Add note**. Keep the words, caret and Undo in the original search field.
+Offer **In place**, **Type** and **Mentions** from the filter button. In World
+put them under **Search** in **Filter notes** and call Type **Search by type**.
+The menu starts a quoted value so the DM can type a name with spaces.
+Typing `in:`, `type:` or `mentions:` at the start of a word offers the same
+choices. When typing the filter directly, quote names with spaces.
+While the value is unfinished, ask for a choice before reporting an empty
+search. Show paths for names that match more than one file. Up and Down
+move through the choices. Enter takes a choice. Escape dismisses the choices
+and leaves the search open. A chip removes only its own filter. Wrap the
+chips so their values remain visible. In the Lookup tile keep the count
+on the button and the removal actions in its menu.
+
+A query with filters searches World notes. Require all its filters and its
+free text. Use the current Place and its nested places, the note’s type or
+the names and links that World lists under **From other notes**. Use only
+the free words for highlights. Keep creation actions out of a filtered
+search, even while a value is unfinished. If an edit takes an open note out
+of the results while the list is closed, keep it in Lookup and show
+`Outside these results`.
+
 Lookup searches built-in rules, every registered package, campaign entries, session notes and
 the timeline. `Open in Lookup` shows a creature beside the Library, including a creature the
 campaign has yet to choose. Reading it does not choose it or enable it for play.
@@ -2902,7 +2924,7 @@ until the next note or plan edit.
 ### Lists and searches
 
 While the index loads, say `Loading notes…`. An empty World says `Make a note for a person or a place.`
-and shows a single primary **New** menu without view tabs. Use **Dismiss** for a creation
+and shows a single primary **New** menu and a **Canvases** button. Use **Dismiss** for a creation
 error that has replaced the form. World starts in **Outline**. Its view tabs use `Segmented`.
 Tab reaches the selected view. Left and Right switch views. Keep the open note when switching views.
 Each view remembers its own search and filters. Outline and Storylines also remember their grouping.
@@ -2932,6 +2954,22 @@ When no note matches the search, say `No notes match. Try fewer words.` With fil
 say `No notes match. Clear the filters to see all notes.` Otherwise name the empty view.
 
 A value row moves its action to the next line if the reader is narrow.
+
+### Canvases
+
+**Canvases** takes the space of both World columns. Keep the view tabs and
+file warnings in the header. Put **New canvas** beside the canvas names and
+**Add note** on the canvas. A note and its row both offer **Add to canvas**
+in their menus. Name the destination. If that canvas already has the note,
+reveal its card. If no canvas exists, show the note’s name while asking
+for the new canvas name. Keep the World list’s position, search and open
+note when the DM goes to a canvas.
+
+Share the board, card selection, position, edits, drafts and Undo with the
+Session **Canvas** panel. When switching pages, scroll just enough to show the
+selected card. Show **Insert link** only beside the session draft. Limit the
+**Add note** search and results to `LIST_MEASURE`. The canvas works before
+the first session.
 
 ### Storylines
 

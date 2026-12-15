@@ -1,0 +1,280 @@
+//! Lookup, World and Add note share one query. The field keeps the DM's words
+//! exactly. Each filter knows its own span so editing one leaves the others alone.
+
+use super::ContentIndex;
+use splat_content::matching::choices::{ChoiceRow, Found};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    In,
+    Type,
+    Mentions,
+}
+
+impl Op {
+    pub const ALL: [Self; 3] = [Self::In, Self::Type, Self::Mentions];
+
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::In => "in:",
+            Self::Type => "type:",
+            Self::Mentions => "mentions:",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::In => "In place",
+            Self::Type => "Type",
+            Self::Mentions => "Mentions",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Clause {
+    pub op: Op,
+    pub value: String,
+    span: Range<usize>,
+    closed: bool,
+}
+
+impl Clause {
+    /// Even if the name so far is a real one, a quote still needs its partner.
+    pub fn complete(&self) -> bool {
+        self.closed && !self.value.trim().is_empty()
+    }
+}
+
+#[derive(Debug)]
+pub struct Query {
+    raw: String,
+    pub text: String,
+    pub filters: Vec<Clause>,
+}
+
+impl Query {
+    pub fn parse(raw: &str) -> Self {
+        let mut filters = Vec::new();
+        let mut rest = raw.trim_start();
+        while !rest.is_empty() {
+            let start = raw.len() - rest.len();
+            if let Some(op) = Op::ALL.into_iter().find(|op| {
+                rest.get(..op.prefix().len())
+                    .is_some_and(|part| part.eq_ignore_ascii_case(op.prefix()))
+            }) {
+                let (value, after, closed) = read_value(&rest[op.prefix().len()..]);
+                rest = after;
+                filters.push(Clause {
+                    op,
+                    value,
+                    span: start..raw.len() - rest.len(),
+                    closed,
+                });
+            } else {
+                rest = &rest[word_end(rest)..];
+            }
+            rest = rest.trim_start();
+        }
+        Self {
+            raw: raw.to_owned(),
+            text: omit(raw, &filters),
+            filters,
+        }
+    }
+
+    /// Includes unfinished filters. No part of a filter is a new note title.
+    pub fn filtered(&self) -> bool {
+        !self.filters.is_empty()
+    }
+
+    /// A space after a value leaves the suggestion list and starts ordinary text.
+    pub fn suggesting(&self) -> Option<usize> {
+        self.filters
+            .last()
+            .filter(|f| f.span.end == self.raw.len())
+            .map(|_| self.filters.len() - 1)
+    }
+
+    pub fn without(&self, position: usize) -> String {
+        omit(&self.raw, std::slice::from_ref(&self.filters[position]))
+    }
+
+    pub fn adding(&self, op: Op) -> String {
+        // Escape may have dismissed a picker. Don't put the next operator inside
+        // its open quote. Drop just an empty value and keep any words typed.
+        let mut words = match self.suggesting() {
+            Some(at) if self.filters[at].value.trim().is_empty() => self.without(at),
+            Some(at) if !self.filters[at].closed => self.complete(at, &self.filters[at].value),
+            _ => self.raw.clone(),
+        };
+        if !words.is_empty() && !words.ends_with(char::is_whitespace) {
+            words.push(' ');
+        }
+        words.push_str(op.prefix());
+        // The menu starts one value. A space in its name keeps the picker open.
+        words.push('"');
+        words
+    }
+
+    pub fn complete(&self, position: usize, value: &str) -> String {
+        let clause = &self.filters[position];
+        let start = clause.span.start + clause.op.prefix().len();
+        let mut words = self.raw.clone();
+        if value.contains(char::is_whitespace)
+            || value.contains(['"', '\\', '/'])
+            || value.ends_with(".md")
+        {
+            let quoted = value.replace('\\', "\\\\").replace('"', "\\\"");
+            words.replace_range(start..clause.span.end, &format!("\"{quoted}\""));
+        } else {
+            words.replace_range(start..clause.span.end, value);
+        }
+        if clause.span.end == self.raw.len() {
+            words.push(' ');
+        }
+        words
+    }
+}
+
+fn word_end(words: &str) -> usize {
+    words.find(char::is_whitespace).unwrap_or(words.len())
+}
+
+/// Keep the partial value for suggestions while the DM types a quoted name.
+fn read_value(words: &str) -> (String, &str, bool) {
+    let Some(quoted) = words.strip_prefix('"') else {
+        let (value, rest) = words.split_at(word_end(words));
+        return (value.to_owned(), rest, true);
+    };
+    let mut value = String::new();
+    let mut chars = quoted.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                let rest = chars.as_str();
+                let extra = word_end(rest);
+                return (value, &rest[extra..], extra == 0);
+            }
+            '\\' if chars.as_str().starts_with(['\\', '"']) => value.push(chars.next().unwrap()),
+            _ => value.push(ch),
+        }
+    }
+    (value, "", false)
+}
+
+fn omit(raw: &str, clauses: &[Clause]) -> String {
+    let mut text = String::new();
+    let mut start = 0;
+    for clause in clauses {
+        text.push_str(&raw[start..clause.span.start]);
+        start = raw.len() - raw[clause.span.end..].trim_start().len();
+    }
+    if start == raw.len() {
+        text.truncate(text.trim_end().len());
+    } else {
+        text.push_str(&raw[start..]);
+    }
+    text
+}
+
+/// Only the picker rows in view need to resolve an alias or an ambiguous name.
+pub struct Suggestion {
+    pub label: String,
+    pub detail: Option<String>,
+    pub value: String,
+}
+
+impl Op {
+    pub fn rows(
+        self,
+        index: &ContentIndex,
+        found: &Found,
+        range: Range<usize>,
+        words: &str,
+    ) -> Vec<Suggestion> {
+        let lower = words.trim().to_lowercase();
+        index
+            .filter_options(self)
+            .rows(found, range)
+            .into_iter()
+            .map(|row| self.choice(index, row, &lower))
+            .collect()
+    }
+
+    fn choice(self, index: &ContentIndex, row: ChoiceRow<usize>, lower: &str) -> Suggestion {
+        let key = row.key;
+        if self == Self::Type {
+            return Suggestion {
+                label: row.words.clone(),
+                detail: None,
+                value: row.words,
+            };
+        }
+        let entry = &index.items[key].entry;
+        let mut label = entry.name.clone();
+        if !label.to_lowercase().contains(lower)
+            && let Some(alias) = crate::world::aliases(entry)
+                .into_iter()
+                .find(|name| name.to_lowercase().contains(lower))
+        {
+            label = format!("{alias} → {label}");
+        }
+        let value = if index.filter_target(self, &entry.name) == Some(key) {
+            entry.name.clone()
+        } else {
+            entry.path.clone()
+        };
+        Suggestion {
+            label,
+            detail: Some(entry.path.clone()),
+            value,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_one_filter_keeps_the_other_words() {
+        let ordinary = Query::parse("Dawn: Ära begin:here");
+        let search =
+            Query::parse(r#"Dawn: Ära TYPE:npc mentions:"Old quay" begin:here mentions:Venn"#);
+        assert!(
+            !ordinary.filtered()
+                && search.text == ordinary.text
+                && search.without(1) == "Dawn: Ära TYPE:npc begin:here mentions:Venn",
+            "remove only the chosen filter, preserving case, prose and the other mention"
+        );
+    }
+
+    #[test]
+    fn a_partial_filter_accepts_a_quoted_path() {
+        let words = Query::parse("reliquary").adding(Op::In);
+        let empty = Query::parse(&words);
+        let partial = Query::parse(&format!("{words}Old Quay"));
+        let path = r#"North/Old "Quay".md"#;
+        let picked = partial.complete(0, path);
+        let done = Query::parse(&picked);
+        assert!(
+            empty.adding(Op::Type) == r#"reliquary type:""#
+                && partial.adding(Op::Type) == r#"reliquary in:"Old Quay" type:""#,
+            "changing filters skips an empty choice and keeps a partially typed name"
+        );
+        assert!(
+            empty.filtered()
+                && !empty.filters[0].complete()
+                && partial.suggesting() == Some(0)
+                && partial.filters[0].value == "Old Quay"
+                && !partial.filters[0].complete()
+                && picked == r#"reliquary in:"North/Old \"Quay\".md" "#
+                && done.filters[0].complete()
+                && done.filters[0].value == path
+                && done.suggesting().is_none(),
+            "keep the partial name until selection, then round-trip a quoted path and resume typing"
+        );
+    }
+}

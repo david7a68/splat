@@ -79,6 +79,7 @@ pub struct FilterBar {
     choices: Option<Arc<Choices>>,
     beside: Option<AnyElement>,
     below: Option<AnyElement>,
+    search_actions: Option<AnyElement>,
     /// The facts the menu offers, of those `choices` has: every fact unless `facts` says.
     facts: &'static [Facet],
     /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
@@ -104,6 +105,7 @@ impl FilterBar {
             choices,
             beside: None,
             below: None,
+            search_actions: None,
             facts: &Facet::ALL,
             entries: "creatures",
             on_change: None,
@@ -126,6 +128,12 @@ impl FilterBar {
     /// Keep feedback about the open note beside the removable chips.
     pub fn below(mut self, status: impl IntoElement) -> Self {
         self.below = Some(status.into_any_element());
+        self
+    }
+
+    /// Offer commands for the search field after the menu's fact choices.
+    pub fn search_actions(mut self, actions: impl IntoElement) -> Self {
+        self.search_actions = Some(actions.into_any_element());
         self
     }
 
@@ -215,6 +223,7 @@ impl RenderOnce for FilterBar {
                     filter,
                     (choices, self.facts, self.entries),
                     &self.on_change,
+                    self.search_actions,
                     window,
                     cx,
                 )
@@ -280,11 +289,12 @@ fn menu(
     filter: &Filter,
     (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
     on_change: &Option<OnChange>,
+    search_actions: Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let c = colors();
-    if !choices.keys().any(|facet| facts.contains(facet)) {
+    if search_actions.is_none() && !choices.keys().any(|facet| facts.contains(facet)) {
         return div()
             .p(S)
             .child(super::secondary_text(format!("No {entries} to filter.")))
@@ -349,7 +359,11 @@ fn menu(
         .id(child(id, "facts"))
         .max_h(room)
         .overflow_y_scrollbar()
-        .child(div().pr(SCROLL_BAR_WIDTH).child(rows))
+        .child(
+            div()
+                .pr(SCROLL_BAR_WIDTH)
+                .child(rows.children(search_actions)),
+        )
         .into_any_element()
 }
 

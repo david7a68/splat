@@ -19,7 +19,9 @@ use crate::Page;
 use gpui::{AnyElement, Context, Div, InteractiveElement, IntoElement, Stateful, Window, div};
 
 pub mod campaigns;
+pub(crate) mod canvas;
 pub mod encounters;
+pub(crate) mod filters;
 pub mod library;
 pub mod lookup;
 pub mod party;
@@ -44,6 +46,7 @@ pub struct States {
     pub(crate) save: save::Focus,
     pub(crate) slash_npcs: crate::gui::links::NpcDrafts,
     pub campaigns: campaigns::State,
+    pub(crate) canvas: canvas::State,
     pub encounters: encounters::State,
     pub library: library::State,
     pub lookup: lookup::State,

@@ -173,7 +173,7 @@ pub(super) fn render(
             Panel::Compare => comparison::render(root, cx),
             Panel::Editor => super::note::render(root, NoteView::Left, false, window, cx),
             Panel::Outline => super::planner::outline(root, cx),
-            Panel::Canvas => super::canvas::render(root, content_width, window, cx),
+            Panel::Canvas => crate::gui::pages::canvas::render(root, content_width, window, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
             Panel::List => super::list::render(root, content_width, cx),
         };

@@ -4,6 +4,7 @@
 //! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
 //! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
+use crate::gui::pages::filters;
 use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::history::Step;
@@ -189,13 +190,6 @@ pub(crate) fn view(
         super::focus_reader(root, window, cx);
         cx.notify();
     }));
-    // Up and Down move over the results from the field, and each match opens as they reach
-    // it (`result_keys`).
-    let search = if root.app.lookup.results_shown() {
-        keys.field(field, cx)
-    } else {
-        div().child(field)
-    };
     let lookup = &root.app.lookup;
     // Keep the reader still. Find temporarily takes the search row, without
     // changing the query, selection or results. A new Lookup request takes it back.
@@ -217,20 +211,40 @@ pub(crate) fn view(
                 .in_header()
                 .placeholder(placeholder),
         )
-    } else if lookup.offers_results() && lookup.match_count() == 1 {
-        // Leave the sole row reachable for dragging, Copy link and Add to roster.
-        column.child(
-            kit::h_flex()
-                .gap(XS)
-                .child(div().flex_1().min_w_0().child(search))
-                .child(
-                    IconButton::new("lookup-show-results", icons::DOWN, "Show the results")
-                        .hint("Show the result to copy or drag it")
-                        .on_click(kit::clicked(cx, |root| root.app.lookup.open_results())),
-                ),
-        )
     } else {
-        column.child(search)
+        let single = lookup.offers_results() && lookup.match_count() == 1;
+        let filter_host = match host {
+            Host::Panel => filters::Host::Lookup,
+            Host::Tile { .. } => filters::Host::Tile,
+        };
+        let search = filters::search(
+            filter_host,
+            field,
+            lookup.results_shown().then_some(&keys),
+            if single {
+                width - IconButton::SIZE - XS
+            } else {
+                width
+            },
+            window,
+            cx,
+        );
+        if single {
+            // Leave the sole row reachable for dragging, Copy link and Add to roster.
+            column.child(
+                kit::h_flex()
+                    .items_start()
+                    .gap(XS)
+                    .child(div().flex_1().min_w_0().child(search))
+                    .child(
+                        IconButton::new("lookup-show-results", icons::DOWN, "Show the results")
+                            .hint("Show the result to copy or drag it")
+                            .on_click(kit::clicked(cx, |root| root.app.lookup.open_results())),
+                    ),
+            )
+        } else {
+            column.child(search)
+        }
     };
     // A failed read says why and offers Retry, over the content read before it if there is any.
     if let Some(error) = lookup.error() {
@@ -323,6 +337,12 @@ pub(crate) fn view(
         column = column.child(kit::searching());
     } else if lookup.results_shown() {
         column = column.child(results(root, width, &keys, page, cx));
+    } else if has_entry
+        && lookup.highlighted().is_none()
+        && crate::lookup::filters::Query::parse(lookup.query()).filtered()
+    {
+        // The open note can leave the matches after an edit on the canvas.
+        column = column.child(kit::secondary_text("Outside these results"));
     } else if !has_words && !lookup.generated_on_screen() {
         column = column.children(recent(root, window, cx));
     }
@@ -563,7 +583,11 @@ fn results(
         list = list.child(kit::text(
             Type::Body,
             c.muted,
-            crate::design::no_matches("entries or notes"),
+            filters::empty(
+                lookup.query(),
+                lookup.index().as_deref(),
+                "entries or notes",
+            ),
         ));
     }
     // The list reserves its focus border even while the search field has the keyboard.

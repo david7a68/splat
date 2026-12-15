@@ -1,6 +1,7 @@
 //! Row commands own the file they were offered for, including when a menu
 //! survives a reload. The rename field belongs to the local draft.
 use super::{SplatRoot, on_key, on_words};
+use crate::gui::pages::canvas;
 use crate::{gui::kit, lookup::ContentIndex, world::files::Note};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Window};
 
@@ -68,6 +69,14 @@ pub(super) fn commands(
     rows: &mut Vec<kit::RowCommand<SplatRoot>>,
 ) {
     if let Some(commands) = choices(root, id) {
+        let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
+        rows.push(kit::RowCommand::menu(
+            format!("Add to canvas · {}", add.destination()),
+            move |root, _, cx| {
+                add.press(root);
+                cx.notify();
+            },
+        ));
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {
@@ -85,10 +94,16 @@ pub(super) fn title_menu(
     cx: &Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let commands = choices(root, id)?;
+    let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
     let mut menu = kit::MenuButton::more(
         ("world-file-menu", id.as_u128() as u64),
         "world-file-more",
         &commands[0].note.name,
+    )
+    .item(
+        kit::MenuItem::new("Add to canvas")
+            .detail(add.destination().to_owned())
+            .on_click(kit::clicked(cx, move |root| add.press(root))),
     );
     for command in commands {
         let mut item = kit::MenuItem::new(command.label).blocked(command.reason);
