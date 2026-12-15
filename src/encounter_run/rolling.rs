@@ -232,7 +232,7 @@ pub struct ShownRow {
 
 impl ShownRow {
     pub fn resolve(self, run: &Run) -> Option<usize> {
-        (self.revision == run.fight.revision.revision()).then_some(self.index)
+        (self.revision == run.fight.revision().revision()).then_some(self.index)
     }
 }
 
@@ -525,7 +525,7 @@ impl Run {
             return;
         };
         let already = p.concentrates() && p.conc_spell() == Some(spell);
-        if self.fight.state.phase == Phase::Running && !already {
+        if self.fight.state().phase == Phase::Running && !already {
             self.run_command(Command::Concentrate(caster, spell.to_owned()));
         }
     }
@@ -619,14 +619,14 @@ impl Run {
             || !self.player(row)
             || self
                 .fight
-                .spent_inspiration
+                .spent_inspiration()
                 .contains(&self.fight.rows()[row].key)
         {
             return false;
         }
         match self
             .fight
-            .syncs
+            .syncs()
             .get(&row)
             .and_then(|sync| sync.values().get("inspiration"))
         {
@@ -755,7 +755,7 @@ impl Run {
         if self.ended() {
             return Err(ENDED.into());
         }
-        let mut random = self.fight.state.random.clone();
+        let mut random = self.fight.state().random.clone();
         let made = roll(&mut random)?;
         self.forget_copy();
         self.fight.record_roll(random, lines(&made));
@@ -826,7 +826,7 @@ impl Run {
 
     pub fn shown_row(&self, index: usize) -> ShownRow {
         ShownRow {
-            revision: self.fight.revision.revision(),
+            revision: self.fight.revision().revision(),
             index,
         }
     }
@@ -996,7 +996,7 @@ impl Run {
                     RowChoice::ConcRoll,
                 )
             });
-            let more = match self.fight.state.conc_saves_after(row) {
+            let more = match self.fight.state().conc_saves_after(row) {
                 0 => String::new(),
                 1 => ", 1 more due after it".to_owned(),
                 n => format!(", {n} more due after it"),
@@ -1827,7 +1827,7 @@ impl Run {
                 .collect();
             return defended(&p.definition, &kinds);
         }
-        if self.fight.state.roll_results.contains_key(&row) {
+        if self.fight.state().roll_results.contains_key(&row) {
             return None;
         }
         defended(&p.definition, &self.dock.badges.get(&row)?.kinds)
@@ -1854,7 +1854,7 @@ impl Run {
                 .map(BadgeSource::Words);
         }
         // Then a save's applied result: it lives in the run's state, so Undo takes it back.
-        if let Some(words) = self.fight.state.roll_results.get(&row) {
+        if let Some(words) = self.fight.state().roll_results.get(&row) {
             return Some(BadgeSource::Words(words.clone()));
         }
         if let Some(badge) = self.dock.badges.get(&row) {
@@ -2039,7 +2039,7 @@ mod tests {
 
     #[track_caller]
     fn roll_damage(run: &mut Run, armed: &Armed, faces: impl IntoIterator<Item = u32>) {
-        run.fight.state.random = Random::controlled(faces);
+        run.fight.fixture_state().random = Random::controlled(faces);
         run.save_damage(armed).unwrap();
     }
 
@@ -2587,7 +2587,7 @@ mod tests {
 
     /// Row `row` as a party member whose synced sheet says they have inspiration.
     fn inspired_player(run: &mut Run, row: usize) {
-        run.fight.state.participants[row].side = "party".into();
+        run.fight.fixture_state().participants[row].side = "party".into();
         inspired_sync(run, row);
         assert!(run.inspiration.is_none() || run.has_inspiration(row));
     }
@@ -2601,22 +2601,22 @@ mod tests {
             30,
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":true}),
         );
-        run.fight.syncs.insert(row, sync);
+        run.fight.fixture_syncs().insert(row, sync);
     }
 
     #[test]
     fn spent_inspiration_stays_with_the_run_until_the_sheet_shows_none() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.fight.state.participants[0].side = "party".into();
+        run.fight.fixture_state().participants[0].side = "party".into();
         // No sync: the last read of the sheet says they have it.
         run.note_sheet_inspiration(0, true);
         assert!(run.has_inspiration(0));
         run.spend_inspiration(0);
         assert!(!run.has_inspiration(0));
-        let key = run.fight.state.participants[0].key.clone();
+        let key = run.fight.state().participants[0].key.clone();
         assert!(
-            run.fight.spent_inspiration.contains(&key),
+            run.fight.spent_inspiration().contains(&key),
             "saved with the run"
         );
         let dir = tempfile::tempdir().unwrap();
@@ -2626,7 +2626,7 @@ mod tests {
         run.save().unwrap();
         let reopened = Run::open(run.path().unwrap(), campaign).unwrap();
         assert!(
-            reopened.fight.spent_inspiration.contains(&key),
+            reopened.fight.spent_inspiration().contains(&key),
             "reopening keeps the pending spend"
         );
         // A read that still says they have it is older than the spend.
@@ -2634,7 +2634,7 @@ mod tests {
         assert!(!run.has_inspiration(0));
         // The sheet caught up; a later grant counts again.
         run.note_sheet_inspiration(0, false);
-        assert!(run.fight.spent_inspiration.is_empty());
+        assert!(run.fight.spent_inspiration().is_empty());
         run.note_sheet_inspiration(0, true);
         assert!(run.has_inspiration(0));
     }
@@ -2643,7 +2643,7 @@ mod tests {
     fn a_sync_that_starts_later_is_sent_the_spent_inspiration() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.fight.state.participants[0].side = "party".into();
+        run.fight.fixture_state().participants[0].side = "party".into();
         run.note_sheet_inspiration(0, true);
         run.spend_inspiration(0);
         // The sync's first read still shows inspiration on the sheet.
@@ -2653,30 +2653,38 @@ mod tests {
             "the run's spend wins over the read"
         );
         run.settle_spent_inspiration();
-        let sync = &run.fight.syncs[&0];
+        let sync = &run.fight.syncs()[&0];
         assert_eq!(sync.values()["inspiration"]["inspiration"], false);
         assert!(sync.dirty(), "the change waits to be sent");
         // A value that waits to be sent is not a confirmation: a run saved and reopened now
         // must still know the spend, or the old sheet would give the inspiration back.
         run.settle_spent_inspiration();
         run.settle_spent_inspiration();
-        assert_eq!(run.fight.spent_inspiration.len(), 1, "kept until confirmed");
+        assert_eq!(
+            run.fight.spent_inspiration().len(),
+            1,
+            "kept until confirmed"
+        );
         assert!(!run.has_inspiration(0));
         // D&D Beyond confirms that the sheet shows none.
-        run.fight.syncs.get_mut(&0).unwrap().simulate_sheet(
+        run.fight.fixture_syncs().get_mut(&0).unwrap().simulate_sheet(
             7,
             30,
             &serde_json::json!({"id":7,"canEdit":true,"removedHitPoints":0,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[],"inspiration":false}),
         );
         run.settle_spent_inspiration();
         assert!(
-            run.fight.spent_inspiration.is_empty(),
+            run.fight.spent_inspiration().is_empty(),
             "the sheet has it now"
         );
     }
 
     fn log_has(run: &Run, words: &str) -> bool {
-        run.fight.state.log.iter().any(|line| line.contains(words))
+        run.fight
+            .state()
+            .log
+            .iter()
+            .any(|line| line.contains(words))
     }
 
     fn check() -> RollLink {
@@ -2705,7 +2713,7 @@ mod tests {
             ..ask(check(), 0)
         });
         assert!(log_has(&run, "expends inspiration for advantage"));
-        assert!(log_has(&run, "2d20kh1"), "{:?}", run.fight.state.log);
+        assert!(log_has(&run, "2d20kh1"), "{:?}", run.fight.state().log);
         assert!(!run.has_inspiration(0), "it is spent");
         assert!(run.dock.reroll.is_none(), "this rule has no reroll");
     }
@@ -2725,7 +2733,7 @@ mod tests {
         });
         let advantage_rolls = |run: &Run| {
             run.fight
-                .state
+                .state()
                 .log
                 .iter()
                 .filter(|line| line.contains("2d20kh1"))
@@ -2733,7 +2741,7 @@ mod tests {
         };
         let spends = |run: &Run| {
             run.fight
-                .state
+                .state()
                 .log
                 .iter()
                 .filter(|line| line.contains("expends inspiration"))
@@ -2748,7 +2756,7 @@ mod tests {
             (advantage_rolls(&run), spends(&run)),
             (1, 1),
             "the second attack has no advantage: {:?}",
-            run.fight.state.log
+            run.fight.state().log
         );
     }
 
@@ -2761,7 +2769,7 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.fight.state.participants[*row].definition = aboleth.clone();
+            run.fight.fixture_state().participants[*row].definition = aboleth.clone();
         }
         run.roll_link(ask(save, actor));
         run.target(others[0], None);
@@ -2775,11 +2783,11 @@ mod tests {
         assert_eq!(targets(&run), others);
         // The menu on each target, the dock's first one too, rolls one new save.
         for row in &others {
-            let lines = run.fight.state.log.len();
+            let lines = run.fight.state().log.len();
             run.row_choice(*row, RowChoice::Roll(Mode::Advantage, false));
             assert_eq!(targets(&run), others, "row {row} stays a target");
-            assert_eq!(run.fight.state.log.len(), lines + 1, "one new save");
-            assert!(run.fight.state.log.last().unwrap().contains("2d20kh1"));
+            assert_eq!(run.fight.state().log.len(), lines + 1, "one new save");
+            assert!(run.fight.state().log.last().unwrap().contains("2d20kh1"));
         }
         assert_eq!(run.dock.saves.len(), 2);
         // A click takes a target away, with its save; the last one stays.
@@ -2797,7 +2805,7 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.fight.state.participants[*row].definition = aboleth.clone();
+            run.fight.fixture_state().participants[*row].definition = aboleth.clone();
         }
         let save = dex_save("Burning Hands", "3d6", "Fire");
         run.roll_link(ask(save, actor));
@@ -2830,9 +2838,9 @@ mod tests {
         run.target(others[0], None);
         assert_eq!(run.sorted_save_targets(), others);
         assert!(!offers_reroll(&run, others[0]) && !offers_reroll(&run, others[1]));
-        let lines = run.fight.state.log.len();
+        let lines = run.fight.state().log.len();
         run.row_choice(others[1], RowChoice::Reroll(die));
-        assert_eq!(run.fight.state.log.len(), lines, "nothing rolls");
+        assert_eq!(run.fight.state().log.len(), lines, "nothing rolls");
         assert!(run.has_inspiration(actor), "nothing was spent");
         // Stop, then select the caster: a reroll must not put the damage on the caster.
         run.dock.step(Move::KeepReroll(&mut kept));
@@ -2849,10 +2857,10 @@ mod tests {
     fn a_grant_that_waits_to_be_sent_can_be_spent_only_once() {
         let mut run = live();
         run.inspiration = Some(Inspiration::Reroll);
-        run.fight.state.participants[0].side = "party".into();
+        run.fight.fixture_state().participants[0].side = "party".into();
         inspired_sync(&mut run, 0);
         // D&D Beyond confirms none; then the DM grants it here, and it waits to be sent.
-        let sync = run.fight.syncs.get_mut(&0).unwrap();
+        let sync = run.fight.fixture_syncs().get_mut(&0).unwrap();
         sync.simulate_sheet(
             7,
             30,
@@ -2865,7 +2873,7 @@ mod tests {
         run.settle_spent_inspiration();
         assert!(!run.has_inspiration(0), "the grant was spent with it");
         assert_eq!(
-            run.fight.syncs[&0].values()["inspiration"]["inspiration"],
+            run.fight.syncs()[&0].values()["inspiration"]["inspiration"],
             false
         );
     }
@@ -2891,7 +2899,7 @@ mod tests {
             "Enter applies Amount as it is to one target"
         );
         // Its save rolled again fails: the half mark from the save before goes.
-        run.fight.state.random = Random::controlled([1]);
+        run.fight.fixture_state().random = Random::controlled([1]);
         run.row_choice(others[1], RowChoice::Roll(Mode::Normal, false));
         assert!(run.dock.saves[&others[1]] < 14);
         assert!(!run.page.halved().contains(&others[1]));
@@ -3012,9 +3020,9 @@ mod tests {
         run.select(others[0]);
         assert_eq!(run.targets(), vec![others[0]], "the same targets as before");
         assert!(!offers_reroll(&run, others[0]));
-        let lines = run.fight.state.log.len();
+        let lines = run.fight.state().log.len();
         run.row_choice(others[0], RowChoice::Reroll(die));
-        assert_eq!(run.fight.state.log.len(), lines, "nothing rolls");
+        assert_eq!(run.fight.state().log.len(), lines, "nothing rolls");
         assert!(run.has_inspiration(actor), "nothing was spent");
         // The damage is not put in Amount again for a row the keys selected.
         run.row_choice(others[0], RowChoice::Roll(Mode::Normal, false));
@@ -3029,10 +3037,10 @@ mod tests {
             splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
         let aboleth = std::sync::Arc::new(Entry::parse("Aboleth.md", source).unwrap());
         for row in &others {
-            run.fight.state.participants[*row].definition = aboleth.clone();
+            run.fight.fixture_state().participants[*row].definition = aboleth.clone();
         }
-        run.fight.state.participants[others[0]].set_hp(Some(30));
-        run.fight.state.participants[others[1]].set_hp(Some(20));
+        run.fight.fixture_state().participants[others[0]].set_hp(Some(30));
+        run.fight.fixture_state().participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed().cloned().unwrap();
         run.target(others[0], None);
@@ -3040,7 +3048,7 @@ mod tests {
         assert_eq!(run.dock.amount, "9");
         // The keys select the target that takes no damage; its save is rolled from its menu.
         run.select(others[1]);
-        run.fight.state.random = Random::controlled([10]);
+        run.fight.fixture_state().random = Random::controlled([10]);
         run.row_choice(others[1], RowChoice::Roll(Mode::Normal, false));
         assert!(run.dock.saves.contains_key(&others[1]), "its save rolled");
         assert_eq!(run.dock.amount, "", "the 9 was for the target before");
@@ -3050,8 +3058,8 @@ mod tests {
     fn damage_that_a_condition_settled_is_rolled_again_for_new_targets() {
         let link = death_glare();
         let (mut run, actor, others) = live_with_targets();
-        run.fight.state.participants[others[0]].set_hp(Some(30));
-        run.fight.state.participants[others[1]].set_hp(Some(20));
+        run.fight.fixture_state().participants[others[0]].set_hp(Some(30));
+        run.fight.fixture_state().participants[others[1]].set_hp(Some(20));
         run.roll_link(ask(link, actor));
         let armed = run.armed().cloned().unwrap();
         run.target(others[0], None);
@@ -3073,7 +3081,7 @@ mod tests {
         run.inspiration = Some(Inspiration::Reroll);
         inspired_player(&mut run, 0);
         // Asking for it before the roll does nothing under this rule.
-        run.fight.state.random = Random::controlled([3, 17]);
+        run.fight.fixture_state().random = Random::controlled([3, 17]);
         run.roll_link(Ask {
             inspired: true,
             ..ask(check(), 0)
@@ -3109,12 +3117,12 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
         // An AC the roll meets, so its damage goes in Amount.
-        run.fight.state.participants[target].armor_class = Some(5);
+        run.fight.fixture_state().participants[target].armor_class = Some(5);
         run.roll_link(ask(attack(), actor));
         // A player's tile only targets; `Roll for them` rolls: d20 11, damage 1 and 5.
         run.target(target, None);
         assert!(run.dock.reroll.is_none());
-        run.fight.state.random = Random::controlled([11, 1, 5, 6]);
+        run.fight.fixture_state().random = Random::controlled([11, 1, 5, 6]);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
         assert_eq!(run.dock.amount, "8");
         let words: Vec<String> = run
@@ -3135,12 +3143,12 @@ mod tests {
                 "5 on 2d6+2 piercing"
             ]
         );
-        let lines = run.fight.state.log.len();
+        let lines = run.fight.state().log.len();
         let die = run.dock.reroll.as_ref().unwrap().outcome.dice()[1].1;
         run.row_choice(target, RowChoice::Reroll(die));
         assert!(log_has(&run, "reroll a die: 1 becomes 6."));
         assert_eq!(
-            run.fight.state.log.len(),
+            run.fight.state().log.len(),
             lines + 2,
             "only the damage is said again"
         );
@@ -3157,8 +3165,8 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         inspired_player(&mut run, actor);
         // An AC every roll but a natural 1 meets, so its damage goes in Amount.
-        run.fight.state.participants[target].armor_class = Some(1);
-        run.fight.state.random = Random::controlled([11, 1, 5, 6]);
+        run.fight.fixture_state().participants[target].armor_class = Some(1);
+        run.fight.fixture_state().random = Random::controlled([11, 1, 5, 6]);
         run.roll_link(ask(attack(), actor));
         run.target(target, None);
         run.row_choice(target, RowChoice::Roll(Mode::Normal, false));
@@ -3232,11 +3240,11 @@ mod tests {
         let target = (0..3).find(|row| *row != actor).unwrap();
         run.roll_link(ask(bloodied_bite(), actor));
         run.target(target, None);
-        assert!(log_has(&run, "1d4"), "{:?}", run.fight.state.log);
-        let max = run.fight.state.participants[target].max_hp.unwrap();
-        run.fight.state.participants[target].set_hp(Some(max / 2));
+        assert!(log_has(&run, "1d4"), "{:?}", run.fight.state().log);
+        let max = run.fight.state().participants[target].max_hp.unwrap();
+        run.fight.fixture_state().participants[target].set_hp(Some(max / 2));
         run.target(target, None);
-        assert!(log_has(&run, "1d8"), "{:?}", run.fight.state.log);
+        assert!(log_has(&run, "1d8"), "{:?}", run.fight.state().log);
         assert!(run.asking().is_none());
     }
 
@@ -3250,10 +3258,10 @@ mod tests {
             .find_map(|span| matches!(span.link, RollLink::D20 { .. }).then_some(span.link))
             .unwrap();
         run.roll_link(ask(link, actor));
-        let lines = run.fight.state.log.len();
+        let lines = run.fight.state().log.len();
         run.target(target, None);
         assert_eq!(
-            run.fight.state.log.len(),
+            run.fight.state().log.len(),
             lines,
             "nothing rolls before the answer"
         );
@@ -3265,7 +3273,7 @@ mod tests {
         assert_eq!(asking.choices[0].0, "Yes · 2d8+2 bludgeoning");
         assert_eq!(asking.choices[1].0, "No · 2d6+2 bludgeoning");
         run.row_choice(target, RowChoice::Damage(0));
-        assert!(log_has(&run, "2d8"), "{:?}", run.fight.state.log);
+        assert!(log_has(&run, "2d8"), "{:?}", run.fight.state().log);
         assert!(run.asking().is_none());
         assert!(
             !run.dock.amount.is_empty() || run.hit_offer().is_some(),
@@ -3289,10 +3297,14 @@ mod tests {
         assert_eq!(run.panel_row(), actor);
         let target = (0..3).find(|row| *row != actor).unwrap();
         assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
-        run.fight.state.random = Random::controlled([20, 3, 4, 5, 6]);
-        let steps = run.fight.history.len();
+        run.fight.fixture_state().random = Random::controlled([20, 3, 4, 5, 6]);
+        let steps = run.fight.history().len();
         assert!(run.target(target, None));
-        assert_eq!(run.fight.history.len(), steps, "a roll is not an Undo step");
+        assert_eq!(
+            run.fight.history().len(),
+            steps,
+            "a roll is not an Undo step"
+        );
         assert_eq!(
             run.page.selected(),
             target,
@@ -3301,7 +3313,7 @@ mod tests {
         assert_eq!(run.panel_row(), actor, "the panel stays on the attacker");
         // A natural 20 doubles the dice and adds the bonus once.
         assert_eq!(run.dock.amount, "20");
-        let armor = run.fight.state.participants[target].armor_class.unwrap();
+        let armor = run.fight.state().participants[target].armor_class.unwrap();
         assert_eq!(
             run.row_badge(target).unwrap(),
             format!("Natural 20 · 24 vs AC {armor} · 20 damage"),
@@ -3374,13 +3386,13 @@ mod tests {
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
         let disadvantage = |run: &Run| {
             run.fight
-                .state
+                .state()
                 .log
                 .iter()
                 .filter(|line| line.contains("2d20kl1"))
                 .count()
         };
-        run.fight.state.random = Random::controlled([2, 9, 3, 4, 5, 6]);
+        run.fight.fixture_state().random = Random::controlled([2, 9, 3, 4, 5, 6]);
         run.row_click(other, super::super::view::RowClick::Ctrl);
         assert_eq!(disadvantage(&run), 1);
         assert!(
@@ -3444,7 +3456,7 @@ mod tests {
             ]
         );
         // A manual override changes the amount shown and its defence calculation together.
-        let key = run.fight.state.participants[saved].key.clone();
+        let key = run.fight.state().participants[saved].key.clone();
         run.toggle_half(&key);
         assert_eq!(
             run.row_badge(saved).as_deref(),
@@ -3465,15 +3477,15 @@ mod tests {
         // What damage takes: temporary HP first, then HP.
         let hp = |run: &Run| {
             [saved, failed].map(|row| {
-                let p = &run.fight.state.participants[row];
+                let p = &run.fight.state().participants[row];
                 p.hp().unwrap() + p.temporary_hp
             })
         };
         // Temporary HP takes damage first: the row and the Log still name what the row took.
-        run.fight.state.participants[saved].temporary_hp = 0;
-        run.fight.state.participants[failed].temporary_hp = 3;
+        run.fight.fixture_state().participants[saved].temporary_hp = 0;
+        run.fight.fixture_state().participants[failed].temporary_hp = 3;
         let before = hp(&run);
-        let log = run.fight.state.log.len();
+        let log = run.fight.state().log.len();
         // Enter: the dock applies Amount to its targets, then clears both.
         enter(&mut run);
         let after = hp(&run);
@@ -3483,7 +3495,7 @@ mod tests {
             "each row loses its own amount"
         );
         assert_eq!(badges(&run), expected, "the result stays after Enter");
-        let lines = run.fight.state.log[log..].join("\n");
+        let lines = run.fight.state().log[log..].join("\n");
         assert!(
             lines.contains("5 damage applied;")
                 && lines.contains("10 damage applied (3 absorbed by temporary HP)"),
@@ -3515,7 +3527,7 @@ mod tests {
         run.undo();
         assert_eq!(hp(&run), before, "Undo gives each row back its own HP");
         assert!(
-            run.fight.state.roll_results.is_empty(),
+            run.fight.state().roll_results.is_empty(),
             "Undo takes the applied results with the step"
         );
         assert_eq!(
@@ -3540,7 +3552,7 @@ mod tests {
             "1/Day Each: Thunderwave, Animal Messenger",
             1,
         );
-        run.fight.state.participants[row].definition =
+        run.fight.fixture_state().participants[row].definition =
             std::sync::Arc::new(Entry::parse(druid, &source).unwrap());
         run.content = Some(std::sync::Arc::new(
             crate::lookup::ContentIndex::load(&[], None).unwrap(),
@@ -3590,13 +3602,13 @@ mod tests {
         assert!(view.marks(&actions[4]) && !view.marks(&actions[3]));
         // A spell that needs concentration marks its caster, as a step with its own Undo;
         // Thunderwave needs none.
-        let concentrating = |run: &Run| run.fight.state.participants[row].concentrates();
+        let concentrating = |run: &Run| run.fight.state().participants[row].concentrates();
         assert!(!concentrating(&run), "Thunderwave needs no concentration");
         run.arm_by_number(7);
         assert!(concentrating(&run), "Moonbeam marks its caster");
-        let name = run.fight.state.participants[row].name.clone();
+        let name = run.fight.state().participants[row].name.clone();
         let on = |run: &Run| {
-            run.fight.state.participants[row]
+            run.fight.state().participants[row]
                 .conc_spell()
                 .map(str::to_owned)
         };
@@ -3607,26 +3619,30 @@ mod tests {
         );
         assert!(
             run.fight
-                .state
+                .state()
                 .log
                 .last()
                 .unwrap()
                 .ends_with("Concentrating on Moonbeam."),
             "a Log line: {:?}",
-            run.fight.state.log.last()
+            run.fight.state().log.last()
         );
         // The same spell again is no step.
-        let steps = run.fight.history.len();
+        let steps = run.fight.history().len();
         run.arm_by_number(7);
-        assert_eq!(run.fight.history.len(), steps, "Moonbeam again is no step");
+        assert_eq!(
+            run.fight.history().len(),
+            steps,
+            "Moonbeam again is no step"
+        );
         // A hit owes a save; a second spell (a Cast) ends Moonbeam and its save, as one step.
         // Undo of an unrelated step after it leaves the second spell; Undo of the second
         // spell puts back Moonbeam with its save.
-        let other = (0..run.fight.state.participants.len())
+        let other = (0..run.fight.state().participants.len())
             .find(|r| *r != row)
             .unwrap();
         run.apply(Command::Damage(row, 30)).unwrap();
-        assert_eq!(run.fight.state.participants[row].conc_saves(), [15]);
+        assert_eq!(run.fight.state().participants[row].conc_saves(), [15]);
         // Moonbeam is still armed: the Cast that ends it retires it in the same step.
         let moonbeam = run.armed().map(|armed| armed.occurrence);
         assert!(moonbeam.is_some(), "Moonbeam is armed");
@@ -3637,22 +3653,22 @@ mod tests {
         );
         assert_eq!(on(&run).as_deref(), Some("Hold Person"));
         assert!(
-            run.fight.state.participants[row].conc_saves().is_empty(),
+            run.fight.state().participants[row].conc_saves().is_empty(),
             "the first spell's save ends with it"
         );
         assert!(
             run.fight
-                .state
+                .state()
                 .log
                 .last()
                 .unwrap()
                 .ends_with("Concentration on Moonbeam ends. Concentrating on Hold Person."),
             "{:?}",
-            run.fight.state.log.last()
+            run.fight.state().log.last()
         );
         run.apply(Command::Note(other, "Unrelated".into())).unwrap();
         run.undo();
-        assert!(run.fight.state.participants[other].notes.is_empty());
+        assert!(run.fight.state().participants[other].notes.is_empty());
         run.undo();
         assert_eq!(
             on(&run).as_deref(),
@@ -3664,7 +3680,7 @@ mod tests {
             moonbeam,
             "Undo arms Moonbeam again"
         );
-        assert_eq!(run.fight.state.participants[row].conc_saves(), [15]);
+        assert_eq!(run.fight.state().participants[row].conc_saves(), [15]);
         run.apply(Command::Concentration(row, false)).unwrap();
         // The end of concentration ends its spell: `Concentration::Off` has none.
         assert!(!concentrating(&run));
@@ -3692,7 +3708,7 @@ mod tests {
     /// Each row's HP and temporary HP.
     fn health(run: &Run) -> Vec<(Option<i64>, i64)> {
         run.fight
-            .state
+            .state()
             .participants
             .iter()
             .map(|p| (p.hp(), p.temporary_hp))
@@ -3725,10 +3741,10 @@ mod tests {
         assert!(run.armed_view().unwrap().status.starts_with("2 targets."));
 
         // Apply: one Undo step; the save is finished.
-        let steps = run.fight.history.len();
+        let steps = run.fight.history().len();
         enter(&mut run);
         let applied = health(&run);
-        assert_eq!(run.fight.history.len(), steps + 1);
+        assert_eq!(run.fight.history().len(), steps + 1);
         assert!(
             run.armed().is_none(),
             "iter-20-R-FT1: the save tile disarms"
@@ -3751,7 +3767,7 @@ mod tests {
         // Undo: HP back, and the save is armed again as it stood, with its results.
         run.undo();
         assert_eq!(health(&run), before);
-        assert!(run.fight.state.roll_results.is_empty());
+        assert!(run.fight.state().roll_results.is_empty());
         let armed = run
             .armed()
             .expect("iter-20-R-FT1: Undo arms the save again");
@@ -3804,7 +3820,7 @@ mod tests {
         assert!(run.armed().is_some());
 
         run.redo();
-        let before = run.fight.state.clone();
+        let before = run.fight.state().clone();
         run.reconcile_sync_history(&before, &[failed], &[]);
         assert!(
             run.casts.is_empty(),
@@ -3820,16 +3836,16 @@ mod tests {
         // X4, review of PR 292: a recharge roll's result, before the attack.
         run.apply(Command::Condition(actor, "Fire Breath recharge 5-6".into()))
             .unwrap();
-        let at = run.fight.state.participants[actor].conditions.len() - 1;
+        let at = run.fight.state().participants[actor].conditions.len() - 1;
         run.apply(Command::Recharge(actor, at)).unwrap();
-        run.fight.state.random = Random::controlled([3]);
+        run.fight.fixture_state().random = Random::controlled([3]);
         run.apply(Command::Recharge(actor, at)).unwrap();
         assert!(
             run.recharge_result()
                 .is_some_and(|recharged| recharged.words.ends_with("still spent."))
         );
         run.roll_link(ask(attack(), actor));
-        run.fight.state.random = Random::controlled([12, 3, 4]);
+        run.fight.fixture_state().random = Random::controlled([12, 3, 4]);
         run.target(others[0], None);
         let first = run.row_badge(others[0]).unwrap();
         assert!(first.ends_with(" damage"), "{first}");
@@ -3844,7 +3860,7 @@ mod tests {
         assert!(run.armed().is_some());
         assert_eq!(run.row_badge(others[0]).as_deref(), Some(first.as_str()));
         // The next target: its own result, and the first keeps its own.
-        run.fight.state.random = Random::controlled([15, 5, 6]);
+        run.fight.fixture_state().random = Random::controlled([15, 5, 6]);
         run.target(others[1], None);
         let second = run.row_badge(others[1]).unwrap();
         assert!(second.ends_with(" damage") && second != first, "{second}");
@@ -3860,7 +3876,7 @@ mod tests {
         // The next action: the results of the last one go.
         run.roll_link(ask(attack(), actor));
         assert!(run.row_badge(others[1]).unwrap().ends_with("% to hit"));
-        run.fight.state.random = Random::controlled([12, 3, 4]);
+        run.fight.fixture_state().random = Random::controlled([12, 3, 4]);
         run.target(others[0], None);
         // Next turn: disarmed, and no row keeps a result.
         run.apply(Command::Next).unwrap();
@@ -3889,7 +3905,7 @@ mod tests {
         let armed = run.armed().cloned().unwrap();
         roll_damage(run, &armed, [1, 1, 1, 1]);
         enter(run);
-        let results = run.fight.state.roll_results.clone();
+        let results = run.fight.state().roll_results.clone();
         run.apply(Command::Next).unwrap();
         let actor = run.current().unwrap();
         let row = *others.iter().find(|row| **row != actor).unwrap();
@@ -3913,7 +3929,7 @@ mod tests {
         assert_eq!(run.dock.amount, "12");
         run.undo();
         assert_eq!(
-            run.fight.state.roll_results.get(&row),
+            run.fight.state().roll_results.get(&row),
             Some(&older),
             "Undo of the turn brings A's applied result back into the state"
         );
@@ -3934,18 +3950,18 @@ mod tests {
         run.target(row, None);
         run.set_save_total(row, 1);
         run.undo();
-        assert_eq!(run.fight.state.roll_results.get(&row), Some(&older));
+        assert_eq!(run.fight.state().roll_results.get(&row), Some(&older));
         let armed = run.armed().cloned().unwrap();
         roll_damage(&mut run, &armed, [6, 6]);
         assert_eq!(run.row_badge(row).as_deref(), Some("Failed · 12 damage"));
-        assert_eq!(run.fight.state.roll_results.get(&row), None);
+        assert_eq!(run.fight.state().roll_results.get(&row), None);
         run.disarm();
         assert_eq!(run.row_badge(row), None, "A's {older:?} does not come back");
 
         // Re-check finding 3: a rolled attack's dice belong to its own badge. Two rows show an
         // attack each, with its dice. A later result on the first row with the very same words
         // (a save's applied result) shows no attack dice; the second row keeps its own.
-        let others: Vec<usize> = (0..run.fight.state.participants.len())
+        let others: Vec<usize> = (0..run.fight.state().participants.len())
             .filter(|other| *other != actor)
             .collect();
         let (first, second) = (others[0], others[1]);
@@ -3963,7 +3979,10 @@ mod tests {
         }
         let words = run.row_badge(first).unwrap();
         assert!(run.row_badge_detail(first).is_some(), "the attack's dice");
-        run.fight.state.roll_results.insert(first, words.clone());
+        run.fight
+            .fixture_state()
+            .roll_results
+            .insert(first, words.clone());
         assert_eq!(run.row_badge(first), Some(words), "the same words");
         assert_eq!(
             run.row_badge_detail(first),
@@ -3982,10 +4001,10 @@ mod tests {
         let (row, older, actor) = save_applied_then_next_turn(&mut run);
         run.roll_link(ask(attack(), actor));
         run.undo();
-        let saved = run.fight.state.roll_results.clone();
+        let saved = run.fight.state().roll_results.clone();
         assert_eq!(saved.get(&row), Some(&older), "Undo brings the save back");
         assert!(run.armed().is_some(), "the attack stays armed");
-        run.fight.state.random = Random::controlled([12, 3, 4, 3, 4]);
+        run.fight.fixture_state().random = Random::controlled([12, 3, 4, 3, 4]);
         run.row_choice(row, RowChoice::Roll(Mode::Normal, false));
         let shown = run.row_badge(row).unwrap();
         assert_ne!(shown, older, "the fresh attack, not the save: {shown}");
@@ -4013,7 +4032,7 @@ mod tests {
         run.target(row, None);
         run.set_save_total(row, 1);
         let armed = run.armed().cloned().unwrap();
-        run.fight.state.random = Random::controlled([1, 1, 1, 1]);
+        run.fight.fixture_state().random = Random::controlled([1, 1, 1, 1]);
         run.save_damage(&armed).unwrap();
         enter(&mut run);
         run.configure_storage(campaign, dir.path(), Default::default())
@@ -4021,17 +4040,17 @@ mod tests {
         run.save().unwrap();
         let path = run.path().unwrap().to_path_buf();
         assert!(
-            !run.fight.state.roll_results.is_empty(),
+            !run.fight.state().roll_results.is_empty(),
             "the save's results"
         );
         run.roll_link(ask(attack(), actor));
         assert!(
-            run.fight.state.roll_results.is_empty(),
+            run.fight.state().roll_results.is_empty(),
             "arming took them away"
         );
         run.apply(Command::Damage(row, 1)).unwrap();
         run.save().unwrap();
-        let state = |run: &Run| serde_json::to_value(&run.fight.state).unwrap();
+        let state = |run: &Run| serde_json::to_value(run.fight.state()).unwrap();
         let on_disk = |path: &std::path::Path| state(&Run::open(path, campaign).unwrap());
         run.undo();
         assert_eq!(
@@ -4067,7 +4086,7 @@ mod tests {
         enter(&mut run);
         // A later action: the player's attack, rolled for them against the caster.
         run.roll_link(ask(attack(), player));
-        run.fight.state.random = Random::controlled([12, 3, 4]);
+        run.fight.fixture_state().random = Random::controlled([12, 3, 4]);
         run.row_choice(actor, RowChoice::Roll(Mode::Normal, false));
         assert!(run.row_badge(actor).unwrap().ends_with(" damage"));
         assert!(offers_reroll(&run, actor));
@@ -4093,9 +4112,9 @@ mod tests {
             Some(15),
         ))
         .unwrap();
-        assert_eq!(run.fight.state.participants.len(), 5);
+        assert_eq!(run.fight.state().participants.len(), 5);
         let (old, new) = ((0..3).find(|row| *row != actor).unwrap(), 3);
-        let names = [old, new].map(|row| run.fight.state.participants[row].name.clone());
+        let names = [old, new].map(|row| run.fight.state().participants[row].name.clone());
         run.roll_link(ask(fire_breath(), actor));
         run.target(old, None);
         run.target(new, None);
@@ -4104,11 +4123,11 @@ mod tests {
         enter(&mut run);
         let results = [old, new].map(|row| run.row_badge(row).unwrap());
         // A move changes the order, not the rows: each result stays with its participant.
-        let order = run.fight.state.order.clone();
+        let order = run.fight.state().order.clone();
         run.apply(Command::MoveArrivalBefore(new, 1)).unwrap();
-        assert_ne!(run.fight.state.order, order, "the arrival moved");
+        assert_ne!(run.fight.state().order, order, "the arrival moved");
         for (at, row) in [old, new].into_iter().enumerate() {
-            assert_eq!(run.fight.state.participants[row].name, names[at]);
+            assert_eq!(run.fight.state().participants[row].name, names[at]);
             assert_eq!(run.row_badge(row).as_deref(), Some(results[at].as_str()));
         }
         // Undo the move, then the save's step: the save is armed again on both rows.
@@ -4118,7 +4137,7 @@ mod tests {
         assert!(run.row_badge(new).is_some());
         // Undo of the arrival takes its rows away, with the save's target and result there.
         run.undo();
-        assert_eq!(run.fight.state.participants.len(), 3);
+        assert_eq!(run.fight.state().participants.len(), 3);
         assert!(
             run.page
                 .also()
@@ -4134,7 +4153,7 @@ mod tests {
                 .all(|row| *row < 3)
         );
         assert!(run.page.selected() < 3);
-        assert_eq!(run.fight.state.participants[old].name, names[0]);
+        assert_eq!(run.fight.state().participants[old].name, names[0]);
         assert!(
             run.row_badge(old).is_some(),
             "the other target keeps its result"
@@ -4253,13 +4272,13 @@ mod tests {
     fn an_attack_shows_its_total_against_the_rows_ac_with_no_verdict() {
         let (mut run, actor) = live_actor();
         let target = (0..3).find(|row| *row != actor).unwrap();
-        let armor = run.fight.state.participants[target].armor_class.unwrap();
+        let armor = run.fight.state().participants[target].armor_class.unwrap();
         run.roll_link(ask(attack(), actor));
         // Below the AC, at it, and a natural 1: each the same plain comparison, for the DM to
         // rule on. At or above the AC Amount gets the damage; short of it Amount stays empty,
         // so Enter deals nothing, and the dock offers the damage instead.
         for (face, meets) in [(armor - 5, false), (armor - 4, true), (1, false)] {
-            run.fight.state.random = Random::controlled([face as u32, 1, 1]);
+            run.fight.fixture_state().random = Random::controlled([face as u32, 1, 1]);
             run.target(target, None);
             let badge = run.row_badge(target).unwrap();
             let condition = if meets { "" } else { "if it hits, " };
@@ -4281,7 +4300,7 @@ mod tests {
         assert_eq!((run.dock.amount.as_str(), run.hit_offer()), ("4", None));
         // The offer is its attack's: another act of the DM ends it.
         run.dock.step(Move::ClearAmount);
-        run.fight.state.random = Random::controlled([1, 1, 1]);
+        run.fight.fixture_state().random = Random::controlled([1, 1, 1]);
         run.target(target, None);
         assert!(run.hit_offer().is_some());
         let other = (0..3).find(|row| *row != actor && *row != target).unwrap();
@@ -4291,14 +4310,14 @@ mod tests {
         // it back: the offer ended with the disarm and stays ended.
         let miss = |run: &mut super::Run| {
             run.roll_link(ask(attack(), actor));
-            run.fight.state.random = Random::controlled([1, 1, 1]);
+            run.fight.fixture_state().random = Random::controlled([1, 1, 1]);
             run.target(target, None);
             assert!(run.hit_offer().is_some());
         };
         let hps = |run: &super::Run| {
             (
-                run.fight.state.participants[target].hp(),
-                run.fight.state.participants[other].hp(),
+                run.fight.state().participants[target].hp(),
+                run.fight.state().participants[other].hp(),
             )
         };
         let enter = |run: &mut super::Run| {
@@ -4334,15 +4353,15 @@ mod tests {
         run.roll_link(ask(link, actor));
         let armed = run.armed().cloned().unwrap();
         // One target above the limit: the damage rolls.
-        run.fight.state.participants[others[0]].set_hp(Some(30));
+        run.fight.fixture_state().participants[others[0]].set_hp(Some(30));
         run.target(others[0], None);
         roll_damage(&mut run, &armed, [2, 3, 4]);
         assert_eq!(run.dock.amount, "9");
         // At the limit or under it: no damage rolls, and the row says so.
-        run.fight.state.participants[others[0]].set_hp(Some(20));
-        let lines = run.fight.state.log.len();
+        run.fight.fixture_state().participants[others[0]].set_hp(Some(20));
+        let lines = run.fight.state().log.len();
         run.save_damage(&armed).unwrap();
-        assert_eq!(run.fight.state.log.len(), lines);
+        assert_eq!(run.fight.state().log.len(), lines);
         assert_eq!(
             run.dock.amount, "",
             "the 9 from before must not wait for Enter"
@@ -4355,14 +4374,14 @@ mod tests {
             Some("No damage · see the text")
         );
         // Two targets that differ: one roll cannot be both, so the DM says.
-        run.fight.state.participants[others[1]].set_hp(Some(30));
+        run.fight.fixture_state().participants[others[1]].set_hp(Some(30));
         run.target(others[1], None);
         run.save_damage(&armed).unwrap();
         let asking = run.asking().cloned().unwrap();
         assert_eq!(asking.question, "The target has more than 20 Hit Points:");
         assert_eq!(asking.choices[0].0, "Yes · 3d8 psychic");
         assert_eq!(asking.choices[1].0, "No · no dice");
-        run.fight.state.random = Random::controlled([1, 1, 1]);
+        run.fight.fixture_state().random = Random::controlled([1, 1, 1]);
         run.row_choice(asking.row, RowChoice::Damage(0));
         assert_eq!(run.dock.amount, "3");
         assert!(run.asking().is_none());
@@ -4377,7 +4396,7 @@ mod tests {
         for row in &others {
             run.set_save_total(*row, 1);
         }
-        run.fight.state.random = Random::controlled([1, 2, 3]);
+        run.fight.fixture_state().random = Random::controlled([1, 2, 3]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.dock.amount, "6");
         enter(&mut run);
@@ -4394,14 +4413,14 @@ mod tests {
         let first = *others.iter().find(|row| **row != later).unwrap();
         run.target(first, None);
         run.set_save_total(first, 1);
-        run.fight.state.random = Random::controlled([4, 4, 4]);
+        run.fight.fixture_state().random = Random::controlled([4, 4, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.dock.amount, "12");
         assert_eq!(
             run.row_badge(run.page.selected()).as_deref(),
             Some("Failed · 12 damage")
         );
-        run.fight.state.random = Random::controlled([1]);
+        run.fight.fixture_state().random = Random::controlled([1]);
         run.target(later, None);
         assert_eq!(run.dock.amount, "12");
         assert!(
@@ -4422,13 +4441,13 @@ mod tests {
         let (_, others) = armed_save(&mut run, actor);
         run.roll_link(ask(link.clone(), actor));
         let target = others[0];
-        run.fight.state.participants[target].set_hp(Some(25));
+        run.fight.fixture_state().participants[target].set_hp(Some(25));
         run.target(target, None);
-        run.fight.state.random = Random::controlled([2, 3, 4]);
+        run.fight.fixture_state().random = Random::controlled([2, 3, 4]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.dock.amount, "9");
         enter(&mut run);
-        assert!(run.fight.state.participants[target].hp().unwrap() <= 20);
+        assert!(run.fight.state().participants[target].hp().unwrap() <= 20);
         assert!(run.row_badge(target).unwrap().contains("9 damage"));
         // iter-20-R-FT1: the applied save is finished; the DM arms it again at the target.
         assert!(run.armed().is_none());
@@ -4461,7 +4480,7 @@ mod tests {
         run.set_save_total(others[0], 15);
         run.set_save_total(others[1], 1);
         run.half_made();
-        run.fight.state.random = Random::controlled([1, 2, 3, 4, 4, 4, 6]);
+        run.fight.fixture_state().random = Random::controlled([1, 2, 3, 4, 4, 4, 6]);
         run.armed_action(ArmedAction::RollDamage);
         assert_eq!(run.armed().unwrap().damage, Some(6));
         run.armed_action(ArmedAction::RollDamage);
@@ -4488,7 +4507,7 @@ mod tests {
         assert!(!run.has_inspiration(actor));
         let before: Vec<_> = others
             .iter()
-            .map(|row| run.fight.state.participants[*row].hp())
+            .map(|row| run.fight.state().participants[*row].hp())
             .collect();
         enter(&mut run);
         assert!(
@@ -4499,13 +4518,13 @@ mod tests {
         assert_eq!(
             others
                 .iter()
-                .map(|row| run.fight.state.participants[*row].hp())
+                .map(|row| run.fight.state().participants[*row].hp())
                 .collect::<Vec<_>>(),
             before
         );
         // The applied results go with their step; the save is armed again with the damage
         // it had, the rerolled 14, and each row says again what Enter gives it.
-        assert!(run.fight.state.roll_results.is_empty());
+        assert!(run.fight.state().roll_results.is_empty());
         assert_eq!(run.armed().unwrap().damage, Some(14));
         assert_eq!(
             run.row_badge(others[0]).as_deref(),
@@ -4522,7 +4541,7 @@ mod tests {
     #[test]
     fn a_check_rolls_at_once_onto_the_actors_row_and_a_save_falls_back_to_the_modifier() {
         let (mut run, actor) = live_actor();
-        run.fight.state.random = Random::controlled([12]);
+        run.fight.fixture_state().random = Random::controlled([12]);
         run.roll_link(ask(RollLink::d20(D20::Check, 2, "Dexterity"), actor));
         assert_eq!(
             run.dock

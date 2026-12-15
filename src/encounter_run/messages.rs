@@ -69,19 +69,19 @@ impl Run {
                         format!("Enter a whole initiative total for {}.", row.shown_name())
                     })
                 })
-                .or_else(|| self.fight.state.not_ready()),
+                .or_else(|| self.fight.state().not_ready()),
         }
     }
 
     /// The close step's note about what stays saved, in each phase.
     pub fn close_note(&self, pending_forms: bool) -> String {
-        match self.fight.state.phase {
+        match self.fight.state().phase {
             super::Phase::Setup if self.untouched_setup(pending_forms) => {
                 "Nothing was done, so no run is kept.".to_owned()
             }
             super::Phase::Setup => "The fight stays saved, in setup.".to_owned(),
             super::Phase::Running => {
-                close_saved_words(self.fight.syncs.values().any(|sync| sync.enabled))
+                close_saved_words(self.fight.syncs().values().any(|sync| sync.enabled))
             }
             super::Phase::Ended { .. } => "The fight stays saved.".to_owned(),
         }

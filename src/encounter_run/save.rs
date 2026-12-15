@@ -3,7 +3,7 @@ use super::*;
 use crate::design::results::{Cause, FailedAct, File, Folder, Recovery, Refusal, Step};
 use splat_campaign::file_batch::{self, Written};
 
-pub(super) struct Saving {
+pub(in crate::encounter_run) struct Saving {
     state: Save,
     // The last write can still need confirmation after a different write fails.
     warning: Option<String>,
@@ -21,7 +21,7 @@ enum Save {
     Conflict { pending: bool },
 }
 
-pub(super) enum SaveMove {
+pub(in crate::encounter_run) enum SaveMove {
     Open(Storage),
     Edit,
     Dismiss,
@@ -40,12 +40,12 @@ pub(super) enum SaveMove {
     Read(Vec<u8>),
 }
 
-pub(super) struct Receipt {
-    pub(super) bytes: Bytes,
+pub(in crate::encounter_run) struct Receipt {
+    pub(in crate::encounter_run) bytes: Bytes,
     warning: Option<String>,
 }
 
-pub(super) struct DisplacedFile {
+pub(in crate::encounter_run) struct DisplacedFile {
     path: PathBuf,
     kept: PathBuf,
     error: std::io::Error,
@@ -58,13 +58,13 @@ impl DisplacedFile {
 }
 
 #[derive(Clone)]
-pub(super) enum SaveFailure {
+pub(in crate::encounter_run) enum SaveFailure {
     FolderGone(PathBuf),
     Other(String),
 }
 
 #[derive(Clone)]
-pub(super) enum WriteFault {
+pub(in crate::encounter_run) enum WriteFault {
     Failed(SaveFailure),
     Changed,
     NotRestored(Arc<DisplacedFile>),
@@ -116,7 +116,11 @@ impl WriteFault {
 }
 
 impl Saving {
-    pub(super) fn new() -> Self {
+    pub(in crate::encounter_run) fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
+    }
+
+    pub(in crate::encounter_run) fn new() -> Self {
         Self {
             state: Save::Dirty,
             warning: None,
@@ -124,7 +128,7 @@ impl Saving {
         }
     }
 
-    pub(super) fn pending(&self) -> bool {
+    pub(in crate::encounter_run) fn pending(&self) -> bool {
         match &self.state {
             Save::Saved => false,
             Save::Dirty | Save::Failed(_) => true,
@@ -132,15 +136,15 @@ impl Saving {
         }
     }
 
-    pub(super) fn blocked(&self) -> bool {
+    pub(in crate::encounter_run) fn blocked(&self) -> bool {
         matches!(self.state, Save::Conflict { .. })
     }
 
-    pub(super) fn not_saved(&self) -> bool {
+    pub(in crate::encounter_run) fn not_saved(&self) -> bool {
         self.blocked() || matches!(self.state, Save::Failed(_))
     }
 
-    pub(super) fn problem(&self) -> Option<Refusal> {
+    pub(in crate::encounter_run) fn problem(&self) -> Option<Refusal> {
         let fault = match &self.state {
             Save::Conflict { .. } => WriteFault::Changed,
             Save::Failed(failure) => WriteFault::Failed(failure.clone()),
@@ -153,7 +157,7 @@ impl Saving {
 impl Fight {
     /// The only move of the save state. A published write moves the baseline and the
     /// planned group's ticket together, after the step has taken its place in history.
-    pub(super) fn save_step(&mut self, change: SaveMove) {
+    pub(in crate::encounter_run) fn save_step(&mut self, change: SaveMove) {
         use Save::*;
         let pending = self.saving.pending();
         let mut baseline = |bytes| {
@@ -235,7 +239,7 @@ impl Fight {
         };
     }
 
-    pub(super) fn write(
+    pub(in crate::encounter_run) fn write(
         &mut self,
         act: FailedAct,
         bytes: Result<Bytes, String>,
@@ -246,7 +250,7 @@ impl Fight {
 
     /// A candidate copy has its own path and no baseline. Its refusal belongs
     /// to the copy action alone, so it cannot change the current file's state.
-    pub(super) fn write_copy(
+    pub(in crate::encounter_run) fn write_copy(
         &mut self,
         copy: &Storage,
         bytes: Result<Bytes, String>,
@@ -286,7 +290,7 @@ impl Fight {
         Ok(Receipt { bytes, warning })
     }
 
-    pub(super) fn check_write(
+    pub(in crate::encounter_run) fn check_write(
         path: &Path,
         result: Written<()>,
     ) -> Result<Option<String>, WriteFault> {
@@ -308,31 +312,13 @@ impl Fight {
         }
     }
 
-    pub(super) fn refuse_write(&mut self, act: FailedAct, fault: WriteFault) -> Refusal {
+    pub(in crate::encounter_run) fn refuse_write(
+        &mut self,
+        act: FailedAct,
+        fault: WriteFault,
+    ) -> Refusal {
         self.save_step(SaveMove::Refused(fault.clone()));
         fault.refusal(act, self.saving.displaced.as_deref())
-    }
-}
-
-impl Run {
-    #[cfg(test)]
-    pub(crate) fn fail_next_restore(&mut self) {
-        self.fight.writes.push_back(Some(Written::NotRestored {
-            kept: self.path().unwrap().with_file_name("displaced.json"),
-            error: std::io::Error::other("restore failed"),
-        }));
-    }
-
-    /// The file's diagnosis, also used when the footer is behind a close dialog.
-    pub fn save_problem(&self) -> Option<String> {
-        self.fight
-            .saving
-            .problem()
-            .map(|reason| reason.reason().to_string())
-    }
-
-    pub fn folder_warning(&self) -> Option<&str> {
-        self.fight.saving.warning.as_deref()
     }
 }
 
@@ -428,7 +414,7 @@ mod tests {
                                      row: [Case; 6],
                                      kept: Option<&DisplacedFile>,
                                      after: Option<&str>| {
-                        let mut run = super::super::tests::run();
+                        let mut run = crate::encounter_run::tests::run();
                         run.fight.save_step(open(None));
                         run.fight.saving = snapshot(start, warning, old.clone());
                         if let Some(change) = change {

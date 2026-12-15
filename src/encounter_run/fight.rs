@@ -1,6 +1,76 @@
 //! Commands, the steps they keep and the conditional run file write.
 use super::*;
 
+#[path = "participants.rs"]
+mod participants;
+#[path = "save.rs"]
+pub(super) mod save;
+
+pub(super) struct Fight {
+    automatic_hp: Vec<SetupHp>,
+    initiative: Initiative,
+    storage: Option<Storage>,
+    saving: Saving,
+    #[cfg(test)]
+    writes: std::collections::VecDeque<Option<splat_campaign::file_batch::Written<()>>>,
+    state: State,
+    /// The Undo steps, oldest first, each whole (`UndoStep`). A step joins or leaves only by
+    /// `push_step`, `take_back` (with the step its push dropped), a sheet's update and the open.
+    history: Vec<UndoStep>,
+    /// The next step's number.
+    next_step: u64,
+    /// The steps Undo took back, for Redo (`Redo`, `Run::travel`). Never saved.
+    redo: Redo,
+    /// The answer to the DM's last refused Undo of a run step: the run
+    /// file changed on disk, or could not be written, so nothing was undone. It belongs to that
+    /// attempt: Dismiss, the next Undo, the next step and the DM's choice of how to keep the
+    /// run (`keep_this_run`, `save_as_new_run`) end it. Never saved.
+    undo_refused: Option<crate::design::results::Refusal>,
+    /// The footer results of the steps, one per step, each owned by its step of this run. Ends:
+    /// the step's Undo or its drop from the Undo stack (`owner_changed`), the run's close (the
+    /// run goes). Only the newest step's result shows.
+    step_results: crate::design::Results<StepOwner, StepResult>,
+    /// The scope of `step_results`: made when this run opens, and kept when its saved file
+    /// gets a new id (Save as a new run), so its results stay with the run on screen.
+    results_scope: Uuid,
+    /// How many of the oldest steps came from the run file. Undo of an ending among them makes
+    /// the fight live again by `continue_blocked`, as Continue fight does. Never saved.
+    saved_steps: usize,
+    /// How many steps the DM has taken or taken back since this opened. A sheet's change is
+    /// not one, and neither is opening a run to read it. Never saved.
+    dm_steps: usize,
+    /// Counts every kept step and every Undo, so a result can name the step it belongs to.
+    /// Its revision keys Arrivals' kept lines (`arrival_lines`). Never saved.
+    revision: crate::design::memo::Revised<u64>,
+    syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
+    /// Participants, by key, whose inspiration the run spent and whose sheet does not show it
+    /// yet. Saved with the run.
+    spent_inspiration: inspiration::Spent,
+    sync_shadows: BTreeMap<usize, SheetShadow>,
+    /// A value reached the run with no step of its own, so Undo stops there.
+    undo_stopped: bool,
+    undo_boundary: Option<String>,
+    /// The participant whose initiative the last step set, to merge keystrokes.
+    last_initiative: Option<usize>,
+    /// The step that joined a planned group from the DM screen's encounter tile, with the
+    /// group's name: its footer result shows in that tile while the step is the newest
+    /// (`plan_join_result`). Ends with its step: an Undo, a later step, the run's close.
+    /// Never saved.
+    plan_join: Option<PlanJoin>,
+    /// Why a run opened from a save has no Undo steps from before, when its file gave none.
+    no_saved_undo: Option<&'static str>,
+    /// The file's Undo steps could not be read. The run says so until the DM dismisses it.
+    undo_unread: bool,
+    /// The Undo steps that were arrivals, by step: a step that leaves the stack leaves here
+    /// (`end_step_result`). Arrivals' footer reads the newest step's (`arrival_now`).
+    arrival_steps: BTreeMap<u64, Arrival>,
+    /// The Undo steps that added a planned group, by step: they changed another file too, so
+    /// their Undo leaves nothing to redo. What the step is, apart from its ticket
+    /// (`plan_join`), which a later save ends; a step that leaves the stack leaves here
+    /// (`end_step_result`).
+    plan_steps: BTreeSet<u64>,
+}
+
 impl Fight {
     pub(super) fn prepare(mut participants: Vec<Participant>) -> Result<State, String> {
         if participants.is_empty() {
@@ -70,7 +140,7 @@ impl Fight {
             dm_steps: 0,
             revision: crate::design::memo::Revised::new(0),
             syncs: BTreeMap::new(),
-            spent_inspiration: BTreeSet::new(),
+            spent_inspiration: Default::default(),
             sync_shadows: BTreeMap::new(),
             undo_refused: None,
             undo_stopped: false,
@@ -86,13 +156,8 @@ impl Fight {
 }
 
 impl Fight {
-    /// The step joins the Undo steps (`keep_step`, and Redo's own put-back).
-    pub(super) fn push_step(
-        &mut self,
-        before: State,
-        (label, target): Named,
-        from_sheet: bool,
-    ) -> u64 {
+    /// The step joins the Undo steps (`keep_own_step`, and Redo's own put-back).
+    fn push_step(&mut self, before: State, (label, target): Named, from_sheet: bool) -> u64 {
         // The file holds the run from before the step only while no change waits to be saved.
         let file = match self.storage.as_ref().and_then(Storage::baseline) {
             Some(bytes) if !self.saving.pending() => Before::Exact(bytes.clone()),
@@ -137,7 +202,7 @@ impl Fight {
     }
     /// A step that a push dropped comes back as the oldest, when that push is undone
     /// (`take_back`).
-    pub(super) fn restore_displaced(&mut self, displaced: Displaced) {
+    fn restore_displaced(&mut self, displaced: Displaced) {
         let Displaced {
             step,
             arrival,
@@ -173,7 +238,7 @@ impl Fight {
 impl Fight {
     /// Number a new step and keep its footer result: the store issues its order now. The
     /// step's number, for the step that joins the history.
-    pub(super) fn record_step(&mut self) -> u64 {
+    fn record_step(&mut self) -> u64 {
         self.undo_refused = None;
         let step = self.next_step;
         self.next_step += 1;
@@ -187,7 +252,7 @@ impl Fight {
     }
     /// A step left the Undo stack (undone, dropped as the oldest, or taken out by a sheet's
     /// update): its result ends.
-    pub(super) fn end_step_result(&mut self, step: u64) {
+    fn end_step_result(&mut self, step: u64) {
         self.arrival_steps.remove(&step);
         self.plan_steps.remove(&step);
         self.step_results.owner_changed(&StepOwner {
@@ -1422,35 +1487,14 @@ pub(super) enum InspirationMove {
 
 impl Fight {
     pub(super) fn inspiration_step(&mut self, change: InspirationMove) -> bool {
-        Self::update_spent_inspiration(&mut self.spent_inspiration, &self.state, change)
-    }
-
-    /// Borrow only the set and roster so a sync can confirm a spend during its pass.
-    /// A sheet read and a sync reply clear the same key. Opening is not an edit.
-    fn update_spent_inspiration(
-        spent_inspiration: &mut BTreeSet<String>,
-        state: &State,
-        change: InspirationMove,
-    ) -> bool {
-        match change {
-            InspirationMove::Open(saved) => {
-                *spent_inspiration = saved;
-                false
-            }
-            InspirationMove::Spend(row) => {
-                spent_inspiration.insert(state.participants[row].key.clone())
-            }
-            InspirationMove::Confirmed(row) => {
-                spent_inspiration.remove(&state.participants[row].key)
-            }
-        }
+        self.spent_inspiration.step(&self.state, change)
     }
 
     /// Send what the run spent to each synced sheet that can take it now. The run remembers
     /// a spend, and saves it with the run, until D&D Beyond confirms that the sheet shows
     /// none: a value that waits to be sent, or cannot be sent, is not a confirmation.
     pub(super) fn settle_spent_inspiration(&mut self) -> bool {
-        if self.spent_inspiration.is_empty() {
+        if self.spent_inspiration.keys().is_empty() {
             return false;
         }
         let mut changed = false;
@@ -1458,7 +1502,7 @@ impl Fight {
             let Some(p) = self.state.participants.get(row) else {
                 continue;
             };
-            if !self.spent_inspiration.contains(&p.key) {
+            if !self.spent_inspiration.keys().contains(&p.key) {
                 continue;
             }
             let has = |groups: &BTreeMap<String, serde_json::Value>| {
@@ -1472,11 +1516,9 @@ impl Fight {
                 sync.set_group("inspiration", serde_json::json!({"inspiration": false}));
             }
             if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {
-                changed |= Self::update_spent_inspiration(
-                    &mut self.spent_inspiration,
-                    &self.state,
-                    InspirationMove::Confirmed(row),
-                );
+                changed |= self
+                    .spent_inspiration
+                    .step(&self.state, InspirationMove::Confirmed(row));
             }
         }
         changed
@@ -1511,5 +1553,375 @@ impl Fight {
                 self.syncs.entry(index).or_default().start();
             }
         }
+    }
+}
+
+mod inspiration {
+    use super::*;
+    #[derive(Default)]
+    pub(super) struct Spent(BTreeSet<String>);
+    impl Spent {
+        pub(super) fn keys(&self) -> &BTreeSet<String> {
+            &self.0
+        }
+        /// Borrow only the set and roster so a sync can confirm a spend during its pass.
+        /// A sheet read and a sync reply clear the same key. Opening is not an edit.
+        pub(super) fn step(&mut self, state: &State, change: InspirationMove) -> bool {
+            match change {
+                InspirationMove::Open(saved) => {
+                    self.0 = saved;
+                    false
+                }
+                InspirationMove::Spend(row) => self.0.insert(state.participants[row].key.clone()),
+                InspirationMove::Confirmed(row) => self.0.remove(&state.participants[row].key),
+            }
+        }
+    }
+}
+
+/// Page work for a step the fight has already taken back or put back.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Travelled {
+    Undo {
+        step: u64,
+        unended: bool,
+    },
+    Redo {
+        previous: u64,
+        step: u64,
+        follow_turn: bool,
+    },
+}
+impl Fight {
+    pub(super) fn live_steps(&self) -> BTreeSet<u64> {
+        let mut live = BTreeSet::new();
+        for step in &self.history {
+            live.insert(step.id);
+            if let Some(old) = &step.file.displaced {
+                live.insert(old.step.id);
+            }
+        }
+        if let Redo::Ready { steps, .. } = &self.redo {
+            live.extend(steps.iter().map(|step| step.id));
+        }
+        live
+    }
+    /// Keep the state before the step, its name and whether a sheet made it.
+    pub(super) fn keep_own_step(&mut self, before: State, named: Named, from_sheet: bool) {
+        // A new step ends what Redo held: its steps came before this one.
+        self.redo = Redo::None;
+        self.push_step(before, named, from_sheet);
+        self.dm_steps += 1;
+    }
+    pub(super) fn keep_plan_join(
+        &mut self,
+        name: String,
+        path: Option<PathBuf>,
+        saved: Option<FileBytes>,
+    ) {
+        let newest = self.history.last().map(|step| step.id);
+        self.plan_steps.extend(newest);
+        let (Some(step), Some(path)) = (newest, path) else {
+            return;
+        };
+        self.plan_join = Some(PlanJoin {
+            step,
+            name,
+            path,
+            saved,
+        });
+    }
+    pub(super) fn last_step(&self) -> Option<&str> {
+        self.history.last().map(|step| step.label.as_str())
+    }
+    pub(super) fn redo_step(&self) -> Option<&Undone> {
+        match &self.redo {
+            Redo::Ready { steps, at } if *at == self.travel_mark() => steps.last(),
+            _ => None,
+        }
+    }
+    /// The run as a move leaves it: its step count and its Log's length (`Redo::Ready`).
+    fn travel_mark(&self) -> (u64, usize) {
+        (*self.revision, self.state.log.len())
+    }
+    /// The one move of the Undo steps and Redo together, once the run file holds it.
+    pub(super) fn travelled(&mut self, to: Travel) -> Option<Travelled> {
+        let mark = self.travel_mark();
+        let mut steps = match std::mem::take(&mut self.redo) {
+            Redo::Ready { steps, at } if at == mark => steps,
+            _ => Vec::new(),
+        };
+        let effect = match to {
+            Travel::Undo => {
+                let newest = self.history.last()?;
+                // An ending and a planned group's add also changed another file: no Redo, also
+                // after a save ended the add's ticket.
+                let other_file = newest.label == END_STEP || self.plan_steps.contains(&newest.id);
+                let undone = Undone {
+                    after: self.state.clone(),
+                    label: newest.label.clone(),
+                    target: newest.target.clone(),
+                    from_sheet: newest.from_sheet,
+                    id: newest.id,
+                    // The baseline still names the file before the move. It holds the
+                    // whole run while no change waits to be saved.
+                    file: match self.storage.as_ref().and_then(Storage::baseline) {
+                        Some(bytes) if !self.saving.pending() => Before::Exact(bytes.clone()),
+                        _ => Before::Rebuilt(Rebuilt::NotOnDisk),
+                    },
+                };
+                let (effect, _) = self.take_back()?;
+                if other_file {
+                    steps.clear();
+                } else {
+                    steps.push(undone);
+                }
+                effect
+            }
+            Travel::Redo => {
+                let step = steps.pop()?;
+                let before = self.state.clone();
+                let after = self.with_confirmations(&step.after);
+                let entering = before.phase != Phase::Running && after.phase == Phase::Running;
+                self.state = after;
+                let id = self.push_step(before, (step.label, step.target), step.from_sheet);
+                self.dm_steps += 1;
+                self.finish_travel();
+                Travelled::Redo {
+                    previous: step.id,
+                    step: id,
+                    follow_turn: entering || self.last_step() == Some(NEXT_STEP),
+                }
+            }
+        };
+        if !steps.is_empty() {
+            self.redo = Redo::Ready {
+                steps,
+                at: self.travel_mark(),
+            };
+        }
+        self.bound_files(UNDO_MEMORY_BYTES);
+        Some(effect)
+    }
+    /// The newest step leaves the run in memory, with no look at the run file, and the step
+    /// its push dropped at the limit comes back. Only the one Undo (`travelled`) and the merge
+    /// of typed initiative digits into one step call it. It gives the step's bytes from
+    /// before it, which a merged step keeps.
+    fn take_back(&mut self) -> Option<(Travelled, Before)> {
+        let state = self.with_confirmations(&self.history.last()?.before);
+        let step = self.history.pop()?;
+
+        self.count_step();
+        self.saved_steps = self.saved_steps.min(self.history.len());
+        self.dm_steps += 1;
+        self.end_step_result(step.id);
+        let unended =
+            matches!(self.state.phase, Phase::Ended { .. }) && state.phase == Phase::Running;
+        self.state = state;
+        self.finish_travel();
+        if let Some(displaced) = step.file.displaced {
+            self.restore_displaced(*displaced);
+        }
+        Some((
+            Travelled::Undo {
+                step: step.id,
+                unended,
+            },
+            step.file.before,
+        ))
+    }
+
+    fn finish_travel(&mut self) {
+        let count = self.rows().len();
+        self.syncs.retain(|index, _| *index < count);
+        self.sync_shadows.retain(|index, _| *index < count);
+        self.save_step(SaveMove::Edit);
+        self.last_initiative = None;
+    }
+    pub(super) fn open_history(&mut self, saved_undo: Option<Box<serde_json::value::RawValue>>) {
+        match saved_undo.map(|saved| undo::read(&saved, &self.state, UNDO_MEMORY_BYTES)) {
+            Some(Some(steps)) => {
+                for step in steps {
+                    let id = self.record_step();
+                    self.history.push(UndoStep {
+                        before: step.before,
+                        label: step.label,
+                        from_sheet: step.from_sheet,
+                        target: step.target,
+                        id,
+                        file: StepFile {
+                            before: Before::Rebuilt(Rebuilt::Reopened),
+                            displaced: None,
+                        },
+                    });
+                }
+                self.saved_steps = self.history.len();
+            }
+            None => self.no_saved_undo = Some(UNDO_NOT_KEPT),
+            // The run is whole without them. It says so, and the next save leaves them out.
+            Some(None) => {
+                self.no_saved_undo = Some(UNDO_UNREAD_REASON);
+                self.undo_unread = true;
+                self.state.log.push(UNDO_UNREAD.into());
+                self.save_step(SaveMove::Edit);
+            }
+        }
+    }
+    pub(super) fn hold_file(&mut self, _: crate::encounters::InWindow) {
+        if let Some(storage) = self.storage.as_mut()
+            && storage.hold.is_none()
+        {
+            storage.hold = Some(splat_campaign::changes::Live::hold(
+                storage.path.clone(),
+                storage.baseline().map(|bytes| &**bytes),
+            ));
+        }
+    }
+    pub(super) fn guard_campaign(&mut self, root: &Path) {
+        if let Some(storage) = &mut self.storage {
+            storage.root = root.to_owned();
+        }
+    }
+    pub(super) fn session_ended(&mut self) {
+        self.syncs
+            .values_mut()
+            .for_each(crate::combat_sync::CombatSync::session_ended);
+    }
+    pub(super) fn keep_pending_syncs(&mut self) {
+        self.syncs
+            .retain(|_, sync| !sync.enabled || sync.pending_work() || sync.failed_action());
+    }
+
+    pub(super) fn set_sides(&mut self, sides: splat::content::sides::Sides) {
+        self.state.sides = sides;
+    }
+    pub(super) fn note_carry(&mut self, line: String, last: String) {
+        self.state.log.push(line);
+        self.state.last_change = Some(last);
+    }
+    pub(super) fn set_initiative(&mut self, initiative: Initiative) {
+        self.initiative = initiative;
+    }
+    pub(super) fn has_automatic_hp(&self) -> bool {
+        !self.automatic_hp.is_empty()
+    }
+    pub(super) fn sync_editor(
+        &mut self,
+        index: usize,
+    ) -> Option<&mut crate::combat_sync::CombatSync> {
+        self.syncs.get_mut(&index)
+    }
+    pub(super) fn spent_inspiration(&self) -> &BTreeSet<String> {
+        self.spent_inspiration.keys()
+    }
+    pub(super) fn initiative(&self) -> &Initiative {
+        &self.initiative
+    }
+    pub(super) fn storage(&self) -> Option<&Storage> {
+        self.storage.as_ref()
+    }
+    pub(super) fn saving(&self) -> &Saving {
+        &self.saving
+    }
+    pub(super) fn state(&self) -> &State {
+        &self.state
+    }
+    pub(super) fn history(&self) -> &[UndoStep] {
+        &self.history
+    }
+    #[cfg(test)]
+    pub(super) fn redo(&self) -> &Redo {
+        &self.redo
+    }
+    pub(super) fn undo_refused(&self) -> Option<&crate::design::results::Refusal> {
+        self.undo_refused.as_ref()
+    }
+    pub(super) fn step_results(&self) -> &crate::design::Results<StepOwner, StepResult> {
+        &self.step_results
+    }
+    pub(super) fn results_scope(&self) -> Uuid {
+        self.results_scope
+    }
+    pub(super) fn saved_steps(&self) -> usize {
+        self.saved_steps
+    }
+    pub(super) fn dm_steps(&self) -> usize {
+        self.dm_steps
+    }
+    pub(super) fn revision(&self) -> &crate::design::memo::Revised<u64> {
+        &self.revision
+    }
+    pub(super) fn syncs(&self) -> &BTreeMap<usize, crate::combat_sync::CombatSync> {
+        &self.syncs
+    }
+    pub(super) fn undo_stopped(&self) -> bool {
+        self.undo_stopped
+    }
+    pub(super) fn undo_boundary(&self) -> Option<&str> {
+        self.undo_boundary.as_deref()
+    }
+    pub(super) fn merge_initiative(&mut self, row: Option<usize>) -> Option<(Travelled, Before)> {
+        if row.is_some() && row == self.last_initiative {
+            self.take_back()
+        } else {
+            None
+        }
+    }
+    pub(super) fn plan_join(&self) -> Option<&PlanJoin> {
+        self.plan_join.as_ref()
+    }
+    pub(super) fn no_saved_undo(&self) -> Option<&'static str> {
+        self.no_saved_undo
+    }
+    pub(super) fn undo_unread(&self) -> bool {
+        self.undo_unread
+    }
+    pub(super) fn arrival_steps(&self) -> &BTreeMap<u64, Arrival> {
+        &self.arrival_steps
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Fight {
+    pub(super) fn fixture_state(&mut self) -> &mut State {
+        &mut self.state
+    }
+    pub(super) fn fixture_syncs(&mut self) -> &mut BTreeMap<usize, crate::combat_sync::CombatSync> {
+        &mut self.syncs
+    }
+    pub(super) fn simulate_no_steps(&mut self) {
+        for step in std::mem::take(&mut self.history) {
+            self.end_step_result(step.id);
+        }
+    }
+    pub(super) fn simulate_fresh_history(&mut self) {
+        self.no_saved_undo = None;
+        self.undo_stopped = false;
+    }
+    pub(super) fn forget_initiative(&mut self) {
+        self.last_initiative = None;
+    }
+}
+#[cfg(test)]
+impl Fight {
+    pub(super) fn fixture_initiative(&mut self) -> &mut Initiative {
+        &mut self.initiative
+    }
+    pub(super) fn fixture_writes(
+        &mut self,
+    ) -> &mut std::collections::VecDeque<Option<splat_campaign::file_batch::Written<()>>> {
+        &mut self.writes
+    }
+    pub(super) fn fixture_states(&mut self) -> impl Iterator<Item = &mut State> {
+        self.history
+            .iter_mut()
+            .map(|step| &mut step.before)
+            .chain([&mut self.state])
+    }
+    pub(super) fn fixture_history(&mut self) -> &mut Vec<UndoStep> {
+        &mut self.history
+    }
+    pub(super) fn fixture_undo_stopped(&mut self) -> &mut bool {
+        &mut self.undo_stopped
     }
 }

@@ -3,26 +3,30 @@ use super::*;
 use crate::rolls::{self, Mode};
 use splat::content::dice_text::When;
 
-pub(super) struct SheetChanges {
-    pub(super) changed: bool,
-    pub(super) clear_notice: bool,
-    pub(super) before: Option<State>,
-    pub(super) sheet_indices: Vec<usize>,
-    pub(super) choice_indices: Vec<usize>,
-    pub(super) from_sheet: Vec<String>,
-    pub(super) from_panel: Vec<String>,
+pub(in crate::encounter_run) struct SheetChanges {
+    pub(in crate::encounter_run) changed: bool,
+    pub(in crate::encounter_run) clear_notice: bool,
+    pub(in crate::encounter_run) before: Option<State>,
+    pub(in crate::encounter_run) sheet_indices: Vec<usize>,
+    pub(in crate::encounter_run) choice_indices: Vec<usize>,
+    pub(in crate::encounter_run) from_sheet: Vec<String>,
+    pub(in crate::encounter_run) from_panel: Vec<String>,
 }
 
 impl Fight {
-    pub(super) fn rows(&self) -> &[Participant] {
+    pub(in crate::encounter_run) fn rows(&self) -> &[Participant] {
         &self.state.participants
     }
 
-    pub(super) fn row_for_key(&self, key: &str) -> Option<usize> {
+    pub(in crate::encounter_run) fn row_for_key(&self, key: &str) -> Option<usize> {
         self.rows().iter().position(|p| p.key == key)
     }
 
-    pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) -> SheetValues {
+    pub(in crate::encounter_run) fn starting_hp(
+        &mut self,
+        rows: Vec<usize>,
+        carry: Option<&Carry>,
+    ) -> SheetValues {
         let mut sheets = Vec::new();
         for index in rows {
             let p = &mut self.state.participants[index];
@@ -39,7 +43,10 @@ impl Fight {
         sheets
     }
 
-    pub(super) fn session_hp(&mut self, carry: Option<&Carry>) -> (Vec<Command>, SheetValues) {
+    pub(in crate::encounter_run) fn session_hp(
+        &mut self,
+        carry: Option<&Carry>,
+    ) -> (Vec<Command>, SheetValues) {
         let mut commands = Vec::new();
         let mut sheets = Vec::new();
         self.automatic_hp.retain(|row| {
@@ -63,13 +70,13 @@ impl Fight {
         (commands, sheets)
     }
 
-    pub(super) fn remember_assigned_hp(&mut self) {
+    pub(in crate::encounter_run) fn remember_assigned_hp(&mut self) {
         for row in &mut self.automatic_hp {
             row.assigned = SetupHp::values(&self.state.participants[row.index]);
         }
     }
 
-    pub(super) fn rest_saved_setup(&mut self) -> SheetValues {
+    pub(in crate::encounter_run) fn rest_saved_setup(&mut self) -> SheetValues {
         let mut saved = Vec::new();
         for (index, participant) in self.state.participants.iter_mut().enumerate() {
             if is_player(participant) && participant.max_hp.is_some() {
@@ -99,7 +106,12 @@ impl Fight {
         saved
     }
 
-    pub(super) fn name_hp_step(&mut self, start: usize, name: &str, summary: &str) {
+    pub(in crate::encounter_run) fn name_hp_step(
+        &mut self,
+        start: usize,
+        name: &str,
+        summary: &str,
+    ) {
         // One summary names the step before each hero's line. Undo takes the whole state back,
         // so the summary goes with it, like the long rest's own line.
         self.state.log.insert(start, summary.into());
@@ -111,7 +123,7 @@ impl Fight {
     }
 
     /// Undo and Redo keep the last sheet confirmation in both the file and the roster.
-    pub(super) fn with_confirmations(&self, snapshot: &State) -> State {
+    pub(in crate::encounter_run) fn with_confirmations(&self, snapshot: &State) -> State {
         let mut state = snapshot.clone();
         for (p, now) in state.participants.iter_mut().zip(self.rows()) {
             p.combat_values = now.combat_values.clone();
@@ -119,7 +131,7 @@ impl Fight {
         state
     }
 
-    pub(super) fn sync_rows(
+    pub(in crate::encounter_run) fn sync_rows(
         &mut self,
         ctx: &StateContext,
         session: Option<crate::auth::Session>,
@@ -269,7 +281,7 @@ impl Fight {
 
     /// Snapshots include the whole run. Drop a step only if it changed this character,
     /// then carry the new sheet values through the snapshots that remain.
-    pub(super) fn reconcile_sync_history(
+    pub(in crate::encounter_run) fn reconcile_sync_history(
         &mut self,
         before: &State,
         indices: &[usize],
@@ -401,7 +413,7 @@ impl Fight {
         (dropped.len(), choice)
     }
 
-    pub(super) fn record_sync_changes(
+    pub(in crate::encounter_run) fn record_sync_changes(
         &mut self,
         what: String,
         from_sheet: &[String],
@@ -439,13 +451,13 @@ impl Fight {
         notice
     }
 
-    pub(super) fn current(&self) -> Option<usize> {
+    pub(in crate::encounter_run) fn current(&self) -> Option<usize> {
         (self.state.phase == Phase::Running)
             .then(|| self.state.order[self.state.cursor])
             .filter(|&at| self.state.participants[at].present)
     }
 
-    pub(super) fn next_up(&self) -> Option<usize> {
+    pub(in crate::encounter_run) fn next_up(&self) -> Option<usize> {
         if self.state.phase != Phase::Running {
             return None;
         }
@@ -456,7 +468,7 @@ impl Fight {
             .filter(|index| Some(*index) != self.current())
     }
 
-    pub(super) fn side_names(&self, mut sides: Vec<String>) -> Vec<String> {
+    pub(in crate::encounter_run) fn side_names(&self, mut sides: Vec<String>) -> Vec<String> {
         for participant in &self.state.participants {
             if !sides.contains(&participant.side) {
                 sides.push(participant.side.clone());
@@ -465,7 +477,7 @@ impl Fight {
         sides
     }
 
-    pub(super) fn arrivals_in_run(&self) -> BTreeMap<Uuid, (usize, Option<i64>)> {
+    pub(in crate::encounter_run) fn arrivals_in_run(&self) -> BTreeMap<Uuid, (usize, Option<i64>)> {
         self.state
             .participants
             .iter()
@@ -476,7 +488,7 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn roll_choices(&self) -> Vec<Grouping> {
+    pub(in crate::encounter_run) fn roll_choices(&self) -> Vec<Grouping> {
         let has_group = self
             .state
             .participants
@@ -488,7 +500,7 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn linked_participants(&self) -> Vec<usize> {
+    pub(in crate::encounter_run) fn linked_participants(&self) -> Vec<usize> {
         self.state
             .participants
             .iter()
@@ -498,7 +510,7 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
+    pub(in crate::encounter_run) fn party_now(&self) -> BTreeMap<Uuid, FightRow> {
         self.state
             .participants
             .iter()
@@ -507,7 +519,9 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn unsent_players(&self) -> impl Iterator<Item = (usize, &Participant)> {
+    pub(in crate::encounter_run) fn unsent_players(
+        &self,
+    ) -> impl Iterator<Item = (usize, &Participant)> {
         self.state
             .participants
             .iter()
@@ -526,7 +540,7 @@ impl Fight {
             })
     }
 
-    pub(super) fn joins_side(&self, side: &str) -> bool {
+    pub(in crate::encounter_run) fn joins_side(&self, side: &str) -> bool {
         self.initiative.grouping == Grouping::BySide
             && self
                 .state
@@ -535,7 +549,7 @@ impl Fight {
                 .any(|p| p.npc && p.side == side && p.initiative.is_some())
     }
 
-    pub(super) fn group_joined(&self, group: &super::RunGroup) -> Option<u64> {
+    pub(in crate::encounter_run) fn group_joined(&self, group: &super::RunGroup) -> Option<u64> {
         self.state
             .participants
             .iter()
@@ -545,7 +559,7 @@ impl Fight {
             .max()
     }
 
-    pub(super) fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
+    pub(in crate::encounter_run) fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
         if self.initiative.roster_ties {
             return 0;
         }
@@ -573,7 +587,7 @@ impl Fight {
             .count()
     }
 
-    pub(super) fn setup_tie_directions_at(
+    pub(in crate::encounter_run) fn setup_tie_directions_at(
         &self,
         index: usize,
         position: usize,
@@ -592,7 +606,7 @@ impl Fight {
         (up.is_some() || down.is_some()).then_some((position, up, down))
     }
 
-    pub(super) fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
+    pub(in crate::encounter_run) fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
         self.state
             .participants
             .iter()
@@ -614,7 +628,10 @@ impl Fight {
             })
     }
 
-    pub(super) fn members_to_join(&self, party: &[Arc<RunCreature>]) -> Vec<ad_hoc::MemberToJoin> {
+    pub(in crate::encounter_run) fn members_to_join(
+        &self,
+        party: &[Arc<RunCreature>],
+    ) -> Vec<ad_hoc::MemberToJoin> {
         let mut rows = std::collections::BTreeMap::new();
         for (index, p) in self.state.participants.iter().enumerate() {
             let row = rows.entry(p.definition.id).or_insert(index);
@@ -634,7 +651,7 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn changes(&self, actor: usize) -> (i64, i64) {
+    pub(in crate::encounter_run) fn changes(&self, actor: usize) -> (i64, i64) {
         self.state.participants[actor]
             .changes
             .as_ref()
@@ -646,12 +663,12 @@ impl Fight {
             })
     }
 
-    pub(super) fn player(&self, row: usize) -> bool {
+    pub(in crate::encounter_run) fn player(&self, row: usize) -> bool {
         let p = &self.state.participants[row];
         p.side == "party" || is_player(p)
     }
 
-    pub(super) fn condition_holds(
+    pub(in crate::encounter_run) fn condition_holds(
         &self,
         when: &When,
         mode: Mode,
@@ -688,7 +705,7 @@ impl Fight {
         None
     }
 
-    pub(super) fn conc_save_bonus(&self, row: usize) -> Option<i64> {
+    pub(in crate::encounter_run) fn conc_save_bonus(&self, row: usize) -> Option<i64> {
         let p = self.state.participants.get(row)?;
         if self.player(row) {
             return None;
@@ -699,7 +716,7 @@ impl Fight {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Fight {
-    pub(super) fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
+    pub(in crate::encounter_run) fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
         self.state
             .participants
             .iter_mut()
@@ -710,13 +727,16 @@ impl Fight {
             .collect()
     }
 
-    pub(super) fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
+    pub(in crate::encounter_run) fn simulate_conditions(
+        &mut self,
+        conditions: Vec<Vec<Condition>>,
+    ) {
         for (p, conditions) in self.state.participants.iter_mut().zip(conditions) {
             p.conditions = conditions;
         }
     }
 
-    pub(super) fn simulate_rename(&mut self, name: &str, to: &str) {
+    pub(in crate::encounter_run) fn simulate_rename(&mut self, name: &str, to: &str) {
         let participant = self
             .state
             .participants
