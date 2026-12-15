@@ -1,5 +1,7 @@
-//! A character's sheet: its name and kind line, the page tabs (including Sync) and
-//! the page. The Run page's side panel can show the same pages (`page`).
+//! The Party sheet keeps checks and saves beside the selected tab. Run uses
+//! the underlying six page IDs and its own armed actions (`page_body`).
+mod stat_block;
+mod stats;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
     Density, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S, Type, XS, colors,
@@ -13,7 +15,7 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot};
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SHEET_PORTRAIT, SheetEntry, array, calendar_time,
+    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetEntry, array, calendar_time,
     overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, text, val,
 };
 
@@ -21,11 +23,21 @@ fn id(words: String) -> ElementId {
     ElementId::Name(SharedString::from(words))
 }
 
-/// The sheet of the selected character, for the Party page's right column.
+/// The search icon requests focus once, then the field owns its typing.
+#[derive(Default, PartialEq)]
+pub(super) enum Filter {
+    #[default]
+    Closed,
+    Focus,
+    Open,
+}
+
+/// The sheet of the selected character, with an optional inventory in place of stats.
 pub(super) fn view(
     root: &mut SplatRoot,
     connected: bool,
-    room: gpui::Pixels,
+    widths: super::Widths,
+    inventory: Option<AnyElement>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -38,10 +50,7 @@ pub(super) fn view(
         )
         .into_any_element();
     };
-    // The page tabs head the whole sheet (`kit::tabs::scope`).
-    let mut column = kit::tabs::scope(kit::v_flex(), "party-sheet-pages")
-        .size_full()
-        .min_w_0();
+    let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     if std::mem::take(&mut root.app.party.wants_combat_sync) {
         choose_page(root, SYNC_PAGE);
     }
@@ -70,111 +79,28 @@ pub(super) fn view(
     {
         root.pages.party.checked = Some(checked);
     }
+    use crate::gui::theme::{HAIRLINE_WIDTH, SCROLL_BAR_WIDTH};
+    let focus = root.pages.party.filter == Filter::Focus;
+    if focus {
+        root.pages.party.filter = Filter::Open;
+    }
     let root: &SplatRoot = root;
     let record = splat_party_page::most_recent_sheet(&root.app.party, &selected);
-    let lines = sync_footer(root, connected, cx);
     let page = root.pages.party.page;
-    if let Some(record) = record {
-        let portrait = root
-            .app
-            .party
-            .reader
-            .local_scope()
-            .and_then(|scope| splat_party::party_sync::portrait_path(scope, record));
-        let url = format!("https://www.dndbeyond.com/characters/{selected}");
-        // The result takes the class line while reviewing a roll. Neither an attack
-        // nor a check can cover another number or move the sheet under the pointer.
-        let preview = matches!(page, 0 | 1)
-            .then(|| root.app.sheet_preview(&root.ctx))
-            .flatten();
-        let summary = if let Some(roll) = preview {
-            use kit::WithTooltip as _;
-            kit::target(
-                kit::named_target(
-                    kit::text::one_line(Type::Strong, c.accent, roll.total).id("party-sheet-roll"),
-                    gpui::Role::Label,
-                    roll.detail.clone(),
-                )
-                .with_tooltip(roll.detail),
-                "Sheet roll",
-            )
-            .into_any_element()
-        } else {
-            kit::secondary_text(splat_party_page::class_line(record)).into_any_element()
-        };
-        let kind = kit::h_flex()
-            .gap(L)
-            .min_h(MIN_TARGET)
-            .child(div().flex_1().min_w_0().child(summary))
-            .child(
-                Link::new("party-sheet-ddb", "D&D Beyond ↗")
-                    .small()
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
-        column = column.child(
-            kit::h_flex()
-                .gap(M)
-                .child(kit::portrait(
-                    portrait.as_deref(),
-                    &record.definition.splat_name,
-                    px(SHEET_PORTRAIT),
-                ))
-                .child(
-                    kit::v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(kit::text(
-                            Type::Title,
-                            c.text,
-                            record.definition.splat_name.clone(),
-                        ))
-                        .child(kind),
-                ),
-        );
+    let separate = !widths.narrow() && (record.is_some() || inventory.is_some());
+    let room = if separate {
+        widths.room - widths.stats() - M - HAIRLINE_WIDTH
     } else {
-        column = column.child(kit::text(
-            Type::Title,
-            c.text,
-            root.app.party.reader.member_name(&selected).to_owned(),
-        ));
-    }
-    column = column
-        .child(page_tabs(page, room, window, cx))
-        .child(kit::rule());
-    let mut body = kit::v_flex().pt(S).pr(S).pb(L);
-    if editing {
-        column = column.child(sync_heading(root, record, window));
-        body = body.child(sync_body(root, connected, window, cx));
-    } else if let Some(record) = record {
-        let entries = sheet_entries(record, page);
-        let attacks = if page == 1 {
-            sheet_chips(record)
-        } else {
-            Vec::new()
-        };
-        let filter = entries.len() + attacks.len() > 8;
-        if filter {
-            column =
-                column.child(
-                    div().pt(XS).w(px(240.0)).child(
-                        TextField::new(
-                            id(format!("party-filter-{selected}-{page}")),
-                            root.pages.party.search.clone(),
-                        )
-                        .search()
-                        .clearable("party-sheet-clear", "Clear sheet filter")
-                        .placeholder(if page == 2 {
-                            "Find spells or type prepared…".to_owned()
-                        } else {
-                            format!("Find {}…", SHEET_PAGES[page].1.to_lowercase())
-                        })
-                        .name("Filter this page")
-                        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-                            root.pages.party.search = words.to_owned();
-                        })),
-                    ),
-                );
-        }
+        widths.room
+    };
+    let inner = room - SCROLL_BAR_WIDTH - S;
+    let compact = window.viewport_size().height <= px(700.);
+    let mut side = inventory;
+    let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
+    let searching =
+        root.pages.party.filter != Filter::Closed || !root.pages.party.search.is_empty();
+    let mut stat_search = None;
+    if let Some(record) = record {
         let live = root
             .app
             .party
@@ -187,66 +113,232 @@ pub(super) fn view(
                 death_saves_shown: false,
                 conditions: splat_party::party::sheet_labels(record),
             });
+        let summary = identity(
+            root,
+            record,
+            &selected,
+            separate && !root.pages.party.members.selected_in_view,
+        );
+        if separate && side.is_none() {
+            let panel = stats::panel(
+                root,
+                record,
+                live.as_ref(),
+                widths.stats() - SCROLL_BAR_WIDTH,
+                compact,
+                cx,
+            );
+            side = Some(
+                kit::Pane::new(id(format!("party-stats-{selected}")))
+                    .flush()
+                    .header(summary)
+                    .child(panel)
+                    .into_any_element(),
+            );
+        } else {
+            // With Lookup open there may only be room for one column.
+            if !separate {
+                column = column
+                    .child(kit::text::one_line(
+                        Type::Name,
+                        c.text,
+                        record.definition.splat_name.clone(),
+                    ))
+                    .child(comparisons(record, live.as_ref()));
+                if page == 0 {
+                    body = body.child(stats::panel(
+                        root,
+                        record,
+                        live.as_ref(),
+                        inner,
+                        compact,
+                        cx,
+                    ));
+                }
+            }
+            if separate {
+                body = body.child(summary);
+            } else {
+                column = column.child(summary);
+            }
+        }
+        if page == 0 {
+            stat_search = Some(
+                kit::IconButton::new("party-stat-search", icons::SEARCH, "Filter stat block")
+                    .toggled(searching)
+                    .on_click(kit::clicked(cx, move |root| {
+                        let state = &mut root.pages.party;
+                        state.search.clear();
+                        state.filter = if searching {
+                            Filter::Closed
+                        } else {
+                            Filter::Focus
+                        };
+                    })),
+            );
+        }
+    }
+    let available = if stat_search.is_some() {
+        room - kit::IconButton::SIZE
+    } else {
+        room
+    };
+    column = column
+        .child(
+            kit::h_flex()
+                .justify_between()
+                .flex_none()
+                .child(page_tabs(page, available, window, cx))
+                .children(stat_search),
+        )
+        .child(kit::rule());
+    if editing {
+        column = column.child(sync_heading(root, record, window));
+        body = body.child(sync_body(root, connected, window, cx));
+    } else if let Some(record) = record {
+        let entries = sheet_entries(record, page);
+        let filter = if page == 0 {
+            searching
+        } else {
+            entries.len() > 8
+        };
         let search = if filter {
+            let hint = if page == 0 {
+                "Find actions, spells or traits…".to_owned()
+            } else {
+                format!("Find {}…", SHEET_PAGES[page].1.to_lowercase())
+            };
+            column = column.child(
+                div().pt(XS).max_w(READER_MEASURE).child(
+                    TextField::search_for(
+                        id(format!("party-filter-{selected}-{page}")),
+                        root.pages.party.search.clone(),
+                        "Filter this page",
+                        hint,
+                        cx,
+                        |root, words| root.pages.party.search = words.to_owned(),
+                    )
+                    .clearable("party-sheet-clear", "Clear sheet filter")
+                    .focus(focus),
+                ),
+            );
             root.pages.party.search.to_lowercase()
         } else {
             String::new()
         };
-        let reader = Reader {
-            key: "party",
-            actions: (page == 1).then(|| attack_tiles(record, attacks, &search, cx)),
-            entries,
-            search,
-            roller: None,
-        };
-        if page == 0
-            && let Some(source) = root
-                .app
-                .party
-                .hp_source(record.definition.splat_id, record.stat("max_hp"))
-        {
-            body = body.child(kit::secondary_text(format!(
-                "HP from {source}. Sync shows the D&D Beyond sheet."
-            )));
-        }
-        body = body.child(page_body(root, record, page, live.as_ref(), reader, cx));
         if page == 0 {
-            body = body
-                .child(kit::gap(M))
-                .child(technical(root, record, tech, cx));
-            if room >= LIST_MEASURE * 2. + L {
-                // Share the pane's scroll, but keep one owner of the observed Overview width.
-                let actions = Reader {
-                    key: "party",
-                    entries: sheet_entries(record, 1),
-                    search: String::new(),
-                    roller: None,
-                    actions: Some(attack_tiles(record, sheet_chips(record), "", cx)),
-                };
-                let right = page_body(root, record, 1, None, actions, cx);
-                body = kit::v_flex().child(
-                    kit::flex_row()
-                        .gap(L)
-                        .child(body.w(LIST_MEASURE).flex_none())
-                        .child(kit::target(
-                            div().pt(S).flex_1().min_w_0().child(right),
-                            "Actions beside Overview",
-                        )),
-                );
+            body = body.child(stat_block::body(root, record, &search, inner, cx));
+            if search.is_empty() {
+                body = body
+                    .child(kit::gap(M))
+                    .child(technical(root, record, tech, cx));
             }
+        } else {
+            let reader = Reader {
+                key: "party",
+                actions: None,
+                entries,
+                search,
+                roller: None,
+            };
+            body = body.child(page_body(root, record, page, None, reader, cx));
         }
     } else if !root.app.party.reader.loading() {
         body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
     }
     let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope())
         .child(body)
-        .messages(lines);
-    column
-        .child(kit::target(
-            div().flex_1().min_h_0().child(pane),
-            "party-sheet-body",
-        ))
+        .messages(sync_footer(root, connected, cx));
+    column = column.child(kit::target(
+        div().flex_1().min_h_0().child(pane),
+        "party-sheet-body",
+    ));
+    kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
+        .size_full()
+        .when_some(side, |row, side| {
+            row.child(div().w(widths.stats()).h_full().flex_none().child(side))
+                .child(div().h_full().w(HAIRLINE_WIDTH).mr(M).bg(c.hairline))
+        })
+        .child(column)
         .into_any_element()
+}
+
+/// Lookup can hide the entire ribbon. Keep the selected member's vitals
+/// with their name, including HP carried from tonight's fight.
+fn comparisons(record: &EntitySnapshot, live: Option<&LiveValues>) -> gpui::Div {
+    let hp = live.and_then(|v| v.hp).unwrap_or(record.initial.hp);
+    let temp = live.map_or(record.initial.temporary_hp, |v| v.temporary_hp);
+    let [pp, insight, dc] = splat_party_page::compare_values(Some(record));
+    kit::target(
+        kit::wrapping_row()
+            .gap_x(S)
+            .child(kit::hp::readout(
+                Some(hp),
+                record.stat("max_hp"),
+                Type::Strong,
+                Type::Small,
+            ))
+            .when(temp > 0, |row| row.child(kit::hp::temp(temp, Type::Small)))
+            .child(kit::secondary_text(format!(
+                "AC {}",
+                val(record, "armor_class")
+            )))
+            .child(kit::secondary_text(format!(
+                "PP {pp} · Ins {insight} · DC {dc}"
+            ))),
+        "Sheet comparisons",
+    )
+}
+
+/// A preview replaces the class line in the same space. A roll never moves its target.
+fn identity(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    selected: &str,
+    show_name: bool,
+) -> gpui::Div {
+    use kit::WithTooltip as _;
+    let c = colors();
+    let url = format!("https://www.dndbeyond.com/characters/{selected}");
+    let summary = if let Some(roll) = root.app.sheet_preview(&root.ctx) {
+        kit::target(
+            kit::named_target(
+                kit::text::one_line(Type::Strong, c.accent, roll.total).id("party-sheet-roll"),
+                gpui::Role::Label,
+                roll.detail.clone(),
+            )
+            .with_tooltip(roll.detail),
+            "Sheet roll",
+        )
+        .into_any_element()
+    } else {
+        let line = splat_party_page::class_line(record);
+        kit::text::one_line(Type::Small, c.muted, line.clone())
+            .id("party-class")
+            .with_tooltip(line)
+            .into_any_element()
+    };
+    kit::h_flex()
+        .flex_none()
+        .min_h(MIN_TARGET)
+        .gap(S)
+        .pr(S)
+        .when(show_name, |line| {
+            let name = record.definition.splat_name.clone();
+            line.child(kit::target(
+                kit::text::one_line(Type::Strong, c.text, name.clone())
+                    .id("party-away-name")
+                    .min_w_0()
+                    .with_tooltip(name),
+                "Selected sheet name",
+            ))
+        })
+        .child(div().flex_1().min_w_0().child(summary))
+        .child(
+            Link::new("party-sheet-ddb", "D&D Beyond ↗")
+                .small()
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+        )
 }
 
 pub(super) fn missing_sheet(connected: bool) -> &'static str {
@@ -364,7 +456,7 @@ pub(crate) struct Reader {
     pub search: String,
     /// The run's row whose numbers roll for it, or `None`: a press is then a preview.
     pub roller: Option<usize>,
-    /// The count and tiles shown on Actions. In a run they arm, on Party they preview.
+    /// The count and tiles on Run’s Actions page.
     pub actions: Option<(usize, AnyElement)>,
 }
 
@@ -495,7 +587,6 @@ fn numeral(
     bonus: Option<i64>,
     record: &EntitySnapshot,
     reader: &Reader,
-    compact_proficiency: bool,
     link: impl FnOnce(i64) -> RollLink,
 ) -> AnyElement {
     match bonus {
@@ -506,7 +597,6 @@ fn numeral(
             link(bonus),
             RollSource::sheet(record),
         )
-        .when(compact_proficiency, |button| button.marked("Proficient"))
         .roller(reader.roller)
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
@@ -625,7 +715,6 @@ fn overview(
                     record.stat(&format!("{ability}_save")),
                     record,
                     reader,
-                    false,
                     |bonus| d20(D20::Save, bonus, ability),
                 ),
                 name,
@@ -640,33 +729,16 @@ fn overview(
         .into_iter()
         .map(|at| {
             let skill = &record.character.skills[at];
-            let mut marks = Vec::new();
-            let compact_proficiency =
-                reader.key == "party" && room < px(460.0) && skill.proficient && !skill.expertise;
-            if skill.expertise {
-                marks.push("Expertise");
-            } else if skill.proficient && !compact_proficiency {
-                marks.push("Proficient");
-            } else if skill.half_proficient {
-                marks.push("Half");
-            }
-            if skill.advantage {
-                marks.push("Advantage");
-            }
-            if skill.disadvantage {
-                marks.push("Disadvantage");
-            }
             bonus_line(
                 numeral(
                     format!("skill-{at}"),
                     record.stat(&skill.stat),
                     record,
                     reader,
-                    compact_proficiency,
                     |bonus| d20(D20::Skill, bonus, &skill.name),
                 ),
                 skill.name.clone(),
-                (!marks.is_empty()).then(|| marks.join(" · ")),
+                stats::run_marks(skill),
             )
         })
         .collect();
@@ -936,6 +1008,37 @@ fn background(
     column.into_any_element()
 }
 
+fn casting_facts(record: &EntitySnapshot) -> gpui::Div {
+    let mut column = kit::v_flex().child(kit::help(
+                "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.",
+            ));
+    for (label, which) in [
+        ("Spell save DC", "saveDcs"),
+        ("Spell attack", "spellAttacks"),
+        ("Casting modifier", "modifiers"),
+    ] {
+        for value in array(&record.character.casting[which]) {
+            let number = if which == "spellAttacks" {
+                value["value"]
+                    .as_i64()
+                    .map_or_else(|| value["value"].to_string(), crate::design::signed)
+            } else {
+                value["value"].to_string()
+            };
+            let sources: Vec<String> = std::iter::once(number)
+                .chain(
+                    array(&value["sources"])
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned),
+                )
+                .collect();
+            column = column.child(fact(label, sources));
+        }
+    }
+    column
+}
+
 fn details(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -964,35 +1067,11 @@ fn details(
                 .child(actions);
         }
         (2, None) => {
-            column = column.child(section("Spellcasting", 0, true)).child(kit::help(
-                "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.",
-            ));
-            for (label, which) in [
-                ("Spell save DC", "saveDcs"),
-                ("Spell attack", "spellAttacks"),
-                ("Casting modifier", "modifiers"),
-            ] {
-                for value in array(&record.character.casting[which]) {
-                    let number = if which == "spellAttacks" {
-                        value["value"]
-                            .as_i64()
-                            .map_or_else(|| value["value"].to_string(), crate::design::signed)
-                    } else {
-                        value["value"].to_string()
-                    };
-                    let sources: Vec<String> = std::iter::once(number)
-                        .chain(
-                            array(&value["sources"])
-                                .iter()
-                                .filter_map(serde_json::Value::as_str)
-                                .map(str::to_owned),
-                        )
-                        .collect();
-                    column = column.child(fact(label, sources));
-                }
-            }
+            column = column
+                .child(section("Spellcasting", 0, true))
+                .child(casting_facts(record));
             for (pool_key, pool) in &record.definition.splat_resources {
-                if pool.kind.as_deref() != Some("spell_slot") {
+                if !stat_block::is_slot(pool) {
                     continue;
                 }
                 column = column.child(fact(
@@ -1139,53 +1218,6 @@ fn review(checked: Option<&Checked>, record: &EntitySnapshot) -> Option<Checked>
         entry,
         review,
     })
-}
-
-/// Party attacks share the sheet header with ability, save and skill previews.
-fn attack_tiles(
-    record: &EntitySnapshot,
-    attacks: Vec<crate::rolls::Chip>,
-    search: &str,
-    cx: &mut Context<SplatRoot>,
-) -> (usize, AnyElement) {
-    use crate::gui::pages::reader::entry::tiles;
-    let Some(ctx) = cx
-        .try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone())
-    else {
-        return (0, div().into_any_element());
-    };
-    // Number before filtering so a tile retains its position in the full list.
-    let chips: Vec<_> = attacks
-        .into_iter()
-        .enumerate()
-        .filter(|(_, chip)| chip.label.to_lowercase().contains(search))
-        .map(|(place, chip)| (Some(place), chip))
-        .collect();
-    let views = crate::rolls::plain::roll_tiles(&ctx, &chips);
-    let presses = views
-        .into_iter()
-        .zip(chips.iter())
-        .map(|(view, (_, chip))| {
-            (
-                view,
-                tiles::Press::Roll {
-                    link: chip.link.clone(),
-                    occurrence: chip.spell_occurrence,
-                },
-            )
-        })
-        .collect();
-    let shown: Vec<_> = chips.into_iter().map(|(_, chip)| chip).collect();
-    let tiles = tiles::tile_row(
-        &"party-attack-tiles".into(),
-        Some(&ctx),
-        &RollSource::sheet(record),
-        (presses, Vec::new()),
-        &shown,
-        None,
-    );
-    (shown.len(), tiles)
 }
 
 /// `Technical details`: the record behind the sheet (`source_and_parity`): its source notes, the
@@ -1342,16 +1374,14 @@ fn tab_width(window: &mut Window, words: &str) -> gpui::Pixels {
     kit::text::width(window, Type::Strong, words) + S * 2.0
 }
 
-/// The run reads the same six pages. Only Party has a Sync tab.
+/// Party combines three pages, without changing the IDs used by Run.
 const SYNC_PAGE: usize = SHEET_PAGES.len();
-const PARTY_PAGES: [(usize, &str); 7] = [
-    SHEET_PAGES[0],
-    (SYNC_PAGE, "Sync"),
-    SHEET_PAGES[1],
-    SHEET_PAGES[2],
+const PARTY_PAGES: [(usize, &str); 5] = [
+    (0, "Stat block"),
     SHEET_PAGES[3],
     SHEET_PAGES[4],
     SHEET_PAGES[5],
+    (SYNC_PAGE, "Sync"),
 ];
 
 /// How many of the sheet's pages keep a tab when `menu` (the menu button's words) takes room
@@ -1383,7 +1413,12 @@ fn page_tabs(
         .iter()
         .map(|(_, words)| tab_width(window, words))
         .fold(px(0.0), |sum, width| sum + width);
-    let count = if all <= room {
+    let small = all > room;
+    let fits_small = small
+        && PARTY_PAGES.iter().fold(px(0.), |sum, (_, words)| {
+            sum + kit::text::width(window, Type::Small, words) + S * 2.
+        }) <= room;
+    let count = if !small || fits_small {
         PARTY_PAGES.len()
     } else {
         let more = tabs_that_fit(window, room, "More");
@@ -1413,6 +1448,7 @@ fn page_tabs(
     .on_select(crate::gui::kit::on_edit(cx, |root, index: &usize| {
         choose_page(root, PARTY_PAGES[*index].0);
     }));
+    let tabs = if fits_small { tabs.small() } else { tabs };
     if count == PARTY_PAGES.len() {
         return tabs.into_any_element();
     }
@@ -1463,5 +1499,6 @@ fn choose_page(root: &mut SplatRoot, page: usize) {
     if state.page != page {
         state.page = page;
         state.search.clear();
+        state.filter = Filter::Closed;
     }
 }

@@ -114,22 +114,30 @@ pub fn on_focus(
         .aria_label(words.clone())
         .with_tooltip(words)
         .when(focused, move |element| {
-            let corner = div().absolute().bottom_0();
-            let corner = match anchor {
-                gpui::Anchor::TopRight | gpui::Anchor::BottomRight => corner.right_0(),
-                _ => corner.left_0(),
-            };
-            element.relative().child(
-                corner.child(
-                    gpui::deferred(
-                        gpui::anchored()
-                            .anchor(anchor)
-                            .child(super::target(tip_box(shown), box_name)),
-                    )
-                    .with_priority(1),
-                ),
-            )
+            element.relative().child(focus_tip(shown, box_name, anchor))
         })
+}
+
+/// The focused row of a list shares the list's Tab stop. Give it the same
+/// tooltip as an independent stop without adding another focus handle.
+pub fn focus_tip(
+    words: SharedString,
+    name: impl Into<SharedString>,
+    anchor: gpui::Anchor,
+) -> gpui::Div {
+    let corner = div().absolute().bottom_0();
+    let corner = match anchor {
+        gpui::Anchor::TopRight | gpui::Anchor::BottomRight => corner.right_0(),
+        _ => corner.left_0(),
+    };
+    corner.child(
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(anchor)
+                .child(super::target(tip_box(words), name)),
+        )
+        .with_priority(1),
+    )
 }
 
 /// `.with_tooltip(words)` on any element with an id.

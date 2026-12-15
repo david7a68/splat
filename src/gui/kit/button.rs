@@ -858,6 +858,7 @@ pub fn element_name(id: &ElementId) -> SharedString {
 /// words (`design::icon_button`).
 #[derive(IntoElement)]
 pub struct IconButton {
+    compact: bool,
     id: ElementId,
     icon: &'static str,
     name: SharedString,
@@ -871,6 +872,12 @@ pub struct IconButton {
 }
 
 impl IconButton {
+    /// Match a compact stepper well. The width and digit positions stay fixed.
+    pub(super) fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
     /// The same square for drawing and for deciding which actions fit beside it.
     pub const SIZE: Pixels = Density::Read.control();
 
@@ -898,6 +905,7 @@ impl IconButton {
             icon,
             name: name.into(),
             listed: false,
+            compact: false,
             focus: None,
             hint: None,
             on: None,
@@ -956,7 +964,12 @@ impl RenderOnce for IconButton {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(size)
+            .w(size)
+            .h(if self.compact {
+                crate::gui::theme::MIN_TARGET
+            } else {
+                size
+            })
             .rounded(RADIUS_CONTROL)
             .icon_font(Type::Heading)
             .text_color(if on { c.text } else { c.muted })

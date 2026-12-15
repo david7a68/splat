@@ -3626,7 +3626,7 @@ fn nav_state() {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
     shell.click("id:party-member-9100002");
-    shell.click("Spells");
+    shell.click("Equipment");
     let party = |root: &super::SplatRoot| {
         (
             root.app.party.reader.selected.clone(),
@@ -3634,15 +3634,14 @@ fn nav_state() {
         )
     };
     let party_set_up = shell.read(party);
-    assert_eq!(party_set_up.1, 2, "the Spells page");
-    // Kestrel's detail line ("Rogue · Level 5 · Bloodied · Poisoned") is whole: it runs under the
-    // compare columns, up to HP.
-    let room = shell.expect_bounds("Kestrel Dunmoor detail", "Kestrel's detail line");
-    let words = shell.expect_bounds("Kestrel Dunmoor detail words", "Kestrel's detail words");
-    assert!(
-        words.right() <= room.right(),
-        "Kestrel's detail {words:?} fits its line {room:?}"
-    );
+    assert_eq!(party_set_up.1, 3, "the Equipment page");
+    // The status shares the health line with HP and AC.
+    let condition = shell.expect_unclipped("Kestrel Dunmoor conditions");
+    let armor = shell.expect_unclipped("Kestrel Dunmoor AC");
+    let words = shell
+        .text_bounds(|words| words == "Poisoned")
+        .expect("condition");
+    assert!(condition.contains(&words.center()) && words.right() <= armor.left());
     shell.capture("nav-state__02-party-set-up__1200x800");
     shell.click("Encounters");
     shell.wait_until("the encounters are read", |root| {
@@ -3979,6 +3978,20 @@ fn a_list_keeps_its_place_after_a_visit() {
         if page == Page::Library {
             super::pages::library::tests::loaded(&mut shell);
         }
+        if page == Page::Party {
+            // Even without a shared inventory button, the ribbon must overflow.
+            shell.update_app(|app| {
+                let reader = &mut app.party.reader;
+                reader
+                    .members
+                    .extend((1..=8).map(|n| splat_party::party_sync::Member {
+                        id: (9300000 + n).to_string(),
+                        name: format!("Guest {n}"),
+                        level: Some(3),
+                    }));
+                reader.glances_changed();
+            });
+        }
         shell.settle();
         if page == Page::Sessions {
             shell.press("ctrl-\\");
@@ -3996,7 +4009,11 @@ fn a_list_keeps_its_place_after_a_visit() {
         );
         shell.settle();
         let place = shell.bounds(&name).expect("the row");
-        assert_ne!(place.top(), top.top(), "{word}: the list scrolled");
+        if page == Page::Party {
+            assert_ne!(place.left(), top.left(), "the ribbon scrolled");
+        } else {
+            assert_ne!(place.top(), top.top(), "{word}: the list scrolled");
+        }
         let before = chosen(&mut shell);
         shell.click(if page == Page::Timeline {
             "Party"

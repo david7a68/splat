@@ -65,6 +65,7 @@ macro_rules! event_handler {
 
 pub(crate) use event_handler;
 
+pub mod action_tile;
 pub mod button;
 pub mod checkbox;
 pub mod comparison;

@@ -208,6 +208,7 @@ pub struct TextField {
     text_type: Option<Type>,
     search: bool,
     tight: bool,
+    compact: bool,
     trailing: Option<Trailing>,
     list_keys: Option<ListKeys>,
 }
@@ -227,6 +228,12 @@ enum Trailing {
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 impl TextField {
+    /// A stepper in a minimum-height row. Keep the well's normal text inset.
+    pub(super) fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
     /// A named search input, with its change handler bound to the view that owns its words.
     pub fn search_for<V: 'static>(
         id: impl Into<ElementId>,
@@ -263,6 +270,7 @@ impl TextField {
             text_type: None,
             search: false,
             tight: false,
+            compact: false,
             trailing: None,
             list_keys: None,
         }
@@ -506,8 +514,13 @@ impl RenderOnce for TextField {
         // One line, one control high (the button beside it is too); the words start where a
         // drop-down's do, `S` in, or `XS` in a narrow field.
         let inset = if self.tight { XS } else { S };
-        let mut frame = frame(focused, CONTROL_HEIGHT)
-            .h(CONTROL_HEIGHT)
+        let height = if self.compact {
+            crate::gui::theme::MIN_TARGET
+        } else {
+            CONTROL_HEIGHT
+        };
+        let mut frame = frame(focused, height)
+            .h(height)
             .px(inset)
             .ty(ty)
             .text_color(colors().text)

@@ -58,8 +58,15 @@ struct Objects {
     /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
     measured: Option<gpui::ListState>,
     columns: Option<Rc<Columns>>,
+    strip: Option<Box<Strip>>,
     /// A row to reveal after a resize or a keyboard fold changes the line count.
     reflow: Option<usize>,
+}
+
+#[derive(Default)]
+struct Strip {
+    scroll: gpui::ScrollHandle,
+    revealed: Option<(usize, Pixels, Pixels)>,
 }
 
 /// Bind actions once, when the menu opens. A reload may move the row but
@@ -288,7 +295,12 @@ impl KeyList {
         self.objects.active_id = id;
     }
 
-    fn reveal(&self, row: usize) {
+    fn reveal(&mut self, row: usize) {
+        if let Some(strip) = &mut self.objects.strip {
+            // Explicitly choosing the same object again reveals it too.
+            strip.revealed = None;
+            return;
+        }
         let row = self.line_for(row);
         match &self.objects.measured {
             // A row the list has measured comes into view at the nearest edge. GPUI counts a row
@@ -1654,31 +1666,8 @@ impl<V: 'static> Keys<V> {
         );
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());
-        let built = std::cell::RefCell::new(rows);
-        // The rows are made now, in the view's own draw: the open menu is made here too, not
-        // asked of the view while it draws.
-        let made = self.rows.as_ref().and_then(|rows| {
-            let index = (rows.index)(view);
-            let open = (self.owner)(view).objects.menu.as_ref()?;
-            let row = index.row_of(&open.object)?;
-            Some((row, self.menu(view, &id, row, window, cx)?))
-        });
-        let framed = self.framed(
-            &id,
-            view,
-            Holder::FirstInRange,
-            move |range: Range<usize>, _: &mut Window, _: &mut App| {
-                let rows = std::mem::take(&mut *built.borrow_mut());
-                rows.into_iter()
-                    .skip(range.start)
-                    .take(range.len())
-                    .collect::<Vec<_>>()
-            },
-            Menus::Made(std::cell::RefCell::new(made)),
-            cx,
-        );
+        let rows = self.ready_rows(&id, view, 0, rows, window, cx);
         let handler = self.handler(false, cx);
-        let rows = framed(0..count, window, cx);
         let element = self
             .frame(view, &id, &name, handler)
             .h_auto()
@@ -1686,6 +1675,121 @@ impl<V: 'static> Keys<V> {
             .flex_col()
             .children(rows);
         super::target(element, name).into_any_element()
+    }
+
+    /// Frame rows the caller has already built, preserving their full-list
+    /// indices even when the viewport starts in the middle of a strip.
+    fn ready_rows(
+        &self,
+        id: &ElementId,
+        view: &mut V,
+        start: usize,
+        rows: Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Vec<AnyElement> {
+        let end = start + rows.len();
+        let built = std::cell::RefCell::new(rows);
+        // The rows are made now, in the view's own draw: the open menu is made here too, not
+        // asked of the view while it draws.
+        let made = self.rows.as_ref().and_then(|rows| {
+            let index = (rows.index)(view);
+            let open = (self.owner)(view).objects.menu.as_ref()?;
+            let row = index.row_of(&open.object)?;
+            Some((row, self.menu(view, id, row, window, cx)?))
+        });
+        let framed = self.framed(
+            id,
+            view,
+            Holder::FirstInRange,
+            move |_, _, _| std::mem::take(&mut *built.borrow_mut()),
+            Menus::Made(std::cell::RefCell::new(made)),
+            cx,
+        );
+        framed(start..end, window, cx)
+    }
+
+    /// Horizontal list of equal-width choices. An ordinary wheel, a horizontal
+    /// gesture or a scrollbar drag moves the strip without changing the choice.
+    /// Left and Right walk the same objects as Up and Down. Return the range
+    /// of whole cards so a host can identify an offscreen selection.
+    pub fn strip(
+        &self,
+        (id, name): (&'static str, &'static str),
+        view: &mut V,
+        (room, width): (Pixels, Pixels),
+        row: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) -> AnyElement,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> (AnyElement, Range<usize>) {
+        use crate::gui::theme::SCROLL_BAR_WIDTH;
+        use gpui_component::scroll::ScrollableElement as _;
+
+        self.follow(view);
+        let id = ElementId::from(id);
+        let list = (self.owner)(view);
+        list.objects.id = Some(id.clone());
+        let active = list.active(self.count);
+        let focus = list.focus_handle(cx, true);
+        let strip = list.objects.strip.get_or_insert_with(Default::default);
+        let scroll = &strip.scroll;
+        let extent = width * self.count as f32;
+        let overflow = extent > room;
+        let mut left = -scroll.offset().x;
+        // Reveal once per move or resize. A wheel must be free to take
+        // even the selected object out of view afterwards.
+        let target = active.map(|at| (at, room, width));
+        if let Some((at, ..)) = target
+            && (strip.revealed != target || super::focus::due(&focus, window, cx))
+        {
+            let start = width * at as f32;
+            left = left.min(start).max(start + width - room);
+        }
+        strip.revealed = target;
+        let left = left.clamp(Pixels::ZERO, (extent - room).max(Pixels::ZERO));
+        scroll.set_offset(gpui::point(-left, Pixels::ZERO));
+        let scroll = scroll.clone();
+        let start = (left / width).floor() as usize;
+        let end = (((left + room) / width).ceil() as usize).min(self.count);
+        // The spacers represent all the objects outside the viewport.
+        let rows = (start..end).map(|at| row(view, at, window, cx)).collect();
+        let rows = self.ready_rows(&id, view, start, rows, window, cx);
+        let (before, after) = super::scroll::takes_asks(&scroll, gpui::Axis::Horizontal);
+        let handler = self.handler(false, cx);
+        let element = self
+            .frame(view, &id, &name.into(), move |event, window, cx| {
+                let direction = match event.keystroke.key.as_str() {
+                    "left" => "up",
+                    "right" => "down",
+                    _ => return handler(event, window, cx),
+                };
+                let mut event = event.clone();
+                event.keystroke.key = direction.to_owned();
+                handler(&event, window, cx);
+            })
+            .border_0()
+            .relative()
+            .child(before)
+            .child(
+                super::h_flex()
+                    .id(id)
+                    .w_full()
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .child(div().flex_none().w(width * start as f32))
+                    .children(
+                        rows.into_iter()
+                            .map(|row| div().flex_none().w(width).child(row)),
+                    )
+                    .child(div().flex_none().w(width * (self.count - end) as f32)),
+            )
+            .child(after)
+            .when(overflow, |line| {
+                line.pb(SCROLL_BAR_WIDTH).horizontal_scrollbar(&scroll)
+            });
+        let whole =
+            (left / width).ceil() as usize..(((left + room) / width).floor() as usize).min(end);
+        (super::target(element, name).into_any_element(), whole)
     }
 
     /// `fill`, for rows of their own heights (World's headings and notes): `state` is the

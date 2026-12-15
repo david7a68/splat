@@ -2,10 +2,11 @@
 //! its dice cells, the detail rows, then the rules prose with its actions as tiles and its
 //! Spellcasting lists as spell tiles.
 use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
-use super::tiles::{self, Press};
+use super::tiles;
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
+use crate::gui::kit::action_tile::Press;
 use crate::gui::theme::{HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
@@ -290,7 +291,6 @@ fn draw_tiles(out: &mut Out<'_>, tiles: &[(Option<usize>, crate::rolls::Chip)]) 
         &out.text.rolls,
         (presses, keys),
         &chips,
-        out.on_open.clone(),
     );
     out.push(row);
 }
@@ -768,7 +768,15 @@ impl SpellLinks<'_> {
                 }
                 None => tiles.push((
                     plain::open_tile(&spell.name, &spell.facts, &spell.text),
-                    Press::Open(out.entry_id(spell.open)),
+                    Press::Open({
+                        let link = out.entry_id(spell.open);
+                        let open = out.on_open.clone();
+                        std::rc::Rc::new(move |_, window, cx| {
+                            if let (Some(open), Some(link)) = (&open, &link) {
+                                open(link, window, cx);
+                            }
+                        })
+                    }),
                 )),
             }
         }
@@ -782,7 +790,6 @@ impl SpellLinks<'_> {
             &out.text.rolls,
             (tiles, keys),
             &chips,
-            out.on_open.clone(),
         );
         out.push(row);
         // A roll tile's primary action stays one press. Its adjacent link uses
