@@ -705,11 +705,7 @@ fn stock_row(
                     cx.listener(move |root, _, _, _| {
                         // This pointer target is already visible. A keyboard reveal could move it
                         // between the press and release when the top row is partly scrolled out.
-                        if let Some(list) = root.pages.party.stock_list.clone() {
-                            let top = list.logical_scroll_top();
-                            keys.set_active(root, at);
-                            list.scroll_to(top);
-                        }
+                        keys.track_active(root, at);
                     }),
                 )
                 .on_click(|_, _, cx| cx.stop_propagation()),

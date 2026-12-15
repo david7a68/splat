@@ -2338,8 +2338,20 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
             let index = *view.rows.last().expect("rows");
             app.timeline.events()[index].id.clone()
         });
+        // Scroll away from the active event. Removing an earlier event must
+        // keep the visible event in place and leave Ctrl+C on the active one.
+        shell.update(|root, _, _| {
+            root.pages
+                .timeline
+                .list
+                .scroll()
+                .scroll_to_item_strict(count - 52, gpui::ScrollStrategy::Top);
+        });
+        let anchor = format!("id:timeline-row-{}", ids[count - 50]);
+        let before = shell.expect_unclipped(&anchor);
         let first = ids[0].clone();
         shell.update_app(move |app| app.timeline.remove_linked(&first, 0));
+        assert_eq!(shell.expect_unclipped(&anchor), before);
         crate::gui::kit::key_list::take_visits();
         shell.press("ctrl-c");
         let found = crate::gui::kit::key_list::take_visits();

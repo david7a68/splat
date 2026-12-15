@@ -439,6 +439,61 @@ fn world_list_and_new_npc() {
     }
 }
 
+/// Folding a location above the open note changes the note's row number. The
+/// list stays at the fold button until the user moves the keyboard row.
+#[test]
+fn world_location_folds_keep_the_list_in_place() {
+    let mut shell = Shell::with_size("world-location-folds", Seed::Campaign, default_size());
+    for i in 0..20 {
+        let town = format!("Town {i:02}");
+        entry(
+            &mut shell,
+            &format!("Places/{town}.md"),
+            &town,
+            "location",
+            "",
+        );
+        let keeper = format!("Keeper {i:02}");
+        entry(
+            &mut shell,
+            &format!("NPCs/{keeper}.md"),
+            &keeper,
+            "npc",
+            &format!("  in: '[[{town}]]'\n"),
+        );
+    }
+    shell.show_page(Page::World);
+    shell.reload_index(None);
+    let at = shell.expect_unclipped("Collapse Town 02").center();
+    let scroll = |shell: &mut Shell, delta| {
+        for _ in 0..6 {
+            shell.scroll(
+                at,
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(delta))),
+                gpui::Modifiers::default(),
+            );
+        }
+    };
+    scroll(&mut shell, -420.);
+    shell.click_starting("Town 17 ·");
+    let selected = note_id(&mut shell, "Town 17");
+    scroll(&mut shell, 420.);
+    assert_eq!(shell.expect_unclipped("Collapse Town 02").center(), at);
+    assert!(!row_shown(&mut shell, "Town 17"));
+    for button in ["Expand Town 02", "Collapse Town 02", "Expand Town 02"] {
+        shell.click_at(at);
+        assert_eq!(shell.selected_world_note(), Some(selected));
+        assert_eq!(shell.expect_unclipped(button).center(), at);
+    }
+
+    // The open note is now one row earlier. Down must still move to its child.
+    shell.click("Search the world");
+    shell.press("down enter");
+    let child = note_id(&mut shell, "Keeper 17");
+    assert_eq!(shell.selected_world_note(), Some(child));
+    shell.expect_unclipped(&format!("id:world-note-{}", child.as_u128() as u64));
+}
+
 /// Whether the list shows the row of the note `name` (its target is `<name> · <second line>`).
 fn row_shown(shell: &mut Shell, name: &str) -> bool {
     shell.settle();

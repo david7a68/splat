@@ -3203,6 +3203,31 @@ fn shared_inventory_layout() {
 fn shared_inventory_changes() {
     let mut shell = Shell::new("party-inventory-changes", Seed::Campaign);
     shared_inventory(&mut shell);
+    // A bag above the keyboard row changes its index. Stay at the bag.
+    shell.click("id:inventory-row-17");
+    shell.press("end");
+    let end = shell.expect_unclipped("id:inventory-row-96").center();
+    let scroll_back = |shell: &mut Shell| {
+        for _ in 0..10 {
+            shell.scroll(
+                end,
+                gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(420.))),
+                gpui::Modifiers::default(),
+            );
+        }
+    };
+    scroll_back(&mut shell);
+    let bag = shell.expect_unclipped("Collapse Backpack #201").center();
+    shell.expect_no_target("id:inventory-row-96", "scrolled away from the last stack");
+    for toggle in ["Expand Backpack #201", "Collapse Backpack #201"] {
+        shell.click_at(bag);
+        assert_eq!(shell.expect_unclipped(toggle).center(), bag);
+    }
+    // The active stack is offscreen. The list must still receive the next key.
+    shell.update(|root, window, cx| root.pages.party.inventory.focus(window, cx));
+    shell.press("up");
+    shell.expect_unclipped("id:inventory-row-95");
+    scroll_back(&mut shell);
     shell.click("Collapse Scroll case");
     shell.expect_no_target("id:inventory-row-17", "hide the scrolls");
     shell.expect_unclipped("Expand Scroll case");

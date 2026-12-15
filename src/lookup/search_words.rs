@@ -8,6 +8,8 @@ use super::super::{Hit, Landing, Lookup, Matches, WaitingFor};
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
+    /// A search or history request remains pending until its results are shown.
+    pub(super) requested: bool,
     pub(in crate::lookup) state: SearchState,
 }
 
@@ -32,6 +34,7 @@ impl SearchWords {
 
     fn replace(&mut self, words: &str) {
         self.state = SearchState::Idle;
+        self.requested = !words.trim().is_empty();
         words.clone_into(&mut self.text);
     }
 
