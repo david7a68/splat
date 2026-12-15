@@ -1,4 +1,4 @@
-//! A canvas is a view beside the active session draft. Cards own their
+//! World and Session share the same campaign canvases. Cards own their
 //! positions and visual arrows. World owns the note's words and fields.
 mod actions;
 mod controls;
@@ -11,6 +11,7 @@ mod viewport;
 use crate::canvas::{self, Board};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::Panel;
+use crate::world::files::Note;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
 };
@@ -63,9 +64,25 @@ enum Mode {
     },
     Target,
     Form {
-        field: Input,
+        purpose: Purpose,
         focus: bool,
     },
+}
+
+/// The draft holds only the words. A note selected in World is part of
+/// this command, so recovering a name never adds a card.
+enum Purpose {
+    Field(Input),
+    WithNote(Box<Note>),
+}
+
+impl Purpose {
+    fn field(&self) -> &Input {
+        match self {
+            Self::Field(field) => field,
+            Self::WithNote(_) => &Input::Name,
+        }
+    }
 }
 
 /// The label belongs to one directed pair on one board. A dismissed input
@@ -204,10 +221,10 @@ impl State {
     }
 
     fn submit(&mut self) -> Result<(), String> {
-        let Mode::Form { ref field, .. } = self.mode else {
+        let Mode::Form { ref purpose, .. } = self.mode else {
             return Ok(());
         };
-        let field = field.clone();
+        let field = purpose.field().clone();
         let words = self.pending.get(&field).map_or("", String::as_str);
         match &field {
             Input::Name => {
@@ -237,11 +254,11 @@ impl State {
 }
 
 fn board(root: &SplatRoot) -> Option<&Board> {
-    root.pages.sessions.canvas.tab().map(|tab| &tab.board)
+    root.pages.canvas.tab().map(|tab| &tab.board)
 }
 
 fn selected(root: &SplatRoot) -> Option<&str> {
-    root.pages.sessions.canvas.tab()?.selection.as_deref()
+    root.pages.canvas.tab()?.selection.as_deref()
 }
 
 /// Never resolve a card by its title. Two files can share a name, and
@@ -269,17 +286,17 @@ fn title(root: &SplatRoot, id: &str) -> String {
 }
 
 fn error(root: &mut SplatRoot, reason: String) {
-    root.pages.sessions.canvas.error = Some(reason);
+    root.pages.canvas.error = Some(reason);
 }
 
 fn finish_editing(root: &mut SplatRoot) {
-    if matches!(root.pages.sessions.canvas.mode, Mode::Editing(_)) {
+    if matches!(root.pages.canvas.mode, Mode::Editing(_)) {
         cancel(root);
     }
 }
 
 fn cancel(root: &mut SplatRoot) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     if let Some(id) = state.tab().and_then(|tab| tab.selection.clone()) {
         state.active.viewport.return_to(&id);
     }
@@ -287,15 +304,15 @@ fn cancel(root: &mut SplatRoot) {
 }
 
 fn connect_mode(root: &SplatRoot) -> bool {
-    matches!(root.pages.sessions.canvas.mode, Mode::Target)
+    matches!(root.pages.canvas.mode, Mode::Target)
 }
 
 fn editing(root: &SplatRoot, id: &str) -> bool {
-    matches!(root.pages.sessions.canvas.mode, Mode::Editing(_)) && selected(root) == Some(id)
+    matches!(root.pages.canvas.mode, Mode::Editing(_)) && selected(root) == Some(id)
 }
 
 fn choose_card(root: &mut SplatRoot, id: &str) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     let target = matches!(state.mode, Mode::Target);
     let Some(tab) = state.tab_mut() else { return };
     if tab.board.card(id).is_none() {
@@ -311,7 +328,10 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
             from: from.clone(),
             to: id.to_owned(),
         };
-        state.mode = Mode::Form { field, focus: true };
+        state.mode = Mode::Form {
+            purpose: Purpose::Field(field),
+            focus: true,
+        };
         state.error = None;
     } else {
         tab.selection = Some(id.to_owned());
@@ -326,12 +346,12 @@ fn edit_card(root: &mut SplatRoot, id: &str) {
     let target = connect_mode(root);
     choose_card(root, id);
     if !target && selected(root) == Some(id) && resolved(root, id).is_some() {
-        root.pages.sessions.canvas.mode = Mode::Editing(note::State::Existing);
+        root.pages.canvas.mode = Mode::Editing(note::State::Existing);
     }
 }
 
 fn search(root: &mut SplatRoot, replace: Option<String>) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     state.reset();
     state.mode = Mode::Search { replace };
 }
@@ -344,20 +364,95 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
     }
 }
 
-fn reconnecting(root: &SplatRoot) -> bool {
-    matches!(
-        root.pages.sessions.canvas.mode,
-        Mode::Search { replace: Some(_) }
-    )
-}
-
 fn place(root: &mut SplatRoot, file: &str, note_id: Option<Uuid>, new: bool) {
-    let (x, y) = viewport::next_position(root);
-    let state = &mut root.pages.sessions.canvas;
-    let Mode::Search { replace } = &state.mode else {
+    let Mode::Search { replace } = &root.pages.canvas.mode else {
         return;
     };
-    let replace = replace.clone();
+    place_on_board(root, file, note_id, new, replace.clone());
+}
+
+/// Both World menus name the destination shown at the time of the press.
+/// A campaign or board switch invalidates the command.
+pub(super) struct Add {
+    campaign: Uuid,
+    canvas: Option<String>,
+    note: Note,
+}
+
+impl Add {
+    pub(super) fn new(root: &SplatRoot, campaign: Uuid, note: &Note) -> Self {
+        Self {
+            campaign,
+            canvas: root.pages.canvas.active.current.clone(),
+            note: note.clone(),
+        }
+    }
+
+    pub(super) fn destination(&self) -> &str {
+        self.canvas.as_deref().unwrap_or("New canvas…")
+    }
+
+    pub(super) fn press(&self, root: &mut SplatRoot) {
+        if root.app.page != crate::Page::World
+            || root.app.campaigns.active_id() != Some(self.campaign)
+            || root.pages.canvas.active.current != self.canvas
+        {
+            return;
+        }
+        root.app.world_page.show_canvases();
+        let state = &mut root.pages.canvas;
+        state.reset();
+        if self.canvas.is_none() {
+            state.mode = Mode::Form {
+                purpose: Purpose::WithNote(Box::new(self.note.clone())),
+                focus: true,
+            };
+        } else {
+            from_world(root, &self.note);
+        }
+    }
+}
+
+/// Opening a note already placed on this canvas reveals that card and keeps
+/// the previous board action available for Undo.
+fn from_world(root: &mut SplatRoot, note: &Note) {
+    let Some((campaign, index)) = super::world::world(root) else {
+        return;
+    };
+    let Some(at) = index.campaign_file(campaign.id, &note.path).filter(|&at| {
+        let item = &index.items[at];
+        item.entry.id == note.id && crate::world::is_world(item)
+    }) else {
+        error(
+            root,
+            format!("{} changed or moved. Choose the note again.", note.path),
+        );
+        return;
+    };
+    let Some(board) = board(root) else { return };
+    if let Some(card) = board
+        .cards()
+        .iter()
+        .find(|card| card.file == note.path && card.note_id.is_none_or(|id| id == note.id))
+    {
+        let id = card.id.clone();
+        choose_card(root, &id);
+        root.pages.canvas.active.viewport.return_to(&id);
+    } else {
+        let hint = (index.items[at].entry.kind == "world").then_some(note.id);
+        place_on_board(root, &note.path, hint, false, None);
+    }
+}
+
+fn place_on_board(
+    root: &mut SplatRoot,
+    file: &str,
+    note_id: Option<Uuid>,
+    new: bool,
+    replace: Option<String>,
+) {
+    let (x, y) = viewport::next_position(root);
+    let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
     let result = match replace {
         Some(id) => tab.board.reconnect(&id, file, note_id).map(|()| id),
@@ -374,10 +469,10 @@ fn place(root: &mut SplatRoot, file: &str, note_id: Option<Uuid>, new: bool) {
         Ok(id) => {
             choose_card(root, &id);
             if new {
-                root.pages.sessions.canvas.mode = Mode::Editing(note::State::New);
+                root.pages.canvas.mode = Mode::Editing(note::State::New);
                 viewport::reveal(root, &id);
             } else {
-                root.pages.sessions.canvas.active.viewport.return_to(&id);
+                root.pages.canvas.active.viewport.return_to(&id);
             }
         }
         Err(reason) if new => error(
@@ -389,7 +484,7 @@ fn place(root: &mut SplatRoot, file: &str, note_id: Option<Uuid>, new: bool) {
 }
 
 fn change(root: &mut SplatRoot, write: impl FnOnce(&mut Board) -> Result<(), String>) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     if let Some(tab) = state.tab_mut() {
         state.error = write(&mut tab.board).err();
     }
@@ -403,10 +498,21 @@ fn move_card(root: &mut SplatRoot, id: &str, x: i32, y: i32) {
     change(root, |b| b.move_card(id, x, y));
 }
 
-pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+fn beside_draft(root: &SplatRoot) -> bool {
     root.app.page == crate::Page::Sessions
         && root.app.sessions.gv_left_panel() == (Panel::Canvas, true)
+}
+
+pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> bool {
+    (beside_draft(root)
+        || root.app.page == crate::Page::World
+            && root.app.world_page.view() == crate::world::page::View::Canvases)
         && note::save_key(root, window, cx)
+}
+
+pub(super) fn visit(root: &mut SplatRoot) {
+    let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
+    root.pages.canvas.visit(owner);
 }
 
 pub(super) fn render(
@@ -415,25 +521,23 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &mut root.pages.sessions.canvas;
-    let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
-    state.visit(owner);
-    let scope = kit::UndoScope::new("session-canvas");
+    visit(root);
+    let scope = kit::UndoScope::new("campaign-canvas");
     let mut panel = kit::v_flex()
         .size_full()
         .gap(theme::XS)
         .child(controls::render(root, width, window, cx));
-    if matches!(root.pages.sessions.canvas.mode, Mode::Search { .. }) {
-        panel = panel.child(actions::render(root, cx));
+    if matches!(root.pages.canvas.mode, Mode::Search { .. }) {
+        panel = panel.child(actions::render(root, width, window, cx));
     } else if let Some(board) = board(root) {
         if board.cards().is_empty() {
             panel = panel.child(kit::secondary_text("Add a note to start this canvas."));
         } else {
             panel = panel.child(viewport::render(root, window, cx));
         }
-    } else if root.pages.sessions.canvas.names.is_empty() {
+    } else if root.pages.canvas.names.is_empty() {
         panel = panel.child(kit::secondary_text(
-            "Arrange notes and connect ideas beside this draft.",
+            "Create a canvas to arrange notes and connect ideas.",
         ));
     }
     panel = panel.children(controls::footer(root, &scope, cx));

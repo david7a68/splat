@@ -1,10 +1,28 @@
 //! Working layouts, built with the same templates as the campaign pages.
-use super::{Gallery, Host, Sample, kit, theme};
+use super::{Gallery, Host, Sample, icons, kit, theme};
 use crate::design::save_row::{DraftOrigin, DraftState, Primary};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, div, px};
+use crate::matching::choices::ChoiceList;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, IntoElement, ParentElement, Pixels, RenderOnce, Styled,
+    Window, div, px,
+};
+use kit::{
+    field::SearchEdit,
+    picker::{Hosted, Indexed},
+};
 use theme::{Density, FORM_WIDTH, L, LIST_MEASURE, READER_MEASURE, S};
 
+const PLACES: [&str; 6] = [
+    "Quiet Harbor",
+    "The ferry",
+    "Sunken gate",
+    "Old watchtower",
+    "Hollow Keep",
+    "The north road",
+];
+
 struct Note {
+    place: &'static str,
     title: String,
     words: gpui::SharedString,
 }
@@ -18,6 +36,7 @@ struct Settings {
 }
 
 pub(super) struct Samples {
+    places: ChoiceList<&'static str>,
     notes: Vec<Note>,
     query: String,
     matches: Vec<usize>,
@@ -29,18 +48,11 @@ pub(super) struct Samples {
 
 impl Default for Samples {
     fn default() -> Self {
-        let places = [
-            "Quiet Harbor",
-            "The ferry",
-            "Sunken gate",
-            "Old watchtower",
-            "Hollow Keep",
-            "The north road",
-        ];
         let notes = (0..96).map(|at| {
-            let place = places[at % places.len()];
-            let next = places[(at + 1) % places.len()];
+            let place = PLACES[at % PLACES.len()];
+            let next = PLACES[(at + 1) % PLACES.len()];
             Note {
+                place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
                     "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow belongs to an old friend.\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
@@ -54,6 +66,7 @@ impl Default for Samples {
             instruction: "Check the marching order.\nAsk who is carrying the silver key.".into(),
         };
         Self {
+            places: ChoiceList::new(PLACES.map(|place| (place, place.to_owned(), None))),
             matches: (0..notes.len()).collect(),
             notes,
             query: String::new(),
@@ -101,7 +114,69 @@ impl Samples {
     }
 }
 
-pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) -> AnyElement {
+#[derive(IntoElement)]
+struct PlaceSearch<V: Host> {
+    view: Entity<V>,
+    field: Div,
+    input: SearchEdit,
+}
+
+impl<V: Host> RenderOnce for PlaceSearch<V> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { view, field, input } = self;
+        let words = input.words.as_ref();
+        if PLACES.contains(&words) {
+            return kit::v_flex().gap(theme::XS).child(field).child(
+                kit::creature_filter::chip("g-place-chip".into(), words)
+                    .on_click(move |_, window, cx| input.replace("", window, cx)),
+            );
+        }
+        // Type the start of a place for a completion. Other words search the session titles.
+        if words.is_empty()
+            || !PLACES.iter().any(|place| {
+                place
+                    .get(..words.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(words))
+            })
+        {
+            return field;
+        }
+        Hosted::suggestions(
+            "g-places".into(),
+            (field, input),
+            px(320.),
+            |input, cx| {
+                let source = Indexed::new(|root: &V| Some(((), &root.gallery().layouts.places)));
+                let edit = input.clone();
+                let picker = Hosted::new(
+                    "g-place-options",
+                    "Places",
+                    (source, view),
+                    None,
+                    move |_, pick, window, cx| {
+                        if let kit::Pick::Row(place) = pick {
+                            edit.replace(place, window, cx);
+                        }
+                        kit::Answer::Took
+                    },
+                    cx,
+                )
+                .compact();
+                picker.set_words(&input.words, cx);
+                picker
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+pub(super) fn editor<V: Host>(
+    root: &mut V,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let samples = &root.gallery().layouts;
     let count = samples.matches.len();
     let keys = kit::Keys::new(
@@ -116,7 +191,7 @@ pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) 
             }
         },
     );
-    let search = kit::TextField::search_for(
+    let mut search = kit::TextField::search_for(
         "g-find",
         samples.query.clone(),
         "Find a session",
@@ -127,7 +202,18 @@ pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) 
         },
     )
     .clearable("g-clear", "Clear search");
-    let search = keys.field(search, cx);
+    let place = samples.notes[samples.selected].place;
+    let input = search.search_edit(window, cx);
+    let here = input.clone();
+    let search = search.search_tool(
+        kit::IconButton::new("g-here", icons::FILTER, format!("Find sessions at {place}"))
+            .on_click(move |_, window, cx| here.replace(place, window, cx)),
+    );
+    let search = PlaceSearch {
+        view: cx.entity(),
+        field: keys.field(search, cx),
+        input,
+    };
     let rows = if count == 0 {
         kit::secondary_text("No sessions match.").into_any_element()
     } else {
@@ -302,5 +388,29 @@ mod tests {
             assert_eq!(samples.saved.party, "The travelers");
             assert_eq!(samples.draft.party, samples.saved.party);
         });
+        shell.click("Find sessions at Quiet Harbor");
+        shell.press("down enter");
+        assert_eq!(
+            shell.read(|root| root.gallery().layouts.selected),
+            6,
+            "the field filters by place and keeps the list keys"
+        );
+        shell.click("Remove filter Quiet Harbor");
+        shell.type_text("the");
+        shell.press("down enter");
+        let query = |shell: &mut Shell| shell.read(|root| root.gallery().layouts.query.clone());
+        assert_eq!(
+            query(&mut shell),
+            "The north road",
+            "Enter takes the highlighted place"
+        );
+        shell.replace_in("Find a session", "th");
+        shell.expect_unclipped("The ferry");
+        shell.press("escape");
+        assert!(
+            !shell.has_target("The ferry"),
+            "Escape closes the place list"
+        );
+        assert_eq!(query(&mut shell), "th", "Escape keeps the search words");
     }
 }

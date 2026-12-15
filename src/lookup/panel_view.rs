@@ -180,7 +180,7 @@ impl Lookup {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 source
                     .clone()
-                    .matches(self.query.trim().to_lowercase(), Vec::new(), false)
+                    .matches(self.query.trim().to_lowercase(), Vec::new(), false, "")
             }
         };
         self.keep_matches(answer);

@@ -62,7 +62,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   note. Drag the divider to set the width. Canvas keeps its own width. The panel stays
   beside the draft even in a narrow window. Use **Left** or **Right** on
   the divider to resize it. Double-click it or press **Home** to reset it.
-- Choose **Canvas** to arrange notes beside the draft. Select **New canvas**,
+- Choose **Canvas** to arrange notes beside the draft. It shares your
+  [World canvases](world-and-loot.md#arrange-notes-on-a-canvas). Select **New canvas**,
   type a name and press Enter. **Add note** finds a note by its name or text.
   You can also use the search words to create a note or storyline.
   Select a card’s text to edit the note. Drag its title to move the card.

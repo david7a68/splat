@@ -3436,6 +3436,93 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.expect_unclipped("Find");
 }
 
+/// The Setting note links to Verori under the label “The home country”.
+/// A filter picked in Lookup follows the search into its tile on the next grid.
+#[test]
+fn lookup_filter_hosts_layout() {
+    let chip = "Remove filter mentions:Verori";
+    let views = crate::gui::harness::layout(
+        "lookup-filters",
+        Seed::World,
+        |shell| {
+            playing(shell);
+            write_screen(shell, LOOKUP_GRIDS);
+            shell.expect_index();
+            shell.press("ctrl-2 ctrl-k");
+            let window = shell.size();
+            let suffix = dims((f32::from(window.width), f32::from(window.height)));
+            if window == size(px(960.), px(640.)) {
+                shell.type_text("mentions:veror");
+                shell.press("escape");
+                assert!(
+                    shell.lookup_open() && shell.lookup_query() == "mentions:veror",
+                    "Escape leaves the partial query in the open Lookup panel"
+                );
+                shell.click("id:lookup-search-clear");
+            }
+            shell.click("Filter Lookup");
+            for action in ["In place", "Type", "Mentions"] {
+                shell.expect_unclipped(Query::menu(action));
+            }
+            shell.capture(&format!("lookup-filters__menu__{suffix}"));
+            shell.click(Query::menu("Mentions"));
+            shell.type_text("veror");
+            shell.capture(&format!("lookup-filters__suggestions__{suffix}"));
+            assert!(
+                shell.has_text(|text| text == "Choose a note.")
+                    && !shell.has_text(|text| text.contains("No entries or notes match.")),
+                "Lookup waits for a filter value before reporting an empty search"
+            );
+            shell.press("enter");
+            shell.type_text("inner");
+            assert!(
+                shell.lookup_query() == "mentions:Verori inner"
+                    && shell.lookup_entry_name().as_deref() == Some("Setting"),
+                "Enter accepts the suggestion, keeps typing in Lookup and finds the linked note"
+            );
+        },
+        |shell| {
+            shell.expect_unclipped("Filter Lookup");
+            shell.expect_unclipped(chip);
+            let height = shell.update(|root, _, _| {
+                let id = root.app.lookup.current_id().unwrap();
+                root.pages.lookup.jump.scroll(id).bounds().size.height
+            });
+            shell.press("ctrl-1");
+            let window = shell.size();
+            let suffix = dims((f32::from(window.width), f32::from(window.height)));
+            shell.capture(&format!("lookup-filters__tile__{suffix}"));
+            shell.expect_unclipped("Filter Lookup");
+            let width = shell
+                .expect_unclipped(crate::lookup::SEARCH_NAME)
+                .size
+                .width;
+            assert!(
+                lookup_place(shell) == crate::lookup::Place::Tile
+                    && shell.lookup_entry_name().as_deref() == Some("Setting"),
+                "the tile keeps the panel’s filtered note"
+            );
+            shell.click("Filter Lookup");
+            shell.expect_unclipped(Query::menu(chip));
+            shell.capture(&format!("lookup-filters__tile-menu__{suffix}"));
+            shell.click(Query::menu(chip));
+            assert_eq!(
+                shell.lookup_query(),
+                "inner",
+                "the tile removes just Mentions"
+            );
+            size(width, height)
+        },
+    );
+    assert!(
+        views.desktop.width > views.compact.width
+            && views.full_4k.width > views.desktop.width
+            && views.narrow.height > views.minimum.height
+            && views.tall.height > views.desktop.height,
+        "a wider tile gives the query more room and a taller panel shows more text: {views:?}"
+    );
+}
+
 /// The Lookup tile at its least span and on a tall span, and a second Lookup tile on one grid,
 /// which the file can hold: it says so in its place and the first works.
 #[test]

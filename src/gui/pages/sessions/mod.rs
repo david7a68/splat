@@ -5,9 +5,7 @@
 //! it through `Sessions::gv_*` (`src/sessions/gpui_facade.rs`) and acts through its methods; this
 //! folder keeps only GPUI state.
 mod banner;
-mod canvas;
 pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
-pub(crate) use canvas::save_key as canvas_save_key;
 mod comparison;
 mod footer;
 mod form;
@@ -51,7 +49,6 @@ const TWO_COLUMNS_FROM: Pixels = px(640.0);
 /// This area's GPUI-only state, kept in `root.pages.sessions`.
 #[derive(Default)]
 pub struct State {
-    pub(crate) canvas: canvas::State,
     pub(crate) planner: planner::State,
     comparison: comparison::State,
     header: Option<(header::Inputs, header::Plan)>,

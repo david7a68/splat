@@ -191,6 +191,8 @@ field_state!(TextareaState);
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
+    prepared: Option<Entity<FieldState<InputState>>>,
+    search_tool: Option<AnyElement>,
     value: SharedString,
     placeholder: SharedString,
     name: Option<SharedString>,
@@ -227,6 +229,34 @@ enum Trailing {
 /// The keys of a list under a search field (`TextField::list_keys`).
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
+/// A command on the search words the DM saw. Keep the same field, focus
+/// and typing history as an edit made at its keyboard.
+#[derive(Clone)]
+pub(crate) struct SearchEdit {
+    input: Entity<InputState>,
+    pub words: SharedString,
+}
+
+impl SearchEdit {
+    pub fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub fn composing(&self, cx: &App) -> bool {
+        self.input.read(cx).is_composing()
+    }
+
+    pub fn replace(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        self.input.update(cx, |input, cx| {
+            if input.value() == self.words && input.is_editable() && !input.is_composing() {
+                // InputEvent::Change is the only path to the owner.
+                input.replace_all(words, window, cx);
+                input.focus(window, cx);
+            }
+        });
+    }
+}
+
 impl TextField {
     /// A stepper in a minimum-height row. Keep the well's normal text inset.
     pub(super) fn compact(mut self, compact: bool) -> Self {
@@ -253,6 +283,8 @@ impl TextField {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
+            prepared: None,
+            search_tool: None,
             value: value.into(),
             placeholder: SharedString::default(),
             name: None,
@@ -274,6 +306,34 @@ impl TextField {
             trailing: None,
             list_keys: None,
         }
+    }
+
+    fn state(&self, window: &mut Window, cx: &mut App) -> Entity<FieldState<InputState>> {
+        let (placeholder, masked) = (self.placeholder.clone(), self.masked);
+        window.use_keyed_state(self.id.clone(), cx, |window, cx| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(masked)
+            });
+            FieldState::<InputState>::create(input, window, cx)
+        })
+    }
+
+    pub(crate) fn search_edit(&mut self, window: &mut Window, cx: &mut App) -> SearchEdit {
+        let state = self.state(window, cx);
+        let input = state.read(cx).input.clone();
+        self.prepared = Some(state);
+        SearchEdit {
+            input,
+            words: self.value.clone(),
+        }
+    }
+
+    /// A second search action next to the existing Clear button.
+    pub(crate) fn search_tool(mut self, tool: impl IntoElement) -> Self {
+        self.search_tool = Some(tool.into_any_element());
+        self
     }
 
     event_handler!(
@@ -470,15 +530,10 @@ pub(crate) fn clears_on_escape(window: &Window) -> bool {
 
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (placeholder, masked) = (self.placeholder.clone(), self.masked);
-        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let input = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .masked(masked)
-            });
-            FieldState::<InputState>::create(input, window, cx)
-        });
+        let state = self
+            .prepared
+            .clone()
+            .unwrap_or_else(|| self.state(window, cx));
         let value = self.value.clone();
         let on_change = self.on_change.clone();
         let on_blur = self.on_blur.clone();
@@ -617,7 +672,9 @@ impl RenderOnce for TextField {
             }
             None => frame.child(element),
         };
-        frame = frame.child(caret_mark(input_caret(input.clone())));
+        frame = frame
+            .children(self.search_tool)
+            .child(caret_mark(input_caret(input.clone())));
         // A search field is where Ctrl+F puts the keyboard in its part of the window
         // (`find::fallback`).
         if self.search {
@@ -674,17 +731,14 @@ impl RenderOnce for TextField {
             .children(exact);
         if !self.disabled && !suggestions.is_empty() {
             let id = std::sync::Arc::new(self.id);
+            let edit = SearchEdit {
+                input,
+                words: value,
+            };
             let choose = |words: SharedString| {
-                let input = input.clone();
-                let before = value.clone();
+                let edit = edit.clone();
                 move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    input.update(cx, |input, cx| {
-                        if input.value() == before && input.is_editable() && !input.is_composing() {
-                            // InputEvent::Change is the only path to the owner.
-                            input.replace_all(words.clone(), window, cx);
-                            input.focus(window, cx);
-                        }
-                    });
+                    edit.replace(words.clone(), window, cx);
                 }
             };
             let mut names = suggestions.into_iter();

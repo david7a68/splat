@@ -314,3 +314,154 @@ fn canvas_creation() {
         "the new storyline keeps its prose and points to the note found by its body"
     );
 }
+
+#[test]
+fn world_canvas_layout() {
+    let views = layout(
+        "world-canvas",
+        Seed::World,
+        |shell| {
+            low_water(shell);
+            // In World the canvas also has the space the session draft would occupy.
+            let mut board =
+                crate::canvas::Board::open(&shell.campaign().path, "Low water").unwrap();
+            board.add("Setting.md", None, 1920, 0, 276, 280).unwrap();
+            board
+                .add("Powers/Verori.md", None, 0, 1248, 276, 280)
+                .unwrap();
+            shell.click_through(&["World", "Canvases"]);
+        },
+        |shell| {
+            shell.expect_unclipped("Add note");
+            let titles = kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"));
+            shell.click("Add note");
+            shell.insert_text("type:npc ");
+            let size = shell.size();
+            shell.capture(&format!(
+                "world-canvas__filter__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.expect_unclipped("Find a World note");
+            titles
+        },
+    );
+    assert!(
+        views.desktop > views.narrow && views.full_4k > views.tall,
+        "a wider World canvas reveals more card titles: {views:?}"
+    );
+    assert!(
+        views.narrow > views.minimum && views.tall > views.desktop,
+        "a taller World canvas reveals more card titles: {views:?}"
+    );
+}
+
+#[test]
+fn world_canvas_before_a_session() {
+    let mut shell = Shell::sized("world-canvas-first", Seed::Campaign, 1920., 1080.);
+    shell.click_through(&["World", "Canvases"]);
+    for name in ["Crossing", "Low water"] {
+        shell.click("New canvas");
+        shell.type_text(name);
+        shell.press("enter");
+    }
+    shell.click("Add note");
+    shell.type_text("Lighthouse");
+    shell.click("Create note");
+    shell.insert_text("The lantern is dark.");
+    shell.press("ctrl-s");
+    shell.click("Card Lighthouse");
+    let dir = shell.campaign().path;
+    let original = fs::read(dir.join(BOARD)).unwrap();
+    // Choose a position outside the width of the Session pane.
+    let header = shell.expect_unclipped("Card Lighthouse").center();
+    let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
+    shell.drag(header, gpui::point(header.x + across, header.y));
+
+    new_session_on_page(&mut shell, "The last ferry");
+    shell.choose_menu("Left panel view", "Canvas");
+    shell.expect_unclipped("Card Lighthouse");
+    shell.expect_unclipped("Insert link to Lighthouse");
+    assert!(
+        shell.has_target("Remove from canvas") && shell.has_target("Undo move card"),
+        "Session inherits the active board, selected card and its last action from World"
+    );
+    shell.click("World");
+    assert!(
+        shell.has_target("Card Lighthouse") && !shell.has_target("Insert link to Lighthouse"),
+        "World never offers a link into a hidden draft"
+    );
+    shell.click("Undo move card");
+    assert!(
+        fs::read(dir.join(BOARD)).unwrap() == original
+            && fs::read_to_string(dir.join("Notes/Lighthouse.md"))
+                .unwrap()
+                .contains("The lantern is dark."),
+        "the board Undo survives both page changes and keeps the note created before prep"
+    );
+}
+
+#[test]
+fn world_canvas_add_note() {
+    let mut shell = Shell::new("world-canvas-find", Seed::Campaign);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    let words = fs::read_to_string(dir.join(MARA)).unwrap();
+    outside::write(dir.join(MARA), format!("{words}\nAsk [[Nell]].\n")).unwrap();
+    shell.reload_index(Some(stable_id(MARA)));
+    shell.click("World");
+    shell.type_in("Search the world", "Mara Venn");
+    shell.click_through(&["Canvases", "New canvas"]);
+    shell.type_text("The ferry");
+    shell.press("enter");
+    shell.click("Outline");
+    assert!(
+        shell.read_app(|app| app.world_page.search() == "Mara Venn"),
+        "returning from Canvases restores the previous World search"
+    );
+    shell.click_starting("Mara Venn · ");
+    for _ in 0..2 {
+        shell.click_through(&["More actions for Mara Venn", "Add to canvas"]);
+        shell.click("Outline");
+    }
+    let board = crate::canvas::Board::open(&dir, "The ferry").unwrap();
+    assert!(
+        matches!(board.cards(), [card] if card.file == MARA),
+        "adding a note from the reader twice reuses its placement on the chosen canvas"
+    );
+    shell.click_through(&["Canvases", "Add note"]);
+    shell.insert_text("type:npc ");
+    let search_only = |shell: &mut Shell| {
+        !shell.has_target("Create note") && !shell.has_target("Create storyline")
+    };
+    let two_npcs = shell.has_target("Nell · Notes/Nell.md") && search_only(&mut shell);
+    shell.insert_text("in:\"Old quay\" mentions:Nell vote");
+    assert!(
+        two_npcs
+            && shell.has_target("Mara Venn · Notes/Mara Venn.md")
+            && !shell.has_target("Nell · Notes/Nell.md")
+            && search_only(&mut shell),
+        "filters narrow the canvas matches and never become titles, even with free text"
+    );
+
+    // A note can leave the filter while its card and Lookup are both open.
+    shell.click("Cancel");
+    shell.press("ctrl-k");
+    shell.insert_text(r#"in:"Old quay" type:npc"#);
+    let found = shell.lookup_entry_name().as_deref() == Some("Mara Venn")
+        && !shell.shows_text("Outside these results");
+    let before = fs::read_to_string(dir.join(MARA)).unwrap();
+    outside::write(
+        dir.join(MARA),
+        before.replace("[[Old quay]]", "[[Fallow Reach]]"),
+    )
+    .unwrap();
+    shell.reload_index(Some(stable_id(MARA)));
+    assert!(
+        found
+            && shell.lookup_entry_name().as_deref() == Some("Mara Venn")
+            && shell.read_app(|app| app.lookup.match_count() == 0)
+            && shell.shows_text("Outside these results"),
+        "Lookup keeps the reader and explains when its only match moves away"
+    );
+}

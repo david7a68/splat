@@ -20,6 +20,7 @@ const GAP: i32 = 36;
 
 #[derive(Default)]
 pub(super) struct State {
+    host: Option<crate::Page>,
     scroll: gpui::ScrollHandle,
     gesture: kit::scroll::Gesture,
     layout: Option<Rc<geometry::Layout>>,
@@ -36,7 +37,7 @@ impl State {
 }
 
 pub(super) fn reveal(root: &mut SplatRoot, id: &str) {
-    root.pages.sessions.canvas.active.viewport.reveal = Some(id.to_owned());
+    root.pages.canvas.active.viewport.reveal = Some(id.to_owned());
 }
 
 /// The shortest column that fits the current panel. A card the DM has
@@ -45,16 +46,7 @@ pub(super) fn next_position(root: &SplatRoot) -> (i32, i32) {
     let Some(board) = super::board(root) else {
         return (0, 0);
     };
-    let room = root
-        .pages
-        .sessions
-        .canvas
-        .active
-        .viewport
-        .scroll
-        .bounds()
-        .size
-        .width;
+    let room = root.pages.canvas.active.viewport.scroll.bounds().size.width;
     let columns = ((f32::from(room - S * 2.) as i32 + GAP) / (CARD_WIDTH + GAP)).max(1);
     (0..columns)
         .map(|col| {
@@ -90,7 +82,7 @@ struct Drag {
 
 fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
-        let state = &root.pages.sessions.canvas.active.viewport;
+        let state = &root.pages.canvas.active.viewport;
         let to = window.mouse_position()
             - state.scroll.bounds().origin
             - state.scroll.offset()
@@ -147,7 +139,7 @@ fn header(
     let c = colors();
     let target = ElementId::Name(format!("canvas-header-{id}").into());
     let focus = kit::focus::own_stop(&target, window, cx);
-    let keyboard = &mut root.pages.sessions.canvas.active.viewport.keyboard;
+    let keyboard = &mut root.pages.canvas.active.viewport.keyboard;
     if keyboard.as_ref() == Some(id) {
         *keyboard = None;
         window.focus(&focus, cx);
@@ -191,7 +183,7 @@ fn header(
             MouseButton::Left,
             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
                 window.focus(&pressed, cx);
-                let state = &mut root.pages.sessions.canvas.active.viewport;
+                let state = &mut root.pages.canvas.active.viewport;
                 state.grab =
                     event.position - state.scroll.bounds().origin - state.scroll.offset() - at;
             }),
@@ -231,6 +223,7 @@ fn header(
         );
     }
     if !connecting
+        && super::beside_draft(root)
         && super::resolved(root, id).is_some()
         && let Some(session) = root.app.sessions.gv_selected_note()
     {
@@ -290,7 +283,7 @@ fn outgoing(
                     )
                     .on_click(kit::clicked(cx, move |root| {
                         super::remove_edge(root, &remove);
-                        root.pages.sessions.canvas.active.viewport.return_to(&from);
+                        root.pages.canvas.active.viewport.return_to(&from);
                     })),
                 ),
         );
@@ -421,7 +414,8 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &mut root.pages.sessions.canvas.active.viewport;
+    let state = &mut root.pages.canvas.active.viewport;
+    let previous_host = state.host.replace(root.app.page);
     let scroll = state.scroll.clone();
     let gesture = state.gesture.clone();
     let mut reveal = state.reveal.take();
@@ -429,6 +423,11 @@ pub(super) fn render(
     let Some(board) = super::board(root) else {
         return div().into_any_element();
     };
+    // World can show cards outside the narrower Session pane. Reveal once when
+    // switching pages, so the DM can then pan away from the selected card.
+    if previous_host != Some(root.app.page) && reveal.is_none() {
+        reveal = super::selected(root).map(str::to_owned);
+    }
     if previous.is_none() && reveal.is_none() {
         reveal = board.cards().first().map(|card| card.id.clone());
     }
@@ -442,7 +441,7 @@ pub(super) fn render(
     let front = reveal.as_deref().or_else(|| super::selected(root));
     let (cards, lines) = layout.visible(board, view, front);
     let revision = layout.revision;
-    root.pages.sessions.canvas.active.viewport.layout = Some(layout.clone());
+    root.pages.canvas.active.viewport.layout = Some(layout.clone());
     let mut plane = div()
         .relative()
         .min_w_full()

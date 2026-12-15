@@ -24,6 +24,11 @@ use uuid::Uuid;
 
 use crate::matching::{self, Rank, Typed, names_lower_word};
 
+#[path = "lookup/filtered.rs"]
+mod filtered;
+#[path = "lookup/filters.rs"]
+pub mod filters;
+
 /// Result rows before `Show all`, and the most rows its list shows before it scrolls.
 const RESULTS_SHOWN: usize = 5;
 
@@ -3839,6 +3844,10 @@ impl ContentIndex {
         search: &str,
         filter: &creature_filter::Filter,
     ) -> WorldGroups {
+        let query = filters::Query::parse(search);
+        if query.filtered() {
+            return self.group_notes(self.filtered_notes(&query, filter));
+        }
         // The notes read, counted as the index gives them, before any other test.
         let read = |count: usize| {
             #[cfg(any(test, feature = "test-support"))]
@@ -3914,20 +3923,28 @@ impl ContentIndex {
         filter: &creature_filter::Filter,
         docs: impl Iterator<Item = usize>,
     ) -> WorldGroups {
+        self.group_notes(docs.filter_map(|doc| self.matching_note(doc, search, filter)))
+    }
+
+    fn matching_note(
+        &self,
+        doc: usize,
+        search: &str,
+        filter: &creature_filter::Filter,
+    ) -> Option<usize> {
+        let at = self.world[doc];
+        let item = &self.items[at];
+        ((item.lower.contains(search)
+            || item.lower_body.as_str().contains(search)
+            || item.entry.path.to_lowercase().contains(search))
+            && filter.matches(&self.world_facets[doc]))
+        .then_some(at)
+    }
+
+    fn group_notes(&self, positions: impl IntoIterator<Item = usize>) -> WorldGroups {
         let mut groups = WorldGroups::new();
         let mut locations = Vec::new();
-        for doc in docs {
-            let at = self.world[doc];
-            let item = &self.items[at];
-            if !item.lower.contains(search)
-                && !item.lower_body.as_str().contains(search)
-                && !item.entry.path.to_lowercase().contains(search)
-            {
-                continue;
-            }
-            if !filter.matches(&self.world_facets[doc]) {
-                continue;
-            }
+        for at in positions {
             let group = self.world_group_key(at);
             if group.0 == 1 {
                 locations.push(at);
@@ -4201,6 +4218,10 @@ impl ContentIndex {
     /// ranks in the one creature order (M3: a word and anywhere are one tier); results of one
     /// rank, of any kind, sort by origin and then by name.
     pub fn search(&self, query: &str) -> Vec<usize> {
+        let parsed = filters::Query::parse(query);
+        if parsed.filtered() {
+            return self.filtered_notes(&parsed, &Default::default());
+        }
         self.search_ranks(&query.trim().to_lowercase())
             .into_iter()
             .map(|(at, _)| at)
@@ -4607,15 +4628,22 @@ struct SearchSnapshot {
 
 impl SearchSnapshot {
     fn find(self, query: String) -> Matches {
-        let (hits, new_name) = self.written.find(&self.index, &query);
-        self.matches(query, hits, new_name)
+        let parsed = filters::Query::parse(&query);
+        let (hits, new_name) = if parsed.filtered() {
+            // A filter asks for World notes. Its value is never a title to create.
+            let notes = self.index.filtered_notes(&parsed, &Default::default());
+            (notes.into_iter().map(Hit::Entry).collect(), false)
+        } else {
+            self.written.find(&self.index, &query)
+        };
+        self.matches(query, hits, new_name, &parsed.text)
     }
 
-    fn matches(self, query: String, hits: Vec<Hit>, new_name: bool) -> Matches {
+    fn matches(self, query: String, hits: Vec<Hit>, new_name: bool, text: &str) -> Matches {
         Matches {
             source: self,
             made: next_made(),
-            terms: crate::matching::search_terms(&query, false),
+            terms: crate::matching::search_terms(text, false),
             query,
             hits,
             lines: Default::default(),
@@ -5820,6 +5848,7 @@ pub use held::{HeldEnd, HeldNpc};
 /// owner.
 #[derive(Default)]
 pub struct WorldLists {
+    filter: filtered::Options,
     type_folders: BTreeMap<world::WorldType, String>,
     pub notes: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
@@ -5863,6 +5892,7 @@ impl WorldLists {
             None => Arc::new(ChoiceList::new(rows)),
         };
         Self {
+            filter: filtered::Options::follow(before.map(|b| &b.filter), index, &places),
             type_folders: world::type_folders(notes.iter().map(|&at| {
                 let entry = &index.items[at].entry;
                 (entry.path.as_str(), world::world_type(entry))
@@ -6310,6 +6340,29 @@ mod tests {
             ("Places/Room #3.md", "The third room.\n"),
         ]);
         let index = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        let op = filters::Op::Mentions;
+        assert_eq!(
+            index.filter_target(op, "Twin"),
+            None,
+            "the title alone does not choose between twins"
+        );
+        let found = index.filter_options(op).find("twin", &[]);
+        let choices = op.rows(&index, &found, 0..found.len(), "twin");
+        let mut paths = choices
+            .iter()
+            .map(|choice| {
+                let resolved = index
+                    .filter_target(op, &choice.value)
+                    .map(|at| index.items[at].entry.path.as_str());
+                (choice.value.as_str(), choice.detail.as_deref(), resolved)
+            })
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            ["A/Twin.md", "B/Twin.md"].map(|path| (path, Some(path), Some(path))),
+            "each choice shows and resolves the exact path it inserts"
+        );
         let mut lookup = Lookup {
             index: Some(index.clone()),
             ..Default::default()
@@ -8063,10 +8116,11 @@ mod tests {
             "The Pit",
             &format!("  type: location\n  in: {{id: {city}}}\n  aliases: [Dock]"),
         );
-        let gravel = entry_note(
+        let gravel = world_file(
             Uuid::new_v4(),
             "Gravel",
-            "  type: npc\n  aliases: [Champion]\n  status: alive",
+            "  type: npc\n  aliases: [Champion]\n  status: alive\n  in: '[[The Pit]]'",
+            "He keeps the reliquary.",
         );
         let (_dir, campaign) = campaign_with(&[
             ("Locations/Ixdoash.md", city_note.as_str()),
@@ -8112,6 +8166,77 @@ mod tests {
         assert_eq!(index.place_suggestions("por").collect::<Vec<_>>(), ["Port"]);
         // Search narrows the page, and a whole note's words count.
         assert_eq!(index.world_groups("champion").len(), 1);
+
+        let op = filters::Op::In;
+        let found = index.filter_options(op).find("old port", &[]);
+        let rows = op.rows(&index, &found, 0..found.len(), "old port");
+        assert_eq!(
+            rows.iter()
+                .map(|row| (
+                    row.label.as_str(),
+                    row.value.as_str(),
+                    row.detail.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [("Old Port → Ixdoash", "Ixdoash", None)],
+            "an alias offers its owner and inserts the canonical name without a redundant path"
+        );
+        let mixed = "in:\"Old Port\" TYPE:Npc RELIQUARY";
+        assert!(
+            index.search(mixed) == [gravel]
+                && index.world_groups(mixed)[&(0, "NPCs".into())] == [(gravel, 0)],
+            "Lookup and World apply the same nested Place, alias, type and words"
+        );
+        assert!(
+            index.search("in:Ixdoash type:npc missing").is_empty()
+                && index.search("in:Ixdoash type:npc type:location").is_empty(),
+            "every predicate must match, including repeated types and the free text"
+        );
+        assert!(
+            index.search("mentions:Champion").is_empty(),
+            "the session is outside World"
+        );
+
+        // A plain note gains a mention by alias and a link to another plain note.
+        let path = "Notes/Old.md";
+        std::fs::write(
+            campaign.path.join(path),
+            "The champion spoke.\n\n[[Rumours]]\n",
+        )
+        .unwrap();
+        let edited = index
+            .followed(&[path.to_owned()].into_iter().collect())
+            .unwrap();
+        let old = edited.position(world::note_id(path)).unwrap();
+        assert!(
+            edited.search("mentions:Gravel mentions:Rumours") == [old]
+                && edited.search("mentions:Gravel in:Ixdoash").is_empty(),
+            "the edited plain note mentions both targets without acquiring a Place"
+        );
+
+        let mut lookup = Lookup {
+            campaign: Some(campaign),
+            index: Some(Arc::new(edited)),
+            ..Default::default()
+        };
+        lookup.set_query(mixed);
+        assert!(
+            lookup.current == Some(gravel) && lookup.result_row(0).unwrap().terms == ["reliquary"],
+            "Lookup opens the match and marks only the free words"
+        );
+        for query in [
+            "in:Dock",
+            "in:\"Old Port",
+            "type:",
+            "mentions:Gravel absent",
+        ] {
+            lookup.set_query(query);
+            assert_eq!(
+                (lookup.match_count(), lookup.new_name()),
+                (0, None),
+                "{query} offers no result and no new title"
+            );
+        }
     }
 
     fn flat_note(name: &str, fields: &str, body: &str) -> String {
@@ -8216,6 +8341,21 @@ mod tests {
         assert_eq!(
             names(&index.mentions_of(id("Horn Rings"))),
             ["Setting", "Zarel"]
+        );
+        assert_eq!(
+            names(&index.search("mentions:\"Horn Rings\"")),
+            ["Setting", "Zarel"],
+            "the filter lists each source from World lines once"
+        );
+        assert_eq!(
+            names(&index.search("type:\"CITY guard\"")),
+            ["Bell Watch", "Night Watch"],
+            "type matches both spellings of this custom type"
+        );
+        assert_eq!(
+            names(&index.search("in:\"The Arena\" mentions:\"Horn Rings\" type:npc")),
+            ["Zarel"],
+            "all three filters can select a single note without a text query"
         );
 
         // Summary: the first paragraph, in Lookup rows and under a link.
@@ -9322,6 +9462,11 @@ mod tests {
             filter.toggle(creature_filter::Facet::WorldTag, "Guard");
             let looked_up = || creature_filter::FACT_VALUES_READ.with(std::cell::Cell::get);
             let from = looked_up();
+            assert_eq!(
+                ranked("type:npc gate", &|query| index.search(query).len()),
+                (3, 3),
+                "a typed filter reads only the three guards, even for a word every note contains"
+            );
             let mut row = Vec::new();
             for search in ["", "gate"] {
                 let (read, found) = ranked(search, &|search| {
@@ -9497,7 +9642,11 @@ mod tests {
             let fresh = indexed() - at;
             let lists = |index: &ContentIndex| {
                 let choices = index.world_lists();
-                choices.notes.len() + choices.places.len() + choices.creatures.len()
+                let filters: usize = filters::Op::ALL
+                    .iter()
+                    .map(|&op| index.filter_options(op).len())
+                    .sum();
+                choices.notes.len() + choices.places.len() + choices.creatures.len() + filters
             };
             assert_eq!(first.world_lists().notes.len(), size);
             // World and equally ranked Lookup hits share the Library's number order.

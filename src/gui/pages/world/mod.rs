@@ -1,5 +1,4 @@
-//! The World page: one list of the
-//! campaign's notes and entries, and the reader of the one that is open.
+//! The World page shows the campaign's notes and their reader, or a canvas.
 //!
 //! The view keeps no World state of its own. It reads `root.app.world_page` (the page's state,
 //! `world::page::WorldPage`) through its view API, draws it, and calls its acts
@@ -8,7 +7,7 @@
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::page::Layout;
+use crate::world::page::{Layout, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div, px,
@@ -131,6 +130,7 @@ pub(crate) fn render(
     };
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
+    super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));
     let list_width = if directory {
@@ -164,19 +164,28 @@ pub(crate) fn render(
         .as_ref()
         .is_some_and(|index| root.app.world_page.is_empty(index));
     let header = header(root, index.as_deref(), empty, window, cx);
-    let page = div()
-        .key_context("World")
-        .on_action(cx.listener(escape))
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(header);
+    let page = if empty {
+        div().key_context("World")
+    } else {
+        kit::tabs::scope_with(div(), "World", "world-view")
+    }
+    .on_action(cx.listener(escape))
+    .flex()
+    .flex_col()
+    .size_full()
+    .child(header);
     let Some(index) = index else {
         // The notes are still loading.
         return page
             .child(kit::secondary_text("Loading notes…"))
             .into_any_element();
     };
+    if root.app.world_page.view() == View::Canvases {
+        let canvas = panes::render(root, &campaign, &index, window, cx);
+        return page
+            .child(div().flex_1().min_h_0().child(canvas))
+            .into_any_element();
+    }
     if empty {
         return page
             .child(super::page_empty(
@@ -234,7 +243,10 @@ pub(crate) fn render(
 /// Escape on the page: an open picker closes, else the root's Escape goes on (Lookup, the notes
 /// panel).
 fn escape(root: &mut SplatRoot, _: &Escape, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if !kit::field::clears_on_escape(window) && root.app.world_page.reader.escape() {
+    if root.app.world_page.view() != View::Canvases
+        && !kit::field::clears_on_escape(window)
+        && root.app.world_page.reader.escape()
+    {
         cx.notify();
     } else {
         cx.propagate();
@@ -283,15 +295,26 @@ fn header(
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
     let mut actions = Vec::new();
-    if !empty {
+    let canvases = root.app.world_page.view() == View::Canvases;
+    if empty {
+        actions.push(
+            kit::Button::quiet("world-canvases", "Canvases")
+                .on_click(kit::clicked(cx, |root| root.app.world_page.show_canvases()))
+                .into(),
+        );
+    } else {
         actions.push(
             kit::Segmented::new(
                 "world-view",
-                ["Outline", "Directory", "Storylines"],
-                match root.app.world_page.layout() {
-                    Layout::Storylines | Layout::Reminders => 2,
-                    Layout::Directory(_) => 1,
-                    _ => 0,
+                ["Outline", "Directory", "Storylines", "Canvases"],
+                if canvases {
+                    3
+                } else {
+                    match root.app.world_page.layout() {
+                        Layout::Storylines | Layout::Reminders => 2,
+                        Layout::Directory(_) => 1,
+                        _ => 0,
+                    }
                 },
             )
             .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
@@ -302,10 +325,13 @@ fn header(
                         root.app.world_page.show_journal(&index)
                     }
                 }
+                3 => root.app.world_page.show_canvases(),
                 _ => {}
             }))
             .into(),
         );
+    }
+    if !empty && !canvases {
         actions.push(new_menu("world-new", index.is_none(), false, cx).into());
     }
     if let (Some(fixing), Some(index)) = (fixing, index) {

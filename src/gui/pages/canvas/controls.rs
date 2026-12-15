@@ -1,7 +1,7 @@
 //! Canvas controls stay outside the scroll plane. The same card picker
 //! reveals a hidden card and chooses the far end of a new arrow.
 use super::{
-    Input, Mode, State, actions, board, choose_card, properties, selected, title, viewport,
+    Input, Mode, Purpose, State, actions, board, choose_card, properties, selected, title, viewport,
 };
 use crate::design::memo::Revision;
 use crate::design::outcome::{Messages, PaneFrame};
@@ -11,7 +11,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Wind
 use std::ops::Range;
 use std::rc::Rc;
 
-pub(super) const TABS: &str = "session-canvas-tabs";
+pub(super) const TABS: &str = "campaign-canvas-tabs";
 
 #[derive(Clone, Copy)]
 enum List {
@@ -38,7 +38,6 @@ impl kit::PickerSource<SplatRoot> for List {
         match self {
             Self::Canvases => root
                 .pages
-                .sessions
                 .canvas
                 .names
                 .iter()
@@ -97,7 +96,7 @@ impl kit::PickerSource<SplatRoot> for List {
 }
 
 fn switch(root: &mut SplatRoot, name: String) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     state.load(name);
 }
 
@@ -107,7 +106,7 @@ fn tabs(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &root.pages.sessions.canvas;
+    let state = &root.pages.canvas;
     let Some(current) = &state.active.current else {
         return div().into_any_element();
     };
@@ -141,9 +140,9 @@ fn tabs(
 }
 
 fn name(root: &mut SplatRoot) {
-    root.pages.sessions.canvas.reset();
-    root.pages.sessions.canvas.mode = Mode::Form {
-        field: Input::Name,
+    root.pages.canvas.reset();
+    root.pages.canvas.mode = Mode::Form {
+        purpose: Purpose::Field(Input::Name),
         focus: true,
     };
 }
@@ -151,7 +150,7 @@ fn name(root: &mut SplatRoot) {
 /// Drafts can be resumed from a different canvas after a restart. Naming
 /// both the board and the label also distinguishes arrows with the same ends.
 fn parked(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let state = &root.pages.sessions.canvas;
+    let state = &root.pages.canvas;
     let (Input::Arrow { .. }, _) = state.pending.last_key_value()? else {
         return None;
     };
@@ -178,8 +177,8 @@ fn parked(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                     .on_click(move |_, _, cx| {
                         let _ = entity.update(cx, |root, cx| {
                             switch(root, board.clone());
-                            root.pages.sessions.canvas.mode = Mode::Form {
-                                field: field.clone(),
+                            root.pages.canvas.mode = Mode::Form {
+                                purpose: Purpose::Field(field.clone()),
                                 focus: true,
                             };
                             cx.notify();
@@ -193,8 +192,22 @@ fn parked(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
 }
 
 fn submit(root: &mut SplatRoot) {
-    let state = &mut root.pages.sessions.canvas;
-    state.error = state.submit().err();
+    let state = &mut root.pages.canvas;
+    let note = match &state.mode {
+        Mode::Form {
+            purpose: Purpose::WithNote(note),
+            ..
+        } => Some(note.clone()),
+        _ => None,
+    };
+    match state.submit() {
+        Ok(()) => {
+            if let Some(note) = note {
+                super::from_world(root, &note);
+            }
+        }
+        Err(reason) => state.error = Some(reason),
+    }
 }
 
 fn form(
@@ -203,9 +216,18 @@ fn form(
     focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let state = &root.pages.sessions.canvas;
+    let state = &root.pages.canvas;
     let (heading, label, commit) = match &field {
-        Input::Name => ("New canvas".to_owned(), "Canvas name", "Create canvas"),
+        Input::Name => {
+            let title = match &state.mode {
+                Mode::Form {
+                    purpose: Purpose::WithNote(note),
+                    ..
+                } => format!("New canvas for {}", note.name),
+                _ => "New canvas".to_owned(),
+            };
+            (title, "Canvas name", "Create canvas")
+        }
         Input::Arrow { from, to, .. } => (
             format!("{} → {}", title(root, from), title(root, to)),
             "Arrow label (optional)",
@@ -220,8 +242,9 @@ fn form(
         .placeholder(label)
         .focus(focus)
         .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
-            let state = &mut root.pages.sessions.canvas;
-            if let Mode::Form { field, .. } = &state.mode {
+            let state = &mut root.pages.canvas;
+            if let Mode::Form { purpose, .. } = &state.mode {
+                let field = purpose.field();
                 if words.is_empty() {
                     Rc::make_mut(&mut state.pending).remove(field);
                 } else {
@@ -259,7 +282,7 @@ fn form(
 }
 
 fn remove(root: &mut SplatRoot, id: &str) {
-    let state = &mut root.pages.sessions.canvas;
+    let state = &mut root.pages.canvas;
     let Some(tab) = state.tab_mut() else { return };
     match tab.board.remove_card(id) {
         Ok(()) => {
@@ -319,8 +342,8 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
                     .compact()
                     .blocked((board.cards().len() < 2).then_some("Add a second note first."))
                     .on_click(cx.listener(|root, event: &gpui::ClickEvent, window, cx| {
-                        root.pages.sessions.canvas.reset();
-                        root.pages.sessions.canvas.mode = Mode::Target;
+                        root.pages.canvas.reset();
+                        root.pages.canvas.mode = Mode::Target;
                         if matches!(event, gpui::ClickEvent::Keyboard(_)) {
                             kit::picker::open("canvas-cards", window, cx);
                         }
@@ -355,12 +378,12 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    if let Mode::Form { field, focus } = &mut root.pages.sessions.canvas.mode {
-        let field = field.clone();
+    if let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode {
+        let field = purpose.field().clone();
         let focus = std::mem::take(focus);
         return form(root, field, focus, cx);
     }
-    let first = root.pages.sessions.canvas.names.is_empty();
+    let first = root.pages.canvas.names.is_empty();
     let mut head = kit::h_flex().gap(XS).flex_none();
     let new = kit::Button::quiet("canvas-new", "New canvas")
         .icon(icons::ADD)
@@ -387,15 +410,15 @@ pub(super) fn render(
     head = head.child(
         kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases").on_click(
             kit::clicked(cx, |root| {
-                root.pages.sessions.canvas.reload();
+                root.pages.canvas.reload();
             }),
         ),
     );
     let mut controls = kit::v_flex().gap(XS).flex_none().child(head);
-    if board(root).is_some() && !matches!(root.pages.sessions.canvas.mode, Mode::Search { .. }) {
+    if board(root).is_some() && !matches!(root.pages.canvas.mode, Mode::Search { .. }) {
         controls = controls.child(card_controls(root, width, cx));
     }
-    if matches!(root.pages.sessions.canvas.mode, Mode::Browse) {
+    if matches!(root.pages.canvas.mode, Mode::Browse) {
         controls = controls.children(parked(root, cx));
     }
     controls.into_any_element()
@@ -423,7 +446,7 @@ pub(super) fn footer(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let mut lines = Vec::new();
-    let state = &root.pages.sessions.canvas;
+    let state = &root.pages.canvas;
     for why in [&state.read_error, &state.error].into_iter().flatten() {
         lines.push(
             kit::Message::new(kit::Tone::Error, why.clone())
@@ -448,7 +471,7 @@ pub(super) fn footer(
                 scope,
                 messages.into_plain(),
                 kit::messages::handler(cx, |root, press, _, cx| {
-                    let state = &mut root.pages.sessions.canvas;
+                    let state = &mut root.pages.canvas;
                     if let Some(ticket) = press.ticket {
                         state.error = undo(state, ticket).err();
                         cx.notify();

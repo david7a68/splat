@@ -9,8 +9,10 @@
 use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
+use crate::gui::pages::filters;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
+use crate::lookup::filters::Query;
 use crate::world::page::{Layout, ListRow, Scope, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
@@ -218,6 +220,14 @@ pub(super) fn after_delete(root: &mut SplatRoot, id: uuid::Uuid) {
     }
 }
 
+/// Only the free words can produce a match line or marks in a title.
+fn terms(search: &str) -> Rc<Vec<String>> {
+    Rc::new(crate::matching::search_terms(
+        &Query::parse(search).text,
+        true,
+    ))
+}
+
 /// The list column.
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -275,14 +285,14 @@ pub(super) fn render(
         root.pages.lists.rebuilt(&place);
         let cache = &mut root.pages.world.list;
         let searching = !key.search.trim().is_empty();
-        let terms = Rc::new(crate::matching::search_terms(&key.search, true));
+        let terms = terms(&key.search);
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty()
             && (after.is_empty() || searching || !key.filter.is_empty() || layout.stories())
         {
             rows.push(Flat::Nothing(if searching {
-                crate::design::no_matches("notes")
+                filters::empty(&key.search, Some(index), "notes")
             } else if !key.filter.is_empty() {
                 crate::design::no_matches!("notes", "Clear the filters to see all notes.")
                     .to_owned()
@@ -486,27 +496,29 @@ pub(super) fn render(
         }))
         .into_any_element(),
     };
+    let field = kit::TextField::new("world-search", search)
+        .search()
+        .clearable("world-search-clear", "Clear world search")
+        .placeholder("Find a note…")
+        .name("Search the world")
+        .on_change(on_words(cx, |root, words| {
+            root.app.world_page.set_search(words);
+        }));
+    let (search, actions) = filters::world(
+        field,
+        &keys,
+        width - kit::ListDetail::LIST_GUTTER,
+        window,
+        cx,
+    );
     kit::v_flex()
         .size_full()
+        .child(div().pb(theme::XS).child(search))
         .child(
-            // The clear button takes the same space from the first character.
-            kit::h_flex()
-                .gap(theme::S)
+            div()
                 .pb(theme::XS)
-                .child(div().flex_1().min_w_0().child({
-                    let field = kit::TextField::new("world-search", search.clone())
-                        .search()
-                        .clearable("world-search-clear", "Clear world search")
-                        .placeholder("Find a note…")
-                        .name("Search the world")
-                        .on_change(on_words(cx, |root, words| {
-                            root.app.world_page.set_search(words);
-                        }));
-                    // Down from the search goes into the list (`kit::Keys`).
-                    keys.field(field, cx)
-                })),
+                .child(filter_bar.beside(tools).search_actions(actions)),
         )
-        .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
             |column, name| {
@@ -577,7 +589,7 @@ fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], b
 fn refold(root: &mut SplatRoot, index: &ContentIndex) {
     let cache = &mut root.pages.world.list;
     let page = &mut root.app.world_page;
-    let terms = Rc::new(crate::matching::search_terms(page.search(), true));
+    let terms = terms(page.search());
     let mut rows = std::mem::take(Rc::make_mut(&mut cache.rows));
     let mut at = 0;
     while at < rows.len() {
