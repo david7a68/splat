@@ -6781,7 +6781,8 @@ mod tests {
             act: created.act,
         };
         assert!(
-            file.remove(&moved).is_err(),
+            file.remove(texts::WorldNotes::default().texts(), &moved)
+                .is_err(),
             "A copied folder cannot remove the original note"
         );
         // A typed note starts from the template named for its type, filled when it is made. Its

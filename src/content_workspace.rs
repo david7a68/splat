@@ -3162,7 +3162,14 @@ pub struct CopyPlan {
     source_text: String,
     dependency_files: Vec<(PathBuf, Arc<str>)>,
     pub dependencies: Vec<String>,
-    pub shared: Vec<CopyPlan>,
+    pub shared: Vec<SharedCopy>,
+}
+
+/// A file in the reviewed batch. Only the whole plan can validate and save it.
+#[derive(Serialize, Deserialize)]
+pub struct SharedCopy {
+    pub relative: String,
+    pub text: String,
 }
 
 #[derive(Clone, Copy)]
@@ -3171,8 +3178,6 @@ enum CopyMode {
     Single(Option<Uuid>),
     /// The dialog can offer a review of all required copies.
     Review(Option<Uuid>),
-    /// The planner is already assigning new identities to private dependencies.
-    Sharing,
 }
 
 type SavedCopy = (Entry, FileAct<Option<String>, String>);
@@ -3232,100 +3237,6 @@ impl CopyPlan {
         )
     }
 
-    /// Review all copies before writing any of them. Cycles use the assigned new identities.
-    fn prepare_sharing(
-        source: &CopySource,
-        destination: &Path,
-        name: &str,
-        folder: &str,
-        catalogue: &Catalogue,
-    ) -> Result<Self, String> {
-        let mut entries = BTreeMap::from([(source.entry.id, source.entry.clone())]);
-        let mut queue = VecDeque::from([source.entry.clone()]);
-        while let Some(entry) = queue.pop_front() {
-            for reference in Self::requirements(&entry, catalogue)? {
-                let id = catalogue.resolve(&reference)?;
-                if let std::collections::btree_map::Entry::Vacant(slot) = entries.entry(id) {
-                    let dependency = catalogue.entries[&id].entry.clone();
-                    slot.insert(dependency.clone());
-                    queue.push_back(dependency);
-                }
-            }
-        }
-        let mut copying: BTreeSet<Uuid> = entries
-            .keys()
-            .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private))
-            .copied()
-            .collect();
-        // Copy shared intermediates too when they need a campaign dependency.
-        loop {
-            let before = copying.len();
-            for (id, entry) in &entries {
-                if Self::requirements(entry, catalogue)?
-                    .iter()
-                    .any(|r| catalogue.resolve(r).is_ok_and(|id| copying.contains(&id)))
-                {
-                    copying.insert(*id);
-                }
-            }
-            if before == copying.len() {
-                break;
-            }
-        }
-        copying.remove(&source.entry.id);
-        let mut plan = Self::prepare_inner(
-            source,
-            destination,
-            CopyMode::Sharing,
-            name,
-            folder,
-            catalogue,
-        )?;
-        let mut mapping = vec![(&source.entry, Entry::parse(&plan.relative, &plan.text)?.id)];
-        for id in copying {
-            let entry = &entries[&id];
-            let (path, text) = catalogue
-                .files
-                .get(&id)
-                .ok_or("The required note has no readable file. Reload and try again.")?;
-            let root = path
-                .ancestors()
-                .find(|root| note_path(root, &entry.path).is_ok_and(|candidate| candidate == *path))
-                .ok_or("Required note folder is missing")?;
-            let dependency = CopySource {
-                entry: entry.clone(),
-                text: text.to_string(),
-                root: Some(root.into()),
-                campaign: None,
-            };
-            let copy = Self::prepare_inner(
-                &dependency,
-                destination,
-                CopyMode::Sharing,
-                &entry.name,
-                folder,
-                catalogue,
-            )?;
-            mapping.push((entry, Entry::parse(&copy.relative, &copy.text)?.id));
-            plan.shared.push(copy);
-        }
-        let redirects = Redirects::new(mapping);
-        plan.text = redirects.apply(&plan.text)?;
-        for dependency in &mut plan.shared {
-            dependency.text = redirects.apply(&dependency.text)?;
-        }
-        let mut paths = BTreeSet::new();
-        for p in std::iter::once(&plan).chain(plan.shared.iter()) {
-            if !paths.insert(&p.relative) {
-                return Err(
-                    "Two copies need the same file name. Rename a source note before sharing."
-                        .into(),
-                );
-            }
-        }
-        Ok(plan)
-    }
-
     fn prepare_inner(
         source: &CopySource,
         destination: &Path,
@@ -3334,29 +3245,25 @@ impl CopyPlan {
         folder: &str,
         catalogue: &Catalogue,
     ) -> Result<Self, String> {
-        if ["package", "campaign", "reference"].contains(&source.entry.kind.as_str()) {
-            return Err("Copy a content entry, not an owner manifest or source archive.".into());
-        }
-        if name.trim().is_empty()
-            || name.contains(['/', '\\', '\n', '\r'])
-            || [".", ".."].contains(&name)
-        {
-            return Err("Enter a note name without path separators or line breaks.".into());
-        }
+        Self::check_name(&source.entry, name)?;
         let mut dependencies = BTreeSet::new();
-        let mut queue = VecDeque::from([source.entry.clone()]);
+        let mut queue = VecDeque::from([&source.entry]);
         let mut seen = BTreeSet::from([source.entry.id]);
+        let mut required_by = BTreeMap::<Uuid, Vec<Uuid>>::new();
+        let mut sharing = false;
         while let Some(entry) = queue.pop_front() {
-            for reference in Self::requirements(&entry, catalogue)? {
+            for reference in Self::requirements(entry, catalogue)? {
                 let id = catalogue.resolve(&reference)?;
-                // Its own structured references follow the copy, below.
-                if id == source.entry.id {
+                // Keep every edge, even one that closes a cycle or joins two branches.
+                if matches!(mode, CopyMode::Review(_)) {
+                    required_by.entry(id).or_default().push(entry.id);
+                }
+                if !seen.insert(id) {
                     continue;
                 }
                 let dependency = &catalogue.entries[&id];
                 if dependency.private {
                     match mode {
-                        CopyMode::Sharing => {}
                         CopyMode::Single(owner) | CopyMode::Review(owner)
                             if owner == Some(dependency.owner) => {}
                         CopyMode::Single(_) => {
@@ -3365,27 +3272,118 @@ impl CopyPlan {
                                 source.entry.name, dependency.entry.name
                             ));
                         }
-                        CopyMode::Review(_) => {
-                            return Self::prepare_sharing(
-                                source,
-                                destination,
-                                name,
-                                folder,
-                                catalogue,
-                            );
-                        }
+                        CopyMode::Review(_) => sharing = true,
                     }
                 }
                 dependencies.insert(dependency.entry.name.clone());
-                if seen.insert(id) {
-                    queue.push_back(dependency.entry.clone());
-                }
+                queue.push_back(&dependency.entry);
             }
         }
-        let (_, mut text) = fresh_copy(&source.text, &source.entry, name.trim())?;
+        let (id, file) = Self::copy_file(&source.entry, &source.text, destination, name, folder)?;
+        let mut plan = Self {
+            root: destination.into(),
+            shared: Vec::new(),
+            relative: file.relative,
+            text: file.text,
+            dependency_files: seen
+                .iter()
+                .filter_map(|id| catalogue.files.get(id).cloned())
+                .collect(),
+            dependencies: dependencies.into_iter().collect(),
+            source_path: source
+                .root
+                .as_ref()
+                .map(|r| note_path(r, &source.entry.path))
+                .transpose()?,
+            source_text: source.text.clone(),
+        };
+        if sharing {
+            // Copy the private entries and every intermediate that needs one.
+            let mut copying: BTreeSet<_> = seen
+                .into_iter()
+                .filter(|id| catalogue.entries.get(id).is_some_and(|e| e.private))
+                .collect();
+            let mut pending = VecDeque::from_iter(copying.iter().copied());
+            while let Some(id) = pending.pop_front() {
+                for &parent in required_by.get(&id).into_iter().flatten() {
+                    if copying.insert(parent) {
+                        pending.push_back(parent);
+                    }
+                }
+            }
+            copying.remove(&source.entry.id);
+            plan.prepare_sharing(&source.entry, id, folder, catalogue, copying)?;
+        }
+        Ok(plan)
+    }
+
+    /// Assign all new identities before redirecting links, including cycles.
+    fn prepare_sharing(
+        &mut self,
+        source: &Entry,
+        new_id: Uuid,
+        folder: &str,
+        catalogue: &Catalogue,
+        copying: BTreeSet<Uuid>,
+    ) -> Result<(), String> {
+        let mut mapping = vec![(source, new_id)];
+        for id in copying {
+            let entry = &catalogue.entries[&id].entry;
+            let (path, text) = catalogue
+                .files
+                .get(&id)
+                .ok_or("The required note has no readable file. Reload and try again.")?;
+            if !path
+                .ancestors()
+                .any(|root| note_path(root, &entry.path).is_ok_and(|candidate| candidate == *path))
+            {
+                return Err("Required note folder is missing".into());
+            }
+            Self::check_name(entry, &entry.name)?;
+            let (id, file) = Self::copy_file(entry, text, &self.root, &entry.name, folder)?;
+            mapping.push((entry, id));
+            self.shared.push(file);
+        }
+        let redirects = Redirects::new(mapping);
+        self.text = redirects.apply(&self.text)?;
+        for dependency in &mut self.shared {
+            dependency.text = redirects.apply(&dependency.text)?;
+        }
+        let mut paths = BTreeSet::from([&self.relative]);
+        for file in &self.shared {
+            if !paths.insert(&file.relative) {
+                return Err(
+                    "Two copies need the same file name. Rename a source note before sharing."
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_name(entry: &Entry, name: &str) -> Result<(), String> {
+        if ["package", "campaign", "reference"].contains(&entry.kind.as_str()) {
+            return Err("Copy a content entry, not an owner manifest or source archive.".into());
+        }
+        if name.trim().is_empty()
+            || name.contains(['/', '\\', '\n', '\r'])
+            || [".", ".."].contains(&name)
+        {
+            return Err("Enter a note name without path separators or line breaks.".into());
+        }
+        Ok(())
+    }
+
+    fn copy_file(
+        entry: &Entry,
+        source_text: &str,
+        destination: &Path,
+        name: &str,
+        folder: &str,
+    ) -> Result<(Uuid, SharedCopy), String> {
+        let (id, mut text) = fresh_copy(source_text, entry, name.trim())?;
         // Preserve the full original body and source citations; append attribution for bundled material.
-        if source
-            .entry
+        if entry
             .key
             .as_ref()
             .is_some_and(|k| k.starts_with("dnd2024:"))
@@ -3407,32 +3405,18 @@ impl CopyPlan {
             );
         }
         Entry::parse(&relative, &text)?;
-        Ok(Self {
-            root: destination.into(),
-            shared: Vec::new(),
-            relative,
-            text,
-            dependency_files: seen
-                .iter()
-                .filter_map(|id| catalogue.files.get(id).cloned())
-                .collect(),
-            dependencies: dependencies.into_iter().collect(),
-            source_path: source
-                .root
-                .as_ref()
-                .map(|r| note_path(r, &source.entry.path))
-                .transpose()?,
-            source_text: source.text.clone(),
-        })
+        Ok((id, SharedCopy { relative, text }))
     }
+
     fn validate(&self) -> Result<(), String> {
-        if note_path(&self.root, &self.relative)?.exists() {
-            return Err(
-                "A note already exists at this destination. Review the copies again.".into(),
-            );
-        }
-        for dependency in &self.shared {
-            dependency.validate()?;
+        for relative in
+            std::iter::once(&self.relative).chain(self.shared.iter().map(|f| &f.relative))
+        {
+            if note_path(&self.root, relative)?.exists() {
+                return Err(
+                    "A note already exists at this destination. Review the copies again.".into(),
+                );
+            }
         }
         for (path, original) in &self.dependency_files {
             if fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?
@@ -3491,20 +3475,24 @@ impl CopyPlan {
         &self,
         changes: &mut Vec<Change<Option<String>, String>>,
     ) -> Result<Entry, String> {
+        let mut add = |relative: &str, text: &str| -> Result<Entry, String> {
+            let path = note_path(&self.root, relative)?;
+            let folder = path.parent().ok_or("Missing destination folder")?;
+            fs::create_dir_all(folder)
+                .map_err(splat_content::file_fault::on_make_folder(folder))?;
+            let entry = Entry::parse(relative, text)?;
+            writable(Some(&self.root), &path).map_err(|e| e.note_words(relative))?;
+            changes.push(Change {
+                path,
+                before: None,
+                after: text.to_owned(),
+            });
+            Ok(entry)
+        };
         for dependency in &self.shared {
-            dependency.prepare_files(changes)?;
+            add(&dependency.relative, &dependency.text)?;
         }
-        let path = note_path(&self.root, &self.relative)?;
-        let folder = path.parent().ok_or("Missing destination folder")?;
-        fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
-        let entry = Entry::parse(&self.relative, &self.text)?;
-        writable(Some(&self.root), &path).map_err(|e| e.note_words(&self.relative))?;
-        changes.push(Change {
-            path,
-            before: None,
-            after: self.text.clone(),
-        });
-        Ok(entry)
+        add(&self.relative, &self.text)
     }
 }
 
@@ -4231,6 +4219,63 @@ mod tests {
             "Other words",
             "Undo leaves the unrelated note"
         );
+    }
+
+    #[test]
+    fn sharing_follows_a_cycle_once_and_copies_the_public_intermediates() {
+        use content::formats::{READABLE_VISITS, Readable};
+
+        let dir = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let mut catalogue = Catalogue::default();
+        let owner = Uuid::new_v4();
+        let mut note = |name: &str, target: &str, private| {
+            let text = patch_fields(
+                &note_text(name, "rule", None),
+                &[(
+                    "splat_requires",
+                    Some(Value::Sequence(vec![format!("[[{target}]]").into()])),
+                )],
+            )
+            .unwrap();
+            let entry = Entry::parse(&format!("{name}.md"), &text).unwrap();
+            let path = dir.path().join(&entry.path);
+            fs::write(&path, &text).unwrap();
+            catalogue
+                .files
+                .insert(entry.id, (path, text.as_str().into()));
+            catalogue.insert(entry.clone(), owner, private).unwrap();
+            CopySource {
+                entry,
+                text,
+                root: Some(dir.path().into()),
+                campaign: None,
+            }
+        };
+        let source = note("Orders", "Watch", false);
+        note("Watch", "Route", false);
+        note("Route", "Hideout", false);
+        note("Hideout", "Orders", true);
+        catalogue.links = Readable::new(catalogue.entries.values().map(|e| &e.entry));
+        let before = READABLE_VISITS.get();
+        let plan =
+            CopyPlan::review(&source, destination.path(), None, "Copy", "", &catalogue).unwrap();
+        assert!(
+            READABLE_VISITS.get() - before <= 2 * catalogue.entries.len(),
+            "Resolve each link once and index each replacement once"
+        );
+        let mut next = plan.save().unwrap();
+        for name in ["Watch", "Route", "Hideout", "Copy"] {
+            let path = format!("{name}.md");
+            let text = fs::read_to_string(destination.path().join(&path)).unwrap();
+            let target = Entry::parse(&path, &text).unwrap();
+            assert_eq!(
+                content::required_references(&next).or_stop().unwrap(),
+                [Reference::Id(target.id)],
+                "Each copied link points to the next file in the cycle"
+            );
+            next = target;
+        }
     }
 
     #[test]
