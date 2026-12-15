@@ -6812,7 +6812,8 @@ impl Sessions {
     /// The empty page's footer (no session left): the deleted sessions' results with their Undo.
     fn deleted_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
         let mut messages = Messages::new();
-        if let Some(notice) = self.notice()
+        if self.selected.is_none()
+            && let Some(notice) = self.notice()
             && notice.session.is_none()
             && !notice.arrived
             && notice.tone == Tone::Error
