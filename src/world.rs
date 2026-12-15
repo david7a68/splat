@@ -4714,11 +4714,18 @@ impl Reader {
         {
             return;
         }
-        let unread = fields::unread_groups(&item.entry);
+        let source = if item.entry.flags.is_empty() && !self.group_error {
+            None
+        } else {
+            read()
+        };
+        let unread = source
+            .as_ref()
+            .and_then(|_| fields::unread_groups(&item.entry));
         if self.group_error
             && unread.is_none()
-            && read().is_some_and(|file| {
-                Entry::parse(&item.entry.path, &file)
+            && source.as_ref().is_some_and(|file| {
+                Entry::parse(&item.entry.path, file)
                     .is_ok_and(|entry| fields::unread_groups(&entry).is_none())
             })
         {
