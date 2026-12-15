@@ -12,7 +12,7 @@ pub(crate) mod sync_editor;
 pub(crate) mod tests;
 
 use crate::gui::kit::{self, Button, Link};
-use crate::gui::theme::colors;
+use crate::gui::theme::{L, LIST_MEASURE, S, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party::combat_sync::view::RestOpen;
@@ -47,8 +47,9 @@ pub struct State {
     /// The party bar's `N more`, a keyboard stop.
     pub(crate) more_focus: Option<gpui::FocusHandle>,
     hovered_bar: Option<gpui::ElementId>,
-    /// The member list's keys and scroll (`kit::KeyList`).
-    pub(crate) members: crate::gui::kit::KeyList,
+    /// The ribbon owns its horizontal offset and keyboard selection.
+    pub(crate) members: list::Ribbon,
+    filter: sheet::Filter,
     inventory: kit::KeyList,
     catalog: kit::KeyList,
     stacks: kit::KeptIndex,
@@ -90,6 +91,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     if state.reading != selected {
         state.reading = selected;
         state.search.clear();
+        state.filter = sheet::Filter::Closed;
     }
 }
 
@@ -195,15 +197,15 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let widths = Widths::new(root.page_width(window, cx), cx);
-    inventory::show(root, widths.beside_inventory(), window, cx);
+    let widths = Widths::new(root.page_width(window, cx));
+    inventory::show(root, !widths.narrow(), window, cx);
     let header = PartyHeader::of(
         &root.app.party,
         connected,
         linked,
         !reviewing
-            && (!root.pages.party.inventory_view.visible() || widths.beside_inventory())
-            && (!widths.narrow() || root.app.party_sheet_open),
+            && (!widths.narrow()
+                || (root.app.party_sheet_open && !root.pages.party.inventory_view.visible())),
     );
     let color = match header.icon {
         icons::BUSY => c.connection.busy,
@@ -256,9 +258,10 @@ pub(crate) fn render(
         }
     }
     actions.push(context.into());
+    let jump = (!reviewing && root.app.party.has_members()).then(|| list::jump(root, window, cx));
     let page = kit::v_flex()
         .size_full()
-        .child(kit::page_header("Party", None, actions));
+        .child(kit::page_header_with("Party", jump, actions));
     let history = kit::messages::Footer::new("party-footer", window, cx);
     let lines = {
         let crate::Splat {
@@ -365,37 +368,33 @@ pub(crate) fn render(
     .into_any_element()
 }
 
-const ROSTER: std::ops::Range<gpui::Pixels> = px(384.0)..px(694.0);
-
+/// Measure the room left by the rail and any open side panel. The ribbon never
+/// participates in this calculation, even when it has more members than fit.
+#[derive(Clone, Copy)]
 struct Widths {
     room: gpui::Pixels,
-    roster: kit::ListSize,
-    list_room: gpui::Pixels,
-    sheet_room: gpui::Pixels,
 }
 
 impl Widths {
-    fn new(room: gpui::Pixels, cx: &gpui::App) -> Self {
-        // The roster takes about half the page unless the DM has dragged its edge.
-        let limit =
-            (room - kit::ListDetail::DETAIL_GUTTER - FORM_LEAST).clamp(ROSTER.start, ROSTER.end);
-        let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, limit);
-        let roster = kit::ListSize::new(kit::edge::MEMBERS, list_width, ROSTER.start..limit);
-        let drawn = roster.width(cx);
-        Self {
-            room,
-            roster,
-            list_room: drawn - kit::ListDetail::LIST_GUTTER,
-            sheet_room: room - drawn - kit::ListDetail::DETAIL_GUTTER,
-        }
+    fn new(room: gpui::Pixels) -> Self {
+        Self { room }
     }
 
     fn narrow(&self) -> bool {
-        self.sheet_room < FORM_LEAST
+        self.room < px(720.)
     }
 
-    fn beside_inventory(&self) -> bool {
-        self.sheet_room >= crate::gui::theme::LIST_MEASURE * 2. + crate::gui::theme::L
+    /// Reserve one stats column. Keep the tab strip at the same x when the
+    /// inventory replaces this column. Wide layouts keep all three panes.
+    fn stats(&self) -> gpui::Pixels {
+        (self.room * 0.45).clamp(px(384.), px(608.))
+    }
+
+    fn inventory_right(&self, count: usize) -> Option<gpui::Pixels> {
+        (self.room >= px(1400.)).then(|| {
+            let fraction = if count >= 12 { 0.46 } else { 0.25 };
+            (self.room * fraction).clamp(px(400.), LIST_MEASURE)
+        })
     }
 }
 
@@ -472,7 +471,7 @@ fn body(
     } else if narrow {
         by_hand::pane(root, cx).or_else(|| {
             (root.app.party_sheet_open && root.app.party.selected_sheet().is_some())
-                .then(|| sheet::view(root, connected, widths.room, window, cx))
+                .then(|| sheet::view(root, connected, widths, None, window, cx))
         })
     } else {
         None
@@ -507,43 +506,46 @@ fn body(
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
     }
-    let list = list::list(root, widths.list_room, window, cx);
-    let sheet = if inventory_open {
-        if widths.beside_inventory() && root.app.party.selected_sheet().is_some() {
-            use crate::gui::theme::{L, LIST_MEASURE};
-            kit::flex_row()
-                .size_full()
-                .gap(L)
-                .child(div().w(LIST_MEASURE).h_full().child(inventory::pane(
-                    root,
-                    LIST_MEASURE,
-                    window,
-                    cx,
-                )))
-                .child(div().flex_1().min_w_0().h_full().child(sheet::view(
-                    root,
-                    connected,
-                    widths.sheet_room - LIST_MEASURE - L,
-                    window,
-                    cx,
-                )))
-                .into_any_element()
-        } else {
-            inventory::pane(root, widths.sheet_room, window, cx)
-        }
+    let ribbon = list::list(root, widths.room, window, cx);
+    let content = if let Some(form) = by_hand::pane(root, cx) {
+        form
+    } else if inventory_open && root.app.party.selected_sheet().is_none() {
+        inventory::pane(root, widths.room, window, cx)
+    } else if inventory_open
+        && let Some(bag) =
+            widths.inventory_right(root.app.party.reader.inventory.count().unwrap_or(0))
+    {
+        let rest = Widths::new(widths.room - bag - L);
+        kit::flex_row()
+            .size_full()
+            .gap(L)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(sheet::view(root, connected, rest, None, window, cx)),
+            )
+            .child(
+                div()
+                    .w(bag)
+                    .flex_none()
+                    .h_full()
+                    .child(inventory::pane(root, bag, window, cx)),
+            )
+            .into_any_element()
     } else {
-        by_hand::pane(root, cx)
-            .unwrap_or_else(|| sheet::view(root, connected, widths.sheet_room, window, cx))
+        let bag = inventory_open.then(|| inventory::pane(root, widths.stats(), window, cx));
+        sheet::view(root, connected, widths, bag, window, cx)
     };
     kit::v_flex()
         .size_full()
         .children(tonight)
-        .child(kit::ListDetail::new("party-columns", widths.roster, list).detail(sheet))
+        .child(ribbon)
+        .child(kit::rule())
+        .child(div().flex_1().min_h_0().pt(S).child(content))
         .into_any_element()
 }
-
-/// The least room of the form made by hand beside the list: its widest line of numbers.
-const FORM_LEAST: gpui::Pixels = px(320.0);
 
 /// The party bar on the Session page while a session is played (`Splat::party_bar`), or `None`.
 /// It also sets `sessions.party_hidden`.

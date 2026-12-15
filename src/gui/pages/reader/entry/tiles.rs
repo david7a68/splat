@@ -3,32 +3,19 @@
 //! for advantage, Ctrl for disadvantage), which the run or the preview stream takes
 //! (`rolls::take_ask`); a spell's open tile opens its entry. Under the tiles, in a run, the armed
 //! action's status and what can follow it; outside a run, the last preview's result.
-use super::OnOpen;
-use crate::gui::kit;
-use crate::gui::theme::TypeFace;
-use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
+use crate::gui::kit::{
+    self,
+    action_tile::{self, Layout, Press},
 };
+use crate::gui::theme::{S, Type, XS, colors};
 use crate::rolls::plain::{self, TileView};
-use crate::rolls::{Chip, RollSource, SpellOccurrence};
+use crate::rolls::{Chip, RollSource};
 use crate::state_context::StateContext;
 use gpui::{
     AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div,
 };
 use splat::content::dice_text::RollLink;
-
-/// What a tile's press does.
-#[derive(Clone)]
-pub enum Press {
-    /// Ask for a roll, with the spell it casts.
-    Roll {
-        link: RollLink,
-        occurrence: Option<SpellOccurrence>,
-    },
-    /// Open this entry (its id, from the reader's links as the view was built).
-    Open(Option<super::EntryLink>),
-}
 
 /// A row of tiles and what is under them, then `S`. `chips` are the rolled tiles' actions, which
 /// say whether one of them is armed or was previewed.
@@ -38,7 +25,6 @@ pub fn tile_row(
     entry: &RollSource,
     (tiles, keys): (Vec<(TileView, Press)>, Vec<super::Keyboard>),
     chips: &[Chip],
-    on_open: Option<OnOpen>,
 ) -> AnyElement {
     if tiles.is_empty() {
         return div().into_any_element();
@@ -54,13 +40,16 @@ pub fn tile_row(
             )
             .enumerate()
             .map(|(at, ((view, press), keys))| {
-                tile(
-                    super::parts::child(id, format!("tile-{at}")),
-                    (view, keys),
-                    press,
-                    (ctx.cloned(), entry.clone()),
-                    on_open.clone(),
-                )
+                let id = super::parts::child(id, format!("tile-{at}"));
+                let name = view.name.clone();
+                let find = keys.as_ref().and_then(|keys| keys.find.as_ref());
+                let element =
+                    action_tile::tile(id.clone(), view, press, ctx, entry, Layout::Row(find));
+                match keys {
+                    Some(keys) => keys.on(element, &name).into_any_element(),
+                    None => kit::focus::stop(element, id, None, kit::focus::Ring::Edge)
+                        .into_any_element(),
+                }
             }),
     );
     let mut block = kit::v_flex().pt(XS).child(row).child(kit::gap(XS));
@@ -120,121 +109,3 @@ pub fn tile_row(
     }
     block.child(kit::gap(S)).into_any_element()
 }
-
-/// One tile: its frame, its icon and name, its keys at the right, its numbers and its facts.
-fn tile(
-    id: ElementId,
-    (view, keys): (TileView, Option<super::Keyboard>),
-    press: Press,
-    (ctx, entry): (Option<StateContext>, RollSource),
-    on_open: Option<OnOpen>,
-) -> AnyElement {
-    let c = colors();
-    let edge = if view.armed { c.accent } else { c.rule };
-    let tip = view.tip.join("\n\n");
-    let name = view.name.clone();
-    let element = div()
-        .id(id.clone())
-        .role(gpui::Role::Button)
-        // As many tiles as fit at their width share a line, and a tile alone on its line takes the
-        // line (never wider than the reader measure), so a damage line does not wrap beside an
-        // empty half of the panel.
-        .flex_grow(1.0)
-        .flex_basis(px(plain::TILE_WIDTH))
-        .min_w(px(48.0))
-        .max_w(READER_MEASURE)
-        .flex()
-        .flex_col()
-        .px(S)
-        .py(XS)
-        .rounded(RADIUS_CONTROL)
-        .border(HAIRLINE_WIDTH)
-        .border_color(edge)
-        .bg(if view.armed { c.selected } else { c.page })
-        .cursor_pointer()
-        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
-        // presses it.
-        .hover(move |s| {
-            if view.armed {
-                s
-            } else {
-                s.border_color(c.focus)
-            }
-        })
-        .aria_label(view.label.clone())
-        .relative()
-        .children(kit::find::row_mark(
-            keys.as_ref().and_then(|keys| keys.find.as_ref()),
-            &id,
-            || {
-                format!(
-                    "{} {} {}",
-                    view.name,
-                    view.detail,
-                    view.facts.as_deref().unwrap_or("")
-                )
-            },
-        ))
-        .child(
-            kit::h_flex()
-                .gap(XS)
-                .h(Type::Strong.line_px())
-                .child(kit::icon(
-                    view.icon,
-                    Type::Body,
-                    if view.armed { c.accent } else { c.text },
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .ty(Type::Strong)
-                        .text_color(c.text)
-                        .truncate()
-                        .child({
-                            let shown =
-                                div().child(kit::markdown::select::label(view.name.clone()));
-                            #[cfg(test)]
-                            let shown = kit::shown_text(shown, &view.name);
-                            shown
-                        }),
-                )
-                .children(
-                    view.keys
-                        .map(|keys| div().ty(Type::Small).text_color(c.faint).child(keys)),
-                ),
-        )
-        .child(kit::secondary_text(view.detail))
-        .children(view.facts.map(kit::secondary_text))
-        .with_tooltip(tip)
-        .on_click(move |_, window, cx| match &press {
-            Press::Roll { link, occurrence } => {
-                if let Some(ctx) = &ctx {
-                    // Named at the press: the reader drawn last is not the one pressed.
-                    let keys = window.modifiers();
-                    plain::ask_pressed_at(
-                        ctx,
-                        &entry,
-                        link,
-                        *occurrence,
-                        keys.shift,
-                        keys.control || keys.platform,
-                    );
-                    window.refresh();
-                }
-            }
-            Press::Open(id) => {
-                if let (Some(on_open), Some(id)) = (&on_open, id) {
-                    on_open(id, window, cx);
-                }
-            }
-        });
-    let element = kit::target(element, name.clone());
-    match keys {
-        Some(keys) => keys.on(element, &name).into_any_element(),
-        // The Party sheet scrolls with the standard focus helper.
-        None => kit::focus::stop(element, id, None, kit::focus::Ring::Edge).into_any_element(),
-    }
-}
-
-use kit::WithTooltip;

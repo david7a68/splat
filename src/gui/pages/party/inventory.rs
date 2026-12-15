@@ -1,7 +1,7 @@
 //! The inventory shares the sheet pane. A quantity stays local until the DM confirms it.
 use super::{Button, SplatRoot, icons, kit};
 use crate::gui::kit::list::TreeRow;
-use crate::gui::theme::{Density, LIST_MEASURE, S, Type, XS, colors};
+use crate::gui::theme::{Density, LIST_MEASURE, MIN_TARGET, S, Type, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
@@ -241,7 +241,7 @@ pub(super) fn pane(
         &state.inventory
     };
     let page = if !adding && let Some(list) = &state.stock_list {
-        ((list.viewport_bounds().size.height / Density::Read.row()).floor() as usize).max(1)
+        ((list.viewport_bounds().size.height / MIN_TARGET).floor() as usize).max(1)
     } else {
         current.page(Density::Read.row(), 8)
     };
@@ -606,7 +606,7 @@ fn stock_row(
     let c = colors();
     let Some(choice) = inv.row(at) else {
         return kit::h_flex()
-            .h(Density::Read.row())
+            .h(MIN_TARGET)
             .px(S + TreeRow::Fold(None).inset(0))
             .gap(S)
             .child(kit::text(Type::Name, c.text, "Loose items"))
@@ -690,7 +690,7 @@ fn stock_row(
                 },
             ));
         return area
-            .when(at > 0, |group| group.pt(S))
+            .when(at > 0, |group| group.pt(XS))
             .child(line)
             .into_any_element();
     }
@@ -731,7 +731,8 @@ fn stock_row(
         at,
         active || pending.is_some(),
         cx,
-    );
+    )
+    .height(MIN_TARGET);
     let indent = if !location_only && inv.containers() > 0 {
         line = TreeRow::Fold(None).compact(line, 1);
         Pixels::ZERO
@@ -774,6 +775,7 @@ fn stock_row(
             0..=u32::MAX.into(),
         )
         .well(well)
+        .compact()
         .review(
             inv.rejected_count(),
             kit::on_edit(cx, move |root, amount| {

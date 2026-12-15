@@ -18,7 +18,7 @@ use crate::rolls::{ArmedAction, ArmedView};
 use crate::state_context::{Slot, StateContext};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use splat::content::dice_text::RollLink;
 
@@ -122,11 +122,20 @@ pub struct RollNumber {
     id: ElementId,
     words: SharedString,
     ty: Type,
-    score: Option<SharedString>,
+    layout: Layout,
     link: RollLink,
     entry: crate::rolls::RollSource,
     roller: Option<usize>,
-    marked: Option<SharedString>,
+}
+
+enum Layout {
+    Number,
+    Score(SharedString),
+    Row {
+        label: gpui::AnyElement,
+        detail: SharedString,
+        column: gpui::Pixels,
+    },
 }
 
 impl RollNumber {
@@ -142,18 +151,32 @@ impl RollNumber {
             words: words.into(),
             ty,
             link,
-            score: None,
+            layout: Layout::Number,
             entry,
             roller: None,
-            marked: None,
         }
     }
 
-    properties! {
-        /// An ability score beside the modifier inside the same button.
-        score(text),
-        /// A fact marked by a dot beside the number, such as proficiency.
-        marked(text),
+    /// An ability score beside the modifier inside the same button.
+    pub fn score(mut self, words: impl Into<SharedString>) -> Self {
+        self.layout = Layout::Score(words.into());
+        self
+    }
+
+    /// The whole row rolls. Keep the number centred in the last column and
+    /// include the row's scores or marks in the accessible name and hover.
+    pub fn row(
+        mut self,
+        label: impl IntoElement,
+        detail: impl Into<SharedString>,
+        column: gpui::Pixels,
+    ) -> Self {
+        self.layout = Layout::Row {
+            label: label.into_any_element(),
+            detail: detail.into(),
+            column,
+        };
+        self
     }
 
     /// The run's row that rolls it, or `None` for a preview.
@@ -176,12 +199,6 @@ impl RenderOnce for RollNumber {
         };
         let control = keyboard.clone();
         let mut hint = crate::rolls::hint(&self.link);
-        if let Some(detail) = &self.marked {
-            hint = format!("{detail}. {hint}");
-        }
-        if let Some(score) = &self.score {
-            hint = format!("{score}. {hint}");
-        }
         let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
         let (link, entry, roller) = (self.link, self.entry, self.roller);
         let shown = div().child(super::markdown::select::label(self.words.clone()));
@@ -191,9 +208,32 @@ impl RenderOnce for RollNumber {
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.accent.opacity(0.6))
             .child(shown);
-        let body = match self.score {
-            Some(score) => super::fact::roll_tile(&score, number),
-            None => number,
+        let row = matches!(self.layout, Layout::Row { .. });
+        let body = match self.layout {
+            Layout::Score(score) => {
+                hint = format!("{score}. {hint}");
+                super::fact::roll_tile(&score, number)
+            }
+            Layout::Row {
+                label,
+                detail,
+                column,
+            } => {
+                if !detail.is_empty() {
+                    hint = format!("{detail}. {hint}");
+                }
+                super::h_flex()
+                    .w_full()
+                    .child(div().flex_1().min_w_0().whitespace_normal().child(label))
+                    .child(
+                        super::h_flex()
+                            .w(column)
+                            .flex_none()
+                            .justify_center()
+                            .child(number),
+                    )
+            }
+            Layout::Number => number,
         };
         let element = div()
             .id(self.id)
@@ -208,18 +248,14 @@ impl RenderOnce for RollNumber {
             .role(gpui::Role::Button)
             .ty(self.ty)
             .text_color(c.accent)
-            .hover(move |s| s.text_color(c.focus))
+            .when(row, |el| el.w_full())
+            .hover(move |s| {
+                let s = s.text_color(c.focus);
+                if row { s.bg(c.hover) } else { s }
+            })
             .whitespace_nowrap()
             .aria_label(SharedString::from(hint.clone()))
             .child(body)
-            .children(self.marked.map(|_| {
-                div()
-                    .absolute()
-                    .right(-XS * 2.)
-                    .size(XS)
-                    .rounded_full()
-                    .bg(c.accent)
-            }))
             .relative()
             .children(answer)
             .with_tooltip(hint)
@@ -253,6 +289,7 @@ impl RenderOnce for RollNumber {
         div()
             .flex()
             .flex_none()
+            .when(row, |el| el.w_full())
             .child(target(element, name))
             .children(focus::field_ask(&keyboard, window, cx))
     }

@@ -169,6 +169,7 @@ pub struct Bound {
 }
 
 pub struct Stepper {
+    compact: bool,
     id: ElementId,
     name: SharedString,
     value: i64,
@@ -195,6 +196,7 @@ impl Stepper {
             value,
             range,
             well: MIN_WELL,
+            compact: false,
             blocked: None,
             shown: Shown::Plain,
             feedback: Feedback::Below,
@@ -223,6 +225,8 @@ impl Stepper {
     }
 
     properties! {
+        /// Fit the well and both buttons into a minimum-height list row.
+        compact,
         /// A reason the whole field is locked takes precedence over a limit.
         blocked(reason),
     }
@@ -453,7 +457,7 @@ impl RenderOnce for Bound {
                         window.prevent_default();
                     }
                 })
-                .child(button)
+                .child(button.compact(field.compact))
         };
         // Up and Down in the well: a step, as + and − take it. The well's text input binds them to
         // its caret moves, so the stepper takes them before it (the capture phase).
@@ -473,7 +477,11 @@ impl RenderOnce for Bound {
             .flex_none()
             .items_center()
             .gap(gap())
-            .h(Density::Read.control())
+            .h(if field.compact {
+                crate::gui::theme::MIN_TARGET
+            } else {
+                Density::Read.control()
+            })
             .child(button(
                 IconButton::new(
                     child("less"),
@@ -495,6 +503,7 @@ impl RenderOnce for Bound {
             ))
             .child(
                 TextField::new(child("well"), words)
+                    .compact(field.compact)
                     .name(field.name.clone())
                     .warning(warning.clone())
                     .width(field.well)

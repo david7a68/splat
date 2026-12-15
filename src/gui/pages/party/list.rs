@@ -1,113 +1,235 @@
-//! The member list: to compare the party at a glance,
-//! each member's portrait, name, class and level, conditions, the compare columns (passive
-//! Perception and Insight, spell DC), AC and HP with its bar.
-use crate::gui::kit::RowIds as _;
-use crate::gui::kit::{self, Row};
+//! A horizontally scrolling ribbon of party members. Inventory stays at the right edge.
+use crate::design::memo::Revision;
+use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::theme::{
-    Density, FOCUS_WIDTH, M, MIN_TARGET, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
+    HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
+use crate::matching::choices::{ChoiceList, Found};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
 };
+use splat_party::party_bar::known;
 
-const HP_WIDTH: Pixels = px(112.0);
-const MEMBER_ROW: Pixels = px(54.0);
-const ROW_PORTRAIT: Pixels = px(38.0);
-/// The compare columns' headings, each with its whole name on hover and as its name; a row's name
-/// gives each value with its whole name, so the keyboard reaches the words (`row`).
+/// Keep enough room for all three comparisons even in a mixed party with a menu.
+const CARD_MIN: Pixels = px(154.);
 const COMPARE: [(&str, &str); 3] = [
     ("PP", "Passive Perception"),
     ("Ins", "Passive Insight"),
     ("DC", "Spell save DC"),
 ];
-const STAT_WIDTH: Pixels = px(32.0);
-/// At this width the name has room beside all four stats. AC and PP stay together below it.
-const COMPARE_FROM: Pixels = px(480.0);
 
-fn stat(cell: impl IntoElement) -> gpui::Div {
-    kit::h_flex()
-        .flex_none()
-        .w(STAT_WIDTH)
-        .justify_center()
-        .child(cell)
+#[derive(Default)]
+pub(crate) struct Ribbon {
+    keys: kit::KeyList,
+    index: kit::KeptIndex,
+    choices: ChoiceList<String>,
+    choices_of: Option<Roster>,
+    selected: Option<String>,
+    pub(super) selected_in_view: bool,
 }
 
-/// The list's header, its rule and its rows, in a column that scrolls.
+impl Ribbon {
+    pub(crate) fn reset(&mut self) {
+        self.keys.reset();
+        self.selected = None;
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.keys.focus(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn focus_handle(&mut self, cx: &gpui::App, tab_stop: bool) -> gpui::FocusHandle {
+        self.keys.focus_handle(cx, tab_stop)
+    }
+}
+
+fn selected(root: &SplatRoot) -> Option<String> {
+    let party = &root.app.party;
+    party
+        .by_hand
+        .selected
+        .map(|id| id.to_string())
+        .or_else(|| party.selected_sheet().map(str::to_owned))
+}
+
 pub(super) fn list(
     root: &mut SplatRoot,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    // Handmade rows have a menu after the last stat. Headers and linked rows
-    // leave that same space in a mixed party, so all numbers share one axis.
-    let menu_width = if root.app.party.by_hand.members().is_empty() {
-        px(0.)
+    let compact = width < px(900.);
+    let shared = root.app.settings.campaign_session().1.is_some()
+        && root.app.party.reader.local_scope().is_some();
+    let bag = if !shared {
+        Pixels::ZERO
+    } else if compact {
+        px(84.)
     } else {
-        Density::Read.control()
+        px(108.)
     };
-    let wide = width - menu_width >= COMPARE_FROM;
-    // Match the Session bar's spelling and case, including `Ins`.
-    let label = |words: &'static str| kit::secondary_text(words);
-    // Match the key list's focus frame, scroll lane and row padding.
-    let mut header = kit::h_flex()
-        .h(MIN_TARGET)
-        .pl(S + FOCUS_WIDTH)
-        .pr(S + FOCUS_WIDTH + SCROLL_BAR_WIDTH + menu_width)
-        .child(div().flex_1().child(label("Name")))
-        .child(kit::target(
-            kit::h_flex()
-                .w(HP_WIDTH)
-                .justify_center()
-                .child(label("HP")),
-            "party-compare-HP",
-        ));
-    for (word, whole) in [("AC", "Armor class")]
-        .into_iter()
-        .chain(COMPARE.into_iter().take(if wide { 3 } else { 1 }))
-    {
-        let id = ElementId::Name(format!("party-compare-{word}").into());
-        let heading = div()
-            .id(id.clone())
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(MIN_TARGET)
-            .rounded(crate::gui::theme::RADIUS_CONTROL)
-            .border(FOCUS_WIDTH)
-            .border_color(gpui::transparent_black())
-            .child(label(word));
-        let heading = kit::tooltip::on_focus(
-            heading,
-            (id, None),
-            kit::focus::Ring::Edge,
-            whole,
-            (
-                format!("party-compare-{word}-words"),
-                gpui::Anchor::TopRight,
-            ),
-            window,
-            cx,
-        );
-        let heading = kit::target(heading, format!("party-compare-{word}"));
-        header = header.child(stat(kit::target(heading, whole)));
+    let room = (width - bag).max(px(1.));
+    let chosen = selected(root);
+    let party = &root.app.party;
+    let roster = roster(root);
+    let state = &mut root.pages.party.members;
+    let (index, _) = state.index.made(roster, || {
+        party
+            .reader
+            .members
+            .iter()
+            .map(|m| Some(SharedString::from(m.id.clone())))
+            .chain(
+                party
+                    .by_hand
+                    .members()
+                    .iter()
+                    .map(|m| Some(m.id.to_string().into())),
+            )
+            .collect()
+    });
+    let count = index.len();
+    // At either end of the strip, give the full width to whole cards.
+    let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
+    let step = (room / page as f32).min(px(320.));
+    let height = Type::Name.line_px()
+        + Type::Numeral.line_px()
+        + Type::Small.line_px() * 2.
+        + S
+        + XS
+        + if compact { Pixels::ZERO } else { S };
+    let overflow = count > page;
+    let body = height
+        + if overflow {
+            SCROLL_BAR_WIDTH
+        } else {
+            Pixels::ZERO
+        };
+    let changed = state.selected != chosen;
+    state.selected = chosen.clone();
+    let opened = index.clone();
+    let menus = index.clone();
+    let keys = kit::Keys::new(
+        count,
+        page,
+        |root: &mut SplatRoot| &mut root.pages.party.members.keys,
+        move |root, at, _, cx| {
+            if let Some(id) = opened.id(at) {
+                super::open_member(root, id.to_string(), cx);
+            }
+        },
+    )
+    .start_at(chosen.clone())
+    .row_menus(move |_| menus.clone(), |id| id.parse().ok(), commands);
+    // A history step or a request from Session or the DM screen changes the
+    // selection without clicking. Preserve an independent keyboard cursor otherwise.
+    let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
+    if changed && let Some(at) = selected_row {
+        keys.set_active(root, at);
     }
+    let (line, whole) = keys.strip(
+        ("party_members_list", "Party members"),
+        root,
+        (room, step),
+        |root, at, window, cx| {
+            let data = member(root, at);
+            let focused = keys.active(root) == Some(at)
+                && root.pages.party.members.keys.focused(window)
+                && window.last_input_was_keyboard();
+            card(data, (step, height), (&keys, at), focused, window, cx)
+        },
+        window,
+        cx,
+    );
+    root.pages.party.members.selected_in_view = selected_row.is_some_and(|at| whole.contains(&at));
+    kit::h_flex()
+        .w_full()
+        .flex_none()
+        .h(body)
+        .child(div().w(room).h_full().flex_none().child(line))
+        .when(shared, |line| {
+            line.child(inventory(root, bag, body, window, cx))
+        })
+        .into_any_element()
+}
+
+fn inventory(
+    root: &SplatRoot,
+    width: Pixels,
+    height: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let c = colors();
+    let inventory = root.app.inventory_selected();
+    let reader = &root.app.party.reader;
+    let summary = reader.inventory.count().map_or_else(
+        || "D&D Beyond".to_owned(),
+        |n| {
+            let bags = reader.inventory.containers();
+            if n == 0 {
+                return "Empty".to_owned();
+            }
+            [
+                crate::design::count(n - bags, "item", "items"),
+                crate::design::count(bags, "container", "containers"),
+            ]
+            .into_iter()
+            .filter(|label| !label.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+        },
+    );
+    let label = "Party inventory";
+
+    let focus = kit::focus::own_stop(&"party-shared".into(), window, cx);
+    let button = kit::v_flex()
+        .id("party-shared")
+        .w(width)
+        .h(height)
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .border_l(HAIRLINE_WIDTH)
+        .border_color(c.hairline)
+        .cursor_pointer()
+        .hover(|s| s.bg(c.hover))
+        .relative()
+        .when(inventory, kit::selected_look)
+        .aria_toggled(inventory.into())
+        .with_tooltip(summary.clone())
+        .child(kit::icon(icons::LOOT, Type::Heading, c.muted))
+        .child(kit::text(Type::Strong, c.text, label).text_center())
+        .child(kit::secondary_text(summary).text_center())
+        .on_click(kit::clicked(cx, |root| {
+            if root.app.inventory_selected() {
+                super::inventory::close(root)
+            } else {
+                super::inventory::open(root)
+            }
+        }));
+    let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Border, window, cx);
+    kit::target(
+        kit::named_target(button, gpui::Role::Button, label),
+        "id:party-shared",
+    )
+    .into_any_element()
+}
+
+/// Resolve only the visible cards, or a member requested by the picker.
+fn member(root: &SplatRoot, at: usize) -> RowData {
+    let c = colors();
     let party = &root.app.party;
     let reader = &party.reader;
-    let linked_count = reader.members.len();
-    // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
-    let selected = party
-        .selected_sheet()
-        .filter(|_| !root.app.inventory_selected());
+    let selected = party.selected_sheet();
     let sources = party.tonight().is_some_and(|session| session.has_fights());
-    let mut rows = Vec::new();
     let connected = root.app.settings.campaign_session().1.is_some();
-    for member in &reader.members {
+    if let Some(member) = reader.members.get(at) {
         use splat_party::combat_sync::SyncState;
         let record = splat_party_page::most_recent_sheet(party, &member.id);
         let sync = party.combat_for(&member.id);
@@ -174,7 +296,7 @@ pub(super) fn list(
                 .collect::<Vec<_>>()
                 .join(" / ")
         });
-        let data = RowData {
+        RowData {
             id: member.id.clone(),
             name: member.name.clone(),
             portrait: record.and_then(|record| {
@@ -209,14 +331,12 @@ pub(super) fn list(
             manual: false,
             selected: selected == Some(member.id.as_str()),
             unsaved: false,
-        };
-        rows.push(data);
-    }
-    for member in party.by_hand.members() {
+        }
+    } else {
+        let member = &party.by_hand.members()[at - reader.members.len()];
         let facts = &member.facts;
         let from_fights = party.manual_fight_hp(member.id);
-        let known = splat_party::party_bar::known;
-        let data = RowData {
+        RowData {
             id: member.id.to_string(),
             name: facts.name.clone(),
             portrait: member.portrait.clone(),
@@ -242,129 +362,8 @@ pub(super) fn list(
             manual: !reader.members.is_empty(),
             selected: hand_selected == Some(member.id),
             unsaved: unsaved == Some(splat_party::members::FormOf::Member(member.id)),
-        };
-        rows.push(data);
+        }
     }
-    let shared = connected && reader.local_scope().is_some();
-    let count = rows.len() + usize::from(shared);
-    let inventory = root.pages.party.inventory_view.visible();
-    let summary = reader.inventory.count().map_or_else(
-        || "D&D Beyond".to_owned(),
-        |n| {
-            let bags = reader.inventory.containers();
-            if n == 0 {
-                return "Empty".to_owned();
-            }
-            [
-                crate::design::count(n - bags, "item", "items"),
-                crate::design::count(bags, "container", "containers"),
-            ]
-            .into_iter()
-            .filter(|label| !label.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-        },
-    );
-    let opened_row = rows.iter().position(|data| data.selected);
-    let open = opened_row
-        .map(|at| rows[at].id.clone())
-        .or_else(|| inventory.then(|| "inventory".to_owned()));
-    // A party is small (exempt from the scale rules): its index is built with its rows.
-    let index = std::rc::Rc::new(kit::RowIndex::new(
-        rows.iter()
-            .map(|data| Some(SharedString::from(data.id.clone())))
-            .chain(shared.then_some(Some("inventory".into()))),
-    ));
-    let opened = index.clone();
-    let rows = std::rc::Rc::new(rows);
-    // The list's place in the window, by the row at its top (`kit::ListPlaces`).
-    let place = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
-    let placed = index.clone();
-    root.pages
-        .lists
-        .keep(&place, root.pages.party.members.scroll(), count, |at| {
-            placed.id(at).map(|id| kit::RowKey::of(&id.to_string()))
-        });
-    // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
-    // member made by hand has Delete, by its key and its row's menu (`commands`); a linked
-    // member has no row command, so its row opens no menu.
-    let keys = kit::Keys::new(
-        count,
-        8,
-        |root: &mut SplatRoot| &mut root.pages.party.members,
-        move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(id) = opened.id(row) {
-                if id.as_ref() == "inventory" {
-                    super::inventory::open(root);
-                    cx.notify();
-                } else {
-                    super::open_member(root, id.to_string(), cx);
-                }
-            }
-        },
-    )
-    .start_at(open)
-    .row_menus(move |_| index.clone(), |id| id.parse().ok(), commands);
-    // History and a jump from another page open a sheet without clicking its row.
-    // Set its keyboard position by id before the first arrow, just as a row press does.
-    if root.app.party_sheet_open
-        && keys.active(root).is_none()
-        && let Some(at) = opened_row
-    {
-        keys.set_active(root, at);
-    }
-    let row_keys = keys.clone();
-    let list = keys.fill(
-        "party_members_list",
-        "Party members",
-        root,
-        cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
-            range
-                .filter_map(|at| {
-                    if at == rows.len() && shared {
-                        let keys = row_keys.clone();
-                        return Some(
-                            Row::new("party-shared", "Party inventory")
-                                .height(row_height(wide, sources))
-                                .listed(keys.listed())
-                                .selected(inventory)
-                                .on_click(cx.listener(move |root, _, window, cx| {
-                                    keys.act(root, at, window, cx)
-                                }))
-                                .child(
-                                    kit::h_flex()
-                                        .w(ROW_PORTRAIT)
-                                        .justify_center()
-                                        .child(kit::icon(icons::LOOT, Type::Heading, c.muted)),
-                                )
-                                .child(kit::text(Type::Name, c.text, "Party inventory").flex_none())
-                                .child(
-                                    kit::text::one_line(Type::Small, c.muted, summary.clone())
-                                        .min_w_0(),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    let data = rows.get(at)?.clone();
-                    let linked = at < linked_count;
-                    let row = row(data, wide, (&row_keys, at), cx);
-                    Some(if linked && menu_width > px(0.) {
-                        div().pr(menu_width).child(row).into_any_element()
-                    } else {
-                        row.into_any_element()
-                    })
-                })
-                .collect::<Vec<_>>()
-        }),
-        cx,
-    );
-    kit::v_flex()
-        .size_full()
-        .pr(M)
-        .child(header)
-        .child(kit::rule())
-        .child(div().flex_1().min_h_0().child(list))
-        .into_any_element()
 }
 
 /// What member `id` offers from its row's keys and its menu: Delete, for a member made by hand,
@@ -392,7 +391,6 @@ fn commands(root: &mut SplatRoot, id: uuid::Uuid) -> Vec<kit::RowCommand<SplatRo
 }
 
 /// What one member's row shows, whatever the member's source.
-#[derive(Clone)]
 struct RowData {
     /// The id `Party::choose` takes: a linked member's D&D Beyond id, or a hand-made member's.
     id: String,
@@ -417,207 +415,336 @@ struct RowData {
     unsaved: bool,
 }
 
-fn row_height(wide: bool, sources: bool) -> Pixels {
-    MEMBER_ROW
-        + if wide { px(0.0) } else { px(16.0) }
-        + if sources {
-            Type::Small.line_px()
-        } else {
-            px(0.0)
+impl RowData {
+    fn picker_details(&self) -> Vec<String> {
+        let mut facts = vec![self.summary.clone()];
+        if self.guest {
+            facts.push("Guest".to_owned())
         }
+        if self.manual {
+            facts.push("Made by hand".to_owned())
+        }
+        facts.extend(self.conditions.iter().cloned());
+        facts
+    }
+
+    fn words(&self) -> String {
+        let temporary = if self.temp > 0 {
+            format!(" · Temp HP {}", self.temp)
+        } else {
+            String::new()
+        };
+        let mut words = format!(
+            "{}{}{}{} · {} · HP {}{temporary} · AC {}",
+            self.name,
+            if self.guest { " · Guest" } else { "" },
+            if self.manual { " · Made by hand" } else { "" },
+            self.attention
+                .as_ref()
+                .map(|s| format!(" · {}", s.word))
+                .unwrap_or_default(),
+            self.summary,
+            splat_party::combat_sync::fraction(known(self.hp), known(self.max_hp)),
+            known(self.ac)
+        );
+        for (value, (short, whole)) in self.compare.iter().zip(COMPARE) {
+            if short != "DC" || value != "—" || self.id.parse::<uuid::Uuid>().is_err() {
+                words.push_str(&format!(" · {whole} {value}"));
+            }
+        }
+        if let Some((_, state, _)) = kit::hp::word(self.hp, self.max_hp) {
+            words.push_str(&format!(" · {state}"));
+        }
+        if self.unsaved {
+            words.push_str(" · Unsaved")
+        }
+        for condition in &self.conditions {
+            words.push_str(&format!(" · {condition}"))
+        }
+        if let Some(source) = &self.source {
+            words.push_str(&format!(" · {source}"))
+        }
+        words
+    }
+
+    fn subtitle(&self) -> gpui::Div {
+        let c = colors();
+        let mut line = kit::h_flex()
+            .h(Type::Small.line_px())
+            .gap(XS)
+            .whitespace_nowrap();
+        if let Some(status) = &self.attention {
+            return line.child(kit::text::one_line(
+                Type::Small,
+                status.color,
+                status.word.clone(),
+            ));
+        }
+        if self.guest {
+            line = line.child(kit::secondary_text("Guest").flex_none())
+        }
+        if self.manual {
+            line = line.child(kit::icon(icons::EDIT, Type::Small, c.muted))
+        }
+        // During a session the HP source takes the class line. The full
+        // class and level stay in the card's label, tooltip and picker.
+        let summary = self.source.as_ref().unwrap_or(&self.summary);
+        line.child(kit::text::one_line(Type::Small, c.muted, summary.clone()).min_w_0())
+    }
+
+    fn health(&self, room: Pixels, window: &Window) -> gpui::Div {
+        let c = colors();
+        let temp = (self.temp > 0).then(|| format!("+{}", self.temp));
+        let ac = format!("AC {}", known(self.ac));
+        let slot = kit::measure::width(
+            window,
+            Type::Small,
+            &splat_party::combat_sync::fraction("", known(self.max_hp)),
+        );
+        let spent = slot
+            + kit::measure::width(window, Type::Numeral, &known(self.hp))
+            + temp.as_ref().map_or(Pixels::ZERO, |s| {
+                kit::measure::width(window, Type::Small, s) + XS
+            })
+            + kit::measure::width(window, Type::Small, &ac)
+            + XS * 2.;
+        let hp = kit::h_flex()
+            .gap(XS)
+            .flex_none()
+            .child(kit::hp::readout_in_slot(
+                self.hp,
+                self.max_hp,
+                Type::Numeral,
+                Type::Small,
+                slot,
+            ))
+            .children(temp.map(|s| kit::text(Type::Small, c.hp.temp, s)));
+        let mut line = kit::h_flex()
+            .w_full()
+            .gap(XS)
+            .justify_between()
+            .child(kit::target(hp, format!("{} HP", self.name)));
+        let mut space = room - spent;
+        if let Some((icon, word, color)) = kit::hp::word(self.hp, self.max_hp) {
+            let need = kit::measure::width(window, Type::Small, word);
+            let extra = self.conditions.first().map_or(Pixels::ZERO, |s| {
+                kit::measure::width(window, Type::Small, s) + XS
+            });
+            if need + extra <= space || self.hp == Some(0) {
+                line = line.child(kit::text(Type::Small, color, word).flex_none());
+                space -= need + XS;
+            } else {
+                let need = kit::measure::icon_width(window, Type::Small, icon);
+                if space >= need + extra {
+                    line = line.child(kit::icon(icon, Type::Small, color));
+                    space -= need + XS;
+                }
+            }
+        }
+        if !self.conditions.is_empty() && space > XS {
+            line = line.child(kit::target(
+                kit::text::one_line(
+                    Type::Small,
+                    c.participant.condition,
+                    self.conditions.join(" · "),
+                )
+                .min_w_0(),
+                format!("{} conditions", self.name),
+            ));
+        }
+        line.child(kit::target(
+            kit::secondary_text(ac).flex_none(),
+            format!("{} AC", self.name),
+        ))
+    }
 }
 
-/// One member occupies exactly one list row, like the inventory.
-fn row(
+fn card(
     data: RowData,
-    wide: bool,
+    (width, height): (Pixels, Pixels),
     (keys, at): (&kit::Keys<SplatRoot>, usize),
+    focused: bool,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Row {
+) -> AnyElement {
     let c = colors();
-    let RowData {
-        id,
-        name: member_name,
-        portrait,
-        summary,
-        compare,
-        source,
-        hp,
-        max_hp,
-        ac,
-        temp,
-        conditions,
-        attention,
-        guest,
-        manual,
-        selected,
-        unsaved,
-    } = data;
-    let compared = compare
-        .iter()
-        .zip(COMPARE)
-        .skip(1)
-        .filter(|(value, _)| value.as_str() != "—")
-        .map(|(value, (word, _))| format!("{word} {value}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let compared_whole = compare
-        .iter()
-        .zip(COMPARE)
-        .filter(|(value, (word, _))| *word != "DC" || value.as_str() != "—")
-        .map(|(value, (_, whole))| format!("{whole} {value}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let known = splat_party::party_bar::known;
-    let temporary = if temp > 0 {
-        format!(" · Temp HP {temp}")
+    let words = SharedString::from(data.words());
+    let menu = if data.id.parse::<uuid::Uuid>().is_ok() {
+        kit::IconButton::SIZE
     } else {
-        String::new()
+        Pixels::ZERO
     };
-    let mut name = format!(
-        "{member_name}{}{}{} · {summary} · HP {}{temporary} · AC {} · {compared_whole}{}",
-        if guest { " · Guest" } else { "" },
-        if manual { " · Made by hand" } else { "" },
-        attention
-            .as_ref()
-            .map(|s| format!(" · {}", s.word))
-            .unwrap_or_default(),
-        splat_party::combat_sync::fraction(known(hp), known(max_hp)),
-        known(ac),
-        conditions
-            .iter()
-            .map(|condition| format!(" · {condition}"))
-            .collect::<String>(),
-    );
-    if let Some(words) = &source {
-        name.push_str(&format!(" · {words}"));
-    }
-    // The detail's words on one line at their own width; each status keeps its words whole.
-    let status = |status: kit::Status| kit::status(&status).flex_none().into_any_element();
-    let mut detail = kit::h_flex()
-        .flex_none()
-        .whitespace_nowrap()
-        .children(attention.as_ref().map(kit::status))
-        .when(attention.is_none() || wide, |line| {
-            line.when(attention.is_some(), |line| {
-                line.child(kit::secondary_text(" · "))
-            })
-            .child(kit::secondary_text(summary))
-        });
-    if guest {
-        detail = detail
-            .child(kit::secondary_text(" · "))
-            .child(status(kit::Status::new(icons::PARTY, "Guest", c.muted)));
-    }
-    // Use one line for all conditions. A missing stat adds neither words nor a separator.
-    let mut extra = kit::h_flex().whitespace_nowrap();
-    let mut has_words = wide;
-    let info = if wide { &mut detail } else { &mut extra };
-    let mut add = |part: AnyElement| {
-        if has_words {
-            info.extend([kit::secondary_text(" · ").into_any_element()]);
-        }
-        info.extend([part]);
-        has_words = true;
-    };
-    match crate::design::hp_state(hp, max_hp) {
-        crate::design::HpState::Bloodied => {
-            add(status(kit::Status::new(
-                icons::BLOODIED,
-                "Bloodied",
-                c.hp.bloodied,
-            )));
-        }
-        crate::design::HpState::Zero => {
-            add(kit::text(Type::Small, c.hp.zero, "0 HP").into_any_element());
-        }
-        _ => {}
-    }
-    for condition in &conditions {
-        add(kit::text(Type::Small, c.participant.condition, condition.clone()).into_any_element());
-    }
-    if !wide && !compared.is_empty() {
-        add(kit::secondary_text(compared).into_any_element());
-    }
-    if manual {
-        add(status(kit::Status::new(
-            icons::EDIT,
-            "Made by hand",
-            c.muted,
-        )));
-    }
-    let stats = kit::h_flex()
-        .flex_none()
-        .child(stat(kit::text(Type::Numeral, c.text, known(ac))))
-        .children(
-            compare
-                .into_iter()
-                .take(if wide { 3 } else { 1 })
-                .map(|value| stat(kit::text(Type::Numeral, c.muted, value))),
-        );
-    // The detail line runs under all numbers, so a long detail ("Bloodied · Poisoned") is whole.
-    let detail_name = format!("{member_name} detail");
-    let detail = kit::target(
-        kit::flex_row()
-            .overflow_hidden()
-            .child(kit::target(detail, format!("{detail_name} words"))),
-        detail_name,
-    );
-    let mut readout = kit::flex_row()
-        .items_baseline()
-        .gap(S)
-        .child(kit::hp::readout(
-            hp,
-            max_hp,
-            Type::NumeralLarge,
-            Type::Numeral,
-        ));
-    if temp > 0 {
-        readout = readout.child(kit::hp::temp(temp, Type::Numeral));
-    }
-    let hp_cell = kit::v_flex()
-        .w(HP_WIDTH)
-        .flex_none()
-        .items_center()
+    let room = (width - S * 2. - menu).max(Pixels::ZERO);
+    let name = kit::h_flex()
         .gap(XS)
-        .child(readout)
-        .child(kit::hp::bar(hp, max_hp, temp, px(86.0)));
-    let element = ElementId::Name(SharedString::from(format!("party-member-{id}")));
-    Row::new(element, name)
-        .height(row_height(wide, source.is_some()))
+        .child(kit::portrait(
+            data.portrait.as_deref(),
+            &data.name,
+            ICON_SLOT,
+        ))
+        .child(kit::target(
+            kit::text::one_line(Type::Strong, c.text, data.name.clone()).min_w_0(),
+            format!("{} name", data.name),
+        ))
+        .when(data.unsaved, |line| {
+            line.child(kit::unsaved_mark("party-row-unsaved"))
+        });
+    let stats =
+        kit::h_flex()
+            .w_full()
+            .justify_between()
+            .children(data.compare.iter().zip(COMPARE).map(|(value, (word, _))| {
+                kit::target(
+                    kit::text::one_line(Type::Small, c.text, format!("{word} {value}")).min_w_0(),
+                    format!("{} {word}", data.name),
+                )
+            }));
+    let column = kit::v_flex()
+        .w_full()
+        .whitespace_nowrap()
+        .child(name)
+        .child(data.subtitle())
+        .child(data.health(room, window))
+        .child(kit::hp::bar(data.hp, data.max_hp, data.temp, room))
+        .child(stats);
+    let element = ElementId::Name(SharedString::from(format!("party-member-{}", data.id)));
+    let button = Row::new(element, words.clone())
+        .height(height)
+        .selected(data.selected)
         .listed(keys.listed())
-        .selected(selected)
         .on_click({
             let keys = keys.clone();
             cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))
         })
-        .child(kit::portrait(
-            portrait.as_deref(),
-            &member_name,
-            ROW_PORTRAIT,
-        ))
+        .child(column);
+    let row = div()
+        .id(SharedString::from(format!("party-card-{}", data.id)))
+        .relative()
+        .with_tooltip(words.clone())
+        .child(button)
         .child(
-            kit::v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    kit::h_flex()
-                        .child(div().flex_1().min_w_0().child(kit::text::one_line(
-                            Type::Name,
-                            c.text,
-                            member_name.clone(),
-                        )))
-                        // End the name cell with the draft mark so no stat shifts under its heading.
-                        .when(unsaved, |line| {
-                            line.child(div().mr(S).child(kit::unsaved_mark("party-row-unsaved")))
-                        })
-                        .child(kit::target(hp_cell, format!("{member_name} HP")))
-                        .child(stats),
-                )
-                .child(detail)
-                .children(source.map(|words| kit::text::one_line(Type::Small, c.muted, words)))
-                .when(!wide && has_words, |column| {
-                    column.child(extra.overflow_hidden())
-                }),
-        )
+            div()
+                .absolute()
+                .right_0()
+                .top(XS)
+                .bottom(XS)
+                .w(HAIRLINE_WIDTH)
+                .bg(c.hairline),
+        );
+    row.when(focused, |row| {
+        row.child(kit::tooltip::focus_tip(
+            words,
+            format!("party-member-{}-words", data.id),
+            gpui::Anchor::TopLeft,
+        ))
+    })
+    .into_any_element()
+}
+
+/// A direct route to a player beyond the right edge of the ribbon.
+pub(super) fn jump(
+    root: &mut SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    const PICKER: &str = "party-find-member";
+    let revision = roster(root);
+    let n = revision.2;
+    // Index only what the picker can find, and only once it is opened.
+    // The rows read current HP as they draw, without rebuilding the index.
+    if kit::menu::is_open(&PICKER.into(), window, cx)
+        && root.pages.party.members.choices_of != Some(revision)
+    {
+        root.pages.party.members.choices = ChoiceList::new((0..n).map(|at| {
+            let data = member(root, at);
+            let words = format!("{} · {}", data.name, data.picker_details().join(" · "));
+            (data.id, words, None)
+        }));
+        root.pages.party.members.choices_of = Some(revision);
+    }
+    kit::Picker::new(PICKER, "Find a party member", Members, cx)
+        .chosen(n.to_string(), selected(root))
+        .width(px(60.))
+        .choices_width(LIST_MEASURE)
+        .search_name("Find a character, class or condition")
+        .on_pick(|root, pick, _, cx| {
+            if let kit::Pick::Row(id) = pick {
+                // Also reveal a reselected card after scrolling away.
+                root.pages.party.members.reset();
+                super::open_member(root, id, cx);
+            }
+            kit::Answer::Took
+        })
+        .into_any_element()
+}
+
+type Roster = (Revision, Revision, usize);
+
+fn roster(root: &SplatRoot) -> Roster {
+    let party = &root.app.party;
+    let (linked, _, manual) = party.glance_revisions();
+    (
+        linked,
+        manual,
+        party.reader.members.len() + party.by_hand.members().len(),
+    )
+}
+
+struct Members;
+
+impl kit::PickerSource<SplatRoot> for Members {
+    type Key = String;
+    type Matches = Option<Found>;
+    type Revision = Option<Roster>;
+
+    fn revision(&self, root: &SplatRoot) -> Self::Revision {
+        // A key can land between a sync and the next draw. Ignore results
+        // from the previous roster until the picker has its new index.
+        root.pages
+            .party
+            .members
+            .choices_of
+            .filter(|stamp| *stamp == roster(root))
+    }
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Self::Matches {
+        self.revision(root)?;
+        Some(root.pages.party.members.choices.find(words, &[]))
+    }
+
+    fn count(&self, found: &Self::Matches) -> usize {
+        found.as_ref().map_or(0, Found::len)
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Self::Matches,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<Self::Key>> {
+        range
+            .filter_map(|row| found.as_ref()?.place(row))
+            .map(|at| {
+                let data = member(root, at);
+                let mut facts = data.picker_details();
+                facts.push(format!(
+                    "{} HP",
+                    splat_party::combat_sync::fraction(known(data.hp), known(data.max_hp))
+                ));
+                kit::PickerRow {
+                    key: data.id,
+                    words: data.name.into(),
+                    detail: Some(kit::picker::Detail::Words(facts.join(" · ").into())),
+                }
+            })
+            .collect()
+    }
+
+    fn position(&self, root: &SplatRoot, found: &Self::Matches, key: &Self::Key) -> Option<usize> {
+        root.pages
+            .party
+            .members
+            .choices
+            .position(found.as_ref()?, key)
+    }
 }

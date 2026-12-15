@@ -219,8 +219,8 @@ a house rule note in play cannot be read. Otherwise show the Due count in the ic
 hint. The count is a separate button, `First due notice`. Press it to show the first notice.
 The Trackers label opens or closes the panel, as Ctrl+T does, even when a notice is due.
 
-On a Party sheet, show the latest check or attack under the character’s name in the space for
-their class. In the rail, follow the selected character until another reader roll or a
+On a Party sheet, show the latest check or attack in the space for the class line.
+In the rail, follow the selected character until another reader roll or a
 change of page or campaign. Keep each character’s result with that sheet. In other readers outside a fight,
 show the dice and total beside
 the pressed number until the next press. Keep the number under the pointer or keyboard in place.
@@ -360,8 +360,9 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Use `TextField::field(caption, warning, help)` for a warning that blocks work. The input reads the warning and uses the caption as its default name. Show the caption, control, warning, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, number)` | `Label: a · b` on its own line (no line ends at a dot). An ability score (`Str: 8`) and modifier share one roll button. |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Use `.compact()` in a 24 px list row to fit the well and both buttons. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
+| Action tile (`action_tile`) | `action_tile::tile(…)` or `action_tile::compact(…)` | Use the same roll, hover text and keyboard action for the stat block reader and Party. The reader adds Find and its own focus handling. The compact tile fits a spell level or attack row. |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label. For a tree with selectable parents, use `Keys::tree(node, set_open)` and `TreeRow::Fold(…).show(width, depth, row)`. Use `.compact(row, depth)` for inventory. Indent the arrow with the name. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scrollbar. The row receives the width left after the indent, arrow and gap. Keep the same column for siblings, including leaves. |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
@@ -389,7 +390,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Scroll (`scroll`) | `scroll_column(id, content)`, `scroll::scroll_column_with(id, &ScrollHandle, content)`, `scroll::sideways(id, content)` | A column that keeps its bar's lane whether or not the bar shows: its content ends one lane before its right edge, so nothing moves when the bar comes. The bar shows whenever the content runs past the column (not only while it scrolls) |
 | Virtual list (`virtual_list`) | `uniform_column(id, &UniformListScrollHandle, count, visible_rows(cx, \|root, at, window, cx\| Option<row>))`, `measured_column(id, &ListState, \|at, window, cx\| AnyElement)` | A long list that builds only the rows in view, in a column that keeps its bar's lane. `uniform_column` when every row has one height (Library entries, Timeline events); `measured_column` when rows have their own heights (Packages' column, the run's arrivals; a page list of such rows is a key list's `keys.measured`; `splice` the `ListState` when the rows change). Keep the handle or state in the page's GPUI state, and give it to `ListPlaces::keep` with the rows' ids |
 | List place (`list_place`) | `root.pages.lists.keep(&PlaceKey::new(list, campaign).view(&view), &handle, count, \|row\| Some(RowKey::of(&id)))`, `kept_column(&mut root.pages.lists, &key, gap, rows, \|row\| id, window)` | The row at a list's top, kept by the window for each list, campaign and view (Lists and rows). `kept_column` is a scroll column whose scroll the window keeps; a row's id is asked for only when the place needs it |
-| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, \|root, row, window, cx\| Option<Row>, cx)` (it marks each row `listed`; the row says whether it is `selected`), `keys.list_of(id, name, root, row_height, rows, cx)` (rows the caller makes whole, such as a package's entries with their boxes), `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column), `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights) or `keys.column(id, name, root, rows, window, cx)` (a few rows made whole, as tall as they are: Lookup's recent entries, the Library's sections); `.opens_as_it_moves(\|root, row, window, cx\| …)` opens each row as the arrows reach it (Lookup's results); `keys.set_active(root, row)` makes a row active and brings it into view, while `keys.track_active(root, row)` sets it without scrolling; `keys.page_key(root, keystroke, window, cx)` gives the list a key the page heard while nothing had the keyboard (the Library's page area); `.rows` takes any `RowIds` (a page's own index of its rows, such as the Library's `ListRows`); the page keeps a `KeyList` in its GPUI state and calls `reset()` to clear the active row when starting a new list or search | Every list of a page (World, Timeline, Party, the Encounters ledger, Sessions and its templates, Library and its sections, Lookup's results and recent entries, Packages and a package's entries, the run's creature search, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). A row is `listed` only with the mark a key list gives (`keys.listed()`, a `kit::Listed`), so a list of listed rows is a key list. The design lint counts the ways around it (`list-row-by-hand`): a page's pressed `Row` that is not `listed`, the mark made by hand (`Listed::by_hand`, for a list whose keys another part owns), and a page's own column of rows (`uniform_column`, `measured_column`); the allowlist names each exception. One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. Keyboard navigation brings the active row into view. Refreshing the list keeps the scroll position. Tab leaves the list. Its rows are `Row::listed(keys.listed())`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
+| Key list (`key_list`) | `Keys::new(count, page, \|root\| &mut root.pages.…list, \|root, row, window, cx\| …)`, `keys.field(search_field, cx)`, `keys.list(id, name, root, row_height, \|root, row, window, cx\| Option<Row>, cx)` (it marks each row `listed`; the row says whether it is `selected`), `keys.list_of(id, name, root, row_height, rows, cx)` (rows the caller makes whole, such as a package's entries with their boxes), `keys.active(root)`, `keys.act(root, row, window, cx)`; a page's list adds `.rows(|root| Rc<RowIndex>, |root, id| commands)` (its rows' objects as a `RowIndex`, built once when its rows change, or kept for an `Arc` of rows by a `KeptIndex`; and the commands of an object by its id: `RowCommand::keyed(RowAction, words, act)` or `RowCommand::menu(words, act)`) and `.start_at(open_id)`, and draws with `keys.fill(…)` (it fills its column), `keys.measured(id, name, root, &list_state, row, cx)` (rows of their own heights), `keys.strip(…)` (equal-width horizontal choices with wheel, swipe, scrollbar and arrow keys), or `keys.column(id, name, root, rows, window, cx)` (a few rows made whole, as tall as they are: Lookup's recent entries, the Library's sections); `.opens_as_it_moves(\|root, row, window, cx\| …)` opens each row as the arrows reach it (Lookup's results); `keys.set_active(root, row)` makes a row active and brings it into view, while `keys.track_active(root, row)` sets it without scrolling; `keys.page_key(root, keystroke, window, cx)` gives the list a key the page heard while nothing had the keyboard (the Library's page area); `.rows` takes any `RowIds` (a page's own index of its rows, such as the Library's `ListRows`); the page keeps a `KeyList` in its GPUI state and calls `reset()` to clear the active row when starting a new list or search | Every list of a page (World, Timeline, Party, the Encounters ledger, Sessions and its templates, Library and its sections, Lookup's results and recent entries, Packages and a package's entries, the run's creature search, the encounter creature search), and a long list with a search (an Add menu's names, Packages' needed entries). A row is `listed` only with the mark a key list gives (`keys.listed()`, a `kit::Listed`), so a list of listed rows is a key list. The design lint counts the ways around it (`list-row-by-hand`): a page's pressed `Row` that is not `listed`, the mark made by hand (`Listed::by_hand`, for a list whose keys another part owns), and a page's own column of rows (`uniform_column`, `measured_column`); the allowlist names each exception. One active row (the `selected` one) and one Tab stop for the list. Up, Down, Page Up and Page Down move the active row from the search and from the list; Home and End from the list. Enter acts on it from both, Space from the list; a press on a row does the same. `keys.field` gives the search the list's keys only while no input method composes, and lets every other key reach the field. Keyboard navigation brings the active row into view. Refreshing the list keeps the scroll position. Tab leaves the list. Its rows are `Row::listed(keys.listed())`, which take no focus of their own. With `.rows`, the active row belongs to its object: when the rows change it follows the object, and goes when the object went; a row with no object (a heading) is no stop. A command reaches its object by id, never by a row number, so it cannot reach an object that moved into the row; the page offers nothing for an object that went. A page finds an object's row only in its `RowIndex`, never by a scan. The row keys are one table (`ROW_KEYS`): Ctrl+C copies a `[[link]]`, Delete removes (with its Undo or its question), each where the row has that command. Shift+F10 or the Menu key (from the list, or from its search on the active row) and a right-click open one menu under the row, with the row's commands and their keys; a row with no commands opens none. Ctrl+click or a middle click opens the row's object beside, in Lookup, where it has that command. A control inside a row (a link, a button) keeps its own Enter and Space: the list's keys act only while the list itself, or its search, has the keyboard. While the list or its search has the keyboard, the active row has the focus ring inside its edge and the list has none |
 | Key table (`key_table`) | Use `kit::key_table::actions! { pub(super) Action, KEYS { Next [Chord::Plain("n")] => "Next turn", } }` for one row per action. For several rows per action use `KeyRow::new(action, chords, words)` in a constant slice. Use `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`; `Section::in_field` for a text field's own keys) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `CtrlAlt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, `CtrlAltArrows`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the common and navigation tables (`APP_KEYS`, `PAGE_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; a text field's own rows, bound in its own deepest context, meet only that field's other rows; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).flush().child(..)`, `Pane::form(id, &scope).child(..).messages(lines)`, `Pane::editor(id, &scope, header, body).messages(lines)`. Use `.note_column()` for the Session draft, the Notes panel, World notes and file repair, and the open Library entry. The pane fills the width its neighbours leave. They own the splitters. Keep the Notes panel’s gutters inside its Undo scope with `.inset()`. Use `.fixed()` when the body owns its scroll or `.scroll(&ScrollHandle)` for a tracked column. Use `.scroll_ruled(&ScrollHandle)` for a tracked column with a foot rule. `ListDetail::new(id, ListSize::new(key, width, min..max), list).detail(reader)` | Task columns with splitters; messages in the footer. `ListSize` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `ListDetail` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
 | Form layout (`panes`) | `FormLayout::new(width)`, `.groups(first, second)`, `FormLayout::pair(first, second)`, `.with_instructions(fields, instructions)`, `.settings(first, second, together, scroll)` | Use groups for a single scroll, pairs for related fields and settings for two groups that can scroll separately. Pass the settings layout’s scopes to the groups before calling `.draw(first, second)`. |
@@ -4390,8 +4391,8 @@ the attack in Party or arm it in Run. Ctrl+1 through Ctrl+9 still reach the firs
 
 In the other readers a stat block's actions are tiles: each rules paragraph with an attack, a save DC or damage, in printed order, in a
 wrapping row with `S` gaps. As many 208 px tiles as fit share a line; a tile alone on its line (the only tile, or the
-last of an odd row) takes the width of a full row, so every row of tiles has one right edge, in a run, the Library and
-Party. Where only one tile fits, a tile takes the line's width. The only tile is never wider than the reader measure.
+last of an odd row) takes the width of a full row, so every row of tiles has one right edge, in a run and the Library.
+Party uses compact tiles in wrapping rows with `XS` gaps. Where only one tile fits, a tile takes the line's width. The only tile is never wider than the reader measure.
 Tiles on one line
 share one height. A tile has a hairline frame with control radius:
 a Phosphor icon (sword, shield-check, fire) in muted Body, the name in Strong, its keys in faint Small at the
@@ -7049,7 +7050,7 @@ characters (graphemes, so an emoji sequence stays whole), never right after a do
 script. The fact is a label whose text is the plain words: the DM can select and copy exactly those words (the line
 breaks are not in the text), a screen reader can focus it, and its accessible value is the same words.
 
-Use `kit::fact::score_line` for Combat, Ability scores and Passive scores & movement.
+In Run, use `kit::fact::score_line` for Combat, Ability scores and Passive scores & movement.
 Give short labels the same width and use muted Small type. Keep the number readable.
 For an ability check, put the label and score (`Str: 18`) beside the modifier (`+4`)
 with an `S` gap. `RollNumber::score` uses `kit::fact::roll_tile` to put both in one button. Only
@@ -7059,32 +7060,38 @@ The `fact-owner` lint checks for local copies of the label format, value separat
 It follows chains of local bindings within one function. Review joins and labels built across
 functions or inside closures.
 
-Use group headings in Overview. Read Combat and Ability scores across six, three or two equal
-columns as space permits. Keep Passive scores & movement together. Saving throws and skills fill
-two or three equal columns from top to bottom. Sort skills A to Z. Put each label before the
-value or roll. Align the groups underneath to the same grid. Use commas in lists of languages,
-proficiencies and defenses. Use `ft` for senses and speeds. Use a true
-minus for negative modifiers. Follow each skill with muted Small marks such as `Proficient`,
-`Expertise` and `Half`. In a narrow Party pane, show a dot beside a proficient skill and keep
-the full word in its hover and accessible name. Cells share the taller height.
-When two list measures fit, put Actions beside Overview. Keep the Actions tab for filtering.
-Death-save counts use words.
+Run keeps its six sheet pages. On its Overview, read Combat and Ability scores across six,
+three or two equal columns. Saving throws and skills fill two or three columns from top to bottom.
 
-Use `FoldHeading` for sheet entries. Tab reaches each entry. Enter or Space opens or closes it.
-Keep each entry's open state with its character and page, even when a filter hides an earlier
-entry with the same name. Count entries in the group heading. Offer a filter above the scroll
-area on Party only for lists of more than eight entries. Count available attack tiles and action
-descriptions together for that limit. Each heading counts its own matches. Show a no-match message
-only if neither attacks nor descriptions match.
-On Overview and Actions, show the latest attack, check, save or skill total in place of the class
-line under the matching character’s name. Keep the full roll in the rail and on hover. The result
-leaves every roll target and description in place.
-Show only the name on a closed cantrip unless its printed facts match a filter. In that case,
-put the matching fact beside its name. Show all its printed facts above the open description.
-Mark levelled spells with `Always prepared`, `Not prepared` or `Preparation unknown` as needed.
-The exact search `prepared` includes always-prepared spells. Accept the other marks as
-exact filters too. Cantrips have no preparation state.
-Clear the filter on a change of character or tab.
+Party keeps the character’s stats on the left and tabs on the right, including at 960 × 640.
+Give the columns independent scroll. Keep the tabs directly below the ribbon so that changes in
+conditions, skills or a roll never move them. Use six rows for ability scores, checks and saves.
+Keep each score and check together in one `RollNumber`. Use the row form for aligned checks,
+saves and skills. Put the eighteen skills in one alphabetical list next to the abilities. Show
+proficiency, expertise, half proficiency, advantage and disadvantage with their full meanings
+available from the keyboard. Keep movement, defenses, senses, resources and training under
+the abilities. The ribbon supplies the HP, AC and comparison scores. Use `ft` for distances
+and words for death saves.
+
+The five Party tabs are **Stat block**, **Equipment**, **Features**, **Background** and **Sync**.
+Use the small segmented control when the regular labels do not fit. Put any remaining choices
+in More. The Stat block uses the shared `kit::action_tile` control. A spell with an attack has one place
+in the spell list, with separate ways to roll and read. Keep character actions and their sources,
+common action links, traits, and casting details available. Put spell levels and remaining slot
+markers in a narrow column beside the spells. Keep pools with no spells, Pact Magic and
+unknown levels distinct. At wider measures put actions and spellcasting side by side.
+Keep technical details at the end of the Stat block.
+
+Use `FoldHeading` for entries. Tab reaches a control. Enter or Space opens or closes it.
+Keep each entry’s open state with its character and page, even when a filter hides an earlier
+entry with the same name. On Stat block the magnifier opens a search across actions, spells
+and traits. Keep the field above the scroll. On Equipment and Features show the filter for
+more than eight entries. Count matches in their own groups. Mark levelled spells with
+`Always prepared`, `Not prepared` or `Preparation unknown` as needed. The exact search
+`prepared` includes always-prepared spells. Accept the other marks as exact filters too.
+Cantrips have no preparation state. Clear the filter on a change of character or tab.
+The latest attack, check, save or skill total takes the class line. Keep the full roll in the rail
+and on hover. Every roll target and description stays in place.
 Spell help says “Spell text shows the printed numbers. Splat does not work out upcasting or
 this character’s own bonuses.”
 
@@ -7092,7 +7099,7 @@ Give the Party header one `Combat sync` switch for all linked sheets. Apply it a
 remember the choice per campaign on this computer. The encounter editor uses a checkbox for
 the next fight. In a fight use `Start combat sync` and `Stop sync`.
 `Refresh party` reads the latest sheets and leaves that choice alone.
-Put `Sync` beside Overview. Keep it selected and keep its sections open across character changes.
+Put `Sync` last on Party. Keep it selected and keep its sections open across character changes.
 Keep the name, last successful read, permissions and sync state above the scroll. Offer `Read now`
 even with sync off while connected. With sync on, use that tab to edit and resolve conflicts.
 Hide empty sections. Use `Coins` and a single `Inspiration` checkbox. Align help with the left edge.
@@ -7143,37 +7150,36 @@ Keep errors for existing sheets in the footer. When signed in, keep `Refresh par
 on manual forms in linked campaigns. Disable it with the remaining retry time during a delay.
 When signed out, replace it with `Connect D&D Beyond`. Its hint names Settings and gives
 Alt+Left to return to Party.
-Keep the sheet’s `D&D Beyond ↗` link at the end of the class line (`Dwarf · Fighter · Level 6`),
-even when a roll takes its place. Use Small headings in the list. Place member rows together
-without gaps or borders. After the name, show HP,
-temporary HP after an `S` gap, then `AC` and `PP`, as in the Session bar. From a list width of 480 px, put
-`Ins` and `DC` after `PP`. Use `—` for an absent comparison value in the roster,
-its accessible name, the party bar and its hover.
-When the party carries HP from a fight, name each row’s own source. During an HP conflict,
-identify the last full sheet when it supplies the roster value. Overview uses that
-character’s current HP. Sync edits the linked values. Preserve space for the sheet and
-splitter when the window shrinks without replacing the saved roster width.
-Below that width, group Bloodied or 0 HP with conditions on one line, followed by known
-values (`Ins 12 · DC 14`). Omit the line when it has no words. Each stat heading shows its
-full name on hover and keyboard focus. Include nonzero temporary HP and the full names of
-passive scores and spell save DC in the row’s accessible text. Put the unsaved
-mark at the end of the name cell so the values stay aligned. In a mixed party, mark manual
-characters `Made by hand`.
+Keep the sheet’s `D&D Beyond ↗` link next to the class line, even when a roll takes its place.
 
-While connected to a linked campaign, the last row of the Party list opens **Party inventory**.
-Give it the loot icon in the portrait slot. Put the item and container counts beside its name after the first read.
-When there are no members, offer it in the empty state. It uses the sheet pane and its narrow
-Back control. Leaving an edited character for the inventory uses the same guard as opening a sheet.
-Keep the member list visible when the pane fits. **Refresh party** reads the open inventory too.
+Put characters in one horizontal ribbon under the Party header. Give it one keyboard stop.
+Left and Right move between members, Home and End reach the ends and Enter opens the member.
+Use `Keys::strip` to scroll overflowing cards by wheel, trackpad or scrollbar. Scrolling alone
+keeps the current sheet. When the chosen card leaves the viewport, show the character’s
+name on the class line. If Lookup hides the ribbon, put HP and the comparisons under the name.
+A choice from the member picker, history, Session or the DM screen
+brings the chosen card into view. Keep the inventory button fixed outside the scroll.
+
+Show the portrait, name, class and level, HP and its bar, temporary HP, AC, PP, Ins and DC.
+Use `—` for missing comparisons. Keep attention states and conditions with the character.
+Include full names, passive scores, unsaved edits, guest status and HP source in the accessible
+description and on focus or hover. During an HP conflict identify the last full sheet when
+it supplies the roster value. Sync edits the linked values.
+
+While connected to a linked campaign, offer **Party inventory** at the right end with the loot
+icon and the counts from the last read. With no members offer it in the empty state.
+Opening inventory uses the same unsaved-work guard as opening a sheet. **Refresh party**
+reads an open inventory too. Where space is limited, inventory replaces the stats on the
+left so the DM can compare it with Equipment. When three panes fit, keep inventory on the
+right and leave stats in view. Give long lists room for two columns when possible.
 
 In that pane, **Add item…** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
-for the catalogue and the party inventory. Show the inventory filter above eight rows.
+for the catalogue and the party inventory. Use 24 px stock rows with compact steppers. Show the inventory filter above eight rows.
 Use Title type with the loot icon and D&D Beyond underneath where space permits.
 Reserve the first 120 px for **Add item…** or **Inventory** with a back arrow. Keep the filter
 in place as the action changes. Show **Add…** or **Choose…** on each result.
 Below 500 px, let **Filter party inventory** take the title’s place beside **Add item…**.
-Keep both lists within LIST_MEASURE. When two such panes fit beside the roster, show the
-selected linked sheet beside the inventory or catalogue. Show how many copies the party holds beside catalogue
+Keep both lists within LIST_MEASURE. Show how many copies the party holds beside catalogue
 results. Add kind and rarity when space permits.
 
 Group stacks by mapping id. Use Name type for **Loose items** and the containers. Put the stack count
@@ -7276,8 +7282,7 @@ refuse to overwrite the note. If the note is missing, unreadable or duplicated, 
 first. Offer `Keep editing` before `Discard anyway` and explain that Undo is unavailable.
 A new character’s Discard empties the form. Cancel returns to the previous member.
 Use a back arrow on `Party` in both the review and the narrow pane. Leave `M`
-between the Back line and the pane. Where less than 320 px would stay for the form beside the list (Lookup open in a
-small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
+between the Back line and the pane. Where the page cannot fit both columns (Lookup open in a small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
 with the quiet `Party` above it, its arrow inside the pane's text edge, which waits like
 `New character…` for unsaved values. With no pane open, the list takes the page’s width.
 A member made by hand has a quiet `Delete character` beside the form title, the Delete key
@@ -7293,8 +7298,7 @@ first image its note embeds outside code (`![[ana.png]]`), found as Obsidian fin
 images with that name or a file that is not an image shows the initial. Its row says `Guest` for a guest. A note in
 `Characters` that Splat cannot read stops only itself. Name the file below the list and sheet, offer
 `Show file` and use the form's explanation when a field is invalid. An offline Party now line offers Connect
-to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an
-extra Spells heading; cantrips omit Prepared and use one-line rows. Coins sit below Equipment & coins. Party
+to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an extra Spells heading. Cantrips omit Prepared. Coins sit below Equipment & coins. Party
 and encounter rosters use the run's Bloodied heart, word and colour. Closed Technical details uses plain words
 for rules not yet read or supported.
 

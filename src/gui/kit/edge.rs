@@ -100,7 +100,6 @@ pub const WORLD: ColumnId = ColumnId::new("world_list_panel", "World notes");
 pub const SESSIONS: ColumnId = ColumnId::new("session_list_panel", "sessions");
 pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates");
 pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packages");
-pub const MEMBERS: ColumnId = ColumnId::new("party_members", "party members");
 pub const NOTES: ColumnId = ColumnId::new(LOOKUP.key(), "session notes");
 pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");
 pub const TIMELINE: ColumnId = ColumnId::new("timeline_detail_panel", "timeline details");
