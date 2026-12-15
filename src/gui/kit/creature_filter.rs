@@ -339,7 +339,8 @@ fn menu(
             } else {
                 values_block(id, facet, filter, values, on_change).into_any_element()
             };
-            rows = rows.child(div().pl(S + ICON_SLOT).pb(XS).child(block));
+            // The checkbox uses the heading's caret column. Keep the rest for the value and count.
+            rows = rows.child(div().pl(S).pb(XS).child(block));
         }
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
@@ -456,7 +457,7 @@ fn challenge(
     values: &[(String, usize)],
     on_change: &Option<OnChange>,
 ) -> gpui::Div {
-    let mut block = v_flex().gap(XS);
+    let mut block = v_flex().pl(ICON_SLOT).gap(XS);
     for (title, high) in [("Lowest", false), ("Highest", true)] {
         let bound = if high {
             filter.challenge.1

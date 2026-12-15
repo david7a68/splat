@@ -25,6 +25,8 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
+    pub(crate) const MARK_SIZE: gpui::Pixels = px(16.0);
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool) -> Self {
         Self {
             id: id.into(),
@@ -63,13 +65,12 @@ impl Checkbox {
 impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let size = px(16.0);
         let mark = div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(size)
+            .size(Self::MARK_SIZE)
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
             .border_color(c.field_border)

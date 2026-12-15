@@ -4736,9 +4736,39 @@ fn editor_layout(name: &str, roster: Roster, lookup: bool) {
                 adds: shell.whole_rows("add:"),
             };
             if matches!(roster, Roster::Encounter) && !lookup {
+                shell.click_through(&["Filter creatures", "Habitat"]);
+                let label = shell.target_starting("Planar (Elemental Plane of Water) (");
+                // At minimum height the last visible row straddles the bottom of the menu.
+                let (row, menu) = Query::from(&label).control();
+                if row.bottom() > menu.bottom() {
+                    shell.scroll(
+                        menu.center(),
+                        gpui::ScrollDelta::Pixels(point(px(0.), -row.size.height)),
+                        gpui::Modifiers::default(),
+                    );
+                }
+                let size = shell.size();
+                shell.capture(&format!(
+                    "{name}__habitat__{}x{}",
+                    f32::from(size.width),
+                    f32::from(size.height)
+                ));
+                let choice = shell.expect_unclipped(&label);
+                let words = shell.update(|_, window, _| {
+                    crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, &label)
+                });
+                let needed = crate::gui::kit::Checkbox::MARK_SIZE
+                    + crate::gui::theme::S
+                    + words
+                    + crate::gui::theme::XS;
+                assert!(
+                    choice.size.width >= needed
+                        && choice.right() <= menu.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+                    "{label} needs {needed:?} with its checkbox and count in {choice:?}"
+                );
+                shell.press("escape escape");
                 shell.type_in(search, "zzzzmissing");
                 reads_done(shell);
-                let size = shell.size();
                 shell.capture(&format!(
                     "{name}__no-creatures__{}x{}",
                     f32::from(size.width),
