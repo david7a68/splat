@@ -5162,7 +5162,8 @@ impl Encounters {
         if let Some(run) = &mut self.run
             && run.ended()
         {
-            run.page.wants_unend = Some(crate::encounter_run::Unend::Continue);
+            run.page
+                .request_unend(crate::encounter_run::Unend::Continue);
         }
         self.set_history_read(None);
         self.go_to_run = true;
@@ -11738,8 +11739,7 @@ mod tests {
             let run = editor.run_mut().unwrap();
             let act = run
                 .page
-                .wants_unend
-                .take()
+                .take_unend()
                 .expect("Continue fight waits for the rule");
             run.unend(act, timeline);
         };

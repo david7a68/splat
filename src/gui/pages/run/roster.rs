@@ -240,14 +240,14 @@ fn half_mark(
     let c = colors();
     let p = &run.state().participants[index];
     let half = run.takes_half(index);
-    let action = if run.page.also.is_empty() && !half {
+    let action = if run.page.also().is_empty() && !half {
         "Press for half the roll, rounded down"
     } else if half {
         "Half damage, rounded down. Press for full damage"
     } else {
         "Full damage. Press for half damage, rounded down"
     };
-    let key_hint = if run.page.lookup_open { "" } else { " (H)" };
+    let key_hint = if run.page.lookup_open() { "" } else { " (H)" };
     let key = p.key.clone();
     Some(
         kit::named_target(
@@ -1203,7 +1203,7 @@ fn second_line(
                             }
                             Act::Changes => {
                                 run.select(index);
-                                run.page.panel = crate::encounter_run::Panel::Reference;
+                                run.page.show(crate::encounter_run::Panel::Reference);
                             }
                             Act::Initiative => {
                                 run.open_initiative(index);
@@ -1216,7 +1216,7 @@ fn second_line(
                                     .as_deref()
                                     .and_then(|content| content.condition_rule(&name));
                                 match rule {
-                                    Some(rule) => run.page.lookup_request = Some(rule),
+                                    Some(rule) => run.page.request_lookup(rule),
                                     None => run.open_conditions_tab(),
                                 }
                             }
@@ -1413,7 +1413,7 @@ pub(super) fn row(
 
         let text = run.total_text(index);
         let name = format!("Initiative for {}", p.name);
-        let focus = run.page.focus_field == Some(index);
+        let focus = run.page.focus_field() == Some(index);
         // The field keeps the column's place, so the name after it does not move; it stays
         // inside the column, clear of the side's mark, and is tight, so a whole total shows.
         div()
@@ -1499,7 +1499,8 @@ pub(super) fn row(
         let column = column.children(word).child(number);
         // The whole column, number and turn word, is the initiative's place in the row.
         let column = kit::target(column, format!("Initiative of {}", p.name));
-        if live && run.state().phase == Phase::Running && (!selected || run.page.also.is_empty()) {
+        if live && run.state().phase == Phase::Running && (!selected || run.page.also().is_empty())
+        {
             let key = p.key.clone();
             // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.
             let column = column.cursor_pointer().on_click(cx.listener(
@@ -1852,8 +1853,8 @@ pub(super) fn row(
                         view::RowClick::Plain
                     },
                 );
-                if run.page.panel == crate::encounter_run::Panel::Conditions {
-                    run.page.focus_amount = false;
+                if run.page.panel() == crate::encounter_run::Panel::Conditions {
+                    run.page.focus_on_amount(false);
                     if let Some(focus) = &root.pages.run.roster_focus {
                         window.focus(focus, cx);
                     }
@@ -1963,7 +1964,7 @@ fn row_menu(
                 on_run(cx, move |run| {
                     if let Some(index) = shown.resolve(run) {
                         run.select(index);
-                        run.page.focus_amount = false;
+                        run.page.focus_on_amount(false);
                         act(run, index);
                     }
                 })
@@ -1977,17 +1978,17 @@ fn row_menu(
                 )
                 .item(kit::MenuItem::new("Correct").on_click(for_row(
                     |run, index| {
-                        run.page.panel = crate::encounter_run::Panel::Record;
-                        run.page.close_lookup = true;
-                        run.page.focus_field = Some(index);
+                        run.page.show(crate::encounter_run::Panel::Record);
+                        run.page.request_close_lookup();
+                        run.page.focus_on_field(Some(index));
                     },
                     cx,
                 )))
                 .item(kit::MenuItem::new("Tag").on_click(for_row(
                     |run, _| {
-                        run.page.panel = crate::encounter_run::Panel::Record;
-                        run.page.close_lookup = true;
-                        run.page.focus_tag = true;
+                        run.page.show(crate::encounter_run::Panel::Record);
+                        run.page.request_close_lookup();
+                        run.page.focus_on_tag();
                     },
                     cx,
                 )))

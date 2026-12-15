@@ -32,11 +32,11 @@ pub(super) fn render(
         .app
         .encounters
         .run_mut()
-        .is_some_and(|run| std::mem::take(&mut run.page.scroll_to_selected));
+        .is_some_and(|run| run.page.take_scroll());
     let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
-    let hide_panel = run.page.hide_panel;
+    let hide_panel = run.page.hide_panel();
     let roster_width = if hide_panel {
         (room - theme::M).min(px(theme::RUN_LARGE.max_width))
     } else {
@@ -232,7 +232,7 @@ pub(super) fn render(
             });
     let mut page = kit::flex_row().size_full().child(main);
     if !hide_panel {
-        let card = match run.page.panel {
+        let card = match run.page.panel() {
             Panel::Log | Panel::Encounter if reading.is_some() => Panel::Reference,
             panel => panel,
         };
@@ -342,15 +342,15 @@ fn live_notice(
                 .plain()
                 .density(Density::Read)
                 .on_click(on_run(cx, |run| {
-                    run.page.panel = Panel::Log;
-                    run.page.close_lookup = true;
+                    run.page.show(Panel::Log);
+                    run.page.request_close_lookup();
                 })),
         )
         .dismiss(
             kit::IconButton::new("run-live-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
                 on_run(cx, |run| {
                     run.notice = None;
-                    run.page.return_focus = run.page.lookup_open;
+                    run.page.return_to_side();
                 }),
             ),
         );

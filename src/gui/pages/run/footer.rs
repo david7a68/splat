@@ -76,7 +76,7 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
             .on_click(on_run(cx, move |run| {
                 if stopping == matches!(run.party_sync_plan(), PartySync::Stop(_)) {
                     run.toggle_party_sync();
-                    run.page.return_focus = run.page.lookup_open;
+                    run.page.return_to_side();
                 }
             })),
     )
@@ -105,7 +105,7 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
                     run.outcome.clone(),
                 )
                 .name("Outcome")
-                .focus_selected(run.page.focus_outcome)
+                .focus_selected(run.page.focus_outcome())
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
                         words.clone_into(&mut run.outcome);
@@ -255,7 +255,7 @@ pub(super) fn close_dialog(
             kit::Button::secondary("run-close-connect", "Connect D&D Beyond").on_click(
                 kit::clicked(cx, move |root| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        run.page.wants_sign_in = true;
+                        run.page.request_sign_in();
                     }
                     keep(root);
                 }),

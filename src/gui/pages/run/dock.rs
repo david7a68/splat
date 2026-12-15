@@ -17,11 +17,11 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let index = run.page.selected;
+    let index = run.page.selected();
     let p = &run.state().participants[index];
     let title = p.shown_name();
-    let narrow = width < px(404.0) || run.page.hide_panel;
-    let keys = !run.page.lookup_open;
+    let narrow = width < px(404.0) || run.page.hide_panel();
+    let keys = !run.page.lookup_open();
     // A button is blocked only while Amount is empty: words it cannot use stay, and its
     // press says why under them (`Run::use_amount`).
     let empty = run
@@ -44,7 +44,7 @@ pub(super) fn render(
             .placeholder("Amount")
             .name("Amount")
             .tight()
-            .focus(run.page.focus_amount)
+            .focus(run.page.focus_amount())
             .on_change(kit::on_edit(cx, |root, words: &str| {
                 if let Some(run) = root.app.encounters.run_mut() {
                     // The words as typed: `dock::Amount::read` alone judges them.
@@ -98,7 +98,7 @@ pub(super) fn render(
     let first = kit::h_flex()
         .gap(theme::XS)
         .min_h(Density::Glance.control())
-        .when(run.page.hide_panel, |row| {
+        .when(run.page.hide_panel(), |row| {
             let hp = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
             let health = format!("{} HP", crate::design::fraction(hp(p.hp()), hp(p.max_hp)));
             row.child(kit::target(
@@ -124,20 +124,19 @@ pub(super) fn render(
         .flex_wrap();
     let second = if run
         .page
-        .effect_open
-        .as_ref()
-        .is_some_and(|key| *key == run.state().participants[run.page.selected].key)
+        .effect_open()
+        .is_some_and(|key| key == run.state().participants[run.page.selected()].key)
     {
         effect_line(run, cx).into_any_element()
     } else {
         selected_line(run, width, cx).into_any_element()
     };
     // The reference card shares its hint area with the armed controls.
-    let hint = (run.page.hide_panel || panel != Panel::Reference)
+    let hint = (run.page.hide_panel() || panel != Panel::Reference)
         .then(|| amount_feedback(run, panel, cx))
         .flatten();
     let controls = kit::v_flex().w_full().flex_none().gap(theme::XS);
-    if run.page.hide_panel {
+    if run.page.hide_panel() {
         return controls.child(first).child(second).children(hint);
     }
     let side = crate::design::reader::human_label(&p.side);
@@ -168,15 +167,15 @@ pub(super) fn render(
         .child(
             kit::Button::quiet("run-edit", "Correct")
                 .density(Density::Read)
-                .selected(run.page.panel == Panel::Record)
+                .selected(run.page.panel() == Panel::Record)
                 .on_click(on_run(cx, |run| {
-                    if run.page.panel == Panel::Record {
-                        run.page.panel = Panel::Reference;
-                        run.page.focus_amount = true;
+                    if run.page.panel() == Panel::Record {
+                        run.page.show(Panel::Reference);
+                        run.page.focus_on_amount(true);
                     } else {
-                        run.page.panel = Panel::Record;
-                        run.page.focus_field = Some(run.page.selected);
-                        run.page.close_lookup = true;
+                        run.page.show(Panel::Record);
+                        run.page.focus_on_field(Some(run.page.selected()));
+                        run.page.request_close_lookup();
                     }
                 })),
         );
@@ -226,7 +225,7 @@ pub(super) fn amount_feedback(
                 .density(Density::Read)
                 .name(format!("If it hits: put {amount} damage in Amount"))
                 .hint("The total is below its AC. Put the damage in Amount if it hits.")
-                .when(!run.page.lookup_open, |button| button.key("I"))
+                .when(!run.page.lookup_open(), |button| button.key("I"))
                 .on_click(on_run(cx, Run::take_hit_offer))
                 .into_any_element(),
         );
@@ -247,14 +246,14 @@ fn amount_keys(
         return;
     };
     let keys = &event.keystroke;
-    if run.page.notes_open
+    if run.page.notes_open()
         && let Some(typed) = keys
             .key_char
             .as_ref()
             .filter(|typed| typed.chars().any(|c| c.is_alphabetic()) && !keys.modifiers.control)
     {
         run.for_note = Some(format!("{}{typed}", run.take_amount()));
-        run.page.return_focus = true;
+        run.page.give_back_focus(true);
         cx.stop_propagation();
         cx.notify();
     }
@@ -338,9 +337,9 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
 }
 
 fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let index = run.page.selected;
+    let index = run.page.selected();
     let p = &run.state().participants[index];
-    let keys = !run.page.lookup_open;
+    let keys = !run.page.lookup_open();
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
@@ -349,10 +348,10 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
             button.hint("Conditions for this participant (C)")
         })
         .when(keys && width >= px(404.0), |button| button.key("C"))
-        .selected(run.page.panel == Panel::Conditions)
+        .selected(run.page.panel() == Panel::Conditions)
         .on_click(on_run(cx, |run| {
-            if run.page.panel == Panel::Conditions {
-                run.page.panel = Panel::Reference
+            if run.page.panel() == Panel::Conditions {
+                run.page.show(Panel::Reference)
             } else {
                 run.open_conditions_tab()
             }
@@ -419,7 +418,7 @@ fn toggle(
 /// Line two as one field while the DM adds an effect to the selected row (`dock::effect_line`):
 /// Enter adds the words, Escape clears them; either puts the keyboard back in Amount.
 fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let index = run.page.selected;
+    let index = run.page.selected();
     let p = &run.state().participants[index];
     let key = p.key.clone();
     let words = run
@@ -447,8 +446,8 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 }
                 if let Some(run) = root.app.encounters.run_mut() {
                     run.effect_fields.remove(&escaping);
-                    run.page.effect_open = None;
-                    run.page.focus_amount = true;
+                    run.page.edit_effect(None);
+                    run.page.focus_on_amount(true);
                 }
                 cx.stop_propagation();
                 cx.notify();

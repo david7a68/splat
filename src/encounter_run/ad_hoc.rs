@@ -452,9 +452,9 @@ impl Run {
 
     /// The panel for what joins the fight, in place of whatever was open beside the list.
     pub fn show_arrivals(&mut self) {
-        self.page.panel = super::Panel::Groups;
-        self.page.close_lookup = true;
-        self.page.focus_amount = false;
+        self.page.show(super::Panel::Groups);
+        self.page.request_close_lookup();
+        self.page.focus_on_amount(false);
         self.ad_hoc.focus.set(Some(if self.ad_hoc.picked.is_some() {
             ArrivalFocus::Hp
         } else {
@@ -464,8 +464,9 @@ impl Run {
 
     /// Leave the unfinished form with its fight. The next opening restores it.
     pub fn close_arrivals(&mut self) {
-        self.page.panel = super::Panel::Reference;
-        self.page.focus_amount = self.fight.state.phase == super::Phase::Running;
+        self.page.show(super::Panel::Reference);
+        self.page
+            .focus_on_amount(self.fight.state.phase == super::Phase::Running);
     }
 
     /// An NPC with no stat block joins as a creature made up at the table: the form, with its
@@ -538,7 +539,7 @@ impl Run {
     /// The name in the made-up form, while Arrivals shows it.
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
-        (self.page.panel == super::Panel::Groups
+        (self.page.panel() == super::Panel::Groups
             && self.ad_hoc.focus.get() == Some(ArrivalFocus::Hp))
         .then_some(self.ad_hoc.query.as_str())
     }
@@ -636,7 +637,7 @@ impl Run {
         let group = self.ad_hoc.group(checked);
         if self.try_command(Command::AddCreature(group, total)) {
             self.ad_hoc = AdHoc::default();
-            self.page.return_focus = self.page.lookup_open;
+            self.page.return_to_side();
         }
     }
 
@@ -726,7 +727,7 @@ impl Run {
         });
         if self.try_command(Command::MemberJoins(group, total, carry.cloned())) {
             self.member_totals.remove(&id);
-            self.page.return_focus = self.page.lookup_open;
+            self.page.return_to_side();
         }
     }
 }
