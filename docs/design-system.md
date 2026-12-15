@@ -462,14 +462,14 @@ window's state does not go in one.
   editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
   opens and closes it, and it opens above the place when there is no room below.
 - A menu of several submenus (the creature Filter's facts, M0051) shows each submenu as a row of the menu
-  with its word and caret. Its choices open under the row, inside the menu, so none lies over the next row
+  with the fold caret before its label. Its choices open under the row, inside the menu, so none lies over the next row
   at any width. Each row opens and closes on its own, so a press moves no row above it and the pressed row
   stays under the pointer (G1b). The rows scroll in the menu when the open ones are taller than 60% of the
   window. Each row tells a screen reader whether it is open, and Tab reaches each row and then its open
   choices. A click inside keeps the menu open; a click outside it closes it. Escape closes the last opened
   row first, one per press, and the menu when none is open. The rows open again as the DM left them.
 - One submenu in a menu (Move to) matches quiet `Read` actions: `S` horizontal padding, `Strong` type and
-  `Read` height. It ends with the icon set's muted caret (`icons::NEXT`), as sections and drop-downs do.
+  `Read` height. It ends with the icon set's muted caret (`icons::NEXT`).
   It opens at the right of its menu when it fits inside the pane with `S` to spare, else at the left. In a
   pane too narrow for either (a 316 px column), it opens below its own row (above it when it does not fit
   below), so it never covers the row that opened it and the parent menu stays reachable.
@@ -708,6 +708,10 @@ window's state does not go in one.
 
 ### Sections
 
+- Put the fold caret at the left edge of a heading, before its title and count. It points
+  right when closed and down when open. Use `kit::FoldHeading` when the whole heading
+  toggles the section. The kit keeps the caret in the same column as titles change.
+  If the title is editable or contains links, give the caret its own target.
 - A section's header, including a quiet section, tells a screen reader whether it is open.
   It is closed at first, and then stays as
   the DM leaves it, under its id. The id keeps its state when the title changes (a count, a state word).
@@ -5443,8 +5447,9 @@ Timeline work.
   The editor under the release takes the files, even when the last move was elsewhere
   (`moves::drop_held`).
 - A heading with words under it keeps its fold control while it holds the caret.
-  The control follows its words (`Section: Clues`) and is a Tab stop at least
-  24 px tall and wide: a caret that points down while open and right while folded. Ctrl+Shift+[ folds the
+  Align the fold controls (`Section: Clues`) at the left edge of the note, before each title.
+  Each control is a Tab stop at least 24 px tall and wide. Its caret points down while open
+  and right while folded. Ctrl+Shift+[ folds the
   section the caret is in under its heading and puts the caret at the end of the heading line; on a heading
   with no words under it, it does nothing. Ctrl+Shift+] opens the fold of the heading the caret is on
   (`note_editor::KEYS`, in the Keys panel as `In a note` on every page). Linux also accepts Ctrl+{ and
@@ -5759,10 +5764,10 @@ scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 
 Scenes fold first, so that the next fight's row and its primary action stay in view. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. Opening details or a Log leaves the scenes in place.
 A result or the Scene field never changes the fold. Keep the heading at one height.
-With scenes folded, the Plan heading has an `N scenes`
-link with the expanded state after the section caret of a folded section (`icons::NEXT`, `icons::DOWN` when
-open, `muted`), `L` after its count. It takes no line of its own, so no other row moves or narrows because
-scenes exist. `N scenes` opens them in place and closes them again; the choice holds
+When scenes fold, show an `N scenes` fold heading `L` after the Plan count.
+The caret and count form one button that reports its expanded state. It takes no line of its own,
+so no other row moves or narrows because scenes exist. A press opens the scenes in place or
+closes them again. The choice holds
 for the session. Show scene results and refusals in the plan footer.
 **Scene** opens a text field at the end of the plan, with **Link a note**, **Add**
 and **Close**. Block a blank Add and explain how to proceed. With words, Enter

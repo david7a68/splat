@@ -118,13 +118,31 @@ fn library_search_layout() {
         },
         |shell| {
             let first = shell.target_starting("Dragon Orb · ");
-            Results {
+            let results = Results {
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
                 reader: shell.read(|root| root.pages.library.reader_scroll.bounds()),
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
                 last_paragraph: shell.text_bounds(|s| s.contains("telepathic call")),
-            }
+            };
+            shell.click("Filter entries");
+            let size = shell.size();
+            shell.capture(&format!(
+                "library-search__filters__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            let caret = |shell: &mut Shell, name: &str| {
+                let row = shell.expect_unclipped(name);
+                let arrow = shell.expect_unclipped(&format!("Fold caret: {name}"));
+                assert!(
+                    arrow.left() == row.left() + crate::gui::theme::S,
+                    "the filter caret leads {name}: {arrow:?} in {row:?}"
+                );
+                arrow.left()
+            };
+            assert_eq!(caret(shell, "Habitat"), caret(shell, "Type"));
+            results
         },
     );
     assert!(

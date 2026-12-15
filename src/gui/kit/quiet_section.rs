@@ -4,13 +4,11 @@
 //! details, File and source, a form that waits (`New location…`). A caller that keeps the
 //! open state itself (to build a costly body only while open, or to remember it per record)
 //! gives `.open(bool)` and `.on_toggle(f)`.
-use super::{button::element_name, target};
-use crate::gui::icons;
 use crate::gui::kit::v_flex;
-use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{S, XS, colors};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    SharedString, StatefulInteractiveElement, Styled, Window, prelude::*,
 };
 
 /// `QuietSection::new(("tech", id), "Technical details").child(…)`.
@@ -88,42 +86,27 @@ impl RenderOnce for QuietSection {
             )
         });
         let is_open = kept.as_ref().map_or(self.open, |open| *open.read(cx));
-        let on_toggle = self.on_toggle.clone();
-        let header = div()
-            .id(self.id.clone())
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(XS)
-            .min_h(MIN_TARGET)
-            .pr(XS)
-            .rounded(RADIUS_CONTROL)
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .role(gpui::Role::Button)
-            .aria_label(self.title.clone())
-            .aria_expanded(is_open)
-            .on_click(move |_, window, cx| {
-                match (&kept, &on_toggle) {
-                    (Some(open), _) => open.update(cx, |open, _| *open = !*open),
-                    (None, Some(on_toggle)) => on_toggle(&!is_open, window, cx),
-                    (None, None) => {}
-                }
-                window.refresh();
-            })
-            .child(div().icon_font(Type::Small).text_color(c.muted).child(
-                SharedString::new_static(if is_open {
-                    icons::DOWN
-                } else {
-                    icons::phosphor::CARET_RIGHT
-                }),
-            ))
-            .child(super::text::secondary_text(self.title.clone()));
+        let on_toggle = self.on_toggle;
+        let header = super::fold::compact_header(
+            self.id.clone(),
+            self.title.clone(),
+            is_open,
+            super::text::secondary_text(self.title),
+        )
+        .pr(XS)
+        .cursor_pointer()
+        .hover(|s| s.bg(c.hover))
+        .on_click(move |_, window, cx| {
+            match (&kept, &on_toggle) {
+                (Some(open), _) => open.update(cx, |open, _| *open = !*open),
+                (None, Some(on_toggle)) => on_toggle(&!is_open, window, cx),
+                (None, None) => {}
+            }
+            window.refresh();
+        });
         let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let header =
             super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
-        let header = target(header, self.title.clone());
-        let header = target(header, element_name(&self.id));
         v_flex().child(header).when(is_open, |section| {
             let later = self.later.map(|make| make(window, cx)).unwrap_or_default();
             section.child(

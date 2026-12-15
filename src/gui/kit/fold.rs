@@ -11,12 +11,79 @@
 use super::button::element_name;
 use super::target;
 use crate::gui::icons;
-use crate::gui::theme::{ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors};
+use crate::gui::theme::TypeFace;
+use crate::gui::theme::{ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, prelude::*,
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
+    Stateful, Styled, Window, div, prelude::*,
 };
 use std::rc::Rc;
+
+/// The same directions for a heading and for an independent toggle button.
+pub fn caret(open: bool) -> &'static str {
+    if open { icons::DOWN } else { icons::NEXT }
+}
+
+/// The whole row folds. Put the caret first, before any title, count or warning.
+/// The caller supplies the focus and the action, including any blocked state.
+pub(super) fn header(
+    id: ElementId,
+    name: SharedString,
+    open: bool,
+    content: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+) -> Stateful<Div> {
+    row(id, name, open, ICON_SLOT, content)
+}
+
+/// A small heading whose content does not need to line up with a list's icon column.
+pub fn compact_header(
+    id: ElementId,
+    name: SharedString,
+    open: bool,
+    label: impl IntoElement,
+) -> Stateful<Div> {
+    row(id, name, open, Type::Small.size_px() + XS, |row| {
+        row.child(label)
+    })
+}
+
+fn row(
+    id: ElementId,
+    name: SharedString,
+    open: bool,
+    slot: Pixels,
+    content: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+) -> Stateful<Div> {
+    let arrow = div()
+        .icon_font(Type::Small)
+        .w(slot)
+        .flex_none()
+        .child(SharedString::new_static(caret(open)));
+    #[cfg(test)]
+    let arrow = target(arrow, format!("Fold caret: {name}"));
+    let row = super::flex_row()
+        .id(id.clone())
+        .items_center()
+        .min_h(MIN_TARGET)
+        .rounded(RADIUS_CONTROL)
+        .text_color(colors().muted)
+        .aria_expanded(open)
+        .child(arrow);
+    let row = super::named_target(content(row), gpui::Role::Button, name);
+    target(row, element_name(&id))
+}
+
+/// Only the control folds. The title can contain links or an editor. Let its
+/// lines set the row height even when the first line is shorter than the target.
+pub(super) fn title(line: Pixels, control: impl IntoElement, words: AnyElement) -> Div {
+    div().relative().w_full().pl(MIN_TARGET).child(words).child(
+        div()
+            .absolute()
+            .left_0()
+            .top((line - MIN_TARGET) / 2.0)
+            .child(control),
+    )
+}
 
 type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -60,31 +127,9 @@ impl RenderOnce for FoldHeading {
         let open = self.open;
         let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         let (press, key) = (self.on_toggle.clone(), self.on_toggle);
-        let heading = div()
-            .id(self.id.clone())
-            .flex()
-            .flex_row()
-            .items_center()
-            .min_h(MIN_TARGET)
-            .rounded(RADIUS_CONTROL)
+        let heading = header(self.id, self.name, open, |row| row.children(self.body))
             .cursor_pointer()
-            .role(gpui::Role::Button)
-            .aria_label(self.name.clone())
-            .aria_expanded(open)
             .hover(|s| s.bg(c.hover))
-            .child(
-                div()
-                    .icon_font(Type::Small)
-                    .text_color(c.muted)
-                    .w(ICON_SLOT)
-                    .flex_none()
-                    .child(SharedString::new_static(if open {
-                        icons::DOWN
-                    } else {
-                        icons::NEXT
-                    })),
-            )
-            .children(self.body)
             .on_click(move |_, window, cx| {
                 if let Some(toggle) = &press {
                     toggle(&!open, window, cx);
@@ -103,9 +148,6 @@ impl RenderOnce for FoldHeading {
                     toggle(&to, window, cx);
                 }
             });
-        let heading =
-            super::focus::tab_stop(heading, &keyboard, super::focus::Ring::Border, window, cx);
-        let heading = target(heading, self.name.clone());
-        target(heading, element_name(&self.id))
+        super::focus::tab_stop(heading, &keyboard, super::focus::Ring::Border, window, cx)
     }
 }

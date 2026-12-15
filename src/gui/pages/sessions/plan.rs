@@ -609,23 +609,12 @@ fn body(
 
 /// Only the scenes have a second fold. The toolbar owns the plan heading and its count.
 fn scene_fold((count, folded): (usize, bool), cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
     let words = crate::design::count(count, "scene", "scenes");
-    kit::h_flex()
-        .gap(L)
-        .child(
-            kit::h_flex()
-                .gap(XS)
-                .child(kit::icon(
-                    if folded { icons::NEXT } else { icons::DOWN },
-                    Type::Body,
-                    c.muted,
-                ))
-                .child(
-                    kit::Link::new("plan-scene-fold", words)
-                        .on_click(on(cx, PlanAct::SceneFold(folded))),
-                ),
-        )
+    kit::FoldHeading::new("plan-scene-fold", words.clone(), !folded)
+        .child(kit::body_text(words))
+        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
+            act(root, PlanAct::SceneFold(*open));
+        }))
         .into_any_element()
 }
 

@@ -886,27 +886,17 @@ fn focused_heading(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let c = colors();
-    let heading = div()
-        .id(id.clone())
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(XS)
-        .mt(L)
-        .min_h(Density::Read.control())
-        .rounded(RADIUS_CONTROL)
-        .cursor_pointer()
-        .hover(|s| s.bg(c.hover))
-        .aria_expanded(open)
-        .child(kit::icon(
-            if open { icons::DOWN } else { icons::NEXT },
-            Type::Small,
-            c.muted,
-        ))
-        .child(kit::label(title.to_owned(), count))
-        .on_click(on_click);
-    let heading = kit::named_target(heading, gpui::Role::Button, title.to_owned());
-    let heading = kit::target(heading, kit::button::element_name(&id));
+    let heading = kit::fold::compact_header(
+        id.clone(),
+        title.to_owned().into(),
+        open,
+        kit::label(title.to_owned(), count),
+    )
+    .mt(L)
+    .min_h(Density::Read.control())
+    .cursor_pointer()
+    .hover(|s| s.bg(c.hover))
+    .on_click(on_click);
     kit::focus::stop(heading, id, focus, kit::focus::Ring::Border)
 }
 
