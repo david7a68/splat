@@ -29,7 +29,7 @@ use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
-use crate::world::{BUILTINS, UnmakeError, WorldDefinition, WorldType};
+use crate::world::{BUILTINS, UnmakeError, WorldDefinition};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -703,9 +703,7 @@ impl NoteState {
         let range = model.stamp(model.byte(task.start)..model.byte(task.end));
         self.links_open(
             Stage::Create {
-                definition: WorldType::STORYLINE
-                    .definition()
-                    .expect("built-in storyline"),
+                definition: &WorldDefinition::STORYLINE,
                 summary: slice(words, task).to_owned(),
             },
             range,

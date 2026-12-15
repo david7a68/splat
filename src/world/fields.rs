@@ -99,7 +99,7 @@ pub struct Unread {
 }
 
 /// Identify the list by its parser flag, even when the bad value is on a later line.
-pub fn unread_groups(entry: &Entry, _file: &str) -> Option<Unread> {
+pub fn unread_groups(entry: &Entry) -> Option<Unread> {
     formats::unread_world(entry, "part_of").map(|flag| Unread {
         line: flag.line,
         reason: super::copy_words(flag.short_message()),

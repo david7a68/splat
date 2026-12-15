@@ -1383,15 +1383,16 @@ macro_rules! world_types {
     ($($id:ident: $key:literal, $label:literal, $description:literal, $prompt:literal,
         $extra:expr, $status:expr, $sections:expr;)+) => {
         impl WorldType {
-            $(pub const $id: Self = Self(std::borrow::Cow::Borrowed($key));)+
+            $(pub const $id: Self = WorldDefinition::$id.kind();)+
         }
-        pub const BUILTINS: &[WorldDefinition] = &[
-            $(WorldDefinition {
+        impl WorldDefinition {
+            $(pub const $id: Self = Self {
                 key: $key, label: $label, description: $description,
                 command: concat!("Create ", $label), prompt: $prompt,
                 extra_fields: $extra, default_status: $status, sections: $sections,
-            },)+
-        ];
+            };)+
+        }
+        pub const BUILTINS: &[WorldDefinition] = &[$(WorldDefinition::$id,)+];
     };
 }
 
@@ -4713,19 +4714,12 @@ impl Reader {
         {
             return;
         }
-        let source = if item.entry.flags.is_empty() && !self.group_error {
-            None
-        } else {
-            read()
-        };
-        let unread = source
-            .as_ref()
-            .and_then(|file| fields::unread_groups(&item.entry, file));
+        let unread = fields::unread_groups(&item.entry);
         if self.group_error
             && unread.is_none()
-            && source.as_ref().is_some_and(|file| {
-                Entry::parse(&item.entry.path, file)
-                    .is_ok_and(|entry| fields::unread_groups(&entry, file).is_none())
+            && read().is_some_and(|file| {
+                Entry::parse(&item.entry.path, &file)
+                    .is_ok_and(|entry| fields::unread_groups(&entry).is_none())
             })
         {
             self.error = None;
@@ -4777,7 +4771,7 @@ impl Reader {
                 let entry =
                     Entry::parse(&item.entry.path, &file).map_err(|error| (error, None, false))?;
                 if key == "part_of"
-                    && let Some(unread) = fields::unread_groups(&entry, &file)
+                    && let Some(unread) = fields::unread_groups(&entry)
                 {
                     return Err((
                         unread.reason.clone(),
@@ -7088,9 +7082,9 @@ mod tests {
                 made.text()
                     .ends_with(&format!("---\n\n# {name}\n{headings}"))
             );
+            assert_eq!(world_type(&parsed), kind);
             assert!(is_unwritten(&parsed), "{name}");
             assert!(parsed.flags.is_empty());
-            assert_eq!(world_type(&parsed), kind);
             assert_eq!(when(&parsed), None);
             for key in ["when", "until"] {
                 assert_eq!(

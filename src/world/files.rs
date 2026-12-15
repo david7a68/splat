@@ -1045,15 +1045,10 @@ mod tests {
             let after = fs::read_to_string(&new).unwrap();
             assert!(after.contains("# Rook\r\n"), "{after}");
             assert!(after.contains("[[Rook#Door|me]]"), "{after}");
-            let linked = fs::read_to_string(&link).unwrap();
-            let (properties, body) =
-                crate::session_notes::split_note(&linked).unwrap_or(("", &linked));
-            assert_eq!(body, "Meet [[Rook#Door|the scout]].\r\n");
-            if kind == WorldType::LOCATION {
-                assert!(properties.contains("splat_category: élan\r\n"));
-                assert!(properties.contains("splat_relevant_locations: ['[[Rook|the town]]']\r\n"));
-                assert!(properties.contains("splat_relationships: ['Threatens [[Rook]]']\r\n"));
-            }
+            let expected = before
+                .replace("[[élan", "[[Rook")
+                .replace("[[Rok", "[[Rook");
+            assert_eq!(fs::read_to_string(&link).unwrap(), expected);
             let index = ContentIndex::load(&[], Some(&case.campaign)).unwrap();
             let item = &index.items[index.position(to).unwrap()];
             assert_eq!(item.entry.name, "Rook");

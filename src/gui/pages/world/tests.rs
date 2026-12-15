@@ -5526,7 +5526,7 @@ fn world_status_survives_a_crash_while_the_body_saves() {
     shell.click("Undo change to Status");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
 
-    // The same draft path keeps which of the three fields was being edited.
+    // The draft also records which field was open.
     let event = flat_entry(
         &mut shell,
         "Events/The crossing.md",

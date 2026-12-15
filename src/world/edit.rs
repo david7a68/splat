@@ -121,7 +121,7 @@ struct Changed {
 }
 
 impl Fields {
-    fn of(entry: &Entry, file: &str, field: InlineField) -> Self {
+    fn of(entry: &Entry, field: InlineField) -> Self {
         let set = |key| {
             world_field(entry, key)
                 .filter(|value| !value.is_null())
@@ -134,7 +134,7 @@ impl Fields {
             place: set("in"),
             home: set("home"),
             groups: super::part_of(entry).into_iter().cloned().collect(),
-            groups_unread: super::fields::unread_groups(entry, file),
+            groups_unread: super::fields::unread_groups(entry),
         }
     }
 
@@ -142,7 +142,7 @@ impl Fields {
     fn read(path: &str, file: &str, field: InlineField) -> Option<Self> {
         Entry::parse(path, file)
             .ok()
-            .map(|entry| Self::of(&entry, file, field))
+            .map(|entry| Self::of(&entry, field))
     }
 
     /// The groups Overwrite saves, from the form's start: the draft's additions and removals
@@ -295,7 +295,7 @@ impl EditDraft {
         field: InlineField,
     ) -> Result<Self, String> {
         let on_disk = Entry::parse(&entry.path, &baseline)?;
-        let start = Fields::of(&on_disk, &baseline, field);
+        let start = Fields::of(&on_disk, field);
         Ok(Self {
             campaign: campaign.id,
             id: entry.id,
@@ -1421,7 +1421,7 @@ mod tests {
                 Uuid::new_v4()
             );
             let entry = Entry::parse("NPCs/Rook.md", &file).unwrap();
-            let unread = super::super::fields::unread_groups(&entry, &file);
+            let unread = super::super::fields::unread_groups(&entry);
             assert_eq!(
                 unread.as_ref().map(|unread| unread.reason.clone()),
                 expected,
@@ -1466,7 +1466,7 @@ mod tests {
             Uuid::new_v4()
         );
         let entry = Entry::parse("NPCs/Rook.md", &file).unwrap();
-        assert!(super::super::fields::unread_groups(&entry, &file).is_none());
+        assert!(super::super::fields::unread_groups(&entry).is_none());
         assert!(entry.flags.iter().any(|flag| flag.line == 7
             && flag.kind == FlagKind::Unread(Field::Status)
             && flag.message
@@ -1479,7 +1479,7 @@ mod tests {
             Uuid::new_v4()
         );
         let mut entry = Entry::parse("NPCs/Rook.md", &file).unwrap();
-        let unread = super::super::fields::unread_groups(&entry, &file).unwrap();
+        let unread = super::super::fields::unread_groups(&entry).unwrap();
         assert_eq!(entry.flags.len(), 2);
         for flag in &mut entry.flags {
             flag.message = "Other words".into();

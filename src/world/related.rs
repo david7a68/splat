@@ -130,15 +130,18 @@ impl Relationships {
     fn pages(&self, index: &ContentIndex, at: usize) -> Vec<PageFacts> {
         // Use one link per page, even when the note has several roles.
         let mut rows = BTreeMap::<usize, Vec<String>>::new();
+        let named = |source, label: &str, target| {
+            format!(
+                "{} · {label} {}",
+                index.shown_name(source),
+                index.shown_name(target)
+            )
+        };
         for source in self.sources(at) {
             for relation in &self.by_source[&source][&at] {
                 let detail = match relation {
                     Relation::Inverse(label) => (*label).to_owned(),
-                    Relation::Named(label) => format!(
-                        "{} · {label} {}",
-                        index.shown_name(source),
-                        index.shown_name(at)
-                    ),
+                    Relation::Named(label) => named(source, label, at),
                 };
                 rows.entry(source).or_default().push(detail);
             }
@@ -147,11 +150,9 @@ impl Relationships {
             for (&target, relations) in targets.iter() {
                 for relation in relations {
                     if let Relation::Named(label) = relation {
-                        rows.entry(target).or_default().push(format!(
-                            "{} · {label} {}",
-                            index.shown_name(at),
-                            index.shown_name(target)
-                        ));
+                        rows.entry(target)
+                            .or_default()
+                            .push(named(at, label, target));
                     }
                 }
             }
