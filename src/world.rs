@@ -1493,15 +1493,19 @@ fn entry_fields(
         ("splat_type", kind.as_str().into()),
     ];
     if let Some(definition) = kind.definition() {
+        // A template or a plain note can already set any of these, even to a blank value.
+        let mut set_default = |property: &'static str, value| {
+            if !matches!(existing, properties::Properties::Read(map) if map.contains_key(property))
+            {
+                fields.push((property, value));
+            }
+        };
         if let Some(status) = definition.default_status {
-            fields.push(("splat_status", status.into()));
+            set_default("splat_status", status.into());
         }
         for (key, property) in [("when", "splat_when"), ("until", "splat_until")] {
-            // Keep the DM's dates when converting a plain note or filling a template.
-            if definition.suggests(key)
-                && !matches!(existing, properties::Properties::Read(map) if map.contains_key(property))
-            {
-                fields.push((property, Value::Null));
+            if definition.suggests(key) {
+                set_default(property, Value::Null);
             }
         }
     }
@@ -7143,6 +7147,36 @@ mod tests {
         let parsed = Entry::parse(old, &converted).unwrap();
         assert_eq!(when(&parsed), Some("42 years ago"));
         assert_eq!(world_field(&parsed, "until"), Some(&Value::Null));
+
+        for (kind, name, preset, original) in [
+            (WorldType::NPC, "Mara", "missing", "dead"),
+            (WorldType::STORYLINE, "The search", "resolved", "active"),
+        ] {
+            fs::write(
+                templates.join(format!("{}.md", kind.as_str())),
+                format!("---\nsplat_status: {preset} # Keep\n---\nAt the ford.\n"),
+            )
+            .unwrap();
+            let made = create_made(&campaign, name, &kind, "").unwrap();
+            assert!(
+                made.text()
+                    .contains(&format!("splat_status: {preset} # Keep\n"))
+            );
+
+            let old = format!("Old {name}.md");
+            // An unquoted splat_ key would mark the file as a Splat entry during the scan.
+            let line = format!("'splat_status': {original} # Keep\n");
+            fs::write(
+                dir.path().join(&old),
+                format!("---\n{line}---\nAt the ford.\n"),
+            )
+            .unwrap();
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let plain = &index.items[index.position(note_id(&old)).unwrap()];
+            make_entry(&texts, &campaign, plain, &kind).unwrap();
+            let converted = fs::read_to_string(dir.path().join(&old)).unwrap();
+            assert!(converted.contains(&line));
+        }
     }
 
     #[test]

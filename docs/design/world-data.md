@@ -112,11 +112,12 @@ each subject.
 
 **A type suggests fields. The values determine which lists include an entry.**
 
-World and the note editor offer five built-in types. An NPC starts alive and can
-take a stat block and home base. A Location can contain other places. An
-Organization can have a home base and members. An Event starts with empty
-When and Until fields. A Storyline starts as a lead. The DM can also choose
-a custom type or keep a plain note.
+World and the note editor offer five built-in types. An NPC can take a stat
+block and home base. A Location can contain other places. An Organization can
+have a home base and members. By default an NPC starts alive, a Storyline
+starts as a lead and an Event has empty When and Until fields. A template or
+plain note keeps its own status and dates. The DM can also choose a custom
+type or keep a plain note.
 
 | Field | Any entry that has it |
 |---|---|
@@ -225,7 +226,7 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
 
 ### Storylines
 
-Use one World note with `splat_type: storyline`. Its `splat_status` starts at `lead`. The other
+Use one World note with `splat_type: storyline`. Its `splat_status` defaults to `lead`. The other
 suggested values are `pursuing`, `waiting`, `set aside` and `resolved`. A DM can use other words.
 Party plan and Waiting for are free text. Under Reminders, start each bullet with a link.
 Keep each reminder on one line. Edit longer items and nested lists in the note.

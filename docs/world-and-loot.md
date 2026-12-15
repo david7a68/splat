@@ -81,8 +81,9 @@ Change or remove the link on the City Watch page. To list members, set
 select **Add field** → **Relationships** and enter `Mentor of [[Mara]]`.
 You can follow the link from either page.
 
-New notes use the headings above unless you supply a template. Giving an
-existing note a type keeps the text you already wrote.
+New notes use the headings above unless you supply a template. A template or
+plain note keeps any status and dates you set. Giving an existing note a type
+also keeps the text you already wrote.
 
 Choose **Note** and leave Type empty for a plain note, or enter a type of
 your own. Existing types such as `faction` keep their names.
