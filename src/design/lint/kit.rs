@@ -72,7 +72,9 @@ fn button_constructor(call: &syn::ExprCall) -> bool {
 
 // Check the label itself. A separate status line can also say “Copied”.
 fn copy_feedback(label: &Expr) -> bool {
-    let Expr::If(choice) = label else { return false };
+    let Expr::If(choice) = label else {
+        return false;
+    };
     let copied = |block: &syn::Block| {
         let Some(syn::Stmt::Expr(Expr::Lit(value), None)) = block.stmts.last() else {
             return false;
@@ -80,9 +82,10 @@ fn copy_feedback(label: &Expr) -> bool {
         matches!(&value.lit, syn::Lit::Str(words) if words.value() == "Copied")
     };
     copied(&choice.then_branch)
-        || choice.else_branch.as_ref().is_some_and(|(_, other)| {
-            matches!(&**other, Expr::Block(b) if copied(&b.block))
-        })
+        || choice
+            .else_branch
+            .as_ref()
+            .is_some_and(|(_, other)| matches!(&**other, Expr::Block(b) if copied(&b.block)))
 }
 
 // Inspect a whole chain once. Mixed toolbars, fields and status rows can
