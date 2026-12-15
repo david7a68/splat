@@ -15,7 +15,7 @@ use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
-use splat_content::matching::choices::{ChoiceDetail, ChoiceList, Found};
+use splat_content::matching::choices::{ChoiceList, Found};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -1848,21 +1848,13 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
                 .filter_map(|&at| list.get(&index.items[at].entry.id))
                 .collect(),
         };
-        let creature = self.key == "creature";
+        let file = if self.key == "creature" {
+            kit::picker::Detail::Words
+        } else {
+            kit::picker::Detail::Path
+        };
         rows.into_iter()
-            .map(|row| kit::PickerRow {
-                key: row.key,
-                words: row.words.into(),
-                detail: row.detail.map(|detail| match detail {
-                    ChoiceDetail::File(owner) if creature => {
-                        kit::picker::Detail::Words(owner.into())
-                    }
-                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
-                    ChoiceDetail::Place(place) => {
-                        kit::picker::Detail::Words(format!("Note {place}").into())
-                    }
-                }),
-            })
+            .map(|row| kit::PickerRow::choice(row, Some("Note"), file))
             .collect()
     }
 

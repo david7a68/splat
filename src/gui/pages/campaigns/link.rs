@@ -115,14 +115,7 @@ fn folder_input(
     let label = kind
         .map_or("Session folder", |kind| kind.label())
         .to_lowercase();
-    let browse = Button::secondary(
-        gpui::ElementId::Name(format!("browse-{label}").into()),
-        "Browse…",
-    )
-    .name(format!("Browse for {label}"))
-    .density(Density::Read)
-    .blocked(disabled.then_some("Finish the current action before changing this folder."))
-    .on_click(kit::clicked(cx, move |root| {
+    let browse = kit::clicked(cx, move |root| {
         let Some(campaign) = root.app.campaigns.active_campaign() else {
             return;
         };
@@ -140,11 +133,15 @@ fn folder_input(
             None => root.app.sessions.set_folder_text(&words),
             Some(kind) => root.app.encounters.set_folder(kind, &words),
         }
-    }));
-    kit::h_flex()
-        .gap(S)
-        .child(div().flex_1().min_w_0().child(field))
-        .child(browse)
+    });
+    let id = gpui::ElementId::Name(format!("browse-{label}").into());
+    field.with_browse(id, |button| {
+        button
+            .name(format!("Browse for {label}"))
+            .density(Density::Read)
+            .blocked(disabled.then_some("Finish the current action before changing this folder."))
+            .on_click(browse)
+    })
 }
 
 /// The Session folder's block: its field and help, its save row, and its own messages under it.

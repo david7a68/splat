@@ -323,16 +323,14 @@ impl Placement for CopyDraft {}
 
 impl RenderOnce for CopyDraft {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const LABEL: &str = "Copy my draft";
         let state = window.use_keyed_state(
             gpui::ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "receipt".into()),
             cx,
             |_, _| None::<super::Copied<SharedString>>,
         );
         let copied = state.read(cx).as_ref().and_then(super::Copied::owner) == Some(&self.draft);
-        super::Button::secondary(self.id, if copied { "Copied" } else { LABEL })
-            .name(LABEL)
-            .reserve_label(LABEL)
+        super::Button::secondary(self.id, "Copy my draft")
+            .copied(copied)
             .density(Density::Read)
             .on_click(move |_, window, cx| {
                 let receipt =

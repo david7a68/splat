@@ -2,9 +2,9 @@
 //! the turn name's size, the panel's tabs, the Undo label's form, the roster's columns.
 pub(super) use crate::gui::kit::measure::exact_width as width;
 use crate::gui::kit::measure::shaped;
+use crate::gui::theme::Type;
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{HAIRLINE_WIDTH, ICON_SLOT, M, Type};
-use gpui::{Pixels, Window, px};
+use gpui::{Pixels, Window};
 
 /// The width of `words` in `ty` at `size` (the role's own size when `None`), on one line.
 pub(super) fn width_at(window: &Window, ty: Type, size: Option<Pixels>, words: &str) -> Pixels {
@@ -14,19 +14,6 @@ pub(super) fn width_at(window: &Window, ty: Type, size: Option<Pixels>, words: &
 /// The width of an icon glyph (`gui::icons`) at `ty`'s size, in the icon font it is drawn in.
 pub(super) fn icon_width(window: &Window, ty: Type, glyph: &str) -> Pixels {
     shaped(window, Type::icons(), ty.size_px(), glyph)
-}
-
-/// The natural width of a secondary or quiet kit button at `M` with these words, an icon and a
-/// key letter (`kit::Button`'s frame: `M` at each side, the hairline, the icon's slot, and the
-/// key after `S`).
-pub(super) fn button_width(window: &Window, words: &str, icon: bool, key: Option<&str>) -> Pixels {
-    width(window, Type::Strong, words)
-        + M * 2.0
-        + HAIRLINE_WIDTH * 2.0
-        + if icon { ICON_SLOT } else { px(0.0) }
-        + key.map_or(px(0.0), |key| {
-            crate::gui::theme::S + width(window, Type::Small, key)
-        })
 }
 
 /// A creature's name in `room`: whole, or whole words then `…`, keeping a copy number or letter

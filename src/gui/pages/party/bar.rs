@@ -416,11 +416,7 @@ fn preview(
     );
     row.when(show, |row| {
         row.relative()
-            .child(kit::layer::passive(&id, move |width, _| {
-                let tip =
-                    kit::tooltip::tip_box(words.into()).max_w(width.min(theme::TOOLTIP_WIDTH));
-                kit::target(tip, target).into_any_element()
-            }))
+            .child(kit::tooltip::anchored_named(id, words, target))
     })
 }
 

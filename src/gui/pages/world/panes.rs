@@ -352,27 +352,19 @@ fn card_view(
         open_note,
     );
     let names = sources.is_empty().then(|| {
-        kit::Button::quiet(
-            "world-copy-marker",
-            if copied {
-                "Copied"
-            } else {
-                crate::lookup::COPY_MARKER
-            },
-        )
-        .name(crate::lookup::COPY_MARKER)
-        .reserve_label(crate::lookup::COPY_MARKER)
-        .density(theme::Density::Read)
-        .hint(crate::world::model::NAMES_MARKER)
-        .on_click(act(cx, |root, campaign, _, window, cx| {
-            root.pages.world.marker = Some(kit::Copied::write(
-                campaign.id,
-                crate::world::model::NAMES_MARKER.to_owned(),
-                window,
-                cx,
-            ));
-        }))
-        .into_any_element()
+        kit::Button::quiet("world-copy-marker", crate::lookup::COPY_MARKER)
+            .copied(copied)
+            .density(theme::Density::Read)
+            .hint(crate::world::model::NAMES_MARKER)
+            .on_click(act(cx, |root, campaign, _, window, cx| {
+                root.pages.world.marker = Some(kit::Copied::write(
+                    campaign.id,
+                    crate::world::model::NAMES_MARKER.to_owned(),
+                    window,
+                    cx,
+                ));
+            }))
+            .into_any_element()
     });
     column = column.child(kit::npc_card::controls(&card.destination, actions, names));
     if sources.is_empty() {

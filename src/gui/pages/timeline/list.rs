@@ -573,13 +573,11 @@ fn row_element(
         Some(time) => format!("{} · {time}", words.name),
         None => words.name,
     };
-    let keys = keys.clone();
     let row = kit::Row::new(ElementId::Name(format!("timeline-row-{id}").into()), name)
-        .listed(keys.listed())
+        .bind(keys, at, cx.weak_entity())
         .height(ROW)
         .selected(selected)
         .unsaved(unsaved)
-        .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
         .child(icon)
         .children(clock.map(|time| {
             kit::secondary_text(time)

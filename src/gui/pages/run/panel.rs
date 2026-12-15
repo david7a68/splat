@@ -14,7 +14,6 @@ use gpui::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
-use splat_content::matching::choices::{ChoiceDetail, Found};
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
 use theme::{Density, Type, TypeExt, TypeFace, colors};
@@ -1058,42 +1057,42 @@ pub(super) fn compact_actions(
         line = line.child(kit::button::toolbar(saves));
     }
     // Keep the longest prefix of whole buttons that leaves room for the menu, if needed.
-    let width = |label: &str| super::measure::button_width(window, label, true, None).ceil();
-    let more = |count| format!("+{}", crate::design::count(count, "action", "actions"));
+    let action = |id, chip: &rolls::Chip| {
+        kit::Button::secondary(id, chip.label.clone())
+            .icon(rolls::icon(&chip.link))
+            .density(Density::Read)
+    };
+    let more = |count| {
+        let words = format!("+{}", crate::design::count(count, "action", "actions"));
+        kit::Button::secondary("run-compact-more", words)
+            .hint("Show the other actions")
+            .density(Density::Read)
+    };
     let mut shown = 0;
     for (at, chip) in chips.iter().enumerate() {
-        room -= width(&chip.label);
+        room -= action(ElementId::Name("measure".into()), chip).width(window);
         if room < px(0.0) {
             break;
         }
         room -= theme::XS;
         let left = chips.len() - at - 1;
-        if left == 0
-            || super::measure::button_width(window, &more(left), false, None).ceil() <= room
-        {
+        if left == 0 || more(left).width(window) <= room {
             shown = at + 1;
         }
     }
     for (at, chip) in chips.iter().take(shown).enumerate() {
         // Framed: a press rolls.
         line = line.child(
-            kit::Button::secondary(
+            action(
                 ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into()),
-                chip.label.clone(),
+                chip,
             )
-            .icon(rolls::icon(&chip.link))
-            .density(Density::Read)
             .hint(chip.text.clone())
             .on_click(chip_click(cx, chip, row, &actor.name)),
         );
     }
     if shown < chips.len() {
-        let mut menu = kit::MenuButton::new(
-            ("run-compact-menu", row),
-            kit::Button::secondary("run-compact-more", more(chips.len() - shown))
-                .hint("Show the other actions")
-                .density(Density::Read),
-        );
+        let mut menu = kit::MenuButton::new(("run-compact-menu", row), more(chips.len() - shown));
         for (at, chip) in chips.iter().enumerate().skip(shown) {
             let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
                 .on_click(chip_click(cx, chip, row, &actor.name));
@@ -2078,19 +2077,24 @@ fn arrivals_top(
             column.child(kit::help("Drag a group to the roster, or use Add."))
         })
         .child(
-            kit::Picker::new("run-arrival-find-group", "Find a group", GroupChoices, cx)
-                .search_name("Search groups")
-                .placeholder("Find a group…")
-                .width(block)
-                .on_pick(|root, pick, _, cx| {
-                    if let kit::picker::Pick::Row(id) = pick
-                        && let Some(run) = root.app.encounters.run_mut()
-                    {
-                        run.pick_group(id);
-                    }
-                    cx.notify();
-                    kit::Answer::Took
-                }),
+            kit::Picker::new(
+                "run-arrival-find-group",
+                "Find a group",
+                group_choices(),
+                cx,
+            )
+            .search_name("Search groups")
+            .placeholder("Find a group…")
+            .width(block)
+            .on_pick(|root, pick, _, cx| {
+                if let kit::picker::Pick::Row(id) = pick
+                    && let Some(run) = root.app.encounters.run_mut()
+                {
+                    run.pick_group(id);
+                }
+                cx.notify();
+                kit::Answer::Took
+            }),
         )
         .into_any_element()
 }
@@ -2129,59 +2133,12 @@ fn arrival_item(
 }
 
 /// Find a group's rows: every offered group by its name index (`ArrivalOffer::choices`).
-struct GroupChoices;
-
-impl kit::PickerSource<SplatRoot> for GroupChoices {
-    type Key = Uuid;
-    type Matches = Option<Found>;
-    type Revision = Option<u64>;
-
-    fn revision(&self, root: &SplatRoot) -> Option<u64> {
-        root.app
-            .encounters
-            .run()
-            .map(|run| run.arrival_offer.serial)
-    }
-
-    fn find(&self, root: &SplatRoot, words: &str) -> Option<Found> {
-        let run = root.app.encounters.run()?;
-        Some(run.arrival_offer.choices.find(words, &[]))
-    }
-
-    fn count(&self, found: &Option<Found>) -> usize {
-        found.as_ref().map_or(0, Found::len)
-    }
-
-    fn rows(
-        &self,
-        root: &SplatRoot,
-        found: &Option<Found>,
-        range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<Uuid>> {
-        let (Some(run), Some(found)) = (root.app.encounters.run(), found) else {
-            return Vec::new();
-        };
-        run.arrival_offer
-            .choices
-            .rows(found, range)
-            .into_iter()
-            .map(|row| kit::PickerRow {
-                key: row.key,
-                words: row.words.into(),
-                detail: row.detail.map(|detail| match detail {
-                    ChoiceDetail::File(path) => kit::picker::Detail::Path(path.into()),
-                    ChoiceDetail::Place(place) => {
-                        kit::picker::Detail::Words(format!("Group {place}").into())
-                    }
-                }),
-            })
-            .collect()
-    }
-
-    fn position(&self, root: &SplatRoot, found: &Option<Found>, key: &Uuid) -> Option<usize> {
-        let run = root.app.encounters.run()?;
-        run.arrival_offer.choices.position(found.as_ref()?, key)
-    }
+fn group_choices() -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
+    kit::picker::Indexed::new(|root: &SplatRoot| {
+        let offer = &root.app.encounters.run()?.arrival_offer;
+        Some((offer.serial, offer.choices.as_ref()))
+    })
+    .place_label("Group")
 }
 
 /// Arrivals' party members who are not present in the fight (`members_to_join`), under their

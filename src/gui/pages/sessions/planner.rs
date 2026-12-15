@@ -665,9 +665,8 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                         } else {
                             colors().text
                         };
-                        let press = row_keys.clone();
                         kit::Row::new(("outline-row", row), name.clone())
-                            .listed(row_keys.listed())
+                            .bind(&row_keys, row, cx.weak_entity())
                             .height(Density::Read.row())
                             .selected(selected)
                             .object(to, active == Some(row))
@@ -686,9 +685,6 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                                     )
                                     .children(is_live.then(|| kit::secondary_text("Live"))),
                             )
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                press.act(root, row, window, cx)
-                            }))
                     })
                     .collect::<Vec<_>>()
             },

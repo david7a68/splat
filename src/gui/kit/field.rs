@@ -309,6 +309,19 @@ impl TextField {
         self
     }
 
+    /// Keep Browse beside a folder field. The field gives way first on a narrow form.
+    /// The caller configures the button and decides what to do with a picked path.
+    pub fn with_browse(
+        self,
+        id: impl Into<ElementId>,
+        configure: impl FnOnce(super::Button) -> super::Button,
+    ) -> Div {
+        super::h_flex()
+            .gap(S)
+            .child(div().flex_1().min_w_0().child(self))
+            .child(configure(super::Button::secondary(id, "Browse…")))
+    }
+
     /// A list filter clears on Escape or the trailing button. Both leave the caret here.
     pub fn clearable(mut self, id: impl Into<ElementId>, name: &'static str) -> Self {
         self.trailing = Some(Trailing::Clear {

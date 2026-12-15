@@ -136,11 +136,6 @@ fn row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let title_ty = if row.selected {
-        Type::Strong
-    } else {
-        Type::Body
-    };
     // The second line: the date with a twin's file name, the recording state and `Playing`,
     // each after a dot. The date and file, and `Playing`, end in an ellipsis when the row is
     // narrow (the state's word stays whole), and the row's name and hover hold it whole.
@@ -204,27 +199,21 @@ fn row(
         name.push_str(super::SWITCH_BLOCKED);
     }
     let id = row.id;
-    let content = kit::v_flex()
-        .flex_1()
-        .min_w_0()
-        .py(M / 2.0)
-        .child(kit::text::one_line(title_ty, c.text, title))
-        .child(detail);
-    let mut item = kit::Row::new(
+    let content =
+        kit::list::two_lines(kit::list::title(title, row.selected, &[]), detail).py(M / 2.0);
+    let item = kit::Row::new(
         ElementId::Name(SharedString::from(format!("session-row-{id}"))),
         name.clone(),
     )
-    .listed(keys.listed())
     .height(row_height())
     .selected(row.selected)
     .unsaved(row.unsaved)
     .child(content);
-    if !locked {
-        let press = keys.clone();
-        item = item.on_click(cx.listener(move |root, _, window, cx| {
-            press.act(root, at, window, cx);
-        }));
-    }
+    let item = if locked {
+        item.listed(keys.listed())
+    } else {
+        item.bind(keys, at, cx.weak_entity())
+    };
     div()
         .id(ElementId::Name(SharedString::from(format!(
             "session-cell-{id}"

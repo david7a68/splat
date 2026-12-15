@@ -176,17 +176,13 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             range
                 .map(|row| {
                     let entry = &index.items[matches[row]].entry;
-                    let press = rows.clone();
                     kit::two_line_row(
                         ("canvas-found", row),
                         entry.name.clone(),
                         entry.path.clone(),
                         active == Some(row),
                     )
-                    .listed(rows.listed())
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        press.act(root, row, window, cx);
-                    }))
+                    .bind(&rows, row, cx.weak_entity())
                 })
                 .collect::<Vec<_>>()
         }),

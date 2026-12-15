@@ -344,6 +344,17 @@ impl Button {
         self
     }
 
+    /// Show the receipt while this object's copy is current. Keep the action's
+    /// name and reserve the wider of the two labels in both states.
+    pub fn copied(mut self, copied: bool) -> Self {
+        self.name.get_or_insert_with(|| self.label.clone());
+        let mut alternate = SharedString::new_static("Copied");
+        if copied {
+            std::mem::swap(&mut self.label, &mut alternate);
+        }
+        self.reserve_label(alternate)
+    }
+
     pub(super) fn padding(&self) -> Pixels {
         if self.compact {
             XS
@@ -354,17 +365,24 @@ impl Button {
         }
     }
 
-    /// Its frame's width: its padding, its icon's slot and its words, at least its height.
+    /// Natural width, including the frame and any space reserved for another label or key.
     pub fn width(&self, window: &gpui::Window) -> Pixels {
-        let key = self.key.as_ref().map_or(px(0.), |(key, _)| {
-            Self::key_room(super::measure::width(window, Type::Small, key))
+        let keys = self
+            .key_before
+            .iter()
+            .chain(&self.key)
+            .fold(px(0.), |sum, (key, _)| {
+                sum + Self::key_room(super::measure::width(window, Type::Small, key))
+            });
+        let after = self.icon_after.map_or(px(0.), |icon| {
+            XS + super::measure::icon_width(window, Type::Body, icon)
         });
         let width = |words| super::measure::width(window, self.font(), words);
         let mut words = width(&self.label);
         if let Some(reserve) = &self.reserve_label {
             words = words.max(width(reserve));
         }
-        self.measured_width(words + key)
+        self.measured_width(words + keys + after)
     }
 
     /// Its frame's width with words `words` wide in its font (measured before, and kept:
@@ -380,13 +398,23 @@ impl Button {
         } else {
             px(0.0)
         };
-        debug_assert!(self.key_before.is_none());
         let sides = if self.start == Start::Flush {
             self.padding()
         } else {
             self.padding() * 2.0
         };
-        (sides + icon + words).max(self.height)
+        // Primary and quiet controls draw a temporary border inside their padding.
+        // A reserved label always leaves room for both edges.
+        let edges = if self.reserve_label.is_some() || self.outside_border() {
+            HAIRLINE_WIDTH * 2.0
+        } else {
+            px(0.)
+        };
+        (sides + icon + words + edges).max(self.height)
+    }
+
+    fn outside_border(&self) -> bool {
+        matches!(self.kind, Kind::Secondary | Kind::Destructive)
     }
 
     /// The room a key (`key`) takes after the words, its words `words` wide in `Small`.
@@ -542,7 +570,7 @@ impl RenderOnce for Button {
         let ring = if primary { c.on_accent } else { c.focus };
         // Primary and quiet buttons only gain a border in some states.
         // Draw it inside the padding so neighbouring controls stay in place.
-        let padding = if matches!(self.kind, Kind::Primary | Kind::Quiet) && look.edge.is_some() {
+        let padding = if !self.outside_border() && look.edge.is_some() {
             self.padding() - HAIRLINE_WIDTH
         } else {
             self.padding()
@@ -601,9 +629,7 @@ impl RenderOnce for Button {
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         } else if self.reserve_label.is_some() {
-            button = button
-                .w(self.width(window) + HAIRLINE_WIDTH * 2.0)
-                .justify_center();
+            button = button.w(self.width(window)).justify_center();
         }
         if let Some(edge) = look.edge {
             button = button.border(HAIRLINE_WIDTH).border_color(edge);

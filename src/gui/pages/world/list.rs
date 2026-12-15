@@ -738,18 +738,6 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// A press on row `at`: what Enter does to it (`keys`), and the row has the keyboard's place.
-fn press(
-    entity: &WeakEntity<SplatRoot>,
-    keys: &kit::Keys<SplatRoot>,
-    at: usize,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let (entity, keys) = (entity.clone(), keys.clone());
-    move |_, window, cx| {
-        let _ = entity.update(cx, |root, cx| keys.act(root, at, window, cx));
-    }
-}
-
 /// One row, laid out when it is in view.
 fn row(
     flat: &Flat,
@@ -770,9 +758,8 @@ fn row(
         Flat::Check(view, title, detail) => {
             let open = page == Some(*view);
             kit::two_line_row(("world-check", at), *title, detail.clone(), open)
-                .listed(keys.listed())
+                .bind(keys, at, entity.clone())
                 .height(px(40.0))
-                .on_click(press(entity, keys, at))
                 .into_any_element()
         }
         Flat::Heading {
@@ -824,9 +811,8 @@ fn row(
                     (window, kit::Row::title_detail_width(width)),
                     (selected, unsaved, directory),
                     index.as_deref(),
-                    press(entity, keys, at),
-                    keys.listed(),
                 )
+                .bind(keys, at, entity.clone())
             });
             div()
                 .id(("world-note-place", note.id.as_u128() as u64))
@@ -839,21 +825,13 @@ fn row(
             let open = entity
                 .upgrade()
                 .is_some_and(|root| root.read(cx).app.world_page.repair_open(path));
-            broken_row(
-                at,
-                path,
-                cause,
-                hover,
-                open,
-                (press(entity, keys, at), keys.listed()),
-            )
+            broken_row(at, path, cause, hover, open, (entity, keys))
         }
         Flat::DraftHeading(count) => tree_heading("Repair drafts", *count, false, None),
         Flat::Draft(path) => {
             kit::two_line_row(("world-draft", at), path.clone(), "Unsaved repair", false)
-                .listed(keys.listed())
+                .bind(keys, at, entity.clone())
                 .height(px(40.0))
-                .on_click(press(entity, keys, at))
                 .into_any_element()
         }
     }
@@ -896,28 +874,14 @@ fn note_row(
     (window, room): (&Window, gpui::Pixels),
     (selected, unsaved, directory): (bool, bool, bool),
     index: Option<&ContentIndex>,
-    press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    listed: kit::Listed,
 ) -> kit::Row {
-    let c = theme::colors();
     let id = note.id;
     let second = note.second_line(index).map(str::to_owned);
     let name = format!("{} · {}", note.name, second.as_deref().unwrap_or_default());
-    let title = kit::marked(
-        if selected {
-            theme::Type::Strong
-        } else {
-            theme::Type::Body
-        },
-        c.text,
-        note.name.clone(),
-        &note.terms,
-    );
+    let title = kit::list::title(note.name.clone(), selected, &note.terms);
     let row = kit::Row::new(("world-note", id.as_u128() as u64), name)
-        .listed(listed)
         .selected(selected)
-        .unsaved(unsaved)
-        .on_click(press);
+        .unsaved(unsaved);
     if let Some(index) = index.filter(|_| directory) {
         let item = &index.items[note.position];
         let kind = if item.is_world_note() {
@@ -932,19 +896,14 @@ fn note_row(
             .filter(|_| !note.terms.is_empty() || !note.kept.is_empty())
             .unwrap_or_else(|| item.summary().to_owned());
         row.grows().child(
-            kit::v_flex()
-                .min_w_0()
-                .flex_1()
-                .py(theme::XS)
-                .child(title)
-                .child(kit::text::one_line(
-                    theme::Type::Small,
-                    c.muted,
-                    format!("{place} · {kind}"),
-                ))
-                .when(!detail.is_empty(), |row| {
-                    row.child(marked_line(&detail, &note.terms))
-                }),
+            kit::list::two_lines(
+                title,
+                kit::secondary_text(format!("{place} · {kind}")).truncate(),
+            )
+            .py(theme::XS)
+            .when(!detail.is_empty(), |row| {
+                row.child(marked_line(&detail, &note.terms))
+            }),
         )
     } else {
         match second {
@@ -962,13 +921,10 @@ fn note_row(
                     .child(title)
                     .child(marked_line(&detail, &note.terms))
             }
-            Some(second) => row.height(px(40.0)).child(
-                kit::v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(title)
-                    .child(marked_line(&second, &note.terms)),
-            ),
+            Some(second) => row.height(px(40.0)).child(kit::list::two_lines(
+                title,
+                marked_line(&second, &note.terms),
+            )),
         }
     }
 }
@@ -976,18 +932,9 @@ fn note_row(
 /// A second line: a leading warning mark in the warning colour, the words muted with the search's
 /// words marked, cut to one line.
 fn marked_line(detail: &str, terms: &[String]) -> impl IntoElement {
-    let c = theme::colors();
-    let (mark, words) = match detail.strip_prefix(icons::WARN) {
-        Some(rest) => (Some(icons::WARN), rest.trim_start().to_owned()),
-        None => (None, detail.to_owned()),
-    };
-    kit::h_flex()
-        .gap(theme::XS)
-        .min_w_0()
-        .when_some(mark, |line, mark| {
-            line.child(kit::icon(mark, theme::Type::Small, c.result.warning))
-        })
-        .child(kit::marked(theme::Type::Small, c.muted, words, terms))
+    kit::list::detail(detail, |words, color| {
+        kit::marked(theme::Type::Small, color, words.to_owned(), terms)
+    })
 }
 
 /// A note that cannot be read: its path whole (it wraps), and under it the error mark and its
@@ -998,10 +945,7 @@ fn broken_row(
     cause: &str,
     hover: &str,
     open: bool,
-    (press, listed): (
-        impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-        kit::Listed,
-    ),
+    (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
 ) -> AnyElement {
     let c = theme::colors();
     div()
@@ -1011,9 +955,8 @@ fn broken_row(
             kit::Row::new(("world-broken", at), format!("{path} · {cause}"))
                 .height(px(40.0))
                 .grows()
-                .listed(listed)
+                .bind(keys, at, entity.clone())
                 .selected(open)
-                .on_click(press)
                 .child(
                     kit::v_flex()
                         .min_w_0()

@@ -3,6 +3,7 @@
 //! (Library entries, sessions, events); put the row's facts and actions in its `child`ren. A row's
 //! actions go in one column `L` after its widest facts (`docs/design-system.md`, Action rows).
 use super::{FoldHeading, OnClick, button::element_name, label, target, v_flex};
+use crate::gui::icons;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
     TypeExt, XS, colors,
@@ -198,6 +199,20 @@ impl Row {
     pub fn listed(mut self, listed: Listed) -> Self {
         self.listed = Some(listed);
         self
+    }
+
+    /// Use the list's focus, menu and Enter action for a press on this row.
+    /// Take the weak owner directly so rows built during layout can bind too.
+    pub fn bind<V: 'static>(
+        self,
+        keys: &super::Keys<V>,
+        at: usize,
+        owner: gpui::WeakEntity<V>,
+    ) -> Self {
+        let keys = keys.clone();
+        self.listed(keys.listed()).on_click(move |_, window, cx| {
+            let _ = owner.update(cx, |view, cx| keys.act(view, at, window, cx));
+        })
     }
 
     properties! {
@@ -463,35 +478,50 @@ pub fn tree_heading(
     .into_any_element()
 }
 
+/// The title of a row, with optional marks for the search terms.
+pub fn title(words: impl Into<SharedString>, selected: bool, terms: &[String]) -> gpui::Div {
+    let ty = if selected { Type::Strong } else { Type::Body };
+    if terms.is_empty() {
+        super::text::one_line(ty, colors().text, words)
+    } else {
+        super::marked(ty, colors().text, words, terms)
+    }
+}
+
+/// The content of a two-line row. Either line can include its own marks or controls.
+pub fn two_lines(title: impl IntoElement, detail: impl IntoElement) -> gpui::Div {
+    v_flex().min_w_0().flex_1().child(title).child(detail)
+}
+
+/// A detail that may start with a warning or error. Keep the icon whole while
+/// the page fits or marks the words that follow it.
+pub fn detail(words: &str, line: impl FnOnce(&str, gpui::Hsla) -> gpui::Div) -> gpui::Div {
+    let c = colors();
+    let row = super::h_flex().gap(XS).min_w_0();
+    if let Some(rest) = words.strip_prefix(icons::ERROR) {
+        row.child(super::icon(icons::ERROR, Type::Small, c.result.error))
+            .child(line(rest.trim_start(), c.result.error))
+    } else if let Some(rest) = words.strip_prefix(icons::WARN) {
+        row.child(super::icon(icons::WARN, Type::Small, c.result.warning))
+            .child(line(rest.trim_start(), c.muted))
+    } else {
+        row.child(line(words, c.muted))
+    }
+}
+
 /// A row of a title (`Strong` when chosen) over a muted `Small` detail, both cut to one line.
 pub fn two_line_row(
     id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     selected: bool,
 ) -> Row {
-    let c = colors();
-    let (title, detail) = (title.into(), detail.into());
-    Row::new(id, format!("{title} · {detail}"))
+    let (words, detail) = (words.into(), detail.into());
+    Row::new(id, format!("{words} · {detail}"))
         .height(Density::Glance.row())
         .selected(selected)
-        .child(
-            v_flex()
-                .min_w_0()
-                .flex_1()
-                .child(
-                    div()
-                        .ty(if selected { Type::Strong } else { Type::Body })
-                        .text_color(c.text)
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .ty(Type::Small)
-                        .text_color(c.muted)
-                        .truncate()
-                        .child(detail),
-                ),
-        )
+        .child(two_lines(
+            title(words, selected, &[]),
+            super::secondary_text(detail).truncate(),
+        ))
 }

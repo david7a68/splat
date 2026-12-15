@@ -136,16 +136,14 @@ pub(super) fn editor<V: Host>(root: &mut V, width: Pixels, cx: &mut Context<V>) 
             let samples = &root.gallery().layouts;
             let &index = samples.matches.get(at)?;
             let title = samples.notes[index].title.clone();
-            let keys = row_keys.clone();
             Some(
                 kit::Row::new(
                     gpui::ElementId::Name(format!("g-session-{index}").into()),
                     title.clone(),
                 )
-                .listed(keys.listed())
+                .bind(&row_keys, at, cx.weak_entity())
                 .selected(samples.selected == index)
-                .child(kit::body_text(title).truncate())
-                .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx))),
+                .child(kit::body_text(title).truncate()),
             )
         });
         keys.fill("g-sessions", "Sample sessions", root, rows, cx)

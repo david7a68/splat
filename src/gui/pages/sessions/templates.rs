@@ -102,7 +102,6 @@ fn list(
             range
                 .filter_map(|at| {
                     let row = rows.get(at)?;
-                    let press = row_keys.clone();
                     Some(
                         kit::two_line_row(
                             id(format!("template-row-{}", row.name)),
@@ -110,12 +109,7 @@ fn list(
                             row.kind,
                             row.selected,
                         )
-                        .listed(press.listed())
-                        .on_click(cx.listener(
-                            move |root, _, window, cx| {
-                                press.act(root, at, window, cx);
-                            },
-                        )),
+                        .bind(&row_keys, at, cx.weak_entity()),
                     )
                 })
                 .collect::<Vec<_>>()

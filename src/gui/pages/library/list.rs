@@ -73,15 +73,7 @@ fn section_row(id: ElementId, row: &SectionRow, show_count: bool) -> kit::Row {
 }
 
 /// The package's About row.
-fn about_row(
-    label: String,
-    selected: bool,
-    unsaved: bool,
-    (press, listed): (
-        impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-        kit::Listed,
-    ),
-) -> kit::Row {
+fn about_row(label: String, selected: bool, unsaved: bool) -> kit::Row {
     let c = colors();
     // The mark has the fault's tone (`about_label`): an unreadable manifest is an error, a
     // deleted one or another problem a warning, as on an entry row.
@@ -111,8 +103,6 @@ fn about_row(
                 .truncate()
                 .child(words),
         )
-        .listed(listed)
-        .on_click(press)
 }
 
 /// The two pickers stay available when Lookup folds the full index.
@@ -250,12 +240,6 @@ fn sections_list(
     )
     .start_at(open)
     .indexed(move |_| std::rc::Rc::clone(&index));
-    let press = |at: usize| {
-        let keys = keys.clone();
-        cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
-            keys.act(root, at, window, cx);
-        })
-    };
     let mut rows = Vec::new();
     if let Some((note, label, selected)) = &list.about {
         let at = rows.len();
@@ -264,8 +248,8 @@ fn sections_list(
                 label.clone(),
                 *selected,
                 root.app.library.note_unsaved(*note),
-                (press(at), keys.listed()),
             )
+            .bind(&keys, at, cx.weak_entity())
             .into_any_element(),
         );
     }
@@ -282,8 +266,7 @@ fn sections_list(
                         row,
                         group.rows.len() > 1,
                     )
-                    .listed(keys.listed())
-                    .on_click(press(at))
+                    .bind(&keys, at, cx.weak_entity())
                     .into_any_element(),
                 );
             }
@@ -295,40 +278,20 @@ fn sections_list(
 
 /// A row's second line: a leading warning mark in its tone, then the words.
 fn subtitle(words: &str) -> impl IntoElement {
-    let c = colors();
-    let (mark, rest, color) = if let Some(rest) = words.strip_prefix(icons::ERROR) {
-        (
-            Some((icons::ERROR, c.result.error)),
-            rest.trim_start(),
-            c.result.error,
-        )
-    } else if let Some(rest) = words.strip_prefix(icons::WARN) {
-        (
-            Some((icons::WARN, c.result.warning)),
-            rest.trim_start(),
-            c.muted,
-        )
-    } else {
-        (None, words, c.muted)
-    };
-    let (head, folder) = folder_last(rest);
-    kit::h_flex()
-        .gap(XS)
-        .min_w_0()
-        .children(mark.map(|(icon, tone)| kit::icon(icon, Type::Small, tone)))
-        .child(
-            kit::flex_row()
-                .min_w_0()
-                .ty(Type::Small)
-                .text_color(color)
-                .child(div().min_w_0().truncate().child(head.to_owned()))
-                .children(folder.map(|folder| {
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(folder.to_owned())
-                })),
-        )
+    kit::list::detail(words, |rest, color| {
+        let (head, folder) = folder_last(rest);
+        kit::flex_row()
+            .min_w_0()
+            .ty(Type::Small)
+            .text_color(color)
+            .child(div().min_w_0().truncate().child(head.to_owned()))
+            .children(folder.map(|folder| {
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(folder.to_owned())
+            }))
+    })
 }
 
 /// A row's second line split before the folder that ends it (`Same entry in two files · … ·
@@ -512,9 +475,7 @@ pub(super) fn entries_column(
         kit::virtual_list::visible_rows(cx, move |root, row, _, cx| {
             let entry = root.app.library.entry_row(row, index.as_deref())?;
             let id = entry.id;
-            let c = colors();
             let name: SharedString = entry.name.clone().into();
-            let press = row_keys.clone();
             // A drag of the row carries its entry (`kit::drag::Entry`: folder, file, id): into a
             // note as its link, into an encounter as a creature.
             let drag = entry
@@ -531,32 +492,14 @@ pub(super) fn entries_column(
                             ElementId::Name(format!("library-row-{id}").into()),
                             format!("{} · {}", entry.name, entry.subtitle),
                         )
-                        .listed(press.listed())
+                        .bind(&row_keys, row, cx.weak_entity())
                         .height(px(crate::design::ENTRY_ROW_HEIGHT))
                         .selected(entry.selected)
                         .unsaved(root.app.library.unsaved_entry() == Some(entry.id))
                         .drags(drag)
-                        .child(
-                            kit::v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .ty(if entry.selected {
-                                            Type::Strong
-                                        } else {
-                                            Type::Body
-                                        })
-                                        .text_color(c.text)
-                                        .truncate()
-                                        .child(name),
-                                )
-                                .child(subtitle(&entry.subtitle)),
-                        )
-                        .on_click(cx.listener(
-                            move |root, _, window, cx| {
-                                press.act(root, row, window, cx);
-                            },
+                        .child(kit::list::two_lines(
+                            kit::list::title(name, entry.selected, &[]),
+                            subtitle(&entry.subtitle),
                         )),
                     ),
             )

@@ -3,59 +3,14 @@
 //! for each change of what it lists (`TimelinePage::follow_choices`): a search reads its name
 //! index, and a picker asks for the rows in view only.
 use crate::gui::{SplatRoot, kit};
-use crate::timeline::choices::{ChoiceDetail, ChoiceRow, Found};
 use uuid::Uuid;
 
-/// A list's row, as a picker draws it.
-fn picker_row<K>(row: ChoiceRow<K>) -> kit::PickerRow<K> {
-    kit::PickerRow {
-        key: row.key,
-        words: row.words.into(),
-        detail: row.detail.map(|detail| match detail {
-            ChoiceDetail::File(file) => kit::picker::Detail::Path(file.into()),
-            ChoiceDetail::Place(place) => {
-                kit::picker::Detail::Words(format!("Event {place}").into())
-            }
-        }),
-    }
-}
-
-/// The campaign's sessions.
-pub(super) struct Sessions;
-
-impl kit::PickerSource<SplatRoot> for Sessions {
-    type Key = Uuid;
-    type Matches = Found;
-    type Revision = Option<u64>;
-
-    fn revision(&self, root: &SplatRoot) -> Option<u64> {
-        root.app.timeline_page.session_choices_of
-    }
-
-    fn find(&self, root: &SplatRoot, words: &str) -> Found {
-        root.app.timeline_page.session_choices.find(words, &[])
-    }
-
-    fn count(&self, found: &Found) -> usize {
-        found.len()
-    }
-
-    fn rows(
-        &self,
-        root: &SplatRoot,
-        found: &Found,
-        range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<Uuid>> {
-        let list = &root.app.timeline_page.session_choices;
-        list.rows(found, range)
-            .into_iter()
-            .map(picker_row)
-            .collect()
-    }
-
-    fn position(&self, root: &SplatRoot, found: &Found, id: &Uuid) -> Option<usize> {
-        root.app.timeline_page.session_choices.position(found, id)
-    }
+/// The campaign’s sessions. Duplicate titles show the path from the session folder.
+pub(super) fn sessions() -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
+    kit::picker::Indexed::new(|root: &SplatRoot| {
+        let page = &root.app.timeline_page;
+        Some((page.session_choices_of?, &page.session_choices))
+    })
 }
 
 /// The words of session `id` in the list, if it is there.
@@ -64,43 +19,14 @@ pub(super) fn session_words(root: &SplatRoot, id: Uuid) -> Option<String> {
     list.get(&id).map(|row| row.words)
 }
 
-/// Every event but the open one (its own id), for its Place after.
-pub(super) struct PlaceAfter(pub String);
-
-impl kit::PickerSource<SplatRoot> for PlaceAfter {
-    type Key = String;
-    type Matches = Found;
-    type Revision = Option<(crate::design::memo::Revision, u64)>;
-
-    fn revision(&self, root: &SplatRoot) -> Self::Revision {
-        root.app.timeline_page.event_choices_of
-    }
-
-    fn find(&self, root: &SplatRoot, words: &str) -> Found {
-        let list = &root.app.timeline_page.event_choices;
-        list.find(words, std::slice::from_ref(&self.0))
-    }
-
-    fn count(&self, found: &Found) -> usize {
-        found.len()
-    }
-
-    fn rows(
-        &self,
-        root: &SplatRoot,
-        found: &Found,
-        range: std::ops::Range<usize>,
-    ) -> Vec<kit::PickerRow<String>> {
-        let list = &root.app.timeline_page.event_choices;
-        list.rows(found, range)
-            .into_iter()
-            .map(picker_row)
-            .collect()
-    }
-
-    fn position(&self, root: &SplatRoot, found: &Found, id: &String) -> Option<usize> {
-        root.app.timeline_page.event_choices.position(found, id)
-    }
+/// Every event except the one being placed.
+pub(super) fn place_after(id: String) -> impl kit::PickerSource<SplatRoot, Key = String> {
+    kit::picker::Indexed::new(|root: &SplatRoot| {
+        let page = &root.app.timeline_page;
+        Some((page.event_choices_of?, &page.event_choices))
+    })
+    .excluding(id)
+    .place_label("Event")
 }
 
 /// The words of event `id` in Place after's list, if it is there.

@@ -19,6 +19,7 @@ enum Review {
 
 struct SyncAlert {
     review: Option<Review>,
+    connect: bool,
     icon: &'static str,
     /// The words shown: the whole words, or with a long name shortened to the line's room.
     words: String,
@@ -72,6 +73,21 @@ fn cut_with_suffix(name: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> 
     form(keep.min(letters.len()))
 }
 
+fn connect_button() -> kit::Button {
+    kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
+        .plain()
+        .density(Density::Read)
+}
+
+fn connect_width(window: &Window, connect: bool) -> Pixels {
+    if connect {
+        // The spacer and a gap on each side.
+        theme::XS * 3.0 + connect_button().width(window)
+    } else {
+        px(0.)
+    }
+}
+
 /// The sync alert the notice line shows, if any, by its order of importance.
 fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let c = colors();
@@ -104,11 +120,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
         - theme::L
         - theme::S
         - theme::ICON_SLOT
-        - if needs_connection {
-            small("Connect D&D Beyond") + theme::XS + theme::S * 2.0
-        } else {
-            px(0.0)
-        };
+        - connect_width(window, needs_connection);
     let named = |review, icon, prefix: &str, name: &str, color| {
         let full = format!("{prefix}{name}");
         let words = if small(&full) <= room {
@@ -126,6 +138,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
             format!("{prefix}{shown}")
         };
         Some(SyncAlert {
+            connect: needs_connection,
             review: Some(review),
             icon,
             words,
@@ -135,6 +148,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     };
     let alert = |icon, words: String, color| {
         Some(SyncAlert {
+            connect: needs_connection,
             review: None,
             icon,
             full: words.clone(),
@@ -198,10 +212,10 @@ pub(super) fn setup_sync(
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::Div> {
     let alert = sync_alert(run, width, window)?;
-    Some(sync_status(run, &alert, cx))
+    Some(sync_status(&alert, cx))
 }
 
-fn sync_status(run: &Run, alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn sync_status(alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let mut left = kit::h_flex().gap(theme::XS);
     if let Some(review) = &alert.review {
         let (id, action): (&str, super::OnClick) = match review {
@@ -244,13 +258,10 @@ fn sync_status(run: &Run, alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpu
             alert.words.clone(),
         ));
     }
-    if run.strip().sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off()) {
-        left = left.child(kit::gap(px(0.0)).w(theme::XS)).child(
-            kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
-                .plain()
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| run.page.request_sign_in())),
-        );
+    if alert.connect {
+        left = left
+            .child(kit::gap(px(0.0)).w(theme::XS))
+            .child(connect_button().on_click(on_run(cx, |run| run.page.request_sign_in())));
     }
     left
 }
@@ -279,6 +290,13 @@ enum Words {
 /// The gap between the heading's parts.
 const GAP: Pixels = px(16.0);
 
+fn next_button(letter: bool) -> kit::Button {
+    let button = kit::Button::primary("run-next-turn", "Next turn")
+        .icon(icons::NEXT)
+        .density(Density::Glance);
+    if letter { button.key("N") } else { button }
+}
+
 /// Choose the heading's candidate in R22's order: the suffix gives way first, then the key
 /// letter, then the name's size, then its words. The letter may show only while every roster
 /// name fits whole beside it at the least size, so it never comes and goes with the turn.
@@ -292,16 +310,7 @@ fn fit_turn(
     let turn = px(scale.hp);
     let least = px((scale.name + f32::from(theme::HAIRLINE_WIDTH)).min(scale.hp));
     let keys_work = !run.page.lookup_open();
-    let next_width = |letter: bool| {
-        measure::width(window, Type::Heading, "Next turn")
-            + theme::M * 2.0
-            + theme::ICON_SLOT
-            + if letter {
-                theme::S + measure::width(window, Type::Small, "N")
-            } else {
-                px(0.0)
-            }
-    };
+    let next_width = |letter| next_button(letter).width(window);
     let round_width = measure::width_at(
         window,
         Type::Round,
@@ -479,12 +488,9 @@ pub(super) fn live(
     });
     let add = add_to_fight(run, add_words, cx);
     let add = if add_words { add.key("Ctrl+G") } else { add };
-    let next = kit::Button::primary("run-next-turn", "Next turn")
-        .icon(icons::NEXT)
-        .density(Density::Glance)
+    let next = next_button(letter)
         .blocked(nobody_present.then_some(NOBODY_PRESENT))
         .on_click(on_run(cx, Run::next_turn));
-    let next = if letter { next.key("N") } else { next };
     let first = kit::h_flex()
         .gap(GAP)
         .min_h(px((scale.hp * 1.6).max(36.0)))
@@ -607,7 +613,7 @@ fn notice_line(
                 .with_tooltip(NOBODY_PRESENT.to_owned()),
         );
     } else if let Some(alert) = &alert {
-        left = left.child(sync_status(run, alert, cx));
+        left = left.child(sync_status(alert, cx));
     }
     // A sheet's changes: a warning with `Log` and its close, on this line in the first of its
     // forms that fits; with no room, under the roster (`live::live_notice`).
@@ -640,14 +646,20 @@ fn notice_line(
         .child(undo(run, undo_room_now, window, cx))
 }
 
+fn log_button() -> kit::Button {
+    kit::Button::quiet("run-sheet-notice-log", "Log")
+        .plain()
+        .density(Density::Read)
+}
+
 /// The sheet-change notice's width on the notice line: its mark and words, `Log`, its close
 /// and their gaps.
 fn sheet_width(window: &Window, form: &str) -> Pixels {
     measure::width(window, Type::Small, &format!("{} {form}", icons::WARN))
-        + measure::width(window, Type::Body, "Log")
+        + log_button().width(window)
         + Density::Read.control()
         + theme::L
-        + theme::S * 3.0
+        + theme::S
 }
 
 /// The form of a sheet's changes that the notice line has room for, beside its notice and
@@ -701,24 +713,16 @@ fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     let strip = run.strip();
     let nobody_present = run.state().nobody_present();
     let alert = sync_alert(run, width, window);
-    let needs_connection =
-        strip.sync_stopped || (run.sync_needs_sign_in() && !run.party_sync_off());
     let small = |words: &str| measure::width(window, Type::Small, words);
     let state = alert.is_some() || run.recording_notice.is_some() || nobody_present;
     let notice = if run.recording_notice.is_some() && strip.conflict.is_none() {
         small("Recording silence")
             + theme::ICON_SLOT
-            + alert
-                .as_ref()
-                .map_or(px(0.0), |alert| small(&alert.words) + theme::L)
+            + alert.as_ref().map_or(px(0.0), |alert| {
+                small(&alert.words) + theme::L + connect_width(window, alert.connect)
+            })
     } else if let Some(alert) = &alert {
-        small(&alert.words)
-            + theme::ICON_SLOT
-            + if needs_connection {
-                small("Connect D&D Beyond") + theme::XS + theme::S * 2.0
-            } else {
-                px(0.0)
-            }
+        small(&alert.words) + theme::ICON_SLOT + connect_width(window, alert.connect)
     } else if nobody_present {
         small("No participants are present") + theme::ICON_SLOT
     } else {
@@ -772,7 +776,13 @@ fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
 /// Keep Redo visible at the edge. A second click on Undo must never
 /// land on Redo, even when the two steps have very different names.
 pub(super) fn redo_width(window: &Window) -> Pixels {
-    measure::button_width(window, "Redo", true, None).ceil() + theme::S
+    redo_button().width(window) + theme::S
+}
+
+fn redo_button() -> kit::Button {
+    kit::Button::secondary("run-redo", "Redo")
+        .icon(icons::REDO)
+        .density(Density::Read)
 }
 
 /// Redo after Undo, while a step Undo took back can come back (`Run::redo_step`): `Redo`, its
@@ -786,10 +796,8 @@ pub(super) fn redo(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> i
             let step = run.redo_label();
             let blocked = step.is_none().then_some("Undo a step to redo it.");
             let label = step.unwrap_or_else(|| "Redo".into());
-            kit::Button::secondary("run-redo", "Redo")
+            redo_button()
                 .blocked(blocked)
-                .icon(icons::REDO)
-                .density(Density::Read)
                 .name(label.clone())
                 .hint(format!("{label} (Ctrl+Shift+Z)"))
                 .on_click(on_run(cx, |run| {
@@ -825,7 +833,15 @@ fn empty_undo_width(_run: &Run, window: &Window) -> Pixels {
 
 /// The width of the header's Undo with these words (an icon, `Ctrl+Z` while the keys work).
 fn undo_width(window: &Window, words: &str, key: bool) -> Pixels {
-    measure::button_width(window, words, true, key.then_some(kit::undo_key::KEY))
+    let button = kit::undo_key::look(
+        kit::Button::secondary("run-undo", words.to_owned()).density(Density::Read),
+    );
+    let button = if key {
+        button.key(kit::undo_key::KEY)
+    } else {
+        button
+    };
+    button.width(window)
 }
 
 /// The header's sheet notice: its words, then `Log` and its close `L` after them when they fit
@@ -835,15 +851,10 @@ fn sheet_notice(summary: String, detail: String, cx: &mut Context<SplatRoot>) ->
         kit::Message::new(kit::Tone::Warning, summary)
             .small()
             .whole("run-sheet-notice", detail)
-            .action(
-                kit::Button::quiet("run-sheet-notice-log", "Log")
-                    .plain()
-                    .density(Density::Read)
-                    .on_click(on_run(cx, |run| {
-                        run.page.show(Panel::Log);
-                        run.page.request_close_lookup();
-                    })),
-            )
+            .action(log_button().on_click(on_run(cx, |run| {
+                run.page.show(Panel::Log);
+                run.page.request_close_lookup();
+            })))
             .action(
                 kit::IconButton::new("run-sheet-notice-dismiss", icons::CLOSE, "Dismiss").on_click(
                     on_run(cx, |run| {

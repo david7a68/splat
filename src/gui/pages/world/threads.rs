@@ -226,17 +226,14 @@ pub(super) fn render(
             .as_ref()
             .and_then(kit::Copied::owner)
             == Some(&key);
-        let copy = kit::Button::secondary(
-            gpui::ElementId::Name(copy_id.into()),
-            if copied { "Copied" } else { "Copy thread" },
-        )
-        .name(format!("Copy thread from {label}"))
-        .reserve_label("Copy thread")
-        .on_click(cx.listener(move |root, _, window, cx| {
-            root.pages.world.threads.copied =
-                Some(kit::Copied::write(key, text.clone(), window, cx));
-            cx.notify();
-        }));
+        let copy = kit::Button::secondary(gpui::ElementId::Name(copy_id.into()), "Copy thread")
+            .copied(copied)
+            .name(format!("Copy thread from {label}"))
+            .on_click(cx.listener(move |root, _, window, cx| {
+                root.pages.world.threads.copied =
+                    Some(kit::Copied::write(key, text.clone(), window, cx));
+                cx.notify();
+            }));
         let discard = discard_thread(key, words, &label, cx);
         column = column
             .child(kit::secondary_text(format!("Draft · {label}")))

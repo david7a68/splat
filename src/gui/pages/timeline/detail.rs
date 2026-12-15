@@ -306,7 +306,7 @@ fn session_field(
     let mut session = kit::Picker::new(
         part(id, "session"),
         "Session of this event",
-        super::pickers::Sessions,
+        super::pickers::sessions(),
         cx,
     )
     .search_name("Find a session")
@@ -623,7 +623,7 @@ fn form(
     let mut place = kit::Picker::new(
         part(id, "place-after"),
         "Place this event after",
-        super::pickers::PlaceAfter(id.to_owned()),
+        super::pickers::place_after(id.to_owned()),
         cx,
     )
     .search_name("Find an event")

@@ -1558,14 +1558,10 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let keys = self.clone();
         let rows = visible_rows(cx, move |view, at, window, cx| {
-            let keys = keys.clone();
             Some(
                 row(view, at, window, cx)?
-                    .listed(keys.listed())
-                    .height(row_height)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        keys.act(view, at, window, cx);
-                    })),
+                    .bind(&keys, at, cx.weak_entity())
+                    .height(row_height),
             )
         });
         self.list_of(id, name, view, row_height, rows, cx)

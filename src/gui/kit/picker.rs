@@ -29,6 +29,7 @@ use super::{Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::{Density, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
+use crate::matching::choices::{ChoiceDetail, ChoiceList, ChoiceRow, Found as ChoiceMatches};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
@@ -100,6 +101,122 @@ pub struct PickerRow<K> {
     pub words: SharedString,
     /// What tells this row from another of the same words, in quiet `Small` after the words.
     pub detail: Option<Detail>,
+}
+
+impl<K> PickerRow<K> {
+    /// A duplicate name shows its file, or its numbered place when the list supplies one.
+    /// A creature's source uses the same field as a file but reads from the start.
+    pub fn choice(
+        row: ChoiceRow<K>,
+        place_label: Option<&str>,
+        file: fn(SharedString) -> Detail,
+    ) -> Self {
+        Self {
+            key: row.key,
+            words: row.words.into(),
+            detail: row.detail.and_then(|detail| match detail {
+                ChoiceDetail::File(path) => Some(file(path.into())),
+                ChoiceDetail::Place(at) => {
+                    place_label.map(|label| Detail::Words(format!("{label} {at}").into()))
+                }
+            }),
+        }
+    }
+}
+
+/// Read the revision and index together. Return `None` for a missing or stale index.
+type ReadChoices<V, K, R> = fn(&V) -> Option<(R, &ChoiceList<K>)>;
+
+/// A picker source for an existing name index. Only the rows in view need their words.
+pub struct Indexed<V, K, R> {
+    read: ReadChoices<V, K, R>,
+    exclude: Option<K>,
+    place_label: Option<&'static str>,
+    icon: Option<&'static str>,
+    row_at: Option<fn(&V, usize) -> PickerRow<K>>,
+}
+
+impl<V, K, R> Indexed<V, K, R> {
+    /// Show the indexed words and distinguish duplicates by file.
+    pub fn new(read: ReadChoices<V, K, R>) -> Self {
+        Self {
+            read,
+            exclude: None,
+            place_label: None,
+            icon: None,
+            row_at: None,
+        }
+    }
+
+    pub fn excluding(mut self, key: K) -> Self {
+        self.exclude = Some(key);
+        self
+    }
+
+    /// Distinguish duplicates without files by their place, e.g. “Event 3”.
+    pub fn place_label(mut self, label: &'static str) -> Self {
+        self.place_label = Some(label);
+        self
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Draw live data for a place in the index without copying its search words.
+    pub fn row_at(mut self, row: fn(&V, usize) -> PickerRow<K>) -> Self {
+        self.row_at = Some(row);
+        self
+    }
+}
+
+impl<V: 'static, K, R> PickerSource<V> for Indexed<V, K, R>
+where
+    K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static,
+    R: Clone + PartialEq + 'static,
+{
+    type Key = K;
+    type Matches = Option<ChoiceMatches>;
+    type Revision = Option<R>;
+
+    fn revision(&self, view: &V) -> Option<R> {
+        (self.read)(view).map(|(revision, _)| revision)
+    }
+
+    fn row_icon(&self) -> Option<&'static str> {
+        self.icon
+    }
+
+    fn find(&self, view: &V, words: &str) -> Self::Matches {
+        let (_, list) = (self.read)(view)?;
+        Some(list.find(words, self.exclude.as_slice()))
+    }
+
+    fn count(&self, found: &Self::Matches) -> usize {
+        found.as_ref().map_or(0, ChoiceMatches::len)
+    }
+
+    fn rows(&self, view: &V, found: &Self::Matches, range: Range<usize>) -> Vec<PickerRow<K>> {
+        let (Some((_, list)), Some(found)) = ((self.read)(view), found) else {
+            return Vec::new();
+        };
+        if let Some(row) = self.row_at {
+            return range
+                .filter_map(|at| found.place(at))
+                .map(|at| row(view, at))
+                .collect();
+        }
+        list.rows(found, range)
+            .into_iter()
+            .map(|row| PickerRow::choice(row, self.place_label, Detail::Path))
+            .collect()
+    }
+
+    fn position(&self, view: &V, found: &Self::Matches, key: &K) -> Option<usize> {
+        let (_, list) = (self.read)(view)?;
+        list.position(found.as_ref()?, key)
+    }
 }
 
 /// What tells a row from another of its words.
