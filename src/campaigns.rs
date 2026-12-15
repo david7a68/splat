@@ -996,7 +996,12 @@ impl Campaigns {
                 if let Some(reason) = self.selection_block_for(campaign.id) {
                     return Err(reason.into());
                 }
-                changes.push(CampaignDocument::metadata_change(campaign, previous)?);
+                let change = CampaignDocument::metadata_change(campaign, previous)?;
+                // Registration can follow a copy that already wrote all the fields.
+                // Rewriting the same manifest would end the copy's own Undo.
+                if change.before != change.after {
+                    changes.push(change);
+                }
             }
         }
         self.store

@@ -745,6 +745,32 @@ fn campaign_and_account_layout() {
 }
 
 #[test]
+fn a_save_warning_leaves_room_for_the_page() {
+    let sizes = crate::gui::harness::layout(
+        "settings-save-warning",
+        Seed::Campaign,
+        |shell| {
+            shell.click("Settings");
+            splat_campaign::file_batch::fail_folder_sync(true);
+            shell.update_app(|app| app.campaigns.choose(None));
+            splat_campaign::file_batch::fail_folder_sync(false);
+        },
+        |shell| {
+            shell
+                .expect_unclipped("Dismiss settings save warning")
+                .top()
+        },
+    );
+    assert!(
+        sizes.minimum < sizes.narrow
+            && sizes.compact < sizes.desktop
+            && sizes.desktop < sizes.tall
+            && sizes.tall <= sizes.full_4k,
+        "the page gains height above the save warning"
+    );
+}
+
+#[test]
 fn settings_disconnect_layout() {
     let sizes = crate::gui::harness::layout(
         "settings-disconnect",

@@ -8514,6 +8514,17 @@ mod tests {
         assert_eq!(group.word, "Set Part of to “Harvest Cart”.");
         assert_eq!(group.kind, ChangeKind::PartOf);
 
+        // Undo takes back the field and its Log line together.
+        group
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        let without_group = fs::read_to_string(&path).unwrap();
+        assert!(
+            !without_group.contains("splat_part_of") && !without_group.contains("Harvest Cart")
+        );
+        assert!(without_group.ends_with("Place not set → [[The Arena]].\n"));
+        fs::write(&path, &text).unwrap();
+
         // A home base stays separate from the place and memberships, and has one checked Undo.
         let home = change(
             "home",
@@ -8632,14 +8643,8 @@ mod tests {
         reader.relink_log_sessions(|id| (id == s0.id).then(|| "[[Session 0 Ford]]".into()));
         enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
 
-        // Undo takes back the field and its Log line together.
-        group
-            .undo(&crate::world::texts::Texts::new(), &campaign)
-            .unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("splat_part_of") && !text.contains("Harvest Cart"));
-        assert!(text.ends_with("Place not set → [[The Arena]].\n"));
-
+        fs::write(&path, &without_group).unwrap();
+        let text = without_group;
         // Choosing the value that is already there writes nothing.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];

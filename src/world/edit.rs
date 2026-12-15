@@ -2380,6 +2380,11 @@ mod tests {
             )
         );
         drop(texts);
+        change
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
+        fs::write(&path, &after).unwrap();
 
         // Words added on disk under a draft of values are not the form's: Save keeps them and
         // writes the value.
@@ -2442,11 +2447,6 @@ mod tests {
             invalid,
             "FD6-two-faults: an unreadable disk file and group draft do not write"
         );
-        fs::write(&path, &after).unwrap();
-        change
-            .undo(&crate::world::texts::Texts::new(), &campaign)
-            .unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
     }
 }
 
