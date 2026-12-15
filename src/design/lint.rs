@@ -1757,6 +1757,9 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
                     "Use kit::page_header or kit::title::page_header_for for the title, actions and rule"
                 }
                 "empty-state" => "Use kit::empty_state or kit::empty::beside_form for an open form",
+                "copy-feedback" => {
+                    "Use Button::copied to keep the action name and reserve both label widths"
+                }
                 "button-row" => {
                     "Use kit::button::line or kit::button::form_actions so wrapped actions align and keep their spacing"
                 }
@@ -2024,6 +2027,14 @@ fn the_lint_finds_what_it_should() {
             r#"fn page() { kit::empty_state(icon, title, "", Some(link)); }"#,
         ),
         (
+            "copy-feedback",
+            r#"fn page() { kit::Button::quiet(id, if copied { "Copied" } else { label }).fit(); }"#,
+        ),
+        (
+            "copy-feedback",
+            r#"fn page() { Button::secondary(id, if ready { "Copy" } else { "Copied" }); }"#,
+        ),
+        (
             "button-row",
             r#"fn page() { kit::wrapping_row().gap(S).child(kit::Button::quiet(id, "Back").fit()).child(Button::primary(save, "Save")); }"#,
         ),
@@ -2039,6 +2050,9 @@ fn the_lint_finds_what_it_should() {
         kit::wrapping_row().child(kit::Button::primary(id, "Add")).child(status);
         kit::rule().mt(S);
         kit::MenuButton::more(menu, id, title);
+        kit::Button::quiet(id, "Copy").copied(done);
+        kit::secondary_text(if done { "Copied" } else { "" });
+        kit::Button::secondary(id, if saving { "Saving" } else { "Save" });
     }"#
         )
         .is_empty()

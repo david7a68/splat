@@ -251,8 +251,26 @@ The code has two halves:
   (`design::save_row`), the per-change cache (`design::memo`), the number and count formatters, and the
   design lint. A page builds the data, and a kit part draws it.
 
-Each part's doc comment says more. Before you add a part, look for it below. A page's own copy of a kit
-part is merged into the kit.
+### Choose a kit part
+
+Read the part's doc comment and its callers. See
+[the kit](#the-kit) for complete layouts and the [gallery](development.md#kit-gallery) for working examples.
+
+| Task | Shared behaviour | Page decision |
+| --- | --- | --- |
+| Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name | Which object's `Copied` receipt still applies |
+| Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button | Which actions to show |
+| Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps Browse beside the field | When to block Browse and how to use the path |
+| Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) uses the list's focus and action | What opening the row does |
+| Show a title and detail | [`two_line_row` or `list::two_lines`](../src/gui/kit/list.rs) lays out both lines | Content and search terms |
+| Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Use `set_active` to bring the row into view |
+| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows | Index, revision and exclusions |
+| Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
+| Fill the remaining editor width | [`Pane::note_column`](../src/gui/kit/panes.rs) fills the available space | Choose the pane's padding separately |
+
+When the shared part almost fits, separate the varying choice from the shared rule.
+For example, [`Hosted::wrap_arrows`](../src/gui/kit/picker.rs) lets the slash menu opt into
+wrapping. The key list implements the movement. Other pickers keep their usual end stops.
 
 ### Theme
 
@@ -335,6 +353,8 @@ The examples use sample data and the same parts as the app.
 
 The design lint catches direct imports of the underlying widget libraries in pages, hand-built
 overflow triggers, copies of the page header rule, empty headings and wrapping rows of buttons.
+It also checks direct `Button` calls in pages for an inline `if` that returns the literal
+“Copied”. Check labels prepared elsewhere during review. A separate status may say “Copied”.
 Keep the layout decision in the kit when a new case needs it.
 
 Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers

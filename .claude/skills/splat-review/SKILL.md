@@ -35,8 +35,15 @@ you can show. Read source at the reviewed commit, list the author's claims, and 
   moved or unreadable file, two faults at once). For a result that stays on screen and for an Undo, name the
   owner and the event that ends it. Then walk A, an unrelated B, and Undo of A: B's change stays, and A's
   words on screen go back together with A's data.
-- **A rule fixed for one caller is not fixed.** Grep the shared helper and local copies of it. Look also at
-  every other screen that shows the same thing: a list row and its pane, a preview and the live view.
+- **Kit ownership.** For each changed interaction or layout, check the kit index in
+  `docs/design-system.md`, the part and equivalent controls on other pages. BLOCK when a page
+  recreates kit behaviour, adds a second implementation of a reusable interaction, or works
+  around a shared fault that remains in the kit. Cite the existing API or both implementations
+  and show which rule they share.
+  Accept composition and local choices that serve a distinct requirement. A possible future
+  caller alone is no reason to demand a new abstraction.
+- **Shared rules.** Check all callers and local copies, including a row and its pane,
+  a preview and the live view.
 - **Layout rules reviewers keep finding broken:** every target at least 24 px and clear of splitters; a quiet
   action that starts a line uses the kit’s row alignment; choices after a message start at its text, safe first, with
   exactly 16 px (`L`) before a destructive one; tokens only; nothing that grows with the content runs every
@@ -45,7 +52,7 @@ you can show. Read source at the reviewed commit, list the author's claims, and 
 ## Report
 
 ```
-MERGE | BLOCK — one sentence with the reason.
+MERGE <head> or BLOCK <head> — one sentence with the reason.
 Evidence: what you read (diff range, gate log, report) and what was missing.
 Findings (at most five, most severe first), each:
   file:line — what a DM loses or sees. CONFIRMED | PLAUSIBLE, traced from source | seen in capture.
@@ -56,5 +63,6 @@ Known limits: non-blocking notes, one line each.
 
 For the check that goes red, extend an existing test that has the same setup before you ask for a new one.
 
-BLOCK for data loss, wrong game state, an undeclared weaker gate, a false claim on a save or state path, or a
-proof that cannot fail. Otherwise MERGE with required repairs.
+Return BLOCK for any required repair or missing proof. This includes data loss, wrong game state,
+an undeclared weaker gate, a false claim on a save or state path, or a proof that cannot fail.
+Return MERGE only when no required work remains. List optional suggestions separately.

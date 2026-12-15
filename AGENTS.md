@@ -11,6 +11,25 @@ Splat is a Rust and GPUI desktop app for D&D DMs. These notes hold only what you
   (`src/gui/kit/`); `docs/design-system.md` (Widgets) says which part to use.
 - Domain words: `CONTEXT.md`. UI text is plain English in short, active sentences.
 
+## Maintain the kit as you work
+
+Before changing a control, layout or interaction, find its owner in the
+[kit index](docs/design-system.md#choose-a-kit-part). Read the part and search other pages for
+the same behaviour, including copies with different names.
+
+1. Compose existing parts when they fit. A page can change without a kit edit.
+2. Fix a shared defect in the part and check all callers. If a page has to undo a kit effect
+   (for example, restore the scroll position after selecting a row), check the kit API first.
+3. Improve the default when the rule applies to all callers. When callers need different
+   behaviour, expose the smallest explicit choice and preserve the default for the others.
+4. When a second caller needs a local pattern, move the common behaviour into the kit and
+   use it in both places. Add a new part only when existing parts cannot express the control.
+
+The kit owns shared sizing, presentation, focus and input. Pages supply data, decisions and
+actions. For a local variation, name the requirement that differs. Update the catalogue and
+the relevant gallery example when the shared behaviour changes. When a repeated bypass has
+a reliable signature, extend the design lint and test both the bypass and a valid use.
+
 ## Data integrity
 
 The data is a folder of Markdown notes. One DM uses Splat on it, edits the notes by hand, and may sync them
