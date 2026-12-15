@@ -79,13 +79,14 @@ static RECEIPTS: Mutex<std::collections::BTreeMap<PathBuf, Weak<Receipt>>> =
 static ENDED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
-pub(crate) struct Receipt {
+pub struct Receipt {
     path: PathBuf,
     ended: std::sync::atomic::AtomicBool,
 }
 
 impl Receipt {
-    pub(crate) fn watch(path: &Path) -> Arc<Self> {
+    /// Watch a file after a successful action, including a move without a text edit.
+    pub fn watch(path: &Path) -> Arc<Self> {
         let mut receipts = RECEIPTS.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(current) = receipts.get(path).and_then(Weak::upgrade) {
             return current;
@@ -98,7 +99,7 @@ impl Receipt {
         receipt
     }
 
-    pub(crate) fn ended(&self) -> bool {
+    pub fn ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
 }

@@ -468,7 +468,6 @@ impl Encounters {
         // The app's one store of world texts: an open reader's unsaved words go with the write.
         match crate::world::new_identity(&self.world_texts, active, copy) {
             Ok((change, note)) => {
-                self.write_warning = change.act().warning().map(str::to_owned);
                 note_identity_changed(ctx);
                 self.end_separation_failure(&active.path, path);
                 self.separations.record(Separation::new(

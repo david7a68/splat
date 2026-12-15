@@ -118,6 +118,11 @@ impl SplatRoot {
         };
         [
             notice(
+                self.app.world_notes.texts().write_warning().as_deref(),
+                "Dismiss World save warning",
+                |root| root.app.world_notes.texts().dismiss_write_warning(),
+            ),
+            notice(
                 self.app.campaigns.settings_warning(),
                 "Dismiss settings save warning",
                 |root| {

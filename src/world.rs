@@ -2683,6 +2683,7 @@ impl Owned<'_, '_, Change> {
 /// still owns. Neither move replaces a file, and each checks that the file still holds the text
 /// the DM saw.
 pub(crate) struct FileRename {
+    moved: Arc<splat_campaign::changes::Receipt>,
     /// The campaign whose folder holds the file. Undo acts only there.
     campaign: Uuid,
     from: String,
@@ -2696,6 +2697,11 @@ impl Owned<'_, '_, FileRename> {
     /// `FileRename::undo`, in the rename's own campaign.
     fn undo(&self, texts: &texts::Texts) -> Result<Option<String>, String> {
         let (rename, campaign) = (self.object(), self.campaign());
+        if rename.moved.ended() {
+            return Err(
+                batch::Refusal::Changed.explain(Path::new(&rename.to), batch::Action::Rename)
+            );
+        }
         // The move back must be able to work before any link goes back: the old path is free,
         // and the file holds what the rename left in it.
         if campaign.path.join(&rename.from).exists() {
@@ -3059,6 +3065,7 @@ impl FileRename {
         let mut links = edits.write(|| Ok(()))?;
         links.report.warn(&to, title_warning.as_deref());
         Ok(Self {
+            moved: splat_campaign::changes::Receipt::watch(&campaign.path.join(&to)),
             campaign: campaign.id,
             from,
             to,
@@ -7342,6 +7349,7 @@ mod tests {
         let owner = NoteOwner::of(item, &campaign).unwrap();
         let mut reader = Reader::default();
         let rename = FileRename {
+            moved: splat_campaign::changes::Receipt::watch(&campaign.path.join("Broken.md")),
             campaign: campaign.id,
             from: "Before.md".into(),
             to: "Broken.md".into(),

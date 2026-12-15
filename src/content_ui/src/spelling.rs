@@ -258,6 +258,10 @@ mod tests {
     use file_batch::Written;
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "an outside move and return, without an app write"
+    )]
     fn dictionary_and_campaign_words() {
         assert!(accepted("bridge", |_| false));
         assert!(!accepted("brdge", |_| false));
@@ -267,19 +271,15 @@ mod tests {
         let mut file = File::open(root.path());
         assert_eq!(file.change(Some("Zyrrith")), None);
         assert!(accepted("Zyrrith’s", |s| file.contains(s)));
-        let saved = std::fs::read(&path).unwrap();
-        let Written::Done(removed) = file_batch::remove_read(&path, &saved) else {
-            panic!("remove the test dictionary")
-        };
+        let away = root.path().join("away");
+        std::fs::rename(&path, &away).unwrap();
         assert!(
             file.change(None)
                 .is_some_and(|words| words.starts_with("Splat cannot find Campaign words.txt."))
                 && file.added() == Some("Zyrrith"),
             "A missing dictionary refuses Undo with its file name"
         );
-        let Written::Done(()) = file_batch::write(&path, None, &removed.into_undo()) else {
-            panic!("restore the test dictionary")
-        };
+        std::fs::rename(&away, &path).unwrap();
         assert_eq!(file.change(None), None);
         assert!(!path.exists());
         let old = "\u{feff}Thraxx\r\nBelvar";

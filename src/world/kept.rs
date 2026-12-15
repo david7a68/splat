@@ -93,17 +93,24 @@ impl Kept {
     }
 
     pub(super) fn end_superseded(&mut self) {
-        self.stores.retain(|slot, store| {
-            !store.get(slot).is_some_and(|shown| match shown.value() {
+        self.stores.retain(|_, store| {
+            store.disk_changed(|value| match value {
                 ReaderResult::Change(_, change)
                 | ReaderResult::Identity(_, change)
                 | ReaderResult::Name(_, change)
                 | ReaderResult::TextOverwritten(_, _, change) => {
-                    change.act().superseded()
-                        || change.created.iter().any(|made| made.act.superseded())
+                    !change.act().superseded()
+                        && !change.created.iter().any(|made| made.act.superseded())
                 }
-                _ => false,
-            })
+                ReaderResult::FileRename(_, rename) => {
+                    rename
+                        .links
+                        .check(&crate::design::results::FileEvent::Superseded);
+                    !rename.moved.ended()
+                }
+                _ => true,
+            });
+            !store.is_empty()
         });
     }
 

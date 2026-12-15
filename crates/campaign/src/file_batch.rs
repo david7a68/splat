@@ -966,7 +966,11 @@ impl<B, A> FileAct<B, A> {
 
     /// A later completed write touched at least one of this action's files.
     pub fn superseded(&self) -> bool {
-        self.receipts.iter().any(|receipt| receipt.ended())
+        self.superseded_file().is_some()
+    }
+
+    fn superseded_file(&self) -> Option<usize> {
+        self.receipts.iter().position(|receipt| receipt.ended())
     }
 }
 
@@ -1044,6 +1048,9 @@ impl FileAct<String, String> {
         let [file] = self.files.as_slice() else {
             return None;
         };
+        if self.superseded() {
+            return Some(Written::Refused(Refusal::Changed));
+        }
         Some(
             guarded(
                 path,
@@ -1111,6 +1118,11 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
         &self,
         mut action: impl FnMut(usize, &Refusal) -> Action<'a>,
     ) -> Result<Option<String>, String> {
+        // A press can arrive between a worker's write and the next draw.
+        if let Some(at) = self.superseded_file() {
+            let reason = Refusal::Changed;
+            return Err(reason.explain(&self.files[at].path, action(at, &reason)));
+        }
         let back: Vec<_> = self.files.iter().rev().map(Change::inverse).collect();
         apply_with(&back, |i, refusal, path| {
             refusal.explain(path, action(back.len() - 1 - i, refusal))
@@ -1910,7 +1922,7 @@ mod tests {
         let ended = initial.superseded();
         let next = FileAct::write(vec![Change::text(first.clone(), None, Some("one"))]).unwrap();
         assert!(
-            ended && !next.superseded(),
+            ended && initial.undo().is_err() && !next.superseded(),
             "Undo ends only the earlier action even when its bytes return"
         );
     }
