@@ -525,10 +525,6 @@ impl LibraryKept {
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "write independent notes in a temporary Library"
-)]
 fn folded_file_results_only_build_the_newest() {
     use crate::design::{
         outcome::{UndoStep, Verb},
