@@ -440,10 +440,7 @@ impl Refusal {
             RemoveNote => "The note changed on disk. Nothing was removed.".into(),
             DeleteRun => "The saved run changed on disk. Nothing was deleted.".into(),
             ChooseCopy => format!("{} changed since the copy was saved.", path.display()),
-            UndoCreation => format!(
-                "{} changed since it was made. Nothing was undone.",
-                path.display()
-            ),
+            UndoCreation => format!("{name} changed since it was made. Nothing was undone."),
             RemoveEncounter(title) => {
                 format!("{title} changed since it was made. Nothing was removed.")
             }
@@ -474,7 +471,8 @@ impl Refusal {
         if self.missing() { Self::Changed } else { self }
     }
 
-    fn missing(&self) -> bool {
+    /// A failed read proved the expected file was absent.
+    pub fn missing(&self) -> bool {
         matches!(self, Self::Unreadable(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
@@ -2315,6 +2313,11 @@ mod tests {
                 .unwrap_err()
                 .starts_with("Splat cannot find other.md."),
             "A missing member names the file on verification"
+        );
+        assert_eq!(
+            Refusal::Changed.explain(&new, Action::UndoCreation),
+            "new.md changed since it was made. Nothing was undone.",
+            "Undo creation hides the absolute receipt path"
         );
         let kept = dir.path().join("kept.md");
         let rollback: Written = Written::NotRestored {

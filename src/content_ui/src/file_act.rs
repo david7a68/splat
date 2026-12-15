@@ -367,7 +367,26 @@ pub enum Refusal {
     Reason(String),
 }
 
+/// A confirmed change ends the overwrite ticket. Other faults allow another press.
+#[derive(Debug)]
+pub enum OverwriteRefusal {
+    Changed,
+    Missing(String),
+    Retry(String),
+}
+
 impl Refusal {
+    pub(crate) fn overwrite(self, path: &Path) -> OverwriteRefusal {
+        use file_batch::Refusal::{Changed, Exists};
+        match self {
+            Self::Disk(Changed | Exists) => OverwriteRefusal::Changed,
+            Self::Disk(reason) if reason.missing() => {
+                OverwriteRefusal::Missing(reason.explain(path, Action::RestoreSession))
+            }
+            other => OverwriteRefusal::Retry(other.explain(path, Action::RestoreSession)),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn failed(code: i32) -> Self {
         Self::Disk(file_batch::Refusal::Io(file_batch::Failed::new(

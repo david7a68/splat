@@ -5158,20 +5158,21 @@ impl Sessions {
         let Some(results) = self.overwrites.get_mut(&draft.path) else {
             return;
         };
-        let error = match results.undo_by(ticket, |result| {
-            draft
-                .undo_overwrite(&result.write)
-                .map_err(super::Refusal::save_words)
-        }) {
+        use splat_content_ui::file_act::OverwriteRefusal;
+        let error = match results.undo_by(ticket, |result| draft.undo_overwrite(&result.write)) {
             Ok((_, warning)) => {
                 self.overwrites.remove(&draft.path);
                 warning
             }
-            Err(ByTicket::Failed(None)) => {
+            Err(ByTicket::Failed(OverwriteRefusal::Retry(error))) => Some(error),
+            Err(ByTicket::Failed(OverwriteRefusal::Changed)) => {
                 self.overwrites.remove(&draft.path);
                 Some(super::NOTE_CHANGED.to_owned())
             }
-            Err(ByTicket::Failed(Some(error))) => Some(error),
+            Err(ByTicket::Failed(OverwriteRefusal::Missing(error))) => {
+                self.overwrites.remove(&draft.path);
+                Some(error)
+            }
             Err(ByTicket::Gone) => return,
         };
         if template {
@@ -7767,6 +7768,54 @@ mod tests {
             Some(super::super::NOTE_CHANGED)
         );
         assert!(sessions.overwrites.is_empty());
+
+        let draft = sessions.template_draft.as_mut().unwrap();
+        draft.body.own(|body| body.push_str(" again"));
+        draft.edited();
+        sessions.flush();
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        let press = |sessions: &Sessions| {
+            sessions
+                .draft_messages(&PaneFrame::new(), true)
+                .into_plain()
+                .iter()
+                .find_map(|line| line.press_undo())
+                .unwrap()
+        };
+        let retry = press(&sessions);
+        splat_campaign::file_batch::fail_read(Some(&a));
+        sessions.gv_draft_press(retry, true);
+        splat_campaign::file_batch::fail_read(None);
+        assert!(
+            sessions.overwrites.contains_key(&a)
+                && sessions
+                    .template_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("no permission to read A.md")),
+            "A retryable read fault names the file and keeps Undo overwrite"
+        );
+
+        let stale = press(&sessions);
+        fs::remove_file(&a).unwrap();
+        sessions.gv_draft_press(stale, true);
+        assert!(
+            sessions
+                .template_error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("Splat cannot find A.md.")),
+            "Undo overwrite names the missing file"
+        );
+        assert!(!a.exists(), "Undo overwrite leaves the missing file absent");
+        assert_eq!(
+            sessions.template_draft.as_ref().unwrap().body.as_str(),
+            "Saved and edited again",
+            "Undo overwrite keeps the draft after the file disappears"
+        );
+        assert!(
+            sessions.overwrites.is_empty(),
+            "A missing file ends Undo overwrite"
+        );
     }
 
     #[test]
