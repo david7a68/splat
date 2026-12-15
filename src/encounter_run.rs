@@ -2904,16 +2904,16 @@ impl Run {
         for totals in [&mut self.inline_totals, &mut self.correct_totals] {
             totals.retain(|key, _| keys.contains(key.as_str()));
         }
-        self.fight.syncs.retain(|index, _| *index < count);
-        self.fight.sync_shadows.retain(|index, _| *index < count);
-        self.setup_inputs.retain(|index, _| *index < count);
-        self.page.live_initiative = self.page.live_initiative.filter(|edit| edit.row < count);
-        self.sheet_for = self.sheet_for.filter(|index| *index < count);
         if let Some(FocusTarget::Row(key, _)) = &self.page.focus
             && !keys.contains(key.as_str())
         {
             self.page.focus = None;
         }
+        self.fight.syncs.retain(|index, _| *index < count);
+        self.fight.sync_shadows.retain(|index, _| *index < count);
+        self.setup_inputs.retain(|index, _| *index < count);
+        self.page.live_initiative = self.page.live_initiative.filter(|edit| edit.row < count);
+        self.sheet_for = self.sheet_for.filter(|index| *index < count);
         self.forget_removed_rollers();
     }
     /// The rules a single NPC roll can use. Initiative groups need a group to be different
