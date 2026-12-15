@@ -641,6 +641,11 @@ mod tests {
         }
         page.restore_targets(3, [1, 2].into(), [1, 2, 3].into());
         page.toggle_target(3);
+        assert_eq!(
+            (page.selected(), page.also().clone()),
+            (1, [2].into()),
+            "a toggle promotes the smallest extra target"
+        );
         page.toggle_target(2);
         assert_eq!(
             targets(&page),
