@@ -173,12 +173,31 @@ pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
     full.exists() && !plain_package_readme(&full)
 }
 
+/// One folder registration, shared by a repair and its Undo. Either the
+/// folder or its registered ID can change independently.
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub struct RepairKey {
+    pub owner: OwnerKey,
+    pub root: PathBuf,
+}
+
+impl RepairKey {
+    pub fn current(&self, campaigns: &Campaigns) -> bool {
+        match self.owner {
+            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
+            OwnerKey::Package(id) => campaigns
+                .registered_module(id)
+                .is_some_and(|m| m.path == self.root),
+            OwnerKey::Builtin => false,
+        }
+    }
+}
+
 /// The file named by a duplicate warning. Keep the ID the file claimed, even when
 /// Lookup gives its row a temporary ID so it can list both copies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DuplicateCopy {
-    owner: OwnerKey,
-    root: PathBuf,
+    key: RepairKey,
     path: String,
     expected: Uuid,
 }
@@ -186,8 +205,10 @@ pub struct DuplicateCopy {
 impl DuplicateCopy {
     pub(crate) fn campaign(campaign: &Campaign, entry: &Entry) -> Self {
         Self {
-            owner: OwnerKey::Campaign(campaign.id),
-            root: campaign.path.clone(),
+            key: RepairKey {
+                owner: OwnerKey::Campaign(campaign.id),
+                root: campaign.path.clone(),
+            },
             path: entry.path.clone(),
             expected: entry.id,
         }
@@ -196,12 +217,14 @@ impl DuplicateCopy {
     pub(crate) fn library(note: &crate::library::Note) -> Result<Self, String> {
         let expected = note.entry.as_ref().ok_or("Repair this entry first.")?.id;
         Ok(Self {
-            owner: note.owner.key(),
-            root: note
-                .owner
-                .root()
-                .ok_or("Built-in entries are read only.")?
-                .into(),
+            key: RepairKey {
+                owner: note.owner.key(),
+                root: note
+                    .owner
+                    .root()
+                    .ok_or("Built-in entries are read only.")?
+                    .into(),
+            },
             path: note.path.clone(),
             expected,
         })
@@ -212,18 +235,18 @@ impl DuplicateCopy {
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.key.root
     }
 
     pub(crate) fn check_owner(&self, campaigns: &Campaigns) -> Result<(), String> {
-        let current = match self.owner {
-            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
-            OwnerKey::Package(id) => campaigns
-                .registered_module(id)
-                .is_some_and(|m| m.path == self.root),
-            OwnerKey::Builtin => false,
-        };
-        current.then_some(()).ok_or_else(|| self.changed())
+        self.key
+            .current(campaigns)
+            .then_some(())
+            .ok_or_else(|| self.changed())
+    }
+
+    pub fn key(&self) -> &RepairKey {
+        &self.key
     }
 
     pub(crate) fn changed(&self) -> String {
@@ -235,11 +258,12 @@ impl DuplicateCopy {
 
     /// Check the copy before the World writer is allowed to flush a draft.
     pub(crate) fn in_campaign(&self, campaign: &Campaign) -> Result<Uuid, String> {
-        if self.owner != OwnerKey::Campaign(campaign.id) || self.root != campaign.path {
+        if self.key.owner != OwnerKey::Campaign(campaign.id) || self.key.root != campaign.path {
             return Err(self.changed());
         }
         self.entry(&crate::world::file_fault::read_note(
-            &self.root, &self.path,
+            &self.key.root,
+            &self.path,
         )?)?;
         Ok(self.expected)
     }
@@ -518,11 +542,21 @@ impl ContentEdits {
             .collect()
     }
 
-    pub fn new_identities(copies: &[crate::library::DuplicateEntry]) -> Result<Self, String> {
+    pub fn new_identities(
+        copies: &[crate::library::DuplicateEntry],
+    ) -> Result<(Self, RepairKey), String> {
+        let folder = copies
+            .first()
+            .ok_or("No entries were selected.")?
+            .target()
+            .key();
         let entries = copies
             .iter()
             .map(|shown| {
                 let copy = shown.target();
+                if copy.key() != folder {
+                    return Err(copy.changed());
+                }
                 let before = shown.original.as_str();
                 let entry = copy.entry(before)?;
                 Ok((copy, before, entry, crate::hermetic::new_uuid()))
@@ -534,13 +568,13 @@ impl ContentEdits {
             // A self-reference takes priority over another copy with the same name.
             let after = redirects.apply(&separate_text(before, &entry, id)?)?;
             files.push((
-                copy.root.clone(),
+                folder.root.clone(),
                 copy.path.clone(),
                 before.to_owned(),
                 after,
             ));
         }
-        Self::write(files)
+        Ok((Self::write(files)?, folder.clone()))
     }
 
     pub fn write(files: Vec<(PathBuf, String, String, String)>) -> Result<Self, String> {
@@ -3545,6 +3579,20 @@ mod tests {
                 .collect(),
         );
         let copies = [0, 1].map(|at| shown.duplicate_entry(at).unwrap());
+        let mut other = campaign.clone();
+        other.id = Uuid::new_v4();
+        let foreign = crate::library::Loaded::fixture(vec![crate::library::Note::from_entry(
+            Entry::parse("Rule.md", &rule).unwrap(),
+            rule.clone(),
+            crate::library::Owner::Campaign(other),
+        )]);
+        let mixed = [copies[0].clone(), foreign.duplicate_entry(0).unwrap()];
+        assert!(
+            ContentEdits::new_identities(&mixed).is_err_and(|why| why.contains("Rule.md"))
+                && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
+                && fs::read_to_string(&second).unwrap() == rule,
+            "A folder repair cannot combine two registrations at one path"
+        );
         let repair = || ContentEdits::new_identities(&copies);
         for other in [
             note_text("Other", "rule", None),
@@ -3559,7 +3607,7 @@ mod tests {
             );
         }
         fs::write(&second, &rule).unwrap();
-        let edits = repair().unwrap();
+        let (edits, _) = repair().unwrap();
         let (entries, errors) = content::read_directory(temp.path()).unwrap();
         assert!(errors.is_empty());
         let new = entries.iter().find(|entry| entry.name == "Wolf").unwrap();

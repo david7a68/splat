@@ -1485,15 +1485,10 @@ impl Library {
                 else {
                     return;
                 };
-                let repair = &self.kept.identities()[at];
-                if !repair.key.current(campaigns) {
+                if !self.kept.identities()[at].key.current(campaigns) || !self.file_undo_ready() {
                     return;
                 }
-                if let Some(reason) = self.undo_lock() {
-                    self.error = Some(PageError::Own(reason.clone()));
-                    return;
-                }
-                match repair.edits.undo() {
+                match self.kept.identities()[at].edits.undo() {
                     Ok(()) => {
                         let repair = self.kept.take_identities(at);
                         self.stale = true;

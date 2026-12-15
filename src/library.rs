@@ -73,8 +73,7 @@ struct DependencyUndo {
 }
 
 struct IdentityUndo {
-    owner: OwnerKey,
-    root: PathBuf,
+    key: crate::content_workspace::RepairKey,
     previous: Entry,
     write: splat_content_ui::file_act::WriteUndo,
 }
@@ -82,16 +81,6 @@ struct IdentityUndo {
 impl splat_content_ui::file_act::Separated for IdentityUndo {
     fn write(&self) -> &splat_campaign::file_batch::FileAct<String, String> {
         self.write.act()
-    }
-}
-
-impl IdentityUndo {
-    fn current(&self, campaigns: &Campaigns) -> bool {
-        match self.owner {
-            OwnerKey::Campaign(id) => campaigns.original_campaign(id, &self.root).is_ok(),
-            OwnerKey::Package(_) => true,
-            OwnerKey::Builtin => false,
-        }
     }
 }
 
@@ -875,10 +864,12 @@ impl Library {
             .kept
             .separations
             .newest_first(&())
-            .filter(|shown| shown.value().data.current(campaigns));
-        for (shown, file, step) in
-            splat_content_ui::file_act::named_separations(repairs, |undo| &undo.root, Some("entry"))
-        {
+            .filter(|shown| shown.value().data.key.current(campaigns));
+        for (shown, file, step) in splat_content_ui::file_act::named_separations(
+            repairs,
+            |undo| &undo.key.root,
+            Some("entry"),
+        ) {
             messages.kept(shown.outcome(frame, |result| {
                 Said::new(crate::sentence!("{} is now a separate entry.", file))
                     .undo(result.undo_step(step.pressed_as(LibraryPress::Undo), lock.as_ref()))
@@ -1289,20 +1280,14 @@ impl Library {
         copies: &[DuplicateEntry],
         campaigns: &Campaigns,
     ) -> Result<(), String> {
-        let (first, rest) = copies.split_first().ok_or("No entries were selected.")?;
-        let at = self.check_copy(first, campaigns)?;
-        let owner = &self.loaded.as_ref().ok_or("The Library closed.")?.notes[at].owner;
-        for copy in rest {
+        for copy in copies {
             self.check_copy(copy, campaigns)?;
         }
-        let root = first.target().root().to_owned();
-        let edits = crate::content_workspace::ContentEdits::new_identities(copies)?;
+        let (edits, key) = crate::content_workspace::ContentEdits::new_identities(copies)?;
+        let root = key.root.clone();
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
         self.kept.set_identities(kept::FolderRepair {
-            key: kept::RepairKey {
-                owner: owner.key(),
-                root: root.clone(),
-            },
+            key,
             edits,
             words: crate::sentence!(
                 "{} in {}/ are now separate entries.",
@@ -1389,8 +1374,7 @@ impl Library {
         self.kept.set_identity(
             id,
             IdentityUndo {
-                owner: note.owner.key(),
-                root: root.clone(),
+                key: copy.target().key().clone(),
                 previous,
                 write,
             },
@@ -1411,13 +1395,13 @@ impl Library {
         let lock = self.separation_lock();
         let (result, warning) = match self.kept.separations.undo_by(ticket, |result| {
             let undo = &result.data;
-            if !undo.current(campaigns) {
+            if !undo.key.current(campaigns) {
                 return Err(None);
             }
             if let Some(reason) = result.undo_lock(lock.as_ref()) {
                 return Err(Some(reason.as_str().to_owned()));
             }
-            Restore::Entry(&undo.write, &undo.root, &undo.previous.path)
+            Restore::Entry(&undo.write, &undo.key.root, &undo.previous.path)
                 .put_back(|error| Some(error.note_words(&undo.previous.path)))
         }) {
             Ok(done) => done,
@@ -1426,11 +1410,11 @@ impl Library {
         };
         let undo = result.data;
         self.stale = true;
-        self.content_changed.reload(Some(undo.root.clone()));
+        self.content_changed.reload(Some(undo.key.root.clone()));
         let selected = self.selected();
         if let Some(loaded) = &mut self.loaded
-            && let Some(index) = loaded.file(undo.owner, &undo.previous.path)
-            && loaded.notes[index].owner.root() == Some(undo.root.as_path())
+            && let Some(index) = loaded.file(undo.key.owner, &undo.previous.path)
+            && loaded.notes[index].owner.root() == Some(undo.key.root.as_path())
         {
             loaded.edit(index, |note| {
                 note.text =
@@ -2862,19 +2846,26 @@ impl Library {
         }
     }
 
+    /// After checking the ticket and its owner, read the same lock as the
+    /// footer again. A draft may have changed since the button was drawn.
+    fn file_undo_ready(&mut self) -> bool {
+        if let Some(reason) = self.undo_lock() {
+            self.error = Some(PageError::Own(reason.clone()));
+            return false;
+        }
+        true
+    }
+
     /// The Undo of a new entry, a copy or a choice: every file it wrote goes back, as one guarded
     /// batch, or none does. A file that changed since ends it, with the reason; a batch that
     /// changed nothing (a refusal, a system error) keeps it, with the reason, so the DM can try
     /// again.
     fn undo_made(&mut self, at: usize, campaigns: &Campaigns) {
-        let Some(result) = self.kept.made().get(at) else {
-            return;
-        };
-        let made = &result.made;
-        if !made.belongs_to(campaigns) {
+        use crate::content_workspace::MadeRefusal;
+        if !self.kept.made()[at].made.belongs_to(campaigns) || !self.file_undo_ready() {
             return;
         }
-        use crate::content_workspace::MadeRefusal;
+        let made = &self.kept.made()[at].made;
         let folder = made.folder();
         match made.undo(campaigns) {
             Ok(unsynced) => {
@@ -2941,12 +2932,10 @@ impl Library {
     /// shows its own reason: nothing is read again, so no reload clears it.
     fn undo_delete(&mut self, at: usize, campaigns: &Campaigns) {
         use splat_campaign::file_batch::Refusal;
-        let Some((path, act, _, _, scope, file)) = self.kept.deleted().get(at) else {
-            return;
-        };
-        if !scope.current(campaigns) {
+        if !self.kept.deleted()[at].4.current(campaigns) || !self.file_undo_ready() {
             return;
         }
+        let (path, act, _, _, _, file) = &self.kept.deleted()[at];
         let (path, file) = (path.clone(), file.clone());
         let mut taken = false;
         let result = act.undo_with(|_, refusal, path| match refusal {
@@ -3019,6 +3008,9 @@ impl Library {
     /// Undo write of a manifest: the file gets its old text back. A failure keeps the result
     /// and its Undo, with the error.
     fn undo_manifest(&mut self) {
+        if !self.file_undo_ready() {
+            return;
+        }
         let Some(write) = self.kept.manifest() else {
             return;
         };
@@ -4635,16 +4627,25 @@ mod tests {
                 .entries
                 .contains_key(&id)
         );
-        splat_campaign::file_batch::fail_folder_sync(true);
-        let ticket = library
-            .kept
-            .separations
-            .newest_first(&())
-            .next()
-            .unwrap()
-            .ticket_for_caller_test();
+        let ticket = |page: &Library| {
+            page.kept
+                .separations
+                .newest_first(&())
+                .next()
+                .unwrap()
+                .ticket_for_caller_test()
+        };
         library
-            .undo_new_identity(ticket, &Campaigns::default())
+            .undo_new_identity(ticket(&library), &Campaigns::default())
+            .unwrap();
+        assert!(
+            fs::read_to_string(module.path.join("Wolf copy.md")).unwrap() == library.draft.as_str()
+                && library.draft.as_str() != saved_copy,
+            "A delayed Undo cannot reach an unregistered package"
+        );
+        splat_campaign::file_batch::fail_folder_sync(true);
+        library
+            .undo_new_identity(ticket(&library), &campaigns)
             .unwrap();
         splat_campaign::file_batch::fail_folder_sync(false);
         assert!(
@@ -4682,11 +4683,7 @@ mod tests {
             .next()
             .unwrap()
             .ticket_for_caller_test();
-        assert!(
-            library
-                .undo_new_identity(ticket, &Campaigns::default())
-                .is_err()
-        );
+        assert!(library.undo_new_identity(ticket, &campaigns).is_err());
         assert_eq!(
             fs::read_to_string(module.path.join("Wolf copy.md")).unwrap(),
             "A later disk edit."
@@ -6448,6 +6445,17 @@ mod tests {
                     fs::remove_file(&campaign.path).unwrap();
                     fs::rename(&moved_campaign, &campaign.path).unwrap();
                 }
+                page.disk_change = Some(DiskChange::at_path(None));
+                page.press_footer(press(), &StateContext::new(), &mut campaigns);
+                assert!(
+                    page.error
+                        .take()
+                        .is_some_and(|e| e.words() == CHANGED_FILE_FIRST.as_str())
+                        && fs::read(root.join(path)).unwrap() == text.as_bytes()
+                        && page.kept.ticket_of(KeptKind::Made) == press().ticket,
+                    "A delayed creation Undo checks the live lock"
+                );
+                page.disk_change = None;
                 page.press_footer(press(), &StateContext::new(), &mut campaigns);
                 assert!(
                     !root.join(path).exists()
@@ -7031,6 +7039,14 @@ mod tests {
             batch(&repairs, &copied).is_none(),
             "A copied campaign cannot see the original folder repair"
         );
+        let locked_press = batch(&repairs, &campaigns).unwrap();
+        repairs.disk_change = Some(DiskChange::at_path(None));
+        repairs.press_footer(locked_press, &StateContext::new(), &mut copied);
+        assert!(
+            repairs.error.is_none(),
+            "A stale ticket in the copy cannot issue a draft warning"
+        );
+        repairs.disk_change = None;
         repairs.press_footer(press, &StateContext::new(), &mut copied);
         assert_eq!(
             fs::read(&local).unwrap(),
