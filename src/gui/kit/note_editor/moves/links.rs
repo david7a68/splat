@@ -802,7 +802,7 @@ impl NoteState {
             cx,
         );
         Some(match mode {
-            Mode::Commands(_) => list.compact(),
+            Mode::Commands(_) => list.compact().wrap_arrows(cx),
             Mode::Notes | Mode::Storyline => list,
         })
     }

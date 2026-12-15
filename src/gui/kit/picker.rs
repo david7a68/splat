@@ -1012,6 +1012,14 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         self
     }
 
+    /// Let Up and Down move between the first and last matching rows.
+    pub fn wrap_arrows(self, cx: &mut App) -> Self {
+        self.part
+            .state
+            .update(cx, |state, _| state.list.wrap_arrows = true);
+        self
+    }
+
     /// The words the rows hold, as the host has them now. The matches follow at the next key or
     /// draw, once for each change.
     pub fn set_words(&self, words: &str, cx: &mut App) {
