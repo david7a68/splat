@@ -7545,6 +7545,7 @@ fn link_picker_in_the_note() {
     );
     shell.advance_clock(std::time::Duration::from_secs(3));
     shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
     std::fs::write(&path, &outside).unwrap();
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
     shell.click("Session");
