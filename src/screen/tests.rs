@@ -1560,6 +1560,38 @@ fn each_tile_keeps_its_last_undo() {
     assert_eq!(fresh.undo(ticket), Undone::PutBack(Shows::Nothing));
     assert!(!file.exists(), "no file, as before the first act");
     assert_eq!(fresh.screen().unwrap().clone(), built_in());
+
+    // A warning belongs to the write that landed, including Undo's removal of the file.
+    let notices = |screen: &DmScreen| {
+        footer_of(screen)
+            .0
+            .join(" ")
+            .matches("did not confirm")
+            .count()
+    };
+    splat_campaign::file_batch::fail_folder_sync(true);
+    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
+    let saved = notices(&fresh);
+    let first = footer_of(&fresh).1.unwrap();
+    splat_campaign::file_batch::fail_folder_sync(false);
+    fresh.undo(first);
+    let cleared = notices(&fresh);
+    act(&mut fresh, |s| tile_key(s, "party"), OnTile::Remove).unwrap();
+    let second = footer_of(&fresh).1.unwrap();
+    splat_campaign::file_batch::fail_folder_sync(true);
+    fresh.undo(second);
+    splat_campaign::file_batch::fail_folder_sync(false);
+    assert_eq!(
+        (
+            saved,
+            cleared,
+            notices(&fresh),
+            footer_of(&fresh).1.is_none(),
+            file.exists()
+        ),
+        (1, 0, 1, true, false),
+        "Screen reports each completed write once and spends Undo"
+    );
 }
 
 /// A change from outside: a write over it refuses and keeps it, says so, and shows what the file

@@ -1143,6 +1143,8 @@ pub struct ByHand {
     /// Why the last Delete removed nothing, with the member it was for. It ends at the next
     /// Delete, an Undo of one, and a change of campaign.
     pub delete_error: Option<(Uuid, String)>,
+    /// The last completed member write in this campaign, including Delete and Undo.
+    pub write_warning: Option<String>,
 }
 
 /// The member a Delete removed: its result's owner.
@@ -1343,6 +1345,7 @@ impl ByHand {
             self.form = None;
             self.dropped = crate::design::Results::new();
             self.deleted = crate::design::Results::new();
+            self.write_warning = None;
             self.delete_error = None;
             self.reload();
         }
@@ -1695,8 +1698,8 @@ impl ByHand {
             if self.selected == Some(id) {
                 self.selected = None;
             }
-        }
-        if let Some(words) = words {
+            self.write_warning = words;
+        } else if let Some(words) = words {
             self.delete_error = Some((id, words));
         }
         self.reload();
@@ -1742,7 +1745,7 @@ impl ByHand {
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
             match write(&deleted.path, None, &deleted.bytes) {
-                Written::Done(()) | Written::Unsynced(..) => Ok(()),
+                done @ (Written::Done(()) | Written::Unsynced(..)) => Ok(done.words(&deleted.path)),
                 Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),
                     Step::MoveAside,
@@ -1753,7 +1756,8 @@ impl ByHand {
                 )),
             }
         });
-        if undone.is_ok() {
+        if let Ok((_, warning)) = undone {
+            self.write_warning = warning;
             self.reload();
         }
     }
@@ -1793,7 +1797,7 @@ impl ByHand {
         };
         let written = planned.and_then(|(path, baseline, text)| {
             if baseline.as_deref() == Some(text.as_str()) {
-                return Entry::parse(&path, &text).map(|entry| entry.id);
+                return Entry::parse(&path, &text).map(|entry| (entry.id, None));
             }
             #[allow(
                 clippy::disallowed_methods,
@@ -1807,11 +1811,14 @@ impl ByHand {
                     // The note changed after the folder read.
                     _ => format!("{path} changed. Check the note before discarding your edits."),
                 }),
-                other => other.map(|(entry, _)| entry.id),
+                other => other.map(|(entry, wrote)| (entry.id, Some(wrote))),
             }
         });
         match written {
-            Ok(id) => {
+            Ok((id, wrote)) => {
+                if let Some(wrote) = wrote {
+                    self.write_warning = wrote.unsynced().map(str::to_owned);
+                }
                 self.dropped.owner_changed(&draft.of());
                 self.dropped.owner_changed(&FormOf::Member(id));
                 self.reload();
@@ -2409,5 +2416,31 @@ mod tests {
         assert!(!party.dirty());
         party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
         assert_eq!(party.form.as_ref().unwrap().form.level, "4");
+
+        let warned = |party: &ByHand| {
+            party
+                .write_warning
+                .as_deref()
+                .is_some_and(|w| w.contains("did not confirm"))
+        };
+        splat_campaign::file_batch::fail_folder_sync(true);
+        party.save();
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let saved = warned(&party) && !party.dirty() && party.selected == Some(id);
+        let bytes = std::fs::read(&file).unwrap();
+        party.delete(id);
+        let cleared = !warned(&party);
+        let ticket = party.deleted().next().unwrap().ticket_for_caller_test();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        party.undo_delete(ticket);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        assert!(
+            saved
+                && cleared
+                && warned(&party)
+                && party.deleted().next().is_none()
+                && std::fs::read(&file).unwrap() == bytes,
+            "Party keeps the saved member and reports the completed Undo"
+        );
     }
 }

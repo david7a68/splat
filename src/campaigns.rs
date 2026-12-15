@@ -1218,6 +1218,16 @@ impl Campaigns {
         self.select(id);
     }
 
+    pub fn settings_warning(&self) -> Option<&str> {
+        self.store.as_ref()?.warning.as_deref()
+    }
+
+    pub fn dismiss_settings_warning(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.warning = None;
+        }
+    }
+
     pub fn switch_error(&self) -> Option<&str> {
         self.switch_error.as_deref()
     }

@@ -251,7 +251,7 @@ fn on_disk(path: &Path, expected: Option<&[u8]>) -> Result<(), Checked> {
 
 /// What the checked write found.
 pub(super) enum Checked {
-    Written,
+    Written(Option<String>),
     /// The file held other bytes than expected: nothing was written.
     ChangedSince(splat_campaign::file_batch::Refusal),
     /// The file could not be read: nothing was written, and whether it changed is not known.
@@ -277,9 +277,9 @@ pub(super) fn write_checked(
         (None, None) => Written::Done(()),
     };
     let error = match written {
-        // On disk: the screen moves on. A folder the system did not confirm is not shown here
-        // (a gap the PR names); the next write meets the same folder.
-        Written::Done(()) | Written::Unsynced((), _) => return Checked::Written,
+        Written::Done(()) | Written::Unsynced((), _) => {
+            return Checked::Written(written.words(path));
+        }
         // Splat's bytes are at the path and the outside file is kept beside: both paths, and
         // the screen keeps its old baseline, so its next write asks again.
         outcome @ Written::NotRestored { .. } => {
@@ -332,6 +332,7 @@ impl DmScreen {
         shows: Shows,
         next: &super::Screen,
         after: Vec<u8>,
+        warning: Option<String>,
     ) {
         let before = self.read.as_ref().expect("a commit has read the file");
         let (grid, restore) = history::Restore::between(before, next);
@@ -348,6 +349,7 @@ impl DmScreen {
             next,
         );
         self.history.expected = after.clone();
+        self.write_warning = warning;
         self.answer = None;
         self.take(Some(after));
     }
@@ -407,7 +409,7 @@ impl DmScreen {
         let read = self.bytes.clone().expect("the file was read");
         assert!(matches!(
             write_checked(file.path(), read.clone(), Some(bytes.clone())),
-            Checked::Written
+            Checked::Written(_)
         ));
         let next = super::file::read(&bytes).expect("a valid test layout");
         self.wrote(
@@ -416,6 +418,7 @@ impl DmScreen {
             Shows::Nothing,
             &next,
             bytes,
+            None,
         );
     }
 
@@ -460,7 +463,10 @@ impl DmScreen {
         // went back or the file holds others; a refused write or a file that could not be read
         // keeps it, with its own words.
         let (undone, said) = match checked {
-            Checked::Written => (Undone::PutBack(shows), None),
+            Checked::Written(warning) => {
+                self.write_warning = warning;
+                (Undone::PutBack(shows), None)
+            }
             Checked::ChangedSince(reason) => {
                 let said = match reason {
                     splat_campaign::file_batch::Refusal::Changed => Said::NothingPutBack,
@@ -498,6 +504,11 @@ impl DmScreen {
         messages: &mut Messages<'f, A>,
         undo: A,
     ) {
+        if let Some(words) = &self.write_warning {
+            messages.outcome(crate::design::outcome::Notice::warning(
+                crate::timeline::page::as_sentence(words),
+            ));
+        }
         if let Some(answer) = &self.answer {
             messages.outcome(FaultMessage::new(&WriteFault(&answer.said)));
         }

@@ -258,8 +258,12 @@ impl Party<'_> {
                 }
             }));
         }
-        if let Some((_, error)) = &self.party.by_hand.delete_error {
-            messages.outcome(FaultMessage::new(&PartyFault::NotDeleted(error)));
+        for words in by_hand
+            .write_warning
+            .iter()
+            .chain(by_hand.delete_error.iter().map(|(_, error)| error))
+        {
+            messages.outcome(FaultMessage::new(&PartyFault::MemberFile(words)));
         }
         if self.party.sync_stopped {
             messages.outcome(SyncStopped::notice().choice(Choice::new(
@@ -330,15 +334,15 @@ enum PartyFault<'a> {
     LocalEdits { name: &'a str, connected: bool },
     /// The local copy could not be stored (the system's words).
     Storage(&'a str),
-    /// Delete of a member made by hand removed nothing (the guarded write's words).
-    NotDeleted(&'a str),
+    /// A member's file warning or a refused Delete.
+    MemberFile(&'a str),
 }
 
 impl design::outcome::Fault for PartyFault<'_> {
     fn severity(&self) -> design::outcome::Severity {
         match self {
             Self::Read(_) | Self::Character { .. } => design::outcome::Severity::CannotRead,
-            Self::LocalEdits { .. } | Self::Storage(_) | Self::NotDeleted(_) => {
+            Self::LocalEdits { .. } | Self::Storage(_) | Self::MemberFile(_) => {
                 design::outcome::Severity::NeedsFixing
             }
         }
@@ -379,8 +383,9 @@ impl design::outcome::Fault for PartyFault<'_> {
             }
             Self::Storage(warning) => Sentence::outside(format!("Local storage: {warning}"))
                 .unwrap_or(crate::sentence!("Local storage did not save.")),
-            Self::NotDeleted(error) => Sentence::outside(*error)
-                .unwrap_or(crate::sentence!("The character was not deleted.")),
+            Self::MemberFile(error) => {
+                Sentence::outside(*error).unwrap_or(crate::sentence!("Check the character’s note."))
+            }
         }
     }
 }

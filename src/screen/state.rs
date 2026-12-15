@@ -318,6 +318,8 @@ pub struct DmScreen {
     revision: crate::design::memo::Revised<u64>,
     /// Each tile's last action. A campaign switch drops the whole history.
     pub(super) history: super::write::History,
+    /// The last completed write of this screen. A refusal keeps its warning.
+    pub(super) write_warning: Option<String>,
     /// The answer to the last act that did not land, until a write lands.
     pub(super) answer: Option<super::write::Answer>,
     /// A tile act's refusal, its tile's own (`DmScreen::refused`).
@@ -338,6 +340,7 @@ impl Default for DmScreen {
             revision: crate::design::memo::Revised::new(0),
             history: Default::default(),
             answer: None,
+            write_warning: None,
             refusal: None,
             said: file::FileSaid::default(),
         }
@@ -380,7 +383,7 @@ impl DmScreen {
         }
         let after = file::write(screen);
         match write_checked(path.path(), Some(before.clone()), Some(after.clone())) {
-            Checked::Written => self.take(Some(after)),
+            Checked::Written(_) => self.take(Some(after)),
             Checked::ChangedSince(_) => self.read_file(),
             Checked::Unread(_) | Checked::NotSaved(_) => {}
         }
