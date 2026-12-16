@@ -27,7 +27,12 @@ pub fn secondary_line(label: &str, values: impl IntoIterator<Item = impl Display
 }
 
 fn line_words(label: &str, values: impl IntoIterator<Item = impl Display>) -> String {
-    words(label, values).replace("· ", AFTER_DOT)
+    keep_dots(&words(label, values))
+}
+
+/// The same wrap for compact facts that have no label.
+pub(super) fn keep_dots(words: &str) -> String {
+    words.replace("· ", AFTER_DOT)
 }
 
 /// The short score column is shared by combat facts, passive values and ability rolls.

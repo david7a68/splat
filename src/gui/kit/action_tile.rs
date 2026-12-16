@@ -1,9 +1,10 @@
 //! One roll or readable spell, shared by stat blocks and character sheets.
-//! Readers supply their own Find and keyboard handling. Compact tiles share
-//! their width with a separate reading control when a spell can also roll.
+//! Readers supply their own Find and keyboard handling. A sheet spell has
+//! separate controls for reading and rolling, in that order.
 use crate::gui::kit::{self, WithTooltip};
 use crate::gui::theme::{
-    HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, TypeFace, XS, colors,
+    HAIRLINE_WIDTH, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt,
+    TypeFace, XS, colors,
 };
 use crate::rolls::plain::{self, TileView};
 use crate::rolls::{RollSource, SpellOccurrence};
@@ -24,8 +25,6 @@ pub enum Press {
     },
     /// Open the linked entry.
     Open(kit::OnClick),
-    /// Show the sheet's own description, including spells absent from Lookup.
-    Disclosure { open: bool, toggle: kit::OnClick },
 }
 
 /// Sheet actions and inline combat rolls share the same emphasis, even when
@@ -95,28 +94,12 @@ pub fn tile(
         Layout::Compact => None,
     };
     let c = colors();
-    let highlighted = view.armed
-        || (compact
-            && matches!((&press, ctx),
-                (Press::Roll { link, .. },Some(ctx)) if plain::preview_parts(ctx,entry,&[link]).is_some()
-            ));
-    let style = appearance(highlighted);
-    let (glyph, icon_color, title_color) = match &press {
-        Press::Roll { .. } => (view.icon, style.icon, c.text),
-        Press::Disclosure { open: true, .. } => (crate::gui::icons::LIBRARY, c.accent, c.accent),
-        Press::Disclosure { open: false, .. } | Press::Open(_) => (view.icon, c.muted, c.text),
+    let style = appearance(view.armed || (compact && press.preview(ctx, entry)));
+    let icon_color = match &press {
+        Press::Roll { .. } => style.icon,
+        Press::Open(_) => c.muted,
     };
-    let mut tip = view.tip;
-    let name = match &press {
-        Press::Disclosure { open, .. } => {
-            let action = if *open { "Hide" } else { "Read" };
-            tip.push(format!("{action} the description of {}.", view.name));
-            view.label.clone()
-        }
-        _ => view.name.clone(),
-    };
-    let ctx = ctx.cloned();
-    let entry = entry.clone();
+    let click = press.click(ctx, entry);
     let element = div()
         .id(id.clone())
         .role(gpui::Role::Button)
@@ -138,12 +121,6 @@ pub fn tile(
         .bg(if compact { c.raised } else { c.page })
         .map(|tile| style.frame(tile))
         .aria_label(view.label.clone())
-        .map(|tile| match &press {
-            Press::Disclosure { open, .. } => tile
-                .aria_expanded(*open)
-                .when(*open, |tile| tile.bg(c.selected)),
-            _ => tile,
-        })
         .relative()
         .children(kit::find::row_mark(find, &id, || {
             format!(
@@ -157,13 +134,13 @@ pub fn tile(
             kit::h_flex()
                 .gap(XS)
                 .h(style.title.line_px())
-                .child(kit::icon(glyph, Type::Body, icon_color))
+                .child(kit::icon(view.icon, Type::Body, icon_color))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .ty(style.title)
-                        .text_color(title_color)
+                        .text_color(c.text)
                         .truncate()
                         .child({
                             let shown =
@@ -182,9 +159,25 @@ pub fn tile(
             tile.child(kit::secondary_text(view.detail))
         })
         .children(view.facts.map(kit::secondary_text))
-        .with_tooltip(tip.join("\n\n"))
-        .on_click(move |event, window, cx| match &press {
-            Press::Disclosure { toggle, .. } => toggle(event, window, cx),
+        .with_tooltip(view.tip.join("\n\n"))
+        .on_click(click);
+    kit::target(element, view.name)
+}
+
+impl Press {
+    fn preview(&self, ctx: Option<&StateContext>, entry: &RollSource) -> bool {
+        matches!((self, ctx), (Self::Roll { link, .. }, Some(ctx))
+            if plain::preview_parts(ctx, entry, &[link]).is_some())
+    }
+
+    fn click(
+        self,
+        ctx: Option<&StateContext>,
+        entry: &RollSource,
+    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+        let ctx = ctx.cloned();
+        let entry = entry.clone();
+        move |event, window, cx| match &self {
             Press::Roll { link, occurrence } => {
                 if let Some(ctx) = &ctx {
                     // Named at the press: the reader drawn last is not the one pressed.
@@ -201,6 +194,140 @@ pub fn tile(
                 }
             }
             Press::Open(open) => open(event, window, cx),
-        });
-    kit::target(element, name)
+        }
+    }
+}
+
+/// The sheet may supply a real roll in addition to the printed description.
+pub struct SpellRoll<'a> {
+    pub view: TileView,
+    pub link: RollLink,
+    pub occurrence: Option<SpellOccurrence>,
+    pub ctx: &'a StateContext,
+    pub source: RollSource,
+}
+
+/// Three spells fit one reader measure. Reading and rolling are sibling stops,
+/// so activating a spell name can never request a roll.
+pub fn spell(
+    id: ElementId,
+    mut view: TileView,
+    open: bool,
+    toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    roll: Option<SpellRoll<'_>>,
+) -> gpui::Div {
+    let c = colors();
+    let mut highlighted = false;
+    let roll = roll.map(|roll| {
+        let press = Press::Roll {
+            link: roll.link,
+            occurrence: roll.occurrence,
+        };
+        highlighted = roll.view.armed || press.preview(Some(roll.ctx), &roll.source);
+        let roll_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "roll".into());
+        let (bonus, damage) = roll
+            .view
+            .detail
+            .split_once(" · ")
+            .map_or((roll.view.detail.as_str(), None), |(bonus, damage)| {
+                (bonus, Some(damage))
+            });
+        let line = kit::wrapping_row()
+            .id(roll_id.clone())
+            .min_h(MIN_TARGET)
+            .mx(HAIRLINE_WIDTH)
+            .px(S - HAIRLINE_WIDTH)
+            .justify_between()
+            .gap_x(XS)
+            .cursor_pointer()
+            .hover(|s| s.bg(c.selected))
+            .role(gpui::Role::Button)
+            .aria_label(format!("Roll {}", roll.view.label))
+            .child(kit::roll_link::roll_label(kit::text(
+                Type::Small,
+                c.accent,
+                format!("Roll {bonus}"),
+            )))
+            .children(
+                damage.map(|words| kit::text(Type::Small, c.accent, words.replace('\u{a0}', " "))),
+            )
+            .with_tooltip(roll.view.tip.join("\n\n"))
+            .on_click(press.click(Some(roll.ctx), &roll.source));
+        kit::focus::stop(
+            kit::target(line, format!("Roll {}", view.name)),
+            roll_id,
+            None,
+            kit::focus::Ring::Border,
+        )
+    });
+    let action = if open { "Hide" } else { "Read" };
+    view.tip
+        .push(format!("{action} the description of {}.", view.name));
+    let fill = if open || highlighted {
+        c.selected
+    } else {
+        c.raised
+    };
+    let read = kit::v_flex()
+        .id(id.clone())
+        .flex_grow(1.)
+        .min_h(MIN_TARGET + HAIRLINE_WIDTH * 2.)
+        .px(S - HAIRLINE_WIDTH)
+        .py(XS)
+        .rounded(RADIUS_CONTROL)
+        .border(HAIRLINE_WIDTH)
+        .border_color(if highlighted { c.accent } else { fill })
+        .cursor_pointer()
+        .hover(|s| s.border_color(c.focus))
+        .aria_expanded(open)
+        .child(kit::target(
+            kit::text::lines(appearance(highlighted).title, c.text, view.name.clone(), 2),
+            format!("Spell name {}", view.name),
+        ))
+        .when(!view.detail.is_empty(), |read| {
+            read.child(kit::secondary_text(kit::fact::keep_dots(&view.detail)))
+        })
+        .with_tooltip(view.tip.join("\n\n"))
+        .on_click(toggle);
+    let read = kit::named_target(read, gpui::Role::Button, view.label.clone())
+        .when(view.label != view.name, |read| kit::target(read, view.name));
+    kit::v_flex()
+        .w((READER_MEASURE - XS * 2.) / 3.)
+        .max_w_full()
+        .flex_none()
+        .rounded(RADIUS_CONTROL)
+        .bg(fill)
+        .relative()
+        .when(open, |tile| tile.child(kit::selected_mark()))
+        .child(kit::focus::stop(read, id, None, kit::focus::Ring::Edge))
+        .children(roll)
+}
+
+/// A fixed title band above the scrolling spell text. Actions follow the level.
+pub fn spell_heading(
+    name: impl Into<gpui::SharedString>,
+    level: impl Into<gpui::SharedString>,
+) -> gpui::Div {
+    let c = colors();
+    kit::h_flex()
+        .flex_none()
+        .bg(c.hairline)
+        .px(M)
+        .py(XS)
+        .gap(S)
+        .child(kit::text::one_line(Type::Section, c.text, name).min_w_0())
+        .child(kit::secondary_text(level).flex_none())
+        .child(div().flex_1())
+}
+
+/// Keep the heading and its controls visible while the text scrolls.
+/// The host sets the maximum height to suit the room below the spells.
+pub fn spell_reader(id: impl Into<ElementId>, heading: gpui::Div, words: gpui::Div) -> gpui::Div {
+    kit::v_flex()
+        .flex_none()
+        .mt(S)
+        .bg(colors().raised)
+        .gap(LINE_GAP)
+        .child(kit::target(heading, "Spell reader heading"))
+        .child(kit::scroll_column(id, words.pl(M).pb(S)).fit().reading())
 }

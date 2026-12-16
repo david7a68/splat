@@ -8,8 +8,18 @@ fn open(shell: &mut Shell) {
 
 #[test]
 fn gallery_controls_reflow() {
+    use crate::gui::theme::{Type, TypeFace};
+
     let sizes = harness::layout("gallery-controls", Seed::Campaign, open, |shell| {
         shell.expect_unclipped("Open dialog");
+        let spell = shell.expect_bounds(
+            "Spell name Globe of Invulnerability",
+            "the sample spell name",
+        );
+        assert!(
+            spell.size.height >= Type::Body.line_px() * 2.,
+            "the fixed column fits a two-line spell name: {spell:?}"
+        );
         let first = shell.expect_unclipped("id:g-name");
         let last = shell.expect_unclipped("id:g-picker-rematch");
         (first.bottom() <= last.top(), shell.whole_rows("g-"))
