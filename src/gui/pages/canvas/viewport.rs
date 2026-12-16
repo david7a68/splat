@@ -751,7 +751,7 @@ pub(super) fn render(
             super::Placement::Add(at) => *at,
             super::Placement::Reconnect(_) => None,
         };
-        let rect = layout.picker(view, position);
+        let (rect, at_destination) = layout.picker(view, position);
         let inset = S + theme::HAIRLINE_WIDTH;
         let search = super::actions::render(root, rect.size.width - inset * 2., window, cx);
         let picker = kit::menu::raised()
@@ -763,11 +763,12 @@ pub(super) fn render(
             .occlude()
             .p(S)
             .child(search);
-        let picker = if position.is_some() {
+        let picker = if at_destination {
             kit::target(picker.border_color(colors().accent), "New card position")
         } else {
             picker
         };
+        let picker = kit::target(picker, "Canvas note picker");
         area = area.child(kit::surface::raised(picker));
     }
     kit::target(area, "Canvas area").into_any_element()

@@ -2310,8 +2310,8 @@ While the value is unfinished, ask for a choice before reporting an empty
 search. Show paths for names that match more than one file. Up and Down
 move through the choices. Enter takes a choice. Escape dismisses the choices
 and leaves the search open. A chip removes only its own filter. Wrap the
-chips so their values remain visible. In the Lookup tile keep the count
-on the button and the removal actions in its menu.
+chips so their values remain visible. In the Lookup tile and the canvas picker,
+keep the count on the button and the removal actions in its menu.
 
 A query with filters searches World notes. Require all its filters and its
 free text. Use the current Place and its nested places, the note’s type or
@@ -2999,7 +2999,8 @@ the first session.
 In both World and Session, **Add note** becomes **Cancel**. Focus search
 inside a temporary card where the new note will go. Keep the board at its
 current size and scroll position, even when it has no cards. Fit the picker
-inside the visible canvas and clear of its scroll bars. If the destination
+inside the visible canvas and clear of its scroll bars. Use the accent outline
+only when the picker occupies the new card’s position. If the destination
 is off screen, keep search in the upper right until the DM chooses a note.
 Keep the results scrolling inside the card. Put active filters in its
 Filter menu so they leave room for matches.
