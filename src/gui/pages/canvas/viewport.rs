@@ -1,5 +1,5 @@
 //! A board has one two-axis scroll position. Keyboard moves and header
-//! drops use the same checked change. Only the selected card comes forward.
+//! drops use the same checked change. A held card comes forward until release.
 mod geometry;
 
 use crate::canvas::Card;
@@ -29,6 +29,8 @@ pub(super) struct State {
     reveal: Option<String>,
     keyboard: Option<String>,
     grab: Point<Pixels>,
+    motion: Motion,
+    menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Point<Pixels>>>>,
 }
 
@@ -106,24 +108,39 @@ pub(super) fn next_position(board: &crate::canvas::Board, room: Pixels) -> (i32,
         .unwrap_or_default()
 }
 
+#[derive(Clone)]
 struct Drag {
     revision: Revision,
     id: String,
 }
 
-fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
-        let state = root.pages.canvas.viewport();
+#[derive(Default)]
+enum Motion {
+    #[default]
+    Idle,
+    Moving(Drag),
+    /// The same hover continues across release. Wait for a fresh one before showing a hint.
+    Dropped(String),
+}
+
+impl State {
+    fn destination(&self, window: &Window) -> (i32, i32) {
         let to = window.mouse_position()
-            - state.scroll.bounds().origin
-            - state.scroll.offset()
-            - state.grab;
-        place(
-            root,
-            &drag.id,
+            - self.scroll.bounds().origin
+            - self.scroll.offset()
+            - self.grab;
+        (
             f32::from(to.x).round() as i32,
             f32::from(to.y).round() as i32,
-        );
+        )
+    }
+}
+
+fn drop_card(root: &mut SplatRoot, drag: &Drag, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
+        let (x, y) = root.pages.canvas.viewport().destination(window);
+        place(root, &drag.id, x, y);
+        root.pages.canvas.viewport().motion = Motion::Dropped(drag.id.clone());
         cx.notify();
     }
 }
@@ -140,6 +157,8 @@ fn place(root: &mut SplatRoot, id: &str, x: i32, y: i32) {
 
 key_table::actions! {
     CardKey, CARD_KEYS {
+        Menu [Chord::Shift("f10"), Chord::Plain("menu")] => "Show card actions",
+        Remove [Chord::Plain("delete")] => "Remove the card from the canvas",
         Move [Chord::Arrows] => "Move the card",
         Far [Chord::ShiftArrows] => "Move the card five steps",
     }
@@ -154,14 +173,36 @@ pub(crate) fn key_section() -> key_table::Section {
     .note("Press Enter to edit the note. Escape returns to its title. Drag empty space to pan.")
 }
 
-fn header_key(root: &mut SplatRoot, id: &str, event: &gpui::KeyDownEvent, cx: &gpui::App) -> bool {
+fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
+    let stroke = &event.keystroke;
+    key_table::find(
+        CARD_KEYS,
+        &stroke.key,
+        stroke.modifiers,
+        stroke.modifiers.secondary(cx),
+    )
+}
+
+fn header_key(
+    root: &mut SplatRoot,
+    id: &str,
+    revision: Revision,
+    event: &gpui::KeyDownEvent,
+    cx: &gpui::App,
+) -> bool {
     let key = event.keystroke.key.as_str();
-    let modifiers = event.keystroke.modifiers;
-    let Some(action) = key_table::find(CARD_KEYS, key, modifiers, modifiers.secondary(cx)) else {
+    let Some(action) = card_key(event, cx) else {
         return false;
     };
     let step = (f32::from(theme::L) as i32)
         * match action {
+            CardKey::Menu => return false,
+            CardKey::Remove => {
+                if !super::connect_mode(root) && !cx.has_active_drag() && !event.is_held {
+                    super::controls::remove(root, id, revision);
+                }
+                return true;
+            }
             CardKey::Move => 1,
             CardKey::Far => 5,
         };
@@ -207,15 +248,21 @@ fn header(
     let click = id.clone();
     let key = id.clone();
     let connecting = super::connect_mode(root);
-    let drag = (!connecting).then(|| {
-        (
-            Drag {
-                revision,
-                id: id.clone(),
-            },
-            kit::drag::Ghost::new(icons::DOCUMENT, title.to_owned()),
-        )
-    });
+    let owner = super::Subject::current(root, id);
+    let copied = root
+        .pages
+        .canvas
+        .copied
+        .as_ref()
+        .and_then(kit::Copied::owner)
+        .is_some_and(|receipt| Some(receipt) == owner.as_ref());
+    let grip = if connecting {
+        icons::NEXT
+    } else if copied {
+        icons::OK
+    } else {
+        icons::DRAG
+    };
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -226,19 +273,8 @@ fn header(
         .rounded(theme::RADIUS_CONTROL)
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
-        .child(kit::icon(
-            if connecting { icons::NEXT } else { icons::DRAG },
-            Type::Body,
-            c.muted,
-        ))
+        .child(kit::icon(grip, Type::Body, c.muted))
         .child(kit::text::one_line(Type::Strong, c.text, title.to_owned()).min_w_0())
-        .with_tooltip(if connecting {
-            format!("Draw arrow to {title}")
-        } else {
-            format!(
-                "{title} · Drag or use arrows to move. Hold Shift for larger steps. Enter edits."
-            )
-        })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -262,18 +298,45 @@ fn header(
             }
         }))
         .on_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            if header_key(root, &key, event, cx) {
+            if header_key(root, &key, revision, event, cx) {
                 cx.stop_propagation();
                 cx.notify();
             }
         }));
+    let handle = match &root.pages.canvas.viewport().motion {
+        _ if connecting => handle.with_tooltip(format!("Draw arrow to {title}")),
+        Motion::Moving(drag) if drag.id == *id => handle,
+        Motion::Dropped(card) if card == id => {
+            let dropped = id.clone();
+            handle.on_hover(cx.listener(move |root, hovered: &bool, _, cx| {
+                let state = root.pages.canvas.viewport();
+                if !hovered && matches!(&state.motion, Motion::Dropped(card) if card == &dropped) {
+                    state.motion = Motion::Idle;
+                    cx.notify();
+                }
+            }))
+        }
+        _ => handle.with_tooltip(format!(
+            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Enter edits. Right-click or Shift+F10 for more."
+        )),
+    };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
     let handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
-    let mut bar = kit::h_flex()
-        .w_full()
-        .flex_none()
-        .gap(XS)
-        .child(kit::drag::source(handle, drag));
+    let handle = if connecting {
+        handle
+    } else {
+        kit::drag::in_place(
+            handle.cursor_grab(),
+            Drag {
+                revision,
+                id: id.clone(),
+            },
+            cx.listener(|root, drag: &Drag, _, _| {
+                root.pages.canvas.viewport().motion = Motion::Moving(drag.clone());
+            }),
+        )
+    };
+    let mut bar = kit::h_flex().w_full().flex_none().gap(XS).child(handle);
     if super::editing(root, id) {
         bar = bar.child(
             kit::Button::quiet(ElementId::Name(format!("canvas-done-{id}").into()), "Done")
@@ -281,7 +344,7 @@ fn header(
                 .on_click(kit::clicked(cx, super::finish_editing)),
         );
     }
-    if !connecting && let Some(owner) = super::Subject::current(root, id) {
+    if !connecting && let Some(owner) = owner {
         bar = bar.child(
             kit::IconButton::new(
                 ElementId::Name(format!("canvas-open-{id}").into()),
@@ -423,6 +486,39 @@ fn render_card(
         .rounded(theme::RADIUS_LAYER)
         .border(theme::FOCUS_WIDTH)
         .border_color(if chosen { c.accent } else { c.hairline });
+    if !super::connect_mode(root) {
+        let menu = ElementId::Name(format!("canvas-menu-{:?}-{id}", layout.revision).into());
+        let pointer = menu.clone();
+        let keys = menu.clone();
+        frame = frame
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
+                    let state = root.pages.canvas.viewport();
+                    state.menu_at = event.position
+                        - state.scroll.bounds().origin
+                        - state.scroll.offset()
+                        - rect.origin;
+                    kit::menu::open_popup(pointer.clone(), window, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .on_key_down(
+                cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(card_key(event, cx), Some(CardKey::Menu)) {
+                        root.pages.canvas.viewport().menu_at =
+                            point(S, Density::Read.control() + XS);
+                        kit::menu::open_popup(keys.clone(), window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            );
+        if kit::menu::is_open(&menu, window, cx) {
+            let at = root.pages.canvas.viewport().menu_at;
+            let layer = super::controls::card_menu(root, menu, id, layout.revision, cx);
+            frame = frame.child(layer.at(at));
+        }
+    }
     if matches!(layout.view, geometry::View::Overview(_)) {
         let to = id.clone();
         let revision = layout.revision;
@@ -633,6 +729,16 @@ pub(super) fn render(
     let hand = state.hand.clone();
     let mut reveal = state.reveal.take();
     let previous = state.layout.take();
+    let moving = match &state.motion {
+        Motion::Moving(drag) if cx.has_active_drag() => {
+            Some((drag.clone(), state.destination(window)))
+        }
+        Motion::Moving(_) => {
+            state.motion = Motion::Idle;
+            None
+        }
+        _ => None,
+    };
     let Some(board) = super::board(root) else {
         return div().into_any_element();
     };
@@ -661,7 +767,18 @@ pub(super) fn render(
     let layout = previous.unwrap_or_else(|| Rc::new(geometry::Layout::new(board, projection)));
     let view = Bounds::new(Point::default() - scroll.offset(), room);
     let front = reveal.as_deref().or_else(|| super::selected(root));
-    let (cards, lines) = layout.visible(board, view, front);
+    // Move only the visible projection. Escape or an outside release
+    // discards it, and the file keeps its original position until drop.
+    let moving = moving.and_then(|(drag, (x, y))| {
+        if drag.revision != layout.revision {
+            return None;
+        }
+        let mut card = board.card(&drag.id)?.clone();
+        card.x = x;
+        card.y = y;
+        Some(card)
+    });
+    let (cards, lines) = layout.visible(board, view, front, moving.as_ref());
     let revision = layout.revision;
     let empty = board.cards().is_empty();
     let state = root.pages.canvas.viewport();

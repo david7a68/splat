@@ -127,15 +127,6 @@ struct EdgeDrag {
     start: std::cell::OnceCell<gpui::Bounds<Pixels>>,
 }
 
-/// What a drag shows under the pointer: nothing (the column itself follows it).
-struct NoGhost;
-
-impl gpui::Render for NoGhost {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
 /// A side column with a splitter on its inner edge.
 ///
 /// ```ignore
@@ -310,13 +301,13 @@ fn splitter(
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
-        .on_drag(
-            EdgeDrag {
+        .map(|band| {
+            let drag = EdgeDrag {
                 key,
                 start: Default::default(),
-            },
-            |_, _, _, cx| cx.new(|_| NoGhost),
-        )
+            };
+            super::drag::in_place(band, drag, |_, _, _| {})
+        })
         .on_key_down(move |event, window, cx| {
             let pressed = event.keystroke.key.as_str();
             if event.keystroke.modifiers.modified() {

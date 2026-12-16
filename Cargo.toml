@@ -99,8 +99,10 @@ gpui-component = { path = ".devenv/gpui-kit/crates/component" }
 # window's text selection that the Reader's words join (`kit::markdown::select`).
 gpui-base = { path = ".devenv/gpui-kit/crates/base" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+# GPUI writes text and images. File managers need a native file list.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]

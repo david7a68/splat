@@ -1,5 +1,5 @@
 use crate::fixtures::Seed;
-use crate::gui::harness::{Shell, layout};
+use crate::gui::harness::{Shell, layout, pointer};
 use crate::gui::kit;
 use crate::gui::pages::sessions::tests::{
     new_session, new_session_on_page, note_words, session_file,
@@ -162,6 +162,17 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
     assert_eq!(count, cards, "every card fits in Overview at {size:?}");
     shell.click("Show card Mara Venn");
     shell.expect_unclipped("Card Mara Venn");
+    shell.right_click("Card Mara Venn");
+    for action in [
+        "Copy note",
+        "Copy note file",
+        "Copy note link",
+        "Remove from canvas",
+    ] {
+        shell.expect_unclipped(kit::probe::Query::menu(action));
+    }
+    capture(shell, "card-menu");
+    shell.press("escape");
     shell.click("Cards");
     shell.insert_text("faction");
     let field = shell.expect_unclipped("Find by name, type or file");
@@ -213,6 +224,16 @@ fn canvas_preparation() {
     shell.click("Edit Mara Venn");
     shell.press("ctrl-end enter");
     shell.type_text("Nell has the ledger.");
+    shell.right_click("Card Mara Venn");
+    shell.click("Copy note");
+    assert!(
+        shell
+            .clipboard_text()
+            .unwrap()
+            .trim_end()
+            .ends_with("Nell has the ledger.")
+    );
+    shell.click("Canvas note text");
     shell.press("ctrl-s");
     shell.click("Insert link to Mara Venn");
     assert_eq!(
@@ -386,6 +407,11 @@ fn canvas_creation() {
     shell.press("ctrl-s");
     shell.click_through(&["Draw arrow", "Card Setting"]);
     shell.type_text("Lost here?");
+    shell.right_click("Card Setting");
+    shell.press("end enter");
+    shell.expect_no_target("Add arrow", "the destination is no longer on the board");
+    shell.click("Undo remove card");
+    shell.choose_menu("Resume arrow", "Lost here?");
     shell.press("enter");
 
     let dir = shell.campaign().path;
@@ -473,6 +499,46 @@ fn world_canvas_navigation() {
     board.connect("reach", "mara", "Who lives here?").unwrap();
     let original = fs::read(dir.join(BOARD)).unwrap();
     shell.click_through(&["World", "Canvases"]);
+    let note = fs::read(dir.join(MARA)).unwrap();
+    shell.click("Card Fallow Reach");
+    shell.right_click("Edit Mara Venn");
+    shell.click("Copy note link");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("[[Mara Venn]]"));
+    shell.right_click("Card Mara Venn");
+    shell.click("Copy note file");
+    assert!(shell.inspect(|cx| matches!(
+        cx.read_from_clipboard().unwrap().entries.as_slice(),
+        [gpui::ClipboardEntry::ExternalPaths(files)] if files.paths() == [dir.join(MARA)]
+    )));
+    shell.click("Card Mara Venn");
+    shell.press("shift-f10 enter");
+    assert_eq!(
+        shell.clipboard_text().unwrap().trim(),
+        "She needs one more vote before the tide turns."
+    );
+    shell.click("Card Fallow Reach");
+    shell.right_click("Edit Mara Venn");
+    shell.press("end enter");
+    let removed = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    let without_mara = fs::read(dir.join(BOARD)).unwrap();
+    assert!(
+        removed.card("mara").is_none()
+            && removed.card("reach").is_some()
+            && removed.edges().is_empty()
+    );
+    assert_eq!(fs::read(dir.join(MARA)).unwrap(), note);
+    shell.click("Undo remove card");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    shell.click("Card Mara Venn");
+    shell.press("delete");
+    assert_eq!(
+        fs::read(dir.join(BOARD)).unwrap(),
+        without_mara,
+        "Delete on the title removes the same card as the menu"
+    );
+    assert_eq!(fs::read(dir.join(MARA)).unwrap(), note);
+    shell.press("ctrl-z");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
     for step in 0..20 {
         let (link, id) = if step % 2 == 0 {
             ("Goes home? · Fallow Reach", "reach")
@@ -488,6 +554,10 @@ fn world_canvas_navigation() {
     }
     shell.press("enter");
     shell.expect_unclipped("Canvas note text");
+    shell.press("ctrl-home delete");
+    shell.expect_unclipped("Canvas note text");
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    shell.press("ctrl-z");
     shell.press("escape");
     shell.click("Card Fallow Reach");
     shell.click("Remove arrow to Fallow Reach");
@@ -616,7 +686,43 @@ fn world_canvas_before_a_session() {
     // Choose a position outside the width of the Session pane.
     let header = shell.expect_unclipped("Card Lighthouse").center();
     let across = shell.expect_unclipped("Canvas area").size.width * 0.75;
-    shell.drag(header, gpui::point(header.x + across, header.y));
+    let body = shell.expect_unclipped("Edit Lighthouse");
+    let delta = gpui::point(across, gpui::px(83.));
+    let to = header + delta;
+    shell.hold_and_move(header, to);
+    assert_eq!(shell.expect_unclipped("Card Lighthouse").center(), to);
+    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body + delta);
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    shell.capture("world-canvas__drag__1920x1080");
+    shell.press("escape");
+    shell.release(to);
+    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body);
+    assert_eq!(fs::read(dir.join(BOARD)).unwrap(), original);
+    shell.hold_and_move(header, to);
+    shell.mouse(
+        crate::gui::harness::MouseInput::Move,
+        to,
+        Default::default(),
+    );
+    let delay = std::time::Duration::from_secs(1);
+    let hint = |words: &str| words.contains("Drag or use arrows");
+    shell.wait(delay);
+    shell.release(to);
+    assert_eq!(shell.expect_unclipped("Edit Lighthouse"), body + delta);
+    assert!(
+        !shell.has_text(hint),
+        "a held title has no pending tooltip on release"
+    );
+    shell.pointer_batch(vec![pointer::hover(to)]);
+    shell.wait(delay);
+    assert!(
+        !shell.has_text(hint),
+        "the title stays quiet until the pointer leaves"
+    );
+    shell.pointer_batch(vec![pointer::hover(body.center() + delta)]);
+    shell.pointer_batch(vec![pointer::hover(to)]);
+    shell.wait(delay);
+    assert!(shell.has_text(hint), "a fresh hover shows the title hint");
 
     new_session_on_page(&mut shell, "The last ferry");
     shell.choose_menu("Left panel view", "Canvas");

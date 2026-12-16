@@ -25,6 +25,21 @@ pub(super) fn card_type(root: &SplatRoot, id: &str) -> Option<String> {
     type_name(&index.items[super::resolved(root, id)?])
 }
 
+/// The full Markdown behind a preview, including edits still in the draft.
+pub(super) fn card_words<'a>(
+    item: &'a Item,
+    held: Option<&'a crate::world::texts::TextView>,
+) -> &'a str {
+    match held {
+        Some(view) => &view.words,
+        None => item
+            .entry
+            .body
+            .strip_prefix(&crate::world::new_body(&item.entry.name))
+            .unwrap_or(&item.entry.body),
+    }
+}
+
 pub(super) enum State {
     Existing,
     New,
@@ -72,14 +87,7 @@ pub(super) fn render(
         super::Mode::Editing(state) if selected => state,
         _ => {
             let held = texts.held_view(&campaign, &file);
-            let words: &str = match &held {
-                Some(view) => &view.words,
-                None => item
-                    .entry
-                    .body
-                    .strip_prefix(&crate::world::new_body(&item.entry.name))
-                    .unwrap_or(&item.entry.body),
-            };
+            let words = card_words(item, held.as_ref());
             let preview = if words.is_empty() {
                 kit::secondary_text("Write here").into_any_element()
             } else {

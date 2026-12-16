@@ -16,7 +16,7 @@ use crate::gui::{
 };
 use gpui::{
     Action, AnyElement, App, Bounds, Context, ElementId, Entity, IntoElement, ParentElement,
-    Pixels, Point, Styled, Window, div, px,
+    Pixels, Point, Styled, Window,
 };
 use splat_content_ui::note_editor::{
     BlockKind, NoteModel,
@@ -555,15 +555,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
             ));
     }
     let at = popup.line.origin - editor.place.origin;
-    Some(
-        div()
-            .absolute()
-            .left(at.x)
-            .top(at.y)
-            .w(px(1.))
-            .child(kit::layer::in_window(layer))
-            .into_any_element(),
-    )
+    Some(layer.at(at).into_any_element())
 }
 
 fn spelling_actions(
