@@ -466,7 +466,7 @@ fn search(root: &mut SplatRoot, placement: Placement) {
     state.reset();
     state.mode = Mode::Search {
         placement,
-        preview: Box::default(),
+        preview: Box::new(state.active.viewport.preview()),
     };
 }
 
@@ -650,32 +650,7 @@ pub(super) fn render(
         .size_full()
         .gap(theme::XS)
         .child(controls::render(root, width, window, cx));
-    if matches!(root.pages.canvas.mode, Mode::Search { .. }) {
-        // Keep the board in sight when both a full search and a card fit.
-        let column = (width * 0.4).clamp(theme::PANEL_MIN_WIDTH, theme::FORM_WIDTH);
-        let room = width - column - theme::L;
-        if room >= gpui::px(viewport::CARD_WIDTH as f32) + theme::SCROLL_BAR_WIDTH + theme::L * 2.
-            && board(root).is_some_and(|b| !b.cards().is_empty())
-        {
-            let search = actions::render(root, column, window, cx);
-            panel = panel.child(
-                kit::h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .gap(theme::L)
-                    .child(
-                        kit::v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(viewport::render(root, window, cx)),
-                    )
-                    .child(kit::v_flex().w(column).flex_none().child(search)),
-            );
-        } else {
-            panel = panel.child(actions::render(root, width, window, cx));
-        }
-    } else if board(root).is_some() {
+    if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
     } else if root.pages.canvas.names.is_empty() {
         panel = panel.child(kit::secondary_text(
@@ -686,7 +661,10 @@ pub(super) fn render(
     let panel = panel.on_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
-            && (connect_mode(root) || matches!(root.pages.canvas.mode, Mode::Overview(_)))
+            && matches!(
+                root.pages.canvas.mode,
+                Mode::Target | Mode::Overview(_) | Mode::Search { .. }
+            )
         {
             cancel(root);
             cx.stop_propagation();

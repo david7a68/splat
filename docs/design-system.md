@@ -2993,15 +2993,21 @@ note when the DM goes to a canvas.
 
 Share the board, card selection, position, edits, drafts and Undo with the
 Session **Canvas** panel. When switching pages, scroll just enough to show the
-selected card. Show **Insert link** only beside the session draft. Limit the
-**Add note** search and results to `LIST_MEASURE`. The canvas works before
+selected card. Show **Insert link** only beside the session draft. The canvas works before
 the first session.
 
-In both World and Session, keep search beside the board when a full card
-and the search column fit. Mark matches already **On canvas**. Choosing
-one brings its card forward and keeps the last Undo. **Reconnect** always
-acts on the broken card. Give search and **Overview** temporary scroll
-positions so leaving them can restore the reading view.
+In both World and Session, **Add note** becomes **Cancel**. Focus search
+inside a temporary card where the new note will go. Keep the board at its
+current size and scroll position, even when it has no cards. Fit the picker
+inside the visible canvas and clear of its scroll bars. If the destination
+is off screen, keep search in the upper right until the DM chooses a note.
+Keep the results scrolling inside the card. Put active filters in its
+Filter menu so they leave room for matches.
+
+Mark matches already **On canvas**. Choosing one brings its card forward
+and keeps the last Undo. **Reconnect** always acts on the broken card.
+Give search and **Overview** temporary scroll positions so leaving them
+can restore the reading view.
 
 Show a note’s type on its card and before its path in search results.
 With a title in **Add note**, offer **Create note** for a plain note and
@@ -3013,8 +3019,8 @@ free of creation actions. Open the new card at the first empty heading of
 its World template. A World event leaves the play Timeline unchanged.
 
 Drag empty space to pan. Double-click it to start **Add note** at that
-point. Show the new card’s outline when the board fits beside search.
-Use the point only for this search and only for a new placement.
+point. Keep that point even if the picker must move to fit.
+Use it only for this search and only for a new placement.
 **Overview** fits the card layout and arrows to
 the available space, down to a quarter scale. Keep the text at a readable
 size. Give the title up to three lines before adding the note type. On

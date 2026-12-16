@@ -37,6 +37,18 @@ impl State {
         self.scroll.bounds().size.width
     }
 
+    /// Searching can pan independently, starting at the same point.
+    pub(super) fn preview(&self) -> Self {
+        let scroll = gpui::ScrollHandle::default();
+        scroll.set_offset(self.scroll.offset());
+        Self {
+            scroll,
+            host: self.host,
+            layout: self.layout.clone(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn title_visible(&self, card: &Card) -> bool {
         let Some(layout) = &self.layout else {
             return false;
@@ -541,6 +553,8 @@ fn render_card(
     {
         frame = frame.child(kit::reveal::reveal(kit::reveal::Align::Least));
     }
+    #[cfg(test)]
+    let frame = kit::target(frame, format!("Canvas card {title}"));
     frame.into_any_element()
 }
 
@@ -612,13 +626,6 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let overview = matches!(root.pages.canvas.mode, super::Mode::Overview(_));
-    let position = match root.pages.canvas.mode {
-        super::Mode::Search {
-            placement: super::Placement::Add(at),
-            ..
-        } => at,
-        _ => None,
-    };
     let state = root.pages.canvas.viewport();
     let previous_host = state.host.replace(root.app.page);
     let scroll = state.scroll.clone();
@@ -639,22 +646,24 @@ pub(super) fn render(
     }
     // At the smallest window size with Lookup open, keep both the
     // title and its Insert link button in view. File geometry is untouched.
-    let projection = if overview {
-        geometry::View::Overview(scroll.bounds().size)
+    let room = if scroll.bounds().size.width == Pixels::ZERO {
+        root.pages.canvas.active.viewport.scroll.bounds().size
     } else {
-        geometry::View::Reading((scroll.bounds().size.width - S * 2.).max(px(180.)))
+        scroll.bounds().size
+    };
+    let projection = if overview {
+        geometry::View::Overview(room)
+    } else {
+        geometry::View::Reading((room.width - S * 2.).max(px(180.)))
     };
     let previous =
         previous.filter(|layout| layout.revision == board.revision() && layout.view == projection);
-    let show_position = previous.is_none();
-    if position.is_some() {
-        reveal = None;
-    }
     let layout = previous.unwrap_or_else(|| Rc::new(geometry::Layout::new(board, projection)));
-    let view = Bounds::new(Point::default() - scroll.offset(), scroll.bounds().size);
+    let view = Bounds::new(Point::default() - scroll.offset(), room);
     let front = reveal.as_deref().or_else(|| super::selected(root));
     let (cards, lines) = layout.visible(board, view, front);
     let revision = layout.revision;
+    let empty = board.cards().is_empty();
     let state = root.pages.canvas.viewport();
     // A new plane gets its real width during layout. Repeat the reveal on
     // that first measured frame, when a full-width card may need more room.
@@ -681,27 +690,7 @@ pub(super) fn render(
                 window.paint_path(path, colors().accent);
             }
         }));
-    if let Some(at) = position {
-        let rect = layout.placement(at);
-        let mut marker = div()
-            .absolute()
-            .left(rect.left())
-            .top(rect.top())
-            .w(rect.size.width)
-            .h(rect.size.height)
-            .border(theme::FOCUS_WIDTH)
-            .border_color(colors().accent)
-            .rounded(theme::RADIUS_LAYER)
-            .p(S)
-            .child(kit::secondary_text("New card"));
-        if show_position {
-            marker = marker.child(kit::reveal::reveal(kit::reveal::Align::Least));
-        }
-        plane = plane
-            .w(layout.extent.width.max(rect.right() + S))
-            .h(layout.extent.height.max(rect.bottom() + S))
-            .child(kit::target(marker, "New card position"));
-    } else if super::board(root).is_some_and(|board| board.cards().is_empty()) {
+    if empty && !matches!(root.pages.canvas.mode, super::Mode::Search { .. }) {
         plane = plane.child(
             kit::secondary_text("Double-click here or choose Add note to start.").m(theme::L),
         );
@@ -756,5 +745,30 @@ pub(super) fn render(
         |_| kit::drag::Mark::Into,
         cx.listener(drop_card),
     );
-    kit::target(area.child(drop), "Canvas area").into_any_element()
+    let mut area = area.child(drop);
+    if let super::Mode::Search { placement, .. } = &root.pages.canvas.mode {
+        let position = match placement {
+            super::Placement::Add(at) => *at,
+            super::Placement::Reconnect(_) => None,
+        };
+        let rect = layout.picker(view, position);
+        let inset = S + theme::HAIRLINE_WIDTH;
+        let search = super::actions::render(root, rect.size.width - inset * 2., window, cx);
+        let picker = kit::menu::raised()
+            .absolute()
+            .left(rect.left())
+            .top(rect.top())
+            .w(rect.size.width)
+            .h(rect.size.height)
+            .occlude()
+            .p(S)
+            .child(search);
+        let picker = if position.is_some() {
+            kit::target(picker.border_color(colors().accent), "New card position")
+        } else {
+            picker
+        };
+        area = area.child(kit::surface::raised(picker));
+    }
+    kit::target(area, "Canvas area").into_any_element()
 }

@@ -5,7 +5,7 @@ use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
-use crate::gui::theme::{Density, LIST_MEASURE, S, Type, XS, colors};
+use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::{self, FooterAct, WorldType};
@@ -62,16 +62,10 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let cancel = kit::Button::quiet("canvas-find-cancel", "Cancel")
-        .density(Density::Read)
-        .on_click(kit::clicked(cx, super::cancel));
     let Some(index) = root.app.lookup.index().filter(|index| {
         index.campaign.as_ref().map(|campaign| campaign.id) == root.app.campaigns.active_id()
     }) else {
-        return kit::v_flex()
-            .child(kit::secondary_text("Loading notes…"))
-            .child(kit::button::flush_line([cancel]))
-            .into_any_element();
+        return kit::secondary_text("Loading notes…").into_any_element();
     };
     let state = &mut root.pages.canvas.actions;
     let query = state.query.revision();
@@ -92,7 +86,7 @@ pub(super) fn render(
     let source = index.clone();
     let keys = kit::Keys::new(
         matches.len(),
-        8,
+        5,
         |root: &mut SplatRoot| &mut root.pages.canvas.actions.keys,
         move |root, row, _, cx| {
             if query != root.pages.canvas.actions.query.revision() {
@@ -148,23 +142,22 @@ pub(super) fn render(
             cx.notify();
         });
     });
-    let actions = creation_actions(root, &index, cancel, window, cx);
+    let actions = creation_actions(root, &index, window, cx);
+    let can_create = actions.is_some();
     let content = kit::v_flex()
-        .flex_1()
-        .max_w(LIST_MEASURE)
-        .min_h_0()
+        .size_full()
         .gap(S)
         .child(filters::search(
             filters::Host::Canvas,
             field,
             Some(&keys),
-            width.min(LIST_MEASURE),
+            width,
             window,
             cx,
         ))
-        .child(actions);
+        .children(actions);
     if matches.is_empty() {
-        if creation_title(root).is_some_and(|title| !title.is_empty()) {
+        if can_create {
             return content
                 .child(kit::secondary_text("No matches. Create a note above."))
                 .into_any_element();
@@ -201,7 +194,12 @@ pub(super) fn render(
                     let mut detail = kit::h_flex().gap(XS).min_w_0();
                     if let Some(kind) = kind {
                         name.push_str(&format!(" · {kind}"));
-                        detail = detail.child(kit::secondary_text(format!("{kind} ·")).truncate());
+                        detail = detail.child(
+                            kit::secondary_text(format!("{kind} ·"))
+                                .max_w(gpui::relative(0.5))
+                                .truncate()
+                                .flex_none(),
+                        );
                     }
                     name.push_str(&format!(" · {}", entry.path));
                     if placed {
@@ -213,19 +211,20 @@ pub(super) fn render(
                             .id(("canvas-found-path", row))
                             .with_tooltip(entry.path.clone());
                     let selected = active == Some(row);
-                    let found = kit::Row::new(("canvas-found", row), name)
-                        .height(Density::Glance.row())
+                    let title = kit::h_flex()
+                        .min_w_0()
+                        .gap(XS)
+                        .child(
+                            kit::list::title(entry.name.clone(), selected, &[])
+                                .flex_1()
+                                .min_w_0(),
+                        )
+                        .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
+                    kit::Row::new(("canvas-found", row), name)
+                        .height(Density::Glance.row() + S)
                         .selected(selected)
-                        .child(kit::list::two_lines(
-                            kit::list::title(entry.name.clone(), selected, &[]),
-                            detail.child(path),
-                        ));
-                    let found = if placed {
-                        found.child(kit::secondary_text("On canvas").flex_none())
-                    } else {
-                        found
-                    };
-                    found.bind(&rows, row, cx.weak_entity())
+                        .child(kit::list::two_lines(title, detail.child(path)))
+                        .bind(&rows, row, cx.weak_entity())
                 })
                 .collect::<Vec<_>>()
         }),
@@ -239,15 +238,11 @@ pub(super) fn render(
 fn creation_actions(
     root: &SplatRoot,
     index: &ContentIndex,
-    cancel: kit::Button,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let Some(title) = creation_title(root) else {
-        return kit::button::flush_line([cancel]).into_any_element();
-    };
+) -> Option<AnyElement> {
+    let title = creation_title(root)?;
     let query = root.pages.canvas.actions.query.revision();
-    let blocked = title.is_empty().then_some("Type a title first.");
     let conflict = |kind: &WorldType| {
         let path = world::new_entry_path(Some(index), title, kind);
         world::entry_path_problem(index, &path)
@@ -262,11 +257,7 @@ fn creation_actions(
     };
     let plain = kit::Button::quiet("canvas-create-note", "Create note")
         .density(Density::Read)
-        .blocked(
-            blocked
-                .map(str::to_owned)
-                .or_else(|| conflict(&WorldType::NONE)),
-        )
+        .blocked(conflict(&WorldType::NONE))
         .on_click(make(WorldType::NONE));
     const OTHER: &str = "canvas-custom-type";
     let types = if kit::menu::is_open(&OTHER.into(), window, cx) {
@@ -293,8 +284,7 @@ fn creation_actions(
             "canvas-types",
             kit::Button::quiet("canvas-create-type", "Create by type")
                 .density(Density::Read)
-                .icon_after(icons::DOWN)
-                .blocked(blocked),
+                .icon_after(icons::DOWN),
         );
         for entry in world::BUILTINS {
             types = types.item(
@@ -314,11 +304,14 @@ fn creation_actions(
             )
             .into_any_element()
     };
-    kit::wrapping_row()
-        .gap(S)
-        .child(kit::button::flush_line([cancel, plain]))
-        .child(types)
-        .into_any_element()
+    Some(
+        kit::wrapping_row()
+            .gap_x(S)
+            .gap_y(XS)
+            .child(kit::button::flush_line([plain]))
+            .child(types)
+            .into_any_element(),
+    )
 }
 
 /// A structured query is only a search. Even a partial operator must
@@ -333,7 +326,7 @@ fn creation_title(root: &SplatRoot) -> Option<&str> {
         return None;
     };
     let title = state.actions.query.trim();
-    (!Query::parse(title).filtered()).then_some(title)
+    (!title.is_empty() && !Query::parse(title).filtered()).then_some(title)
 }
 
 fn create(

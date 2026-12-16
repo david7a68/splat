@@ -113,8 +113,8 @@ fn controls(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let query = Rc::new(Query::parse(&edit.words));
-    // A short tile must still have room for its first result.
-    let in_menu = host == Host::Tile && query.filtered();
+    // A tile or a canvas card must still have room for its first result.
+    let in_menu = matches!(host, Host::Tile | Host::Canvas) && query.filtered();
     if host != Host::World {
         let name = if host == Host::Canvas {
             "Filter notes on canvas"

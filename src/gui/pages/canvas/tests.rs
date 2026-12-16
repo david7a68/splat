@@ -173,6 +173,7 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
     capture(shell, "cards");
     shell.press("escape escape");
     shell.click("Add note");
+    capture(shell, "add");
     shell.insert_text("The winter market");
     shell.expect_unclipped("Create note");
     shell.expect_unclipped("Create by type");
@@ -354,9 +355,24 @@ fn canvas_creation() {
     shell.click("New canvas");
     shell.type_text("Low water");
     shell.press("enter");
+    let area = shell.bounds("Canvas area");
     shell.click("Add note");
+    shell.capture("session-canvas__first-note__1200x800");
+    assert!(
+        area.is_some_and(|before| shell.bounds("Canvas area") == Some(before)),
+        "search keeps the empty board in place"
+    );
+    let picker = shell.bounds("New card position");
     shell.type_text("inner sea");
     shell.press("enter");
+    // The probes measure inside the borders.
+    use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
+    assert!(
+        shell
+            .bounds("Canvas card Setting")
+            .is_some_and(|card| { picker == Some(card.dilate(FOCUS_WIDTH - HAIRLINE_WIDTH)) }),
+        "the first note replaces the picker in place"
+    );
     shell.press("enter");
     assert!(
         shell.has_target("Canvas note text"),
