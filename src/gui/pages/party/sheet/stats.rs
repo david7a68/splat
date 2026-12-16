@@ -332,7 +332,7 @@ fn resource(name: &str, left: Option<i64>, max: i64) -> gpui::Div {
         kit::h_flex()
             .flex_none()
             .gap(XS)
-            .children(marks.map(|n| super::stat_block::pips(n, max)))
+            .children(marks.map(|n| super::stat_block::pips(n, max, colors().accent)))
             .child(kit::text(Type::Strong, colors().text, text)),
         px(320.),
     )
