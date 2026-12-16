@@ -1,0 +1,405 @@
+//! A reader's open property editors. Each draft owns the original value used to
+//! detect an outside edit. Only a new keystroke can arm its save after recovery.
+use super::*;
+use crate::{lookup::Changed, note_draft::SaveDeadline};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct InlineDraft {
+    #[serde(default)]
+    pub(super) field: InlineField,
+    pub(super) start: String,
+    #[serde(default)]
+    pub(super) was_unread: bool,
+    pub(super) words: String,
+    pub(super) name: String,
+    #[serde(skip)]
+    save: Save,
+    /// The list editor can still show an unfinished separator after a save.
+    /// Compare the display to its own spelling and the disk to `start`.
+    #[serde(skip)]
+    saved_spelling: Option<String>,
+}
+
+#[derive(Clone, Default)]
+enum Save {
+    /// Clean, waiting for a choice, or just restored. None starts a write.
+    #[default]
+    Idle,
+    Waiting(SaveDeadline<Instant>),
+    Failed(String),
+}
+
+impl Save {
+    fn deadline(&self) -> Option<SaveDeadline<Instant>> {
+        match self {
+            Self::Waiting(deadline) => Some(*deadline),
+            _ => None,
+        }
+    }
+}
+
+impl InlineDraft {
+    pub(super) fn dirty(&self) -> bool {
+        self.words.trim() != self.saved_spelling.as_deref().unwrap_or(&self.start).trim()
+    }
+}
+
+/// Only the visible note can have clean editors. Each list is bounded by
+/// InlineField::ALL. The timer only consults the earliest pending edit.
+#[derive(Default)]
+pub(super) struct Fields {
+    pub(super) drafts: BTreeMap<Uuid, Vec<InlineDraft>>,
+    due: BTreeSet<(Instant, Uuid, InlineField)>,
+    focus: Option<InlineField>,
+}
+
+impl Fields {
+    pub(super) fn get(&self, id: Uuid, key: InlineField) -> Option<&InlineDraft> {
+        self.drafts.get(&id)?.iter().find(|d| d.field == key)
+    }
+
+    pub(super) fn insert(&mut self, id: Uuid, draft: InlineDraft) {
+        if self.get(id, draft.field).is_none() {
+            self.drafts.entry(id).or_default().push(draft);
+        }
+    }
+
+    pub(super) fn open(&mut self, item: &Item, field: InlineField) {
+        let start = field.read(&item.entry);
+        self.insert(
+            item.entry.id,
+            InlineDraft {
+                field,
+                words: start.clone(),
+                start,
+                was_unread: field.unread(&item.entry).is_some(),
+                name: item.entry.name.clone(),
+                save: Save::Idle,
+                saved_spelling: None,
+            },
+        );
+        self.focus = Some(field);
+    }
+
+    pub(super) fn restore(&mut self, id: Uuid, draft: InlineDraft) {
+        self.focus = Some(draft.field);
+        self.insert(id, draft);
+    }
+
+    /// Install and cancel a timer together with the draft state. A draft
+    /// waiting on a failed write cannot also have a live timer.
+    fn transition(&mut self, id: Uuid, field: InlineField, next: Save) {
+        if let Some(draft) = self
+            .drafts
+            .get_mut(&id)
+            .and_then(|drafts| drafts.iter_mut().find(|d| d.field == field))
+        {
+            if let Some(deadline) = draft.save.deadline() {
+                self.due.remove(&(deadline.due, id, field));
+            }
+            if let Some(deadline) = next.deadline() {
+                self.due.insert((deadline.due, id, field));
+            }
+            draft.save = next;
+        }
+    }
+
+    pub(super) fn failed(&mut self, id: Uuid, field: InlineField, reason: String) {
+        self.transition(id, field, Save::Failed(reason));
+    }
+
+    fn pop_due(&mut self, now: Instant) -> Option<(Uuid, InlineField)> {
+        while self.due.first().is_some_and(|(at, _, _)| *at <= now) {
+            let (at, id, field) = self.due.pop_first()?;
+            if let Some(draft) = self
+                .drafts
+                .get_mut(&id)
+                .and_then(|drafts| drafts.iter_mut().find(|d| d.field == field))
+                && draft
+                    .save
+                    .deadline()
+                    .is_some_and(|pending| pending.due == at)
+            {
+                draft.save = Save::Idle;
+                return Some((id, field));
+            }
+        }
+        None
+    }
+
+    /// Close, cancel, and discard all advance through the same set of open
+    /// fields. Keep a draft the DM has already started when it gets focus.
+    fn advance(&mut self, id: Uuid, after: InlineField) {
+        let Some(fields) = self.drafts.get(&id) else {
+            return;
+        };
+        self.focus = fields
+            .iter()
+            .map(|draft| draft.field)
+            .min_by_key(|&field| (field <= after, field));
+    }
+
+    fn take(&mut self, id: Uuid, field: InlineField) -> Option<InlineDraft> {
+        self.transition(id, field, Save::Idle);
+        let drafts = self.drafts.get_mut(&id)?;
+        let at = drafts.iter().position(|draft| draft.field == field)?;
+        let draft = drafts.remove(at);
+        if drafts.is_empty() {
+            self.drafts.remove(&id);
+        }
+        Some(draft)
+    }
+
+    pub(super) fn leave(&mut self, id: Option<Uuid>) {
+        self.focus = None;
+        if let Some(id) = id
+            && let Some(fields) = self.drafts.get_mut(&id)
+        {
+            fields.retain(InlineDraft::dirty);
+            if fields.is_empty() {
+                self.drafts.remove(&id);
+            }
+        }
+    }
+
+    pub(super) fn gone(&mut self, id: Uuid) -> Vec<InlineDraft> {
+        let drafts = self.drafts.remove(&id).unwrap_or_default();
+        for draft in &drafts {
+            if let Some(deadline) = draft.save.deadline() {
+                self.due.remove(&(deadline.due, id, draft.field));
+            }
+        }
+        drafts
+    }
+
+    pub(super) fn unsaved(&self) -> impl Iterator<Item = (Uuid, &InlineDraft)> {
+        self.drafts.iter().flat_map(|(&id, fields)| {
+            fields
+                .iter()
+                .filter(|draft| draft.dirty())
+                .map(move |draft| (id, draft))
+        })
+    }
+
+    fn edit(&mut self, id: Uuid, key: InlineField, words: &str, now: Instant) -> bool {
+        let Some(draft) = self
+            .drafts
+            .get_mut(&id)
+            .and_then(|fields| fields.iter_mut().find(|d| d.field == key))
+        else {
+            return false;
+        };
+        if draft.words == words {
+            return false;
+        }
+        words.clone_into(&mut draft.words);
+        let dirty = draft.dirty();
+        let save = if dirty && key.autosaves() {
+            Save::Waiting(SaveDeadline::edited(draft.save.deadline(), now))
+        } else {
+            Save::Idle
+        };
+        self.transition(id, key, save);
+        dirty
+    }
+}
+
+impl InlineField {
+    fn autosaves(self) -> bool {
+        !matches!(self, Self::Visibility | Self::Relationships)
+    }
+}
+
+impl Reader {
+    pub(super) fn resume_inline(&mut self, entry: &Entry) {
+        // A crash can leave a checkpoint behind a successful save. Restoring
+        // the matching value would create a spurious, permanently dirty field.
+        if let Some(drafts) = self.inline.drafts.get_mut(&entry.id) {
+            drafts.retain(|draft| {
+                !matches!(draft.save, Save::Idle)
+                    || draft.field.unread(entry).is_some()
+                    || draft.words.trim() != draft.field.read(entry).trim()
+            });
+        }
+    }
+
+    pub fn has_open_fields(&self) -> bool {
+        self.showing
+            .and_then(|id| self.inline.drafts.get(&id))
+            .is_some_and(|fields| !fields.is_empty())
+    }
+
+    pub fn field_words(&self, field: InlineField) -> Option<&str> {
+        Some(&self.inline.get(self.showing?, field)?.words)
+    }
+
+    pub fn field_unsaved(&self, field: InlineField) -> bool {
+        self.showing
+            .and_then(|id| self.inline.get(id, field))
+            .is_some_and(InlineDraft::dirty)
+    }
+
+    pub fn field_error(&self, field: InlineField) -> Option<String> {
+        let draft = self.inline.get(self.showing?, field)?;
+        draft.field.value(&draft.words).err()
+    }
+
+    pub fn field_failure(&self, field: InlineField) -> Option<&str> {
+        match &self.inline.get(self.showing?, field)?.save {
+            Save::Failed(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    pub fn take_inline_select(&mut self, field: InlineField) -> bool {
+        self.inline.focus.take_if(|key| *key == field).is_some()
+    }
+
+    pub fn edit_text_fields(&mut self, item: &Item, index: &ContentIndex) {
+        if self.showing != Some(item.entry.id) || !edit::editable(item, index) {
+            return;
+        }
+        let mut first = None;
+        for row in self.value_rows(item, index) {
+            if let Some(key) = InlineField::of_key(row.key)
+                && key.autosaves()
+                && row.blocked.is_none()
+            {
+                first.get_or_insert(key);
+                self.press_change(row.key, item);
+            }
+        }
+        self.inline.focus = first;
+    }
+
+    pub fn set_field_text(&mut self, field: InlineField, words: &str) {
+        if let Some(id) = self.showing
+            && self.inline.edit(id, field, words, Instant::now())
+        {
+            self.end_field_reload(id);
+        }
+    }
+
+    pub fn discard_inline(&mut self, campaign: Uuid, id: Uuid, field: InlineField, expected: &str) {
+        if self.showing == Some(id)
+            && self.field_words(field) == Some(expected)
+            && self.field_unsaved(field)
+            && let Some(draft) = self.inline.take(id, field)
+        {
+            self.held
+                .results
+                .record(ReaderResult::InlineDiscarded((campaign, id), draft));
+            self.inline.advance(id, field);
+        }
+    }
+
+    pub fn close_field(&mut self, id: Uuid, field: InlineField) {
+        if self.showing == Some(id)
+            && !self.field_unsaved(field)
+            && self.inline.take(id, field).is_some()
+        {
+            self.inline.advance(id, field);
+        }
+    }
+
+    /// Enter closes this editor and moves to the next open row, if any.
+    pub fn accept_field(
+        &mut self,
+        key: InlineField,
+        item: &Item,
+        index: &ContentIndex,
+        campaign: &Campaign,
+    ) -> Option<Nav> {
+        if self.field_unsaved(key) {
+            self.save_field(key, item, index, campaign)
+        } else {
+            self.close_field(item.entry.id, key);
+            None
+        }
+    }
+
+    pub fn save_field(
+        &mut self,
+        field: InlineField,
+        item: &Item,
+        index: &ContentIndex,
+        campaign: &Campaign,
+    ) -> Option<Nav> {
+        if self.showing != Some(item.entry.id) {
+            return None;
+        }
+        let nav = self.commit_field(field, item, index, campaign, false)?;
+        if !self.editing(item.entry.id, campaign) {
+            self.inline.advance(item.entry.id, field);
+        }
+        Some(nav)
+    }
+
+    fn commit_field(
+        &mut self,
+        field: InlineField,
+        item: &Item,
+        index: &ContentIndex,
+        campaign: &Campaign,
+        timer: bool,
+    ) -> Option<Nav> {
+        let id = item.entry.id;
+        if !edit::editable(item, index) || self.editing(id, campaign) {
+            return None;
+        }
+        let draft = self.inline.get(id, field).filter(|d| d.dirty())?;
+        let value = field.value(&draft.words).ok()?;
+        let saved = field.words(Some(&value));
+        let go = self.change(campaign, item, index, field.key(), value)?;
+        self.end(recovery(Recovery::Inline(field), campaign.id, id));
+        let mut draft = self.inline.take(id, field)?;
+        // A conflict transferred these words into the guarded review form. A
+        // normal timer write leaves the active text box and its caret alone.
+        if timer && self.showing == Some(id) && !self.edits.contains_key(&id) {
+            draft.saved_spelling = (draft.words != saved).then(|| draft.words.clone());
+            draft.start = saved;
+            draft.was_unread = false;
+            self.inline.insert(id, draft);
+        }
+        self.settle(go)
+    }
+
+    pub fn next_field_save(&self) -> Option<Instant> {
+        self.inline.due.first().map(|(at, _, _)| *at)
+    }
+
+    /// Save even after navigation. Never switch the visible note to the one a
+    /// timer saved. A failed attempt waits for another edit or an explicit Save.
+    pub fn save_fields_due(
+        &mut self,
+        now: Instant,
+        index: &ContentIndex,
+        campaign: &Campaign,
+    ) -> Changed {
+        let mut refresh = Changed::Nothing;
+        if index.campaign.as_ref().map(|active| active.id) != Some(campaign.id) {
+            return refresh;
+        }
+        while let Some((id, field)) = self.inline.pop_due(now) {
+            if self.editing(id, campaign) {
+                // Only one field can be compared to disk at a time. Other
+                // typed fields resume after that decision.
+                self.inline
+                    .transition(id, field, Save::Waiting(SaveDeadline::edited(None, now)));
+                continue;
+            }
+            if let Some(position) = index.position(id)
+                && self
+                    .commit_field(field, &index.items[position], index, campaign, true)
+                    .is_some()
+            {
+                refresh.add(index.changed_note(id));
+            }
+        }
+        refresh
+    }
+}

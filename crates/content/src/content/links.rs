@@ -138,6 +138,16 @@ pub struct RelativePath {
 }
 
 impl RelativePath {
+    /// The name part of an explicitly relative wiki link. Unlike a Markdown
+    /// destination its percent signs are literal. The heading belongs to the link.
+    pub fn wiki(name: &str) -> Option<Self> {
+        let name = name.trim();
+        (name.starts_with("./") || name.starts_with("../")).then(|| Self {
+            path: name.strip_suffix(".md").unwrap_or(name).to_owned(),
+            section: String::new(),
+        })
+    }
+
     /// The file stem's bytes as written. A folder separator, extension or heading can
     /// itself contain percent escapes. A rename keeps those bytes exactly.
     pub fn stem_range(destination: &str) -> Option<std::ops::Range<usize>> {
@@ -207,6 +217,10 @@ impl RelativePath {
     /// The path read from `folder` (the folder of the note the link is in, from the campaign's
     /// root), each `.` and `..` taken away: none when it leaves the campaign's folder.
     pub fn placed(&self, folder: &str) -> Option<String> {
+        if folder.starts_with('/') || matches!(self.path.rsplit('/').next(), Some("" | "." | ".."))
+        {
+            return None;
+        }
         let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
         for part in self.path.split('/') {
             match part {

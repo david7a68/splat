@@ -60,6 +60,7 @@ enum CellMenu {
 }
 
 struct Link {
+    at: usize,
     label: Range<usize>,
     target: Option<LinkTarget>,
 }
@@ -230,6 +231,7 @@ impl NoteState {
         let link = byte.and_then(|at| {
             let (_, label) = model.link_around(at..at)?;
             Some(Link {
+                at,
                 label,
                 target: self.source_link(at, cx).filter(LinkTarget::editable),
             })
@@ -425,7 +427,27 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
                 });
             }),
         );
-        if let Some(target) = link.target.clone() {
+        if let Some(target) = link.target.clone()
+            && !field::missing_link(&target, &editor.links, cx)
+        {
+            if let LinkTarget::Note(note) = &target {
+                let index = kit::markdown::link_index_of(cx);
+                let to = crate::lookup::card::Destination::from_note(
+                    index.as_deref(),
+                    note,
+                    editor.links.from.as_ref(),
+                );
+                if to.object().is_some() {
+                    let beside = state.clone();
+                    layer = layer.item(menu::MenuItem::new("Open beside").on_click(
+                        move |_, window, cx| {
+                            if stamp.current(beside.read(cx).note.read()) {
+                                kit::link::open_beside(&to, window, cx);
+                            }
+                        },
+                    ));
+                }
+            }
             let follow = state.clone();
             layer = layer.item(
                 menu::MenuItem::new("Follow link")
@@ -439,6 +461,28 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
                     }),
             );
         }
+        let at = link.at;
+        let change = state.clone();
+        let remove = state.clone();
+        layer = layer
+            .item(menu::MenuItem::new("Change link").key("Ctrl+K").on_click(
+                move |_, window, cx| {
+                    change.update(cx, |s, cx| {
+                        if stamp.current(s.note.read()) {
+                            s.change_link(at, window, cx);
+                        }
+                    });
+                },
+            ))
+            .item(
+                menu::MenuItem::new("Remove link").on_click(move |_, window, cx| {
+                    remove.update(cx, |s, cx| {
+                        if stamp.current(s.note.read()) {
+                            s.remove_link(at, window, cx);
+                        }
+                    });
+                }),
+            );
     }
     if let Some(format) = &popup.selection {
         let style = |label, key, on: Option<bool>| {

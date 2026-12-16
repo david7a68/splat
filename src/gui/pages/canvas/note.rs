@@ -123,26 +123,40 @@ pub(super) fn render(
                 path: file.path().to_owned(),
                 heading: None,
             };
-            return kit::v_flex()
-                .items_start()
-                .child(kit::secondary_text(
-                    "The file changed on disk. Your draft is safe.",
-                ))
-                .child(
-                    kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(kit::clicked(
-                        cx,
-                        move |root| {
-                            if root.app.campaigns.active_id() == Some(campaign) {
-                                root.app.lookup.open_destination(&to);
-                            }
-                        },
-                    )),
-                )
-                .into_any_element();
+            Some(
+                kit::v_flex()
+                    .items_start()
+                    .child(kit::secondary_text("File changed. Editing a local draft."))
+                    .child(
+                        kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(
+                            kit::clicked(cx, move |root| {
+                                if root.app.campaigns.active_id() == Some(campaign) {
+                                    root.app.lookup.open_destination(&to);
+                                }
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
+            )
         }
-        TextState::Missing => Some("The file is missing. Your draft is safe.".to_owned()),
-        TextState::Failed(words) => Some(words),
-        TextState::Writing => None,
+        TextState::Missing => Some(
+            kit::Message::new(
+                kit::Tone::Warning,
+                "The file is missing. Your draft is safe.",
+            )
+            .small()
+            .into_any_element(),
+        ),
+        TextState::Failed(words) => Some(
+            kit::Message::new(kit::Tone::Error, words)
+                .small()
+                .into_any_element(),
+        ),
+        TextState::Writing => view.read_only.map(|words| {
+            kit::Message::new(kit::Tone::Warning, words)
+                .small()
+                .into_any_element()
+        }),
     };
     let handle = match state {
         State::Open(held)
@@ -151,20 +165,34 @@ pub(super) fn render(
             held.handle.clone()
         }
         _ => {
-            let handle = kit::NoteHandle::new("", window, cx);
+            let workspace = &mut root.pages.canvas.active;
+            let board = workspace.current.clone().expect("a card on an open board");
+            let handle =
+                workspace
+                    .editors
+                    .open((board, card.to_owned(), id), &view.snapshot, window, cx);
             handle.follow(&view.snapshot, window, cx);
             // Creation parked focus on the page until the index found the new file.
             // Leave it alone if the DM has since moved to the draft or Lookup.
             if !matches!(state, State::New) || root.focus.is_focused(window) {
                 handle.focus(window, cx);
             }
-            // The first words go under the first blank prompt in the campaign’s
-            // template. Opening the card alone writes no blank lines.
+            // Start a built-in NPC at its summary. The DM's own template
+            // and the other note types still start at the first blank prompt.
             if matches!(state, State::New) && !view.words.is_empty() {
-                let next = sessions::empty_sections(&view.words, &view.snapshot.headings())
-                    .first()
-                    .map_or(view.words.len(), |prompt| prompt.end);
-                handle.open_line(sessions::fresh_line_at(&view.words, next), window, cx);
+                let kind = crate::world::world_type(&item.entry);
+                let line = if kind == crate::world::WorldType::NPC
+                    && view.words.starts_with("## ")
+                    && !crate::world::uses_template(&index, &kind)
+                {
+                    reader::SUMMARY_LINE
+                } else {
+                    let next = sessions::empty_sections(&view.words, &view.snapshot.headings())
+                        .first()
+                        .map_or(view.words.len(), |prompt| prompt.end);
+                    sessions::fresh_line_at(&view.words, next)
+                };
+                handle.open_line(line, window, cx);
             }
             *state = State::Open(Editor {
                 campaign,
@@ -226,6 +254,6 @@ pub(super) fn render(
             }
         }))
         .child(div().flex_1().min_h_0().child(editor))
-        .children(warning.map(|words| kit::Message::new(kit::Tone::Error, words).small()))
+        .children(warning)
         .into_any_element()
 }

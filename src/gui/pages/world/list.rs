@@ -83,7 +83,7 @@ struct ListRowData {
     /// The second line with the words around the match in the note's text, read the first time
     /// the row is drawn (`ContentIndex::match_line`): rows are made again for new words, so it
     /// is never stale.
-    line: std::cell::OnceCell<Option<String>>,
+    line: std::cell::OnceCell<Option<(String, Option<crate::world::Passage>)>>,
 }
 
 #[cfg(test)]
@@ -112,18 +112,46 @@ impl ListRowData {
     /// The row's second line: while a search has words, the words around its match in the
     /// note's text after the fault or file the row keeps (`kept`); else its detail (a fault,
     /// dates or status).
-    fn second_line(&self, index: Option<&ContentIndex>) -> Option<&str> {
-        let line = self.line.get_or_init(|| {
-            if self.terms.is_empty() {
-                return None;
-            }
-            let line = index?.world_match(self.position, &self.terms, &self.kept)?;
-            Some(match self.kept.as_str() {
-                "" => line,
-                kept => format!("{kept} · {line}"),
+    fn excerpt(
+        &self,
+        index: Option<&ContentIndex>,
+    ) -> Option<&(String, Option<crate::world::Passage>)> {
+        self.line
+            .get_or_init(|| {
+                if self.terms.is_empty() {
+                    return None;
+                }
+                let index = index?;
+                let position = index.position(self.id)?;
+                let excerpt = index.world_excerpt(position, &self.terms, &self.kept);
+                let item = &index.items[position];
+                let words = &self.terms[0];
+                if index.shared_link_name(words) && matches!(item.name_match(words), Some((0, _))) {
+                    let mut detail = format!("{} · {}", note_kind(item), self.path);
+                    if !self.kept.is_empty() && self.kept != self.path {
+                        detail.push_str(&format!(" · {}", self.kept));
+                    }
+                    let target = excerpt.and_then(|(line, target)| {
+                        detail.push_str(&format!(" · {line}"));
+                        target
+                    });
+                    return Some((detail, target));
+                }
+                let (line, target) = excerpt?;
+                Some((
+                    match self.kept.as_str() {
+                        "" => line,
+                        kept => format!("{kept} · {line}"),
+                    },
+                    target,
+                ))
             })
-        });
-        line.as_deref()
+            .as_ref()
+    }
+
+    fn second_line(&self, index: Option<&ContentIndex>) -> Option<&str> {
+        self.excerpt(index)
+            .map(|(words, _)| words.as_str())
             .or((!self.detail.is_empty()).then_some(self.detail.as_str()))
     }
 }
@@ -226,6 +254,34 @@ fn terms(search: &str) -> Rc<Vec<String>> {
         &Query::parse(search).text,
         true,
     ))
+}
+
+/// Group order is useful for browsing, but the best name may be in a later
+/// group. Keep the first excerpt for prose searches. Wait for a choice if two
+/// files have exactly the requested title or alias.
+fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize> {
+    let words = Query::parse(search).text.trim().to_lowercase();
+    let mut best = None;
+    let mut exact = 0;
+    for (row, item) in rows.iter().enumerate() {
+        let rank = match item {
+            Flat::Note(note) if !words.is_empty() => index.items[note.position]
+                .name_match(&words)
+                .map_or(u8::MAX, |(tier, _)| tier),
+            Flat::Note(_) | Flat::Broken { .. } => u8::MAX,
+            _ => continue,
+        };
+        if rank == 0 {
+            exact += 1;
+            if exact > 1 {
+                return None;
+            }
+        }
+        if best.is_none_or(|(tier, _)| rank < tier) {
+            best = Some((rank, row));
+        }
+    }
+    best.map(|(_, row)| row)
 }
 
 /// The list column.
@@ -354,17 +410,26 @@ pub(super) fn render(
     }
     if query_changed {
         root.pages.world.list.keys.reset();
-        if !root.app.world_page.search().trim().is_empty()
-            && let Some(first) = rows
-                .iter()
-                .position(|row| matches!(row, Flat::Note(_) | Flat::Broken { .. }))
-        {
-            keys(rows.len()).set_active(root, first);
+    }
+    let search = root.app.world_page.search();
+    if !search.trim().is_empty()
+        && (query_changed || !same && root.pages.world.list.keys.suggested())
+    {
+        if query_changed {
             state.scroll_to(gpui::ListOffset {
                 item_ix: 0,
                 offset_in_item: px(0.0),
             });
         }
+        let first = search_row(index, &rows, search);
+        // The first note is already visible below the checks. A reveal before
+        // layout would put that row at the top and hide them.
+        let reveal = first.is_some_and(|at| {
+            rows[..at]
+                .iter()
+                .any(|row| matches!(row, Flat::Note(_) | Flat::Broken { .. }))
+        });
+        keys(rows.len()).suggest(root, first, reveal);
     }
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
@@ -511,6 +576,24 @@ pub(super) fn render(
         window,
         cx,
     );
+    let create = root
+        .app
+        .world_page
+        .search_name(index)
+        .map(str::to_owned)
+        .map(|name| {
+            kit::button::flush_line([kit::Button::quiet(
+                "world-search-new",
+                format!("Create “{name}”…"),
+            )
+            .on_click(kit::clicked(cx, move |root| {
+                if let Some(index) = root.app.lookup.index()
+                    && root.app.world_page.search_name(&index) == Some(name.as_str())
+                {
+                    root.app.world_page.press_new("note", Some(&index));
+                }
+            }))])
+        });
     kit::v_flex()
         .size_full()
         .child(div().pb(theme::XS).child(search))
@@ -519,6 +602,7 @@ pub(super) fn render(
                 .pb(theme::XS)
                 .child(filter_bar.beside(tools).search_actions(actions)),
         )
+        .children(create)
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
             |column, name| {
@@ -694,13 +778,16 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             let Some(flat) = rows(root).get(at).cloned() else {
                 return;
             };
-            let Some((campaign, _)) = super::world(root) else {
+            let Some((campaign, index)) = super::world(root) else {
                 return;
             };
             let page = &mut root.app.world_page;
             match flat {
                 Flat::Check(view, ..) => page.press_check_row(view),
-                Flat::Note(note) => page.press_note(note.id),
+                Flat::Note(note) => {
+                    let target = note.excerpt(Some(&index)).and_then(|(_, to)| to.clone());
+                    page.open_passage(note.id, target);
+                }
                 Flat::Broken { path, .. } | Flat::Draft(path) => {
                     page.press_repair(&campaign, &path);
                 }
@@ -877,6 +964,14 @@ fn heading(
     tree_heading(words, count, first, fold)
 }
 
+fn note_kind(item: &crate::lookup::Item) -> String {
+    if item.is_world_note() {
+        "Note".to_owned()
+    } else {
+        crate::world::type_label(&crate::world::world_type(&item.entry))
+    }
+}
+
 /// A note's row: its name, and under it a muted second line: while a search has words, the words
 /// around the match in the note's text (`ListRowData::second_line`), else its detail, whose
 /// warning mark has the warning's colour. The search's words are marked (`kit::marked`). A row
@@ -896,11 +991,7 @@ fn note_row(
         .unsaved(unsaved);
     if let Some(index) = index.filter(|_| directory) {
         let item = &index.items[note.position];
-        let kind = if item.is_world_note() {
-            "Note".to_owned()
-        } else {
-            crate::world::type_label(&crate::world::world_type(&item.entry))
-        };
+        let kind = note_kind(item);
         let place = index
             .place_of(id)
             .map_or_else(|| "No place".into(), |at| index.shown_name(at));

@@ -48,6 +48,8 @@ pub enum Made {
     Entry {
         kind: crate::world::WorldType,
         name: String,
+        shown: Option<String>,
+        place: Option<uuid::Uuid>,
         summary: String,
     },
     /// `Save NPC` on a rolled NPC.
@@ -177,6 +179,29 @@ pub trait LinkSource: 'static {
     /// The campaign's notes are still being read: no row can show yet.
     fn loading(&self) -> bool;
 
+    /// Campaign-defined types use the same index as the canvas and World form.
+    fn custom_types(&self) -> crate::matching::choices::ChoiceList<crate::world::WorldType> {
+        Default::default()
+    }
+
+    fn proposed_place(&self, _: bool, _: &App) -> Option<uuid::Uuid> {
+        None
+    }
+
+    fn place_picker(
+        &self,
+        _: gpui::ElementId,
+        _: Rc<std::cell::Cell<Option<uuid::Uuid>>>,
+        _: &mut App,
+    ) -> Option<gpui::AnyElement> {
+        None
+    }
+
+    /// The file and template that the chosen type would use.
+    fn destination(&self, name: &str, kind: &crate::world::WorldType) -> Result<String, String> {
+        Ok(crate::world::new_entry_path(None, name, kind))
+    }
+
     /// The `best` rows that `words` find (a note by name, heading or words in it; an event by
     /// its name), best first, and how many it found: places in the source's own indexes, read
     /// only through `lower_name`, `row` and `place`. It reads an index, never every note or event.
@@ -185,6 +210,26 @@ pub trait LinkSource: 'static {
     /// The lower-case display name of one of the best hits, without resolving its link.
     fn lower_name(&self, at: usize) -> Option<String>;
 
+    /// The literal name tier and whether the best match came from an alias.
+    /// A match found only in prose, or by correcting a typo, has no name tier.
+    fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+        splat_content::matching::name_rank(&self.lower_name(at)?, words).map(|tier| (tier, false))
+    }
+
+    fn matched_alias(&self, _: usize, _: &str) -> Option<String> {
+        None
+    }
+
+    /// Prefer a campaign completion to a Library completion. Exact names tie
+    /// regardless of origin, including exact aliases.
+    fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+        self.name_match(at, words).map(|(tier, _)| (tier, false))
+    }
+
+    fn note_type(&self, _: usize) -> Option<String> {
+        None
+    }
+
     /// The row at place `at` of `find`'s answer: the note's file, its name, and what tells it
     /// from another of the same name (its path), with `Splat only` when its link works only in
     /// Splat.
@@ -192,6 +237,28 @@ pub trait LinkSource: 'static {
 
     /// Where the note `key` is in the source's index, if it is there.
     fn place(&self, key: &NoteKey) -> Option<usize>;
+
+    /// Split note and heading. A literal note name such as "Room #3" wins.
+    fn link_text<'a>(&self, target: &'a str) -> splat::content::links::LinkText<'a> {
+        splat::content::links::LinkText::of(target)
+    }
+
+    /// Heading and block candidates in one unambiguous note, after typing `#`.
+    fn sections(&self, _name: &str) -> Option<(NoteKey, Vec<String>)> {
+        None
+    }
+
+    /// A section pick still has to resolve to the file shown by the picker.
+    fn section_link(
+        &self,
+        key: &NoteKey,
+        heading: &str,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<String, String> {
+        let link = self.link(key, shown, context)?;
+        crate::gui::links::with_section(link.text(), heading, context)
+    }
 
     /// The link to the note `key` that the Reader reads back to that file and no other, showing
     /// `shown` when it is given (Ctrl+K on selected words), else the note's name; written for

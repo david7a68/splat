@@ -8,6 +8,7 @@ use super::super::{Hit, Landing, Lookup, Matches, WaitingFor};
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
+    pub(super) place: Option<crate::world::SuggestedPlace>,
     /// A search or history request remains pending until its results are shown.
     pub(super) requested: bool,
     pub(in crate::lookup) state: SearchState,
@@ -33,6 +34,7 @@ impl SearchWords {
     }
 
     fn replace(&mut self, words: &str) {
+        self.place = None;
         self.state = SearchState::Idle;
         self.requested = !words.trim().is_empty();
         words.clone_into(&mut self.text);
@@ -96,6 +98,10 @@ impl Lookup {
             return;
         }
         self.results_open = self.hits().len() != 1;
+        if self.query.matches().is_some_and(|found| found.ambiguous) {
+            self.show_nothing_typed();
+            return;
+        }
         if !self.preview_row(0) {
             self.show_nothing_typed();
         }
@@ -109,7 +115,12 @@ impl Lookup {
         let Some(&hit) = found.hits.get(row) else {
             return false;
         };
-        self.preview_result(&found.source.index.clone(), hit);
+        let excerpt = if matches!(hit, Hit::Entry(at) if found.source.index.items[at].in_world()) {
+            found.excerpt(row).and_then(|(_, passage)| passage)
+        } else {
+            None
+        };
+        self.preview_result(&found.source.index.clone(), hit, excerpt);
         true
     }
 
@@ -117,19 +128,40 @@ impl Lookup {
         &mut self,
         index: &super::super::ContentIndex,
         hit: Hit,
+        excerpt: Option<crate::world::Passage>,
     ) {
         match hit {
             Hit::Entry(top) => {
                 let (position, heading) = index.target_of(top);
-                self.show_typed(Landing::Entry(position));
-                self.reader.show_heading(heading);
+                let target = heading.map(crate::world::Passage::Heading).or(excerpt);
+                self.preview_passage(index, position, target);
             }
             Hit::Heading(at, n) => {
                 let heading = index.items[at].headings[n].clone();
-                self.show_typed(Landing::Entry(at));
-                self.reader.show_heading(Some(heading));
+                self.preview_passage(index, at, Some(crate::world::Passage::Heading(heading)));
             }
             Hit::Written(top) => self.show_typed(Landing::Written(top)),
+        }
+    }
+
+    fn preview_passage(
+        &mut self,
+        index: &super::super::ContentIndex,
+        at: usize,
+        target: Option<crate::world::Passage>,
+    ) {
+        // Type-ahead is one step, including when it first finds another part
+        // of the open note. Keep the previous editor for Back.
+        if !self.typed_shown && target.is_some() && self.showing() == super::Showing::Entry(at) {
+            self.trail.leave(self.visit());
+            self.typed_shown = true;
+        }
+        self.show_typed(Landing::Entry(at));
+        self.reader
+            .show_passage(Some(index.items[at].entry.id), target.clone());
+        self.target = target;
+        if self.target.is_some() {
+            self.jump_passage();
         }
     }
 

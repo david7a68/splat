@@ -238,6 +238,14 @@ impl<const RANKED: bool> Index<RANKED> {
 }
 
 impl SearchIndex {
+    /// For a single short word every posting is an exact substring hit.
+    /// There is no spelling correction or word-order check. Count the union
+    /// directly, without materializing a vector of every matching document.
+    pub fn short_word_count(&self, word: &str) -> Option<usize> {
+        (matches!(word.len(), 1..=3) && word.chars().all(char::is_alphanumeric))
+            .then(|| self.possible(word).len() as usize)
+    }
+
     /// Rank matching prose with the same tiers as the persisted body index.
     pub fn text_matches(&self, typed: &Typed) -> impl Iterator<Item = (usize, super::Rank)> {
         self.candidates(typed)

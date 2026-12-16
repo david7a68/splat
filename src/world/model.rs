@@ -73,7 +73,7 @@ pub struct BodyFacts {
     pub duplicate_values: bool,
     /// The note has prose to read.
     pub has_prose: bool,
-    /// A plain World note: `Give this note a type`.
+    /// Choose a type or change the existing type in either reader.
     pub make_type: bool,
     /// The reader shows the body as a plain note (Markdown and related), else as an entry.
     pub plain_note: bool,
@@ -170,10 +170,33 @@ pub enum PickAct {
     /// `Clear value`.
     Clear,
     Cancel,
-    /// `Create location “words”` (Place): a new location note, which becomes the place.
-    CreateLocation(String),
-    /// `Create faction “words”` (Part of): a new note of type `faction`, which joins the groups.
-    CreateFaction(String),
+    /// Create the suggested type immediately.
+    Create(String, Option<Uuid>),
+    /// Commit the type and parent chosen in the preview.
+    CreateChosen,
+}
+
+/// A type and parent chosen before the target file exists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldCreation {
+    pub name: String,
+    pub kind: WorldType,
+    pub place: Option<Uuid>,
+}
+
+impl FieldCreation {
+    fn suggested(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
+        let kind = field_creation(key)?.kind();
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: name.to_owned(),
+            kind,
+            place,
+        })
+    }
 }
 
 /// What a picker press hands the writer: a value, or a note to make that then becomes the value
@@ -181,7 +204,7 @@ pub enum PickAct {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Chosen {
     Value(FieldValue),
-    New(NewNote),
+    New(FieldCreation),
 }
 
 /// A picker returns one note, a list of notes, or no note. Clearing a list
@@ -288,11 +311,15 @@ impl Reader {
         // Undo or another reader can replace the value under an untouched field.
         // Leave pending words open for the usual conflict check on save.
         if let Some(id) = self.showing
-            && let Some(draft) = &self.inline
             && let Some(at) = index.position(id)
-            && draft.field.read(&index.items[at].entry) != draft.start
+            && let Some(fields) = self.inline.drafts.get_mut(&id)
         {
-            self.close_inline(id);
+            fields.retain(|draft| {
+                let entry = &index.items[at].entry;
+                draft.dirty()
+                    || (draft.field.read(entry) == draft.start
+                        && draft.field.unread(entry).is_some() == draft.was_unread)
+            });
         }
         let unchanged = |path: std::path::PathBuf, expected: &str| {
             #[cfg(any(test, feature = "test-support"))]
@@ -349,14 +376,11 @@ impl Reader {
         }
     }
 
-    /// The heading a link or a check asked to show, once, for the entry `id`.
-    pub fn take_heading_for(&mut self, id: Uuid) -> Option<String> {
-        if self.heading_document.is_none_or(|document| document == id) {
-            self.heading_document = None;
-            self.heading.take()
-        } else {
-            None
-        }
+    /// The passage a link or a check asked to show, once, for the entry `id`.
+    pub fn take_passage_for(&mut self, id: Uuid) -> Option<super::Passage> {
+        self.passage
+            .take_if(|(document, _)| document.is_none_or(|to| to == id))
+            .map(|(_, target)| target)
     }
 
     /// Title actions and roll table controls use the same permission, also during draft review.
@@ -602,8 +626,8 @@ impl Reader {
             values: item.entry.kind == "world" && !duplicate,
             duplicate_values: item.entry.kind == "world" && duplicate,
             has_prose,
-            make_type: !self.compact
-                && item.is_world_note()
+            make_type: !editing
+                && (item.is_world_note() || item.entry.kind == "world")
                 && campaign.is_some()
                 && edit::editable_text(item, index),
             plain_note: item.is_note(),
@@ -862,9 +886,10 @@ impl Reader {
 
     /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        let heading = self.many_heading.take();
-        self.heading_document = Some(index.items[position].entry.id);
-        self.settle(Go::Item(position, heading))
+        let target = self.many_heading.take().map(super::Passage::Heading);
+        self.many.clear();
+        self.show_passage(Some(index.items[position].entry.id), target);
+        Some(Nav::Item(position))
     }
 
     /// World and Lookup show the same fields in the same order.
@@ -921,17 +946,15 @@ impl Reader {
             });
         }
         for &field in InlineField::ALL {
-            if reader.and_then(Self::inline_field) == Some(field) {
-                continue;
-            }
+            let open = reader.is_some_and(|reader| reader.inline.get(entry.id, field).is_some());
             let key = field.key();
             let unread = field.unread(entry);
             let words = field.read(entry);
             if field == InlineField::Status {
-                if ReaderStatus::of(item, index, true) != ReaderStatus::Row {
+                if !open && ReaderStatus::of(item, index, true) != ReaderStatus::Row {
                     continue;
                 }
-            } else if unread.is_none() && words.trim().is_empty() && !offered(key) {
+            } else if !open && unread.is_none() && words.trim().is_empty() && !offered(key) {
                 continue;
             }
             rows.push(ValueRow {
@@ -957,9 +980,7 @@ impl Reader {
                         .into(),
                     )
                 } else {
-                    reader
-                        .is_some_and(Self::inline_unsaved)
-                        .then(|| "Save or discard the open field first.".into())
+                    None
                 },
             });
         }
@@ -973,22 +994,16 @@ impl Reader {
             return;
         }
         if let Some(field) = InlineField::of_key(key) {
-            if self.inline_unsaved()
-                || (field != InlineField::Status && field.unread(&item.entry).is_some())
-            {
+            if field != InlineField::Status && field.unread(&item.entry).is_some() {
                 return;
             }
             self.picker = None;
-            let start = field.read(&item.entry);
-            self.inline = Some(InlineDraft {
-                field,
-                words: start.clone(),
-                start,
-                name: item.entry.name.clone(),
-            });
-            self.inline_select = true;
+            self.inline.open(item, field);
         } else if unread_field(&item.entry, key).is_none() {
-            self.picker = Some(Picker { key, focus: true });
+            self.picker = Some(Picker {
+                key,
+                stage: PickerStage::Opening,
+            });
         }
     }
 
@@ -1034,14 +1049,37 @@ impl Reader {
                 "creature" => "Find a stat block",
                 _ => "Find a note",
             },
-            focus: picker.focus,
+            focus: matches!(picker.stage, PickerStage::Opening),
         })
     }
 
     /// The picker's field took the keyboard.
     pub fn picker_focused(&mut self) {
-        if let Some(picker) = &mut self.picker {
-            picker.focus = false;
+        if let Some(picker) = &mut self.picker
+            && matches!(picker.stage, PickerStage::Opening)
+        {
+            picker.stage = PickerStage::Searching;
+        }
+    }
+
+    pub fn preview_field_creation(&mut self, id: Uuid, key: &str, name: &str, place: Option<Uuid>) {
+        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.key == key)
+            && self.showing == Some(id)
+            && matches!(picker.stage, PickerStage::Searching | PickerStage::Opening)
+            && let Some(creation) = FieldCreation::suggested(key, name, place)
+        {
+            picker.stage = PickerStage::Creating(creation);
+        }
+    }
+
+    pub fn field_creation_mut(&mut self, id: Uuid, key: &str) -> Option<&mut FieldCreation> {
+        let picker = self
+            .picker
+            .as_mut()
+            .filter(|picker| self.showing == Some(id) && picker.key == key)?;
+        match &mut picker.stage {
+            PickerStage::Creating(creation) => Some(creation),
+            _ => None,
         }
     }
 
@@ -1083,15 +1121,6 @@ impl Reader {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
         let links = self.picked_links(item);
-        let new = |name: &str, kind: WorldType| {
-            let name = name.trim();
-            (!name.is_empty()).then(|| {
-                Chosen::New(NewNote {
-                    name: name.to_owned(),
-                    kind,
-                })
-            })
-        };
         let chosen = match act {
             PickAct::Match(at) => Some(Chosen::Value(if is_link_list(key) {
                 let mut links = links.to_vec();
@@ -1108,13 +1137,13 @@ impl Reader {
             PickAct::Remove(_) => None,
             PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
-            PickAct::CreateLocation(ref name) if matches!(key, "in" | "home") => {
-                new(name, WorldType::LOCATION)
+            PickAct::Create(ref name, place) => {
+                FieldCreation::suggested(key, name, place).map(Chosen::New)
             }
-            PickAct::CreateFaction(ref name) if key == "part_of" => {
-                new(name, WorldType::from_words("faction"))
-            }
-            PickAct::CreateLocation(_) | PickAct::CreateFaction(_) => None,
+            PickAct::CreateChosen => match &picker.stage {
+                PickerStage::Creating(creation) => Some(Chosen::New(creation.clone())),
+                _ => None,
+            },
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -1131,18 +1160,46 @@ impl Reader {
         index: &ContentIndex,
         campaign: &Campaign,
     ) -> Option<Nav> {
-        let key = self.picker.as_ref()?.key;
+        let picker = self.picker.clone()?;
+        let key = picker.key;
         let go = match self.pick_value(act, item, index)? {
             Chosen::Value(value) => self.change(campaign, item, index, key, value.into_value()),
-            Chosen::New(note) => {
-                let (value, plan) = match note.plan(campaign, index) {
+            Chosen::New(creation) => {
+                let note = NewNote {
+                    name: creation.name,
+                    kind: creation.kind,
+                };
+                let (value, mut plan) = match note.plan(campaign, index) {
                     Ok(made) => made,
                     Err(error) => {
-                        self.picker = Some(Picker { key, focus: false });
+                        self.picker = Some(picker);
                         self.error = Some(error);
                         return None;
                     }
                 };
+                if let Some(parent) = creation.place {
+                    if key == "in" {
+                        let mut ancestor = Some(parent);
+                        while let Some(id) = ancestor {
+                            if id == item.entry.id || index.in_place_loop(id) {
+                                self.picker = Some(picker);
+                                self.error = Some(
+                                    "This would create a place loop. Choose another place.".into(),
+                                );
+                                return None;
+                            }
+                            ancestor = index.place_of(id).map(|at| index.items[at].entry.id);
+                        }
+                    }
+                    let Some(link) = SuggestedPlace::picked(index, parent)
+                        .and_then(|place| place.checked_link(campaign, index))
+                    else {
+                        self.picker = Some(picker);
+                        self.error = Some("The place changed. Choose a place again.".into());
+                        return None;
+                    };
+                    plan.place = Some(link);
+                }
                 let value = if is_link_list(key) {
                     let mut groups = link_values(&item.entry, key).to_vec();
                     groups.push(value);
@@ -1152,7 +1209,7 @@ impl Reader {
                 };
                 let go = self.change_making(campaign, item, index, key, value, Some(plan));
                 if go.is_none() && self.error.is_some() {
-                    self.picker = Some(Picker { key, focus: false });
+                    self.picker = Some(picker);
                 }
                 go
             }
@@ -1166,87 +1223,80 @@ impl Reader {
         self.error.take()
     }
 
-    pub fn inline_field(&self) -> Option<InlineField> {
-        self.inline.as_ref().map(|draft| draft.field)
-    }
-
-    pub fn inline_words(&self) -> Option<&str> {
-        self.inline.as_ref().map(|draft| draft.words.as_str())
-    }
-
-    /// The correction belongs to the current words. Discarding or fixing them
-    /// must not leave an old error on this note or a different field.
-    pub fn inline_error(&self) -> Option<String> {
-        let draft = self.inline.as_ref()?;
-        draft.field.value(&draft.words).err()
-    }
-
-    /// Take the keyboard and select the field's words once.
-    pub fn take_inline_select(&mut self) -> bool {
-        std::mem::take(&mut self.inline_select)
-    }
-
-    pub fn set_inline_text(&mut self, words: &str) {
-        if let Some(draft) = &mut self.inline {
-            words.clone_into(&mut draft.words);
-        }
-        if let Some(id) = self.showing
-            && self.inline_unsaved()
-        {
-            self.end_field_reload(id);
-        }
-    }
-
-    /// Compare against the words the DM first saw, even after an index reload.
-    pub fn inline_unsaved(&self) -> bool {
-        self.inline
-            .as_ref()
-            .is_some_and(|draft| draft.words.trim() != draft.start.trim())
-    }
-
-    pub fn discard_inline(&mut self, campaign: Uuid, id: Uuid, field: InlineField, expected: &str) {
-        if self.showing == Some(id)
-            && self.inline_field() == Some(field)
-            && self.inline_words() == Some(expected)
-            && self.inline_unsaved()
-            && let Some(draft) = self.inline.take()
-        {
-            self.held
-                .results
-                .record(ReaderResult::InlineDiscarded((campaign, id), draft));
-            self.inline_select = false;
-        }
-    }
-
-    pub fn close_inline(&mut self, id: Uuid) {
-        if self.showing == Some(id) && !self.inline_unsaved() {
-            self.inline = None;
-            self.inline_select = false;
-        }
-    }
-
-    /// Save the open field only. A conflict transfers the words into the review form.
-    pub fn save_inline(
+    /// Add the guild to the person's own Part of list. Work from the actual
+    /// member file after saving its draft, so a concurrent addition survives.
+    pub fn add_member(
         &mut self,
-        item: &Item,
+        guild: Uuid,
+        person: Uuid,
         index: &ContentIndex,
         campaign: &Campaign,
-    ) -> Option<Nav> {
-        if self.showing != Some(item.entry.id)
-            || !edit::editable(item, index)
-            || !self.inline_unsaved()
-            || self.edits.contains_key(&item.entry.id)
-        {
-            return None;
+    ) -> Result<Nav, String> {
+        let stale = "The note changed. Choose it again.";
+        if self.showing != Some(guild) || index.campaign.as_ref() != Some(campaign) {
+            return Err(stale.into());
         }
-        let draft = self.inline.as_ref()?;
-        // The open field shows the validation error and holds the draft.
-        let value = draft.field.value(&draft.words).ok()?;
-        let go = self.change(campaign, item, index, draft.field.key(), value)?;
-        self.end(recovery(Recovery::Inline, campaign.id, item.entry.id));
-        self.inline = None;
-        self.inline_drafts.remove(&item.entry.id);
-        self.settle(go)
+        let at = index.position(guild).ok_or(stale)?;
+        let group = &index.items[at];
+        let member = &index.items[index.position(person).ok_or(stale)?];
+        if !accepts_members(group, index) {
+            return Err(stale.into());
+        }
+        if !edit::editable(member, index) || world_type(&member.entry) != WorldType::NPC {
+            return Err(format!(
+                "Choose a campaign NPC. {} is unavailable.",
+                member.entry.path
+            ));
+        }
+        let group_path = &group.entry.path;
+        let current = Entry::parse(
+            group_path,
+            &file_fault::read_note(&campaign.path, group_path)?,
+        )?;
+        if current.id != guild
+            || current.name != group.entry.name
+            || world_type(&current) != world_type(&group.entry)
+        {
+            return Err(format!("{group_path} changed. Choose the group again."));
+        }
+        let path = &member.entry.path;
+        let stamp = self.log_as();
+        let written = self.held.texts.write(campaign, path, person, |now| {
+            let entry = Entry::parse(path, now)?;
+            if world_type(&entry) != WorldType::NPC || entry.name != member.entry.name {
+                return Err(format!("{path} changed. Choose the member again."));
+            }
+            if let Some(unread) = fields::unread_groups(&entry) {
+                return Err(format!("{path} · {}", unread.reason));
+            }
+            let mut groups = link_values(&entry, "part_of").to_vec();
+            if groups
+                .iter()
+                .any(|value| index.world_value_target(value) == Some(at))
+            {
+                return Err(format!("{} is already a member.", entry.name));
+            }
+            groups.push(picked_link(index, at, true));
+            let value = Value::Sequence(groups);
+            let set = set_value(
+                index,
+                now,
+                "part_of",
+                &value,
+                value.clone(),
+                stamp.as_deref(),
+            )?;
+            set.after
+                .ok_or_else(|| "This group is already in Part of.".into())
+        })?;
+        let word = format!("Added “{}” to “{}”.", member.entry.name, group.entry.name);
+        let change = written.change(campaign.id, path, word, ChangeKind::Member(guild))?;
+        self.record_change(member, campaign, change);
+        self.linked_member = NoteOwner::of(member, campaign);
+        Ok(Nav::Return {
+            changed: person,
+            show: guild,
+        })
     }
 
     /// A new note takes the keyboard once its own text editor appears.
@@ -1376,7 +1426,7 @@ impl Reader {
         }
     }
 
-    /// `Make NPC`, `Make location` or `Make <type>`: the plain note becomes an entry.
+    /// Record the result on the note the reader will show after the change.
     pub fn make_type(
         &mut self,
         campaign: &Campaign,
@@ -1384,7 +1434,12 @@ impl Reader {
         kind: &crate::world::WorldType,
     ) -> Option<Nav> {
         match make_entry(&self.held.texts, campaign, item, kind) {
-            Ok(id) => {
+            Ok((id, change)) => {
+                self.error = None;
+                self.keep(NoteOwner::of(item, campaign), |mut owner| {
+                    owner.id = id;
+                    ReaderResult::Change(owner, change)
+                });
                 self.other_types.remove(&item.entry.id);
                 self.settle(Go::Reload(id))
             }
@@ -1537,6 +1592,7 @@ impl Reader {
         press: design::outcome::Press<FooterAct>,
         open: Option<Uuid>,
         campaign: &Campaign,
+        other: Option<&Reader>,
     ) -> (Option<Nav>, Option<Effect>) {
         let effect = match &press.id {
             FooterAct::CopyLinkingFiles(links) => Some(Effect::Copy(links.to_string())),
@@ -1568,7 +1624,7 @@ impl Reader {
         let nav = if effect.is_some() {
             None
         } else {
-            self.footer_act_plain(press, open, campaign)
+            self.footer_act_plain(press, open, campaign, other)
         };
         (nav, effect)
     }
@@ -1580,6 +1636,7 @@ impl Reader {
         press: design::outcome::Press<FooterAct>,
         open: Option<Uuid>,
         campaign: &Campaign,
+        other: Option<&Reader>,
     ) -> Option<Nav> {
         let go = match press.id {
             FooterAct::Undo => {
@@ -1591,12 +1648,26 @@ impl Reader {
                     {
                         return None;
                     }
-                    ReaderResult::InlineDiscarded((_, id), _)
-                        if self.inline.is_some() || self.showing != Some(*id) =>
+                    ReaderResult::InlineDiscarded((_, id), draft)
+                        if self.inline.get(*id, draft.field).is_some()
+                            || self.showing != Some(*id) =>
                     {
                         return None;
                     }
                     _ => {}
+                }
+                // Inspect every target before reverting the source or deleting
+                // any file. Keep the same ticket available after a refusal.
+                if let ReaderResult::Change(_, change) = shown.value()
+                    && change.campaign == campaign.id
+                    && let Some(made) = change.created.iter().find(|made| {
+                        self.protects_note(campaign.id, made.id)
+                            || other
+                                .is_some_and(|reader| reader.protects_note(campaign.id, made.id))
+                    })
+                {
+                    self.error = Some(made.draft_refusal());
+                    return None;
                 }
                 if let ReaderResult::FileRename(owner, _) = shown.value() {
                     let Go::Reload(id) = self.undo_result(ticket, Some(owner.id), campaign)? else {
@@ -1606,7 +1677,7 @@ impl Reader {
                 }
                 if let Some(show) = open
                     && let ReaderResult::Change(owner, change) = shown.value()
-                    && change.kind == ChangeKind::LogAndClear(Some(show))
+                    && change.kind.also_shown_on(show)
                 {
                     let changed = owner.id;
                     self.undo_result(ticket, Some(changed), campaign)?;
@@ -1645,6 +1716,12 @@ impl Reader {
     }
 }
 
+/// Existing campaign factions keep working alongside built-in organizations.
+pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {
+    edit::editable(item, index)
+        && matches!(world_type(&item.entry).as_str(), "organization" | "faction")
+}
+
 /// The line a generated NPC's card copies (`Copy the marker`).
 pub const NAMES_MARKER: &str = crate::lookup::NAMES_MARKER;
 
@@ -1680,6 +1757,72 @@ mod tests {
         reason = "temporary campaign files and simulated outside edits"
     )]
     use super::*;
+
+    #[test]
+    fn an_unread_status_waits_for_review_and_checks_the_reviewed_file() {
+        use crate::design::DiskConflictChoice::Overwrite;
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+        let id = Uuid::new_v4();
+        let path = dir.path().join("Reed.md");
+        let before = format!(
+            "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: Reed\nsplat_type: npc\nsplat_occupation: Guard\n---\n# Reed\n"
+        );
+        fs::write(&path, &before).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let mut reader = Reader::default();
+        reader.open_item(item);
+        reader.press_change("status", item);
+        assert_eq!(reader.field_words(InlineField::Status), Some(""));
+        reader.set_field_text(InlineField::Status, "safe");
+        let captured = before.replace(
+            "splat_type: npc",
+            "splat_type: npc\nsplat_status: [captured]",
+        );
+        fs::write(&path, &captured).unwrap();
+        reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
+        assert_eq!(fs::read_to_string(&path).unwrap(), captured);
+        let review = reader
+            .draft_view(item, &index, &campaign)
+            .unwrap()
+            .conflict
+            .unwrap();
+        assert!(review.effects.iter().any(|(label, words)| label == "Status"
+            && words.contains("captured")
+            && words.contains("safe")));
+
+        // A different value needs another decision. Even an edit that
+        // leaves the warning unchanged invalidates the previous review.
+        for value in ["[escaped]", "[escaped] # Added in Obsidian"] {
+            let next = captured.replace("[captured]", value);
+            fs::write(&path, &next).unwrap();
+            reader.resolve_conflict(item, &index, &campaign, Overwrite);
+            assert_eq!(fs::read_to_string(&path).unwrap(), next);
+            assert!(
+                reader
+                    .draft_view(item, &index, &campaign)
+                    .unwrap()
+                    .conflict
+                    .is_some()
+            );
+        }
+        reader.resolve_conflict(item, &index, &campaign, Overwrite);
+        let saved = fs::read_to_string(&path).unwrap();
+        let entry = Entry::parse("Reed.md", &saved).unwrap();
+        assert_eq!(InlineField::Status.read(&entry), "safe");
+
+        // A malformed property that cannot be repaired here must not look
+        // like a successful clear just because the parser omitted its value.
+        reader.press_change("occupation", item);
+        reader.set_field_text(InlineField::Occupation, "");
+        let wrong = saved.replace("splat_occupation: Guard", "splat_occupation: [captured]");
+        fs::write(&path, &wrong).unwrap();
+        reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
+        assert_eq!(fs::read_to_string(&path).unwrap(), wrong);
+        assert!(reader.field_unsaved(InlineField::Occupation));
+        assert!(reader.field_failure(InlineField::Occupation).is_some());
+    }
 
     #[test]
     fn built_in_details_save_through_the_reader_and_undo_exactly() {
@@ -1725,9 +1868,9 @@ mod tests {
                     _ => "Some words",
                 };
                 reader.press_change(key, item);
-                reader.set_inline_text(words);
+                reader.set_field_text(field, words);
                 assert!(
-                    matches!(reader.save_inline(item, &index, &campaign), Some(Nav::Reload(at)) if at == id),
+                    matches!(reader.save_field(field, item, &index, &campaign), Some(Nav::Reload(at)) if at == id),
                     "{key} {:?}",
                     reader.error()
                 );
@@ -1750,6 +1893,77 @@ mod tests {
                     .unwrap();
                 assert_eq!(fs::read_to_string(&path).unwrap(), before);
             }
+            if definition.kind() == WorldType::NPC {
+                use std::time::Duration;
+                // One pass through the NPC fields. Leave an explicit relationship
+                // unfinished and let the text save while a second note is open.
+                reader.edit_text_fields(item, &index);
+                let fields = [
+                    (InlineField::Occupation, "Boatman"),
+                    (InlineField::Species, "Elf"),
+                    (InlineField::Pronouns, "he/him"),
+                    (InlineField::Disposition, "Friendly"),
+                    (InlineField::Role, "Treasurer"),
+                    (InlineField::Tags, "harbor; ferry"),
+                ];
+                for (key, words) in fields {
+                    assert_eq!(reader.field_words(key), Some(""));
+                    reader.set_field_text(key, words);
+                }
+                reader.press_change("relationships", item);
+                reader.set_field_text(InlineField::Relationships, "Owes [[Gate]]");
+                let due = reader.next_field_save().unwrap();
+                assert_eq!(
+                    reader.save_fields_due(due - Duration::from_millis(1), &index, &campaign),
+                    crate::lookup::Changed::Nothing
+                );
+                assert_eq!(fs::read_to_string(&path).unwrap(), before);
+                let other = index
+                    .items
+                    .iter()
+                    .find(|candidate| candidate.entry.id != id && edit::editable(candidate, &index))
+                    .unwrap();
+                reader.open_item(other);
+                reader.press_change("in", other);
+                let changes =
+                    reader.save_fields_due(due + Duration::from_secs(10), &index, &campaign);
+                assert_eq!(changes, index.changed_note(id));
+                assert_eq!(reader.showing(), Some(other.entry.id));
+                assert_eq!(reader.picker_view().unwrap().key, "in");
+                assert_eq!(reader.next_field_save(), None);
+                let saved =
+                    Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
+                for (key, words) in fields {
+                    assert_eq!(key.read(&saved), words);
+                }
+                assert!(InlineField::Relationships.read(&saved).is_empty());
+                reader.open_item(item);
+                assert_eq!(
+                    reader.field_words(InlineField::Relationships),
+                    Some("Owes [[Gate]]")
+                );
+                reader
+                    .last_change()
+                    .unwrap()
+                    .undo(&texts::Texts::new(), &campaign)
+                    .unwrap();
+                let undone =
+                    Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
+                assert!(InlineField::Tags.read(&undone).is_empty());
+                assert_eq!(InlineField::Occupation.read(&undone), "Boatman");
+
+                // An idle save between two tags must leave the separator in
+                // the active box so the DM can carry on typing the next tag.
+                reader.press_change("tags", item);
+                reader.set_field_text(InlineField::Tags, "harbor;");
+                let due = reader.next_field_save().unwrap();
+                reader.save_fields_due(due, &index, &campaign);
+                assert_eq!(reader.field_words(InlineField::Tags), Some("harbor;"));
+                assert!(!reader.field_unsaved(InlineField::Tags));
+                let saved =
+                    Entry::parse(&item.entry.path, &fs::read_to_string(&path).unwrap()).unwrap();
+                assert_eq!(InlineField::Tags.read(&saved), "harbor");
+            }
         }
     }
 
@@ -1760,6 +1974,8 @@ mod tests {
         let guild = Uuid::new_v4();
         let ford = create_entry(&campaign, "Ford", &WorldType::ORGANIZATION).unwrap();
         let port = create_entry(&campaign, "Port", &WorldType::ORGANIZATION).unwrap();
+        let member = create_entry(&campaign, "Mara", &WorldType::NPC).unwrap();
+        let cove = create_entry(&campaign, "Cove", &WorldType::LOCATION).unwrap();
         let before = format!(
             "---\nsplat_schema: 2\nsplat_id: {guild}\nsplat_kind: world\nsplat_name: Guild\nsplat_type: organization\nsplat_allies:\n- '[[Ford]]'\nsplat_rivals: ['[[Port]]']\n---\n# Guild\n"
         );
@@ -1767,16 +1983,185 @@ mod tests {
         fs::write(&path, &before).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(guild).unwrap()];
-        let mut reader = Reader::default();
+        let notes = texts::WorldNotes::default();
+        let mut reader = notes.reader();
+        let mut lookup = notes.reader();
+        lookup.compact = true;
         reader.open_item(item);
         reader.press_change("relationships", item);
-        reader.set_inline_text("Owes");
-        assert!(reader.inline_error().is_some());
-        assert!(reader.save_inline(item, &index, &campaign).is_none());
-        assert_eq!(reader.inline_words(), Some("Owes"));
+        reader.set_field_text(InlineField::Relationships, "Owes");
+        assert!(reader.field_error(InlineField::Relationships).is_some());
+        assert!(
+            reader
+                .save_field(InlineField::Relationships, item, &index, &campaign)
+                .is_none()
+        );
+        assert_eq!(reader.field_words(InlineField::Relationships), Some("Owes"));
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         reader.discard_inline(campaign.id, guild, InlineField::Relationships, "Owes");
-        assert!(reader.inline_error().is_none());
+        assert!(reader.field_error(InlineField::Relationships).is_none());
+
+        for &key in EXTRA_LINKS {
+            assert!(field_creation(key).is_some(), "{key} has a Create action");
+        }
+        assert!(field_creation("creature").is_none());
+        reader.press_change("leader", item);
+        assert!(matches!(
+            reader.pick_and_change(PickAct::Create("Nerava".into(), Some(cove)), item, &index, &campaign),
+            Some(Nav::Reload(id)) if id == guild
+        ));
+        let created = dir.path().join("NPCs/Nerava.md");
+        let npc = fs::read_to_string(&created).unwrap();
+        assert!(npc.contains("splat_type: npc"));
+        let made = Entry::parse("NPCs/Nerava.md", &npc).unwrap();
+        assert_eq!(
+            index.world_value_target(world_field(&made, "in").unwrap()),
+            index.position(cove)
+        );
+        let linked = fs::read_to_string(&path).unwrap();
+        assert!(linked.contains("[[Nerava]]"));
+        let refreshed = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let target = &refreshed.items[refreshed.position(made.id).unwrap()];
+        lookup.open_item(target);
+        let texts = notes.texts();
+        texts.view(&campaign, target, texts::Place::Lookup).unwrap();
+        texts.edited(
+            campaign.id,
+            made.id,
+            texts::Place::Lookup,
+            "The watch owes her a favour.",
+        );
+        let unchanged = || {
+            assert_eq!(fs::read_to_string(&path).unwrap(), linked);
+            assert_eq!(fs::read_to_string(&created).unwrap(), npc);
+        };
+        // The file still holds the original bytes. The shared body guard
+        // must also protect a direct Undo before the next automatic save.
+        let refusal = reader
+            .last_change()
+            .unwrap()
+            .undo(texts, &campaign)
+            .unwrap_err();
+        assert!(refusal.contains("NPCs/Nerava.md"), "{refusal}");
+        unchanged();
+        let press = |reader: &mut Reader, other: &Reader| {
+            let owner = NoteOwner::of(item, &campaign).unwrap();
+            let ticket = reader
+                .held
+                .results
+                .get(&Slot::Note(owner))
+                .unwrap()
+                .ticket_for_caller_test();
+            reader
+                .footer_press(
+                    design::outcome::Press {
+                        id: FooterAct::Undo,
+                        ticket: Some(ticket),
+                    },
+                    Some(guild),
+                    &campaign,
+                    Some(other),
+                )
+                .0
+        };
+        assert!(press(&mut reader, &lookup).is_none());
+        assert_eq!(
+            texts.words_of(campaign.id, made.id).as_deref(),
+            Some("The watch owes her a favour.")
+        );
+        unchanged();
+        assert!(texts.discard(campaign.id, made.id).is_some());
+
+        // The readers keep separate property drafts. Leaving Lookup's target
+        // parks this draft, and a draft on another NPC must survive a retry.
+        lookup.press_change("occupation", target);
+        lookup.set_field_text(InlineField::Occupation, "Captain");
+        lookup.open_item(&refreshed.items[refreshed.position(member).unwrap()]);
+        assert!(press(&mut reader, &lookup).is_none());
+        assert!(
+            reader
+                .error
+                .as_deref()
+                .is_some_and(|why| why.contains("NPCs/Nerava.md"))
+        );
+        unchanged();
+        lookup.open_item(target);
+        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Captain"));
+        lookup.discard_inline(campaign.id, made.id, InlineField::Occupation, "Captain");
+        let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
+        lookup.open_item(unrelated);
+        lookup.press_change("occupation", unrelated);
+        lookup.set_field_text(InlineField::Occupation, "Scout");
+        assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
+        assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
+        assert!(!created.exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+        reader.press_change("in", item);
+        reader.preview_field_creation(guild, "in", "Beacon Hall", Some(guild));
+        assert!(
+            reader
+                .pick_and_change(PickAct::CreateChosen, item, &index, &campaign)
+                .is_none()
+        );
+        assert!(reader.take_picker_refusal().unwrap().contains("place loop"));
+        assert!(!dir.path().join("Locations/Beacon Hall.md").exists());
+        assert!(reader.escape());
+
+        // The member owns Part of, including a list changed outside Splat after
+        // the picker opened. An unrelated edit to the guild survives its Undo.
+        let member_path = dir.path().join("NPCs/Mara.md");
+        let original = fs::read_to_string(&member_path).unwrap();
+        let member_before = fields::patch(
+            &original,
+            "part_of",
+            Value::Sequence(vec!["[[Port]]".into()]),
+        )
+        .unwrap();
+        let malformed = original.replace(
+            "splat_type: npc",
+            "splat_type: npc\nsplat_part_of:\n- {link: '[[Lost Guild]]'}",
+        );
+        fs::write(&member_path, &malformed).unwrap();
+        let Err(why) = reader.add_member(guild, member, &index, &campaign) else {
+            panic!("adding a member overwrote an unread group");
+        };
+        assert!(
+            why.contains("NPCs/Mara.md") && why.contains("Part of"),
+            "{why}"
+        );
+        assert_eq!(fs::read_to_string(&member_path).unwrap(), malformed);
+        fs::write(&member_path, &member_before).unwrap();
+        assert!(matches!(
+            reader.add_member(guild, member, &index, &campaign),
+            Ok(Nav::Return { changed, show }) if changed == member && show == guild
+        ));
+        let joined = fs::read_to_string(&member_path).unwrap();
+        assert!(
+            joined.contains("[[Port]]") && joined.contains("[[Guild]]"),
+            "{joined}"
+        );
+        assert!(reader.add_member(guild, member, &index, &campaign).is_err());
+        let membership = reader.last_change().unwrap();
+        reader.press_change("leader", item);
+        reader
+            .pick_and_change(
+                PickAct::Match(index.position(member).unwrap()),
+                item,
+                &index,
+                &campaign,
+            )
+            .unwrap();
+        let led = fs::read_to_string(&path).unwrap();
+        assert_ne!(led, before);
+        membership.undo(&reader.held.texts, &campaign).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), led);
+        assert_eq!(fs::read_to_string(&member_path).unwrap(), member_before);
+        reader
+            .last_change()
+            .unwrap()
+            .undo(&reader.held.texts, &campaign)
+            .unwrap();
 
         let rows = reader.value_rows(item, &index);
         for (key, name, target) in [("allies", "Ford", ford), ("rivals", "Port", port)] {

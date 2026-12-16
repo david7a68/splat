@@ -1044,7 +1044,7 @@ impl Element for PlacedRows {
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
         // Land only when all heights up to the requested heading are known.
         if complete && let Some(jump) = &self.jump {
-            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            let top = bounds.top() + layout.top(layout.slot(jump.row)) + jump.below;
             let settled = settled_above
                 && !jump.opening
                 && self.heights.borrow().settled_above(Some(jump.row));
@@ -1065,8 +1065,12 @@ impl Element for PlacedRows {
             && let Some(found) = &self.found
             && found.marks.reveal
             && let Some(at) = found.marks.inner
+            && let Some(slot) = self.find_slot(at, &layout)
+            // Tab can keep an offscreen embed drawn. Its reader already had
+            // the chance to scroll this column using this frame's bounds.
+            && !placed.slots().contains(&slot)
         {
-            self.reveal_embed(at, bounds, &layout, window);
+            self.reveal_embed(slot, bounds, &layout, window);
         }
         if let Some(presses) = &self.presses {
             presses.place(Placement {
@@ -1137,21 +1141,16 @@ impl PlacedRows {
         (!layout.hidden.holds(row)).then(|| layout.slot(row))
     }
 
-    /// The find's current match is in the embed whose words start at source byte `at`: its row
-    /// comes into the column's view, a third of the way down, when none of it is in view. The
-    /// embed's own reader then brings the match into view and tells the find
-    /// (`markdown::FindPart`), so a tall embed is not pulled back to its top.
+    /// Bring an unplaced embed into the column. Once placed, its reader
+    /// scrolls to the actual match and tells Find (`markdown::FindPart`).
     fn reveal_embed(
         &self,
-        at: usize,
+        slot: Slot,
         bounds: Bounds<Pixels>,
         layout: &Layout,
         window: &mut Window,
     ) {
         let Some(column) = &self.draw.column else {
-            return;
-        };
-        let Some(slot) = self.find_slot(at, layout) else {
             return;
         };
         let top = bounds.top() + layout.top(slot);

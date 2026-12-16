@@ -35,6 +35,7 @@ type Owner = (Uuid, PathBuf);
 struct Workspace {
     open: HashMap<String, Tab>,
     current: Option<String>,
+    editors: super::world::reader::visits::Visits<(String, String, Uuid)>,
     viewport: viewport::State,
     properties: properties::State,
 }
@@ -60,6 +61,9 @@ struct Tab {
     board: Board,
     selection: Option<String>,
     parked: viewport::State,
+    /// A detour to a card or another board keeps the search words. A point
+    /// on the old board never determines the next placement.
+    search: String,
 }
 
 #[derive(Default)]
@@ -170,6 +174,19 @@ impl State {
     }
 
     fn reset(&mut self) {
+        self.active.viewport.cancel_nudge();
+        if matches!(
+            self.mode,
+            Mode::Search {
+                placement: Placement::Add(_),
+                ..
+            }
+        ) {
+            let words = self.actions.words().to_owned();
+            if let Some(tab) = self.tab_mut() {
+                tab.search = words;
+            }
+        }
         self.mode = Mode::Browse;
         self.actions = actions::State::default();
         self.error = None;
@@ -196,6 +213,7 @@ impl State {
                 board,
                 selection: None,
                 parked: Default::default(),
+                search: String::new(),
             },
         );
         self.switch(Some(name));
@@ -272,6 +290,7 @@ impl State {
                 self.names.sort();
                 self.index_names();
                 self.install(board);
+                self.active.viewport.focus_add();
             }
             Input::Arrow { board, from, to } => {
                 let tab = self
@@ -386,6 +405,10 @@ fn finish_editing(root: &mut SplatRoot) {
 
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
+    // Cancel explicitly dismisses the search. A click on a card only parks it.
+    if matches!(state.mode, Mode::Search { .. }) {
+        state.actions = actions::State::default();
+    }
     if let Some(id) = state.tab().and_then(|tab| tab.selection.clone()) {
         if !matches!(state.mode, Mode::Search { .. } | Mode::Overview(_)) {
             state.active.viewport.return_to(&id);
@@ -393,7 +416,11 @@ fn cancel(root: &mut SplatRoot) {
             && state.active.viewport.title_visible(card)
         {
             state.active.viewport.resume(&id);
+        } else {
+            state.active.viewport.focus_add();
         }
+    } else if state.tab().is_some() {
+        state.active.viewport.focus_add();
     }
     state.reset();
 }
@@ -446,8 +473,6 @@ fn go_to(root: &mut SplatRoot, id: &str) {
     choose_card(root, id);
     if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
         root.pages.canvas.active.viewport.return_to(id);
-    } else if matches!(root.pages.canvas.mode, Mode::Form { .. }) {
-        viewport::reveal(root, id);
     }
 }
 
@@ -462,9 +487,45 @@ fn edit_card(root: &mut SplatRoot, id: &str) {
     }
 }
 
+/// Ctrl+N on World and the Add note button share their placement rule.
+pub(super) fn add_note(root: &mut SplatRoot) {
+    visit(root);
+    if matches!(
+        root.pages.canvas.mode,
+        Mode::Search {
+            placement: Placement::Add(_),
+            ..
+        }
+    ) {
+        root.pages.canvas.actions.refocus();
+    } else if let Some(board) = board(root) {
+        let room = root.pages.canvas.active.viewport.width();
+        let at = viewport::next_position(board, room);
+        search(root, Placement::Add(Some(at)));
+    } else if !matches!(root.pages.canvas.mode, Mode::Form { .. }) {
+        controls::name(root);
+    }
+}
+
 fn search(root: &mut SplatRoot, placement: Placement) {
     let state = &mut root.pages.canvas;
+    if let Mode::Search {
+        placement: Placement::Add(current),
+        ..
+    } = &mut state.mode
+        && let Placement::Add(point) = &placement
+    {
+        *current = *point;
+        state.actions.refocus();
+        return;
+    }
     state.reset();
+    if matches!(placement, Placement::Add(_))
+        && let Some(tab) = state.tab_mut()
+    {
+        let words = std::mem::take(&mut tab.search);
+        state.actions.resume(words);
+    }
     state.mode = Mode::Search {
         placement,
         preview: Box::new(state.active.viewport.preview()),
@@ -475,7 +536,23 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
     if connect_mode(root) {
         choose_card(root, id);
     } else {
+        // An outside move is a suggestion only. Never use the old title
+        // or a borrowed path as proof of the note's identity.
+        let suggestion = board(root)
+            .and_then(|b| b.card(id)?.note_id)
+            .and_then(|note| {
+                let (campaign, index) = super::world::world(root)?;
+                let item = &index.items[index.position(note)?];
+                (item.entry.id == note
+                    && index.campaign_file(campaign.id, &item.entry.path) == index.position(note)
+                    && crate::world::is_world(item)
+                    && index.duplicate_copies(item).is_none())
+                .then(|| item.entry.name.clone())
+            });
         search(root, Placement::Reconnect(id.to_owned()));
+        if let Some(name) = suggestion {
+            root.pages.canvas.actions.resume(name);
+        }
     }
 }
 
@@ -567,6 +644,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
                 && let Some(card) = board(root).and_then(|b| b.placement(&entry.path, entry.id))
             {
                 let id = card.id.clone();
+                root.pages.canvas.actions.placed();
                 go_to(root, &id);
                 return;
             }
@@ -596,6 +674,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
     };
     match result {
         Ok(id) => {
+            root.pages.canvas.actions.placed();
             if matches!(source, Source::Created(..)) {
                 choose_card(root, &id);
                 root.pages.canvas.mode = Mode::Editing(note::State::New);
@@ -636,7 +715,13 @@ pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> boo
 
 pub(super) fn visit(root: &mut SplatRoot) {
     let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
-    root.pages.canvas.visit(owner);
+    let state = &mut root.pages.canvas;
+    state.visit(owner);
+    if let Some(tab) = state.tab_mut()
+        && let Err(why) = tab.board.follow_write()
+    {
+        state.read_error = Some(why);
+    }
 }
 
 pub(super) fn render(

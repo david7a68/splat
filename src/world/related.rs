@@ -13,8 +13,6 @@ use std::{
 
 /// A group with more lines than this starts closed, so a page with many links stays short.
 const OPEN_LINES: usize = 8;
-/// More lines than this from one page are counted, not shown.
-const LINES_PER_PAGE: usize = 3;
 /// About two rows of a reader's width.
 const LINE_WIDTH: usize = 220;
 
@@ -215,16 +213,17 @@ pub struct LineFacts {
     pub label: String,
     pub text: String,
     pub heading: Option<String>,
+    pub source: super::lines::SourceLine,
 }
 
-/// One kind of page under From other notes: its title, its count of lines, whether it starts
-/// open, and each page with its lines and the count left out.
+/// Each page keeps all its excerpts. A reader takes only the slice on screen.
 #[derive(Clone)]
 pub struct FromGroup {
+    pub mentions: bool,
     pub title: String,
     pub count: usize,
     pub open: bool,
-    pub pages: Vec<(usize, String, Vec<LineFacts>, usize)>,
+    pub pages: Vec<(usize, String, Arc<[LineFacts]>)>,
 }
 
 /// Evidence from play. The line and the note it belongs to travel together, even
@@ -232,6 +231,7 @@ pub struct FromGroup {
 #[derive(Clone)]
 pub struct PlayedLine {
     pub source: usize,
+    pub origin: super::lines::SourceLine,
     pub name: String,
     pub words: String,
     pub heading: Option<String>,
@@ -250,7 +250,8 @@ pub struct RelatedFacts {
     pub members: Vec<(Option<String>, Vec<PageFacts>)>,
     pub history: Vec<(Option<String>, PageFacts)>,
     pub from: Vec<FromGroup>,
-    pub also: Vec<(usize, String)>,
+    /// Sources with a bare link or name and no excerpt to show.
+    pub also: Vec<(usize, String, bool)>,
 }
 
 fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
@@ -347,7 +348,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut names = vec![item.entry.name.to_lowercase()];
     names.extend(super::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
     type Pages<'a> = Vec<(usize, Vec<&'a Line>)>;
-    let mut groups: BTreeMap<(u8, String), Pages> = BTreeMap::new();
+    let mut groups: BTreeMap<(bool, (u8, String)), Pages> = BTreeMap::new();
     for page in mentions.chunk_by(|a, b| a.source == b.source) {
         let source = page[0].source;
         let said = listed.contains(&source);
@@ -379,32 +380,50 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
             })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
             .collect();
+        // A note can link here in one paragraph and use the same name
+        // in plain text in another. Classify each paragraph separately.
+        let from = &index.items[source];
+        let file = crate::lookup::NoteFile::of(&from.entry);
+        let linked = |line: &Line| {
+            line.resolved_targets(index, &file)
+                .any(|at| index.items[at].entry.id == item.entry.id)
+        };
         if lines.is_empty() {
             if !said && !prompted {
-                facts.also.push((source, source_name(index, item, source)));
+                let backlink = page
+                    .iter()
+                    .filter_map(|m| m.line)
+                    .any(|at| linked(&from.lines[at]));
+                facts
+                    .also
+                    .push((source, source_name(index, item, source), backlink));
             }
         } else {
-            groups
-                .entry(page_group(&index.items[source]))
-                .or_default()
-                .push((source, lines));
+            let (links, plain): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| linked(line));
+            for (mentions, lines) in [(false, links), (true, plain)] {
+                if !lines.is_empty() {
+                    groups
+                        .entry((mentions, page_group(from)))
+                        .or_default()
+                        .push((source, lines));
+                }
+            }
         }
     }
     facts.from = groups
         .into_iter()
-        .map(|((_, title), pages)| {
+        .map(|((mentions, (_, title)), pages)| {
             let count: usize = pages.iter().map(|(_, lines)| lines.len()).sum();
             FromGroup {
+                mentions,
                 title,
                 count,
                 open: count <= OPEN_LINES,
                 pages: pages
                     .into_iter()
                     .map(|(source, lines)| {
-                        let more = lines.len().saturating_sub(LINES_PER_PAGE);
                         let shown = lines
                             .iter()
-                            .take(LINES_PER_PAGE)
                             .map(|line| {
                                 let words = line.snippet(&names, LINE_WIDTH);
                                 let (label, text) = match &line.label {
@@ -418,10 +437,11 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                                     label,
                                     text,
                                     heading: line.heading.clone(),
+                                    source: line.source,
                                 }
                             })
                             .collect();
-                        (source, source_name(index, item, source), shown, more)
+                        (source, source_name(index, item, source), shown)
                     })
                     .collect(),
             }
@@ -471,6 +491,7 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
             let from = &index.items[source];
             PlayedLine {
                 source,
+                origin: from.lines[line].source,
                 line,
                 name: source_name(index, item, source),
                 words: from.lines[line].words(),

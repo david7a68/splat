@@ -29,7 +29,7 @@ use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
-use crate::world::{BUILTINS, UnmakeError, WorldDefinition};
+use crate::world::{BUILTINS, UnmakeError, WorldDefinition, WorldType};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -47,12 +47,26 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+mod suffix;
+
 /// The layer's width.
 const WIDTH: gpui::Pixels = px(320.0);
 /// More letters after `[[` than a name needs: the DM is writing, not choosing.
 const LONGEST_TYPED: usize = 64;
 /// Bound the variable part of a table command. Named commands match their full labels.
 const LONGEST_TABLE_COMMAND: usize = 24;
+
+/// A link inserted at the end of prose starts a new word. The separator
+/// belongs to the same edit so a single Undo also takes the space back.
+fn space_before_link(source: &str, at: usize) -> bool {
+    let (before, after) = source.split_at(at);
+    before.ends_with(|c: char| {
+        c.is_alphanumeric() || matches!(c, '.' | '?' | '!' | ',' | ':' | ';' | ']' | ')')
+    }) && (after.is_empty()
+        || after.starts_with(|c: char| {
+            c.is_whitespace() || matches!(c, '.' | '?' | '!' | ',' | ':' | ';' | ')' | ']')
+        }))
+}
 
 /// Selected words as a link takes them (Ctrl+K, `insert_link`).
 struct Chosen {
@@ -220,10 +234,9 @@ fn starts_command(words: &str, caret: usize) -> bool {
     before.next() == Some('/') && before.next().is_none_or(char::is_whitespace)
 }
 
-/// The words after `[[` while they can still be a name: one line, no `|`, `]]` or `[[`, not too
-/// long.
+/// A partial link may already have a heading, a block id or a label.
 fn link_words(typed: &str) -> Option<&str> {
-    (!typed.contains(['\n', '|'])
+    (!typed.contains(['\n', '\r'])
         && !typed.contains("]]")
         && !typed.contains("[[")
         && typed.chars().count() <= LONGEST_TYPED)
@@ -234,6 +247,7 @@ fn link_words(typed: &str) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Create(&'static WorldDefinition),
+    Types,
     Notes,
     Commands(bool),
 }
@@ -242,8 +256,11 @@ pub(crate) enum Mode {
 /// it in the last frame, and the mode; and how many notes the last search shows and found.
 pub(crate) struct LinkView {
     links: Option<NoteLinks>,
+    local: Option<Vec<String>>,
     mode: Mode,
     found: Cell<(usize, usize)>,
+    /// The original spelling, kept while the second search filters types.
+    title: String,
 }
 
 impl LinkView {
@@ -255,13 +272,25 @@ impl LinkView {
 /// A row: a note by its file, or a command.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LinkKey {
+    ChooseType,
+    Section(suffix::Section),
+    Type(WorldType),
     Note(NoteKey),
     Command(Command),
 }
 
 /// The rows the words found.
 pub(crate) enum Found {
-    Notes(Vec<usize>),
+    Sections(Vec<suffix::Section>),
+    Types {
+        builtin: Vec<WorldType>,
+        custom: crate::matching::choices::Found,
+        choices: Box<crate::matching::choices::ChoiceList<WorldType>>,
+    },
+    Notes {
+        hits: Vec<usize>,
+        query: String,
+    },
     Commands(Vec<Command>),
 }
 
@@ -288,9 +317,31 @@ impl PickerSource<LinkView> for Rows {
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
         match view.mode {
+            Mode::Types => {
+                let builtin = BUILTINS
+                    .iter()
+                    .filter(|definition| definition.key.contains(words))
+                    .map(WorldDefinition::kind)
+                    .collect();
+                let choices = Box::new(
+                    view.links
+                        .as_ref()
+                        .map(|links| links.custom_types())
+                        .unwrap_or_default(),
+                );
+                let custom = choices.find(words, &[]);
+                Found::Types {
+                    builtin,
+                    custom,
+                    choices,
+                }
+            }
             Mode::Create(_) => {
                 view.found.set((0, 0));
-                Found::Notes(Vec::new())
+                Found::Notes {
+                    hits: Vec::new(),
+                    query: words.to_owned(),
+                }
             }
             Mode::Commands(block) => Found::Commands(
                 commands(words, block)
@@ -299,46 +350,122 @@ impl PickerSource<LinkView> for Rows {
                     .collect(),
             ),
             Mode::Notes => {
+                let query = suffix::query(words, view.links.as_ref());
+                if let Some(found) = suffix::sections(view, query) {
+                    return found;
+                }
+                let words = query.name;
                 let (found, all) = match &view.links {
                     Some(links) if !words.is_empty() => {
                         let (mut hits, total) = links.find(words, BEST);
-                        // Notes and events come from separate indexes. Keep their order
-                        // within each tier, but put exact names before loose suggestions.
+                        // Hosts can combine several indexes. Keep their order within each tier.
                         hits.sort_by_cached_key(|&at| {
-                            let name = links.lower_name(at).unwrap_or_default();
-                            (name != words, !name.contains(words))
+                            links.completion_rank(at, words).unwrap_or((u8::MAX, false))
                         });
                         (hits, total)
                     }
                     _ => (Vec::new(), 0),
                 };
                 view.found.set((found.len(), all));
-                Found::Notes(found)
+                Found::Notes {
+                    hits: found,
+                    query: words.to_owned(),
+                }
             }
         }
     }
 
     fn count(&self, found: &Found) -> usize {
         match found {
-            Found::Notes(found) => found.len(),
+            Found::Sections(matches) => matches.len(),
+            Found::Types {
+                builtin, custom, ..
+            } => builtin.len() + custom.len(),
+            Found::Notes { hits, .. } => hits.len(),
             Found::Commands(found) => found.len(),
         }
     }
 
-    fn preselect_on_open(&self, view: &LinkView, found: &Found, words: &str) -> bool {
-        // Ctrl+K starts with the label. A typo or a hit in the body of a note
-        // is a suggestion, not a destination the user has chosen.
-        let Found::Notes(hits) = found else {
-            return true;
+    fn allow_create(&self, _: &LinkView, found: &Found, _: &str) -> bool {
+        match found {
+            Found::Sections(_) => false,
+            Found::Notes { query, .. } => {
+                !query.is_empty() && !crate::lookup::filters::Query::parse(query).filtered()
+            }
+            _ => true,
+        }
+    }
+
+    fn create_detail(&self, view: &LinkView, words: &str) -> Option<Detail> {
+        let (name, kind) = match view.mode {
+            Mode::Notes => (
+                suffix::query(words, view.links.as_ref()).name,
+                WorldType::NONE,
+            ),
+            Mode::Create(definition) => (words, definition.kind()),
+            _ => return None,
         };
-        hits.first()
-            .and_then(|&at| view.links.as_ref()?.lower_name(at))
-            .is_some_and(|name| name.contains(words))
+        let detail = view
+            .links
+            .as_ref()?
+            .destination(name, &kind)
+            .unwrap_or_else(|reason| reason);
+        Some(Detail::Words(detail.into()))
+    }
+
+    fn ranked(&self, found: &Found) -> bool {
+        matches!(found, Found::Notes { .. })
+    }
+
+    fn preselect(&self, view: &LinkView, found: &Found, _: &str, opened: bool) -> Option<usize> {
+        let Found::Notes { hits, query } = found else {
+            return Some(0);
+        };
+        let links = view.links.as_ref()?;
+        let rank = |&at: &usize| links.completion_rank(at, query);
+        let Some(first) = hits.first().and_then(rank) else {
+            // A prefilled label may be unrelated to the destination. Keep the
+            // suggestions open. Typed names can create even with prose hits.
+            return (!opened || hits.is_empty()).then_some(hits.len());
+        };
+        // Never decide between two equally good names, even across aliases.
+        (hits.get(1).and_then(rank) != Some(first)).then_some(0)
     }
 
     fn rows(&self, view: &LinkView, found: &Found, range: Range<usize>) -> Vec<PickerRow<LinkKey>> {
         let range = range.start.min(self.count(found))..range.end.min(self.count(found));
         match found {
+            Found::Sections(matches) => matches[range].iter().map(suffix::Section::row).collect(),
+            Found::Types {
+                builtin,
+                custom,
+                choices,
+            } => {
+                let Some(links) = &view.links else {
+                    return Vec::new();
+                };
+                let start = range.start.saturating_sub(builtin.len());
+                let end = range.end.saturating_sub(builtin.len());
+                let extra = choices
+                    .rows(custom, start..end)
+                    .into_iter()
+                    .map(|row| row.key);
+                builtin[range.start.min(builtin.len())..range.end.min(builtin.len())]
+                    .iter()
+                    .cloned()
+                    .chain(extra)
+                    .map(|kind| {
+                        let detail = links
+                            .destination(&view.title, &kind)
+                            .unwrap_or_else(|why| why);
+                        PickerRow {
+                            words: crate::world::type_label(&kind).into(),
+                            detail: Some(Detail::Words(detail.into())),
+                            key: LinkKey::Type(kind),
+                        }
+                    })
+                    .collect()
+            }
             Found::Commands(found) => found[range]
                 .iter()
                 .map(|&command| PickerRow {
@@ -355,19 +482,34 @@ impl PickerSource<LinkView> for Rows {
                     )),
                 })
                 .collect(),
-            Found::Notes(found) => {
+            Found::Notes { hits, query } => {
                 let Some(links) = &view.links else {
                     return Vec::new();
                 };
-                found[range]
+                let rank = |&at: &usize| links.completion_rank(at, query);
+                let tie = hits
+                    .first()
+                    .and_then(rank)
+                    .filter(|first| hits.get(1).and_then(rank) == Some(*first));
+                hits[range]
                     .iter()
                     .filter_map(|&at| {
                         #[cfg(test)]
                         ROWS_ASKED.with(|asked| asked.set(asked.get() + 1));
                         let row = links.row(at)?;
+                        let mut words = match links.matched_alias(at, query) {
+                            Some(alias) => format!("{} · {alias}", row.words).into(),
+                            None => row.words,
+                        };
+                        if tie.is_some()
+                            && rank(&at) == tie
+                            && let Some(kind) = links.note_type(at)
+                        {
+                            words = format!("{words} · {kind}").into();
+                        }
                         Some(PickerRow {
                             key: LinkKey::Note(row.key),
-                            words: row.words,
+                            words,
                             detail: row.detail,
                         })
                     })
@@ -378,12 +520,26 @@ impl PickerSource<LinkView> for Rows {
 
     fn position(&self, view: &LinkView, found: &Found, key: &LinkKey) -> Option<usize> {
         match (found, key) {
+            (Found::Sections(matches), LinkKey::Section(section)) => {
+                matches.iter().position(|other| other == section)
+            }
+            (
+                Found::Types {
+                    builtin,
+                    custom,
+                    choices,
+                },
+                LinkKey::Type(kind),
+            ) => builtin
+                .iter()
+                .position(|k| k == kind)
+                .or_else(|| Some(builtin.len() + choices.position(custom, kind)?)),
             (Found::Commands(found), LinkKey::Command(command)) => {
                 found.iter().position(|other| other == command)
             }
-            (Found::Notes(found), LinkKey::Note(key)) => {
+            (Found::Notes { hits, .. }, LinkKey::Note(key)) => {
                 let at = view.links.as_ref()?.place(key)?;
-                found.iter().position(|&other| other == at)
+                hits.iter().position(|&other| other == at)
             }
             _ => None,
         }
@@ -392,6 +548,8 @@ impl PickerSource<LinkView> for Rows {
 
 /// Where the picker is.
 enum Stage {
+    /// A name from the note or the selection's search. Typing now filters types.
+    Types { name: String, shown: Option<String> },
     /// A new title over a slash command or a session task. Only a task becomes the summary.
     Create {
         definition: &'static WorldDefinition,
@@ -407,6 +565,7 @@ enum Stage {
     Selection {
         shown: String,
         selected: Range<usize>,
+        changing: bool,
     },
     /// `Generate NPC`: the NPC rolled (or why none was), to save and link at the range's start.
     Npc(Result<NpcCard, String>),
@@ -438,6 +597,10 @@ impl Picker {
 /// An open picker.
 struct Open {
     stage: Stage,
+    /// This creation owns its chosen place, including an explicit Clear.
+    place: Option<Rc<Cell<Option<uuid::Uuid>>>>,
+    /// Keep the heading or block id when changing a link or choosing a note type.
+    heading: Option<String>,
     /// The bytes a pick writes over, kept for the words now (`links_check` keeps it current).
     range: Stamped<Range<NoteByte>>,
     /// What a link there is part of (a table writes `\|`).
@@ -464,6 +627,8 @@ impl Drop for Open {
 pub(in crate::gui::kit::note_editor) struct Links {
     view: Option<Entity<LinkView>>,
     open: Option<Open>,
+    /// The caret is outside the link for typing. Only Follow may step back into it.
+    just_written: Option<Stamped<NoteByte>>,
     /// The notes this editor's picker made, each with its Undo (`links_unmake`), shown under
     /// the note. Each is the result of its own note's make: it ends at its Undo, and the next
     /// make clears only the lines whose Undo ended. They go with the editor (the session).
@@ -546,6 +711,12 @@ enum MadeStage {
 }
 
 impl Links {
+    pub(super) fn just_written(&self, model: &NoteModel) -> Option<usize> {
+        let end = *model.read(self.just_written.as_ref()?)?;
+        let selection = model.selection()?;
+        (selection.head == end && selection.range().is_empty()).then_some(end.get())
+    }
+
     /// A change inside the link collapses its range. Never search for another
     /// occurrence of the same link, even after Undo or a reload.
     pub(super) fn follow(&mut self, now: &Snapshot) {
@@ -643,8 +814,10 @@ impl NoteState {
             None => {
                 self.links_state.view = Some(cx.new(|_| LinkView {
                     links: Some(links),
+                    local: None,
                     mode: Mode::Notes,
                     found: Cell::new((0, 0)),
+                    title: String::new(),
                 }));
             }
         }
@@ -713,21 +886,74 @@ impl NoteState {
         true
     }
 
-    /// Ctrl+K belongs to the note whenever words are selected. With a caret alone
-    /// the shortcut opens Lookup.
+    /// A click on a warning and Change link start from the same link. Bring
+    /// this block into the editor before anchoring the picker to it.
+    pub(crate) fn change_link(
+        &mut self,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.note.composing(window, cx) {
+            return false;
+        }
+        let found = self.dm(window, cx, |model, _, _| {
+            let (link, label) = model.link_around(at..at)?;
+            let caret = model.caret(label.start);
+            model.set_selection(caret);
+            model.resume_cell();
+            Some(link.start)
+        });
+        let Some(at) = found else { return false };
+        self.keyboard_to_note(window, cx);
+        self.choose_destination(at, cx)
+    }
+
+    fn choose_destination(&mut self, at: usize, cx: &mut Context<Self>) -> bool {
+        let model = self.note.read();
+        let Some((range, label)) = model.link_around(at..at) else {
+            return false;
+        };
+        let Some(context) = model.link_context_for(&range) else {
+            return false;
+        };
+        let Some(selection) = model.selection() else {
+            return false;
+        };
+        let shown = slice(model.source(), label).to_owned();
+        self.start_selection(
+            Chosen {
+                range,
+                shown,
+                selected: selection.range(),
+            },
+            context,
+            cx,
+        )
+    }
+
+    pub(super) fn remove_link(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.note.read();
+        if let Some((link, label)) = model.link_around(at..at) {
+            let words = slice(model.source(), label).to_owned();
+            self.write_exact(link, &words, LinkEdit::Insert, window, cx);
+            self.keyboard_to_note(window, cx);
+        }
+    }
+
+    /// Ctrl+K changes a link at the caret or links a selection. In plain
+    /// text with no selection the shortcut opens Lookup.
     /// The explicit Link button also accepts a caret. Its field holds the query
     /// until a choice, so cancelling leaves the draft and its history intact.
     pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
-        let Some((
-            Chosen {
-                range,
-                shown,
-                selected,
-            },
-            context,
-        )) = link_choice(model, at_caret)
-        else {
+        if let Some(selection) = model.selection()
+            && selection.range().is_empty()
+            && model.link_around(selection.range()).is_some()
+        {
+            return self.choose_destination(selection.head.get(), cx);
+        }
+        let Some((chosen, context)) = link_choice(model, at_caret) else {
             if !at_caret && model.selection().is_some_and(|s| !s.range().is_empty()) {
                 self.links_state.refused = Some(LINK_SELECTION.to_owned());
                 cx.notify();
@@ -735,19 +961,48 @@ impl NoteState {
             }
             return false;
         };
+        self.start_selection(chosen, context, cx)
+    }
+
+    fn start_selection(
+        &mut self,
+        chosen: Chosen,
+        context: LinkContext,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Chosen {
+            range,
+            shown,
+            selected,
+        } = chosen;
+        let model = self.note.read();
         if self.links_state.refused.as_deref() == Some(LINK_SELECTION) {
             self.links_state.refused = None;
         }
+        let destination = suffix::destination(
+            model.source(),
+            range.start,
+            self.links.from.as_ref(),
+            self.links_source(cx).as_ref(),
+        );
+        let changing = destination.is_some();
+        let (words, heading) = destination.unwrap_or_else(|| (shown.clone(), None));
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
-        let words = shown.clone();
-        self.links_open(Stage::Selection { shown, selected }, range, context, cx);
-        if let Some(list) = self
-            .links_state
-            .open
-            .as_ref()
-            .and_then(|open| open.list.as_ref())
-        {
-            list.set_words(&words, cx);
+        self.links_open(
+            Stage::Selection {
+                shown,
+                selected,
+                changing,
+            },
+            range,
+            context,
+            cx,
+        );
+        if let Some(open) = self.links_state.open.as_mut() {
+            open.heading = heading;
+            if let Some(list) = &open.list {
+                list.set_words(&words, cx);
+            }
         }
         true
     }
@@ -767,9 +1022,24 @@ impl NoteState {
             focus: cx.focus_handle(),
         };
         let list = self.links_list(&stage, picker.clone(), cx);
-        let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Create { .. });
+        let place = matches!(stage, Stage::Create { .. } | Stage::Types { .. }).then(|| {
+            let repair =
+                self.links_state.open.as_ref().is_some_and(|open| {
+                    matches!(open.stage, Stage::Selection { changing: true, .. })
+                });
+            Rc::new(Cell::new(
+                self.links_source(cx)
+                    .and_then(|links| links.proposed_place(repair, cx)),
+            ))
+        });
+        let focus_field = matches!(
+            stage,
+            Stage::Selection { .. } | Stage::Create { .. } | Stage::Types { .. }
+        );
         self.links_state.open = Some(Open {
             stage,
+            place,
+            heading: None,
             range,
             context,
             list,
@@ -789,32 +1059,44 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
+            Stage::Types { .. } => Mode::Types,
             Stage::Link | Stage::Selection { .. } => Mode::Notes,
             Stage::Create { definition, .. } => Mode::Create(definition),
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Npc(_) => return None,
         };
         let view = self.links_state.view.clone()?;
-        view.update(cx, |view, _| view.mode = mode);
+        view.update(cx, |view, _| {
+            view.mode = mode;
+            view.local = matches!(stage, Stage::Selection { .. })
+                .then(|| crate::gui::links::anchors(self.note.read().source()));
+            view.found.set((0, 0));
+            if let Stage::Types { name, .. } = stage {
+                view.title.clone_from(name);
+            }
+        });
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
+            Mode::Types => ("note-types", "Note types"),
             Mode::Create(definition) => ("note-entry", definition.prompt),
             Mode::Commands(_) => ("note-commands", "Commands"),
         };
-        let list = Hosted::new(
+        let types = picker.clone();
+        let list = Hosted::with_search_words(
             id,
             name,
             (Rows, view),
             match mode {
                 Mode::Notes => Some("Create".into()),
                 Mode::Create(definition) => Some(definition.command.into()),
-                Mode::Commands(_) => None,
+                Mode::Commands(_) | Mode::Types => None,
             },
             // The pick acts once the list's own update ends: it reads the list's view.
-            move |_, pick, window, cx| {
+            move |_, pick, words, window, cx| {
                 let picker = picker.clone();
+                let words = words.trim().to_owned();
                 window.defer(cx, move |window, cx| {
-                    picker.update(cx, |state, cx| state.links_pick(pick, window, cx));
+                    picker.update(cx, |state, cx| state.links_pick(pick, words, window, cx));
                 });
                 super::super::super::picker::Answer::Took
             },
@@ -822,7 +1104,18 @@ impl NoteState {
         );
         Some(match mode {
             Mode::Commands(_) => list.compact().wrap_arrows(cx),
-            Mode::Notes | Mode::Create(_) => list,
+            Mode::Notes => {
+                list.create_alternate("Create by type…", move |_, words, window, cx| {
+                    let picker = types.clone();
+                    let words = words.trim().to_owned();
+                    window.defer(cx, move |window, cx| {
+                        picker.update(cx, |state, cx| {
+                            state.links_pick(Pick::Row(LinkKey::ChooseType), words, window, cx)
+                        });
+                    });
+                })
+            }
+            Mode::Types | Mode::Create(_) => list.stacked(),
         })
     }
 
@@ -838,6 +1131,9 @@ impl NoteState {
     /// card: the words did not change (and for Ctrl+K the selection is the range). The rows
     /// follow the typed words.
     pub(super) fn links_check(&mut self, cx: &mut Context<Self>) {
+        if self.links_state.just_written(self.note.read()).is_none() {
+            self.links_state.just_written = None;
+        }
         if self.links_state.refused.as_deref() == Some(LINK_SELECTION)
             && self
                 .note
@@ -870,7 +1166,9 @@ impl NoteState {
                 .and_then(|view| view.read(cx).held_npc())
                 .filter(|current| current.id == card.id)
                 .and_then(|_| model.read(&open.range).cloned()),
-            Stage::Create { .. } | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
+            Stage::Create { .. } | Stage::Types { .. } | Stage::Npc(Err(_)) => {
+                model.read(&open.range).cloned()
+            }
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
@@ -887,7 +1185,10 @@ impl NoteState {
             Stage::Command(block) => held
                 .strip_prefix('/')
                 .filter(|typed| !commands(typed, *block).is_empty()),
-            Stage::Create { .. } | Stage::Selection { .. } | Stage::Npc(_) => Some(""),
+            Stage::Create { .. }
+            | Stage::Types { .. }
+            | Stage::Selection { .. }
+            | Stage::Npc(_) => Some(""),
         }
         .map(str::to_owned);
         let Some(typed) = typed else {
@@ -895,6 +1196,13 @@ impl NoteState {
             return;
         };
         open.range = model.stamp(range);
+        if typed.starts_with('#')
+            && let Some(view) = &self.links_state.view
+            && view.read(cx).local.is_none()
+        {
+            let anchors = crate::gui::links::anchors(words);
+            view.update(cx, |view, _| view.local = Some(anchors));
+        }
         if matches!(open.stage, Stage::Link | Stage::Command(_))
             && let Some(list) = &open.list
         {
@@ -912,7 +1220,13 @@ impl NoteState {
 
     /// The DM chose a row, or `Create`. Nothing is written when the range no longer holds (a
     /// press on a row drawn before a change).
-    fn links_pick(&mut self, pick: Pick<LinkKey>, window: &mut Window, cx: &mut Context<Self>) {
+    fn links_pick(
+        &mut self,
+        pick: Pick<LinkKey>,
+        words: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(links) = self.links_source(cx) else {
             return;
         };
@@ -920,21 +1234,90 @@ impl NoteState {
             self.links_close(cx);
             return;
         };
-        let Some(open) = &self.links_state.open else {
+        let Some(open) = &mut self.links_state.open else {
             return;
         };
+        let query = links.link_text(&words);
+        if matches!(
+            open.stage,
+            Stage::Link
+                | Stage::Selection {
+                    changing: false,
+                    ..
+                }
+        ) || matches!(open.stage, Stage::Selection { .. }) && query.heading.is_some()
+        {
+            open.heading = query.heading.map(str::to_owned);
+        }
         let context = open.context;
         let shown = match &open.stage {
             Stage::Selection { shown, .. } if !shown.is_empty() => Some(shown.clone()),
+            Stage::Link if words.contains('|') => splat::content::links::Inside::of(&words)
+                .label
+                .map(str::to_owned),
+            Stage::Link => match &pick {
+                Pick::Row(
+                    LinkKey::Note(key)
+                    | LinkKey::Section(suffix::Section {
+                        file: Some(key), ..
+                    }),
+                ) if links
+                    .place(key)
+                    .and_then(|at| links.name_match(at, &query.name.to_lowercase()))
+                    == Some((0, true)) =>
+                {
+                    Some(query.name.to_owned())
+                }
+                _ => None,
+            },
             _ => None,
         };
         match pick {
-            Pick::Row(LinkKey::Note(key)) => match links.link(&key, shown.as_deref(), context) {
-                Ok(link) => {
-                    self.links_write(link.text(), window, cx);
+            Pick::Row(LinkKey::ChooseType) => {
+                let name = query.name.to_owned();
+                self.links_restage(Stage::Types { name, shown }, range, cx);
+            }
+            Pick::Row(LinkKey::Type(kind)) => {
+                let Stage::Types { name, shown } = &open.stage else {
+                    return;
+                };
+                let made = Made::Entry {
+                    kind,
+                    name: name.clone(),
+                    shown: shown.clone(),
+                    place: open.place.as_ref().and_then(|place| place.get()),
+                    summary: String::new(),
+                };
+                self.links_make(made, window, cx);
+            }
+            Pick::Row(LinkKey::Note(key)) => {
+                let result = match open.heading.as_deref() {
+                    Some(heading) => links.section_link(&key, heading, shown.as_deref(), context),
+                    None => links
+                        .link(&key, shown.as_deref(), context)
+                        .map(|link| link.text().to_owned()),
+                };
+                match result {
+                    Ok(link) => self.links_write(&link, window, cx),
+                    Err(why) => self.links_error(why, cx),
                 }
-                Err(why) => self.links_error(why, cx),
-            },
+            }
+            Pick::Row(LinkKey::Section(section)) => {
+                let result = match section.file {
+                    Some(key) => {
+                        links.section_link(&key, &section.anchor, shown.as_deref(), context)
+                    }
+                    None => {
+                        let base = shown
+                            .map_or_else(|| "[[]]".to_owned(), |label| format!("[[|{label}]]"));
+                        crate::gui::links::with_section(&base, &section.anchor, context)
+                    }
+                };
+                match result {
+                    Ok(link) => self.links_write(&link, window, cx),
+                    Err(why) => self.links_error(why, cx),
+                }
+            }
             Pick::Create(name) => {
                 let made = match &open.stage {
                     Stage::Create {
@@ -943,9 +1326,14 @@ impl NoteState {
                     } => Made::Entry {
                         kind: definition.kind(),
                         name,
+                        shown: None,
+                        place: open.place.as_ref().and_then(|place| place.get()),
                         summary: summary.clone(),
                     },
-                    _ => Made::Note { name, shown },
+                    _ => Made::Note {
+                        name: query.name.to_owned(),
+                        shown,
+                    },
                 };
                 self.links_make(made, window, cx);
             }
@@ -1064,20 +1452,40 @@ impl NoteState {
             Ok(new) => new,
             Err(error) => return self.links_error(error, cx),
         };
+        if let Some(heading) = &open.heading {
+            new.link = match crate::gui::links::with_section(&new.link, heading, open.context) {
+                Ok(link) => link,
+                Err(error) => return self.links_error(error, cx),
+            };
+        }
+        // When Create fills the exact path in an existing link, its original
+        // spelling is already correct. A bare replacement for ../Gate could
+        // point to another Gate. Keep Markdown escapes and the label too.
+        if matches!(
+            open.stage,
+            Stage::Selection { changing: true, .. } | Stage::Types { .. }
+        ) && let Made::Note { name, .. } | Made::Entry { name, .. } = &new.made
+            && name.contains('/')
+            && let Some(range) = self.links_range()
+            && let Some((original, _)) = suffix::destination(
+                self.note.read().source(),
+                range.start,
+                self.links.from.as_ref(),
+                Some(&links),
+            )
+            && original == *name
+        {
+            new.link = slice(self.note.read().source(), range).to_owned();
+        }
         // Resume needs no typed /gen prefix. At the end of a word or sentence,
         // save its separator in the same edit as the link so Undo takes back both.
         if saved.is_some()
             && open.context == LinkContext::Prose
             && let Some(range) = self.links_range()
             && range.is_empty()
+            && space_before_link(self.note.read().source(), range.start)
         {
-            let (before, after) = self.note.read().source().split_at(range.start);
-            if before.ends_with(|c: char| {
-                c.is_alphanumeric() || matches!(c, '.' | '?' | '!' | ',' | ':' | ';')
-            }) && (after.is_empty() || after.starts_with(char::is_whitespace))
-            {
-                new.link.insert(0, ' ');
-            }
+            new.link.insert(0, ' ');
         }
         let Some(WrittenLink {
             base,
@@ -1091,6 +1499,7 @@ impl NoteState {
         };
         match links.make(&new, cx) {
             Ok(made) => {
+                self.remember_link(range.end);
                 if let Some(id) = saved {
                     links.npc_action(NpcAction::Saved(id));
                 }
@@ -1133,7 +1542,11 @@ impl NoteState {
         let model = self.note.read();
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
         if let Some(open) = &self.links_state.open {
+            let heading = open.heading.clone();
             self.links_open(stage, range, open.context, cx);
+            if let Some(next) = &mut self.links_state.open {
+                next.heading = heading;
+            }
         }
     }
 
@@ -1147,8 +1560,15 @@ impl NoteState {
     /// The link goes in place of the picker's range, as one step of its own, and the picker
     /// closes; the note keeps the keyboard.
     fn links_write(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.links_write_keep(link, window, cx);
+        if let Some(written) = self.links_write_keep(link, window, cx) {
+            self.remember_link(written.range.end);
+        }
         self.links_close(cx);
+    }
+
+    fn remember_link(&mut self, end: usize) {
+        let model = self.note.read();
+        self.links_state.just_written = Some(model.stamp(model.byte(end)));
     }
 
     /// `text` in place of the picker's range, as one step of its own (`Exact::Pick`): where it
@@ -1231,7 +1651,15 @@ impl NoteState {
             // insert_place replaces the selection. Keep words a link cannot show.
             return Err(LINK_SELECTION.to_owned());
         } else {
-            (model.insert_place(), None)
+            let mut place = model.insert_place();
+            if place.before.is_empty()
+                && place.then.is_empty()
+                && model.link_context_for(&place.range) == Some(LinkContext::Prose)
+                && space_before_link(model.source(), place.range.start)
+            {
+                place.before = " ";
+            }
+            (place, None)
         };
         self.insert_with(place, window, cx, |links, context| {
             links.link(key, shown.as_deref(), context)
@@ -1260,10 +1688,14 @@ impl NoteState {
         })?;
         let link = write(&links, context)?;
         let written = format!("{before}{}{then}", link.text());
+        let end = range.start + written.len();
         if self
             .write_exact(range, &written, LinkEdit::Insert, window, cx)
             .is_some()
         {
+            if then.is_empty() {
+                self.remember_link(end);
+            }
             Ok(())
         } else {
             Err("The note changed as the link went in, so nothing was written.".to_owned())
@@ -1662,6 +2094,9 @@ pub(super) fn key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: 
                 return false;
             };
             list.key(&stroke, window, cx)
+                || (stroke.key == "enter"
+                    && !list.words(cx).trim().is_empty()
+                    && list.count(cx) > 0)
         }
         Some((None, true)) if stroke == "enter" => {
             state.update(cx, |state, cx| state.links_save_npc(window, cx));
@@ -1947,8 +2382,11 @@ pub(super) fn layer(
             },
             can_undo_reroll: matches!(&open.stage, Stage::Npc(Ok(npc)) if npc.draft.borrow().can_undo()),
             picker: open.picker.clone(),
-            field: matches!(open.stage, Stage::Selection { .. } | Stage::Create { .. })
-                .then_some(open.focus_field),
+            field: matches!(
+                open.stage,
+                Stage::Selection { .. } | Stage::Create { .. } | Stage::Types { .. }
+            )
+            .then_some(open.focus_field),
             loading,
             empty: false,
         };
@@ -1965,10 +2403,30 @@ pub(super) fn layer(
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
         let prompt = match state.read(cx).links_state.open.as_ref().map(|o| &o.stage) {
+            Some(Stage::Types { .. }) => "Find a type",
+            Some(Stage::Selection { changing: true, .. }) => "Choose existing",
             Some(Stage::Create { definition, .. }) => definition.prompt,
             _ => "Find a note",
         };
         column = column.child(list.field(prompt, focus, cx));
+    }
+    let place = state
+        .read(cx)
+        .links_state
+        .open
+        .as_ref()
+        .and_then(|open| open.place.clone());
+    let creating = place.is_some();
+    if let Some(place) = place
+        && let Some(links) = state.read(cx).links_source(cx)
+        && let Some(menu) = links.place_picker(child("place"), place, cx)
+    {
+        column = column.child(
+            crate::gui::kit::h_flex()
+                .gap(S)
+                .child(crate::gui::kit::secondary_text("Place"))
+                .child(div().flex_1().min_w_0().child(menu)),
+        );
     }
     let words_empty = shown
         .list
@@ -1984,6 +2442,16 @@ pub(super) fn layer(
     ) {
         (Some(rows), _) => {
             column = column.child(rows);
+            if !commands
+                && !words_empty
+                && shown.list.as_ref().is_some_and(|list| !list.has_active(cx))
+            {
+                column = column.child(crate::gui::kit::text(
+                    Type::Small,
+                    c.muted,
+                    "Use the arrow keys to choose a row.",
+                ));
+            }
             if let Some(list) = &shown.list
                 && !words_empty
                 && state
@@ -2138,6 +2606,14 @@ pub(super) fn layer(
                 Some("Reading the campaign’s notes…".to_owned())
             } else if shown.empty {
                 Some("Type a name, a heading or words from a note.".to_owned())
+            } else if state
+                .read(cx)
+                .links_state
+                .open
+                .as_ref()
+                .is_some_and(|open| matches!(open.stage, Stage::Types { .. }))
+            {
+                Some(crate::design::no_matches("types"))
             } else if shown.list.is_some() {
                 Some(crate::design::no_matches("notes"))
             } else {
@@ -2168,17 +2644,20 @@ pub(super) fn layer(
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default();
         })
-        .w(if matches!(shown.npc, Some(Ok(_))) {
+        .w(if creating || matches!(shown.npc, Some(Ok(_))) {
             theme::FORM_WIDTH
         } else {
             WIDTH
         })
         .px(S)
         .py(if commands { theme::FOCUS_WIDTH } else { S })
-        // Escape anywhere in the layer (its search field, its list, a button of the NPC card)
-        // closes it and gives the note the keyboard back.
+        // Escape in the Place picker belongs to that picker first. Otherwise close
+        // this layer and give the note the keyboard back.
         .capture_key_down(move |event, window, cx| {
-            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+            if event.keystroke.key == "escape"
+                && !event.keystroke.modifiers.modified()
+                && !crate::gui::kit::menu::any_open(window, cx)
+            {
                 escapes.update(cx, |state, cx| state.links_dismiss(window, cx));
                 cx.stop_propagation();
             }

@@ -13,6 +13,10 @@ pub(super) struct Browser {
 }
 
 impl Host for Browser {
+    fn page_focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     fn gallery(&self) -> &Gallery {
         &self.samples
     }

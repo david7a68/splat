@@ -41,6 +41,8 @@ pub(super) struct Samples {
     query: String,
     matches: Vec<usize>,
     list: kit::KeyList,
+    preview_find: kit::FindHandle,
+    preview_scroll: gpui::ScrollHandle,
     selected: usize,
     saved: Settings,
     draft: Settings,
@@ -55,7 +57,7 @@ impl Default for Samples {
                 place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
-                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow belongs to an old friend.\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
+                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
                 ).into(),
             }
         }).collect::<Vec<_>>();
@@ -71,6 +73,8 @@ impl Default for Samples {
             notes,
             query: String::new(),
             list: kit::KeyList::default(),
+            preview_find: kit::FindHandle::default(),
+            preview_scroll: gpui::ScrollHandle::new(),
             selected: 0,
             draft: saved.clone(),
             saved,
@@ -273,9 +277,25 @@ pub(super) fn editor<V: Host>(
             .child(editor),
     );
     if wide {
+        let find = samples.preview_find.clone();
         let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
-            .header(kit::heading(kit::Heading::Panel("Preview"), true))
-            .child(kit::markdown(("g-read", index), note.words.clone()).read_note());
+            .header(
+                kit::h_flex()
+                    .justify_between()
+                    .child(kit::heading(kit::Heading::Panel("Preview"), true))
+                    .child(
+                        kit::IconButton::new("g-find-preview", icons::SEARCH, "Find in preview")
+                            .on_click(move |_, window, cx| find.open(window, cx)),
+                    ),
+            )
+            .scroll(&samples.preview_scroll)
+            .find(&samples.preview_find, "Find in preview")
+            .child(
+                kit::markdown(("g-read", index), note.words.clone())
+                    .read_note()
+                    .jump_in(&samples.preview_scroll)
+                    .find(&samples.preview_find),
+            );
         detail = detail.child(div().w(FORM_WIDTH).h_full().child(reader));
     }
     kit::ListDetail::preview(

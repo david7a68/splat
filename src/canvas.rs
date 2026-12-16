@@ -7,45 +7,16 @@ use crate::design::results::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use splat_campaign::changes::Receipt;
 use splat_campaign::file_batch::{Change, FileAct};
 use splat_content::file_fault::FileFault;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
-const FOLDER: &str = "Canvases";
-
-/// Discover only names here. A broken canvas can still have its own tab.
-pub fn list(root: &Path) -> Result<Vec<String>, String> {
-    let folder = root.join(FOLDER);
-    let entries = match fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(FileFault::read(&folder, &error).message()),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| FileFault::read(&folder, &error).message())?;
-        if let Some(name) = entry
-            .file_name()
-            .to_str()
-            .and_then(|s| s.strip_suffix(".canvas"))
-            && !name.is_empty()
-        {
-            names.push(name.to_owned());
-        }
-    }
-    names.sort();
-    Ok(names)
-}
-
-fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    if name.is_empty() || name.contains(['/', '\\', ':']) {
-        return Err("Choose a canvas name without a folder.".into());
-    }
-    Ok(root.join(FOLDER).join(format!("{name}.canvas")))
-}
+pub use splat_content_ui::world::canvas::{list, path};
 
 /// A JSON Canvas node ID is local to the file. A typed World note can
 /// additionally identify itself if another file takes its former path.
@@ -191,6 +162,7 @@ impl FileResult for Saved {
 pub struct Board {
     name: String,
     path: PathBuf,
+    seen: Arc<Receipt>,
     bytes: Vec<u8>,
     layout: Revised<Layout>,
     saved: Results<ThisCanvas, Saved>,
@@ -215,9 +187,11 @@ impl Board {
     }
 
     fn empty(root: &Path, name: &str) -> Result<Self, String> {
+        let path = path(root, name)?;
         Ok(Self {
             name: name.to_owned(),
-            path: path(root, name)?,
+            seen: Receipt::watch(&path),
+            path,
             bytes: Vec::new(),
             layout: Revised::default(),
             saved: Results::new(),
@@ -228,6 +202,7 @@ impl Board {
     /// Call on reopening a tab. A failed read leaves the last good layout in
     /// place. Its bytes still guard any subsequent edit.
     pub fn refresh(&mut self) -> Result<bool, String> {
+        self.seen = Receipt::watch(&self.path);
         let bytes = fs::read(&self.path)
             .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))
             .map_err(|error| FileFault::read(&self.path, &error).message())?;
@@ -240,6 +215,15 @@ impl Board {
         self.bytes = bytes;
         self.warning = None;
         Ok(true)
+    }
+
+    /// A World rename or its Undo can change this file while the tab stays open.
+    /// Check one receipt per frame. Only a completed write causes a disk read.
+    pub fn follow_write(&mut self) -> Result<(), String> {
+        if self.seen.ended() {
+            self.refresh()?;
+        }
+        Ok(())
     }
 
     pub fn name(&self) -> &str {
@@ -305,6 +289,7 @@ impl Board {
             }
         };
         self.warning = warning;
+        self.seen = Receipt::watch(&self.path);
         let Some(bytes) = &saved.act.files()[0].before else {
             return Ok(true);
         };
@@ -330,6 +315,7 @@ impl Board {
         }])
         .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))?;
         self.warning = act.warning().map(str::to_owned);
+        self.seen = Receipt::watch(&self.path);
         self.saved.record(Saved { act, verb, object });
         self.layout = Revised::new(layout);
         self.bytes = bytes;
@@ -466,7 +452,10 @@ mod tests {
         }"#;
         outside::write(&board.path, before).unwrap();
         board.refresh().unwrap();
+        let mut open = Board::open(root.path(), "River").unwrap();
         board.reconnect("a", "Places/Bank.md", None).unwrap();
+        open.follow_write().unwrap();
+        assert_eq!(open.card("a").unwrap().file, "Places/Bank.md");
         let mut expected: Value = serde_json::from_str(before).unwrap();
         expected["nodes"][1]["file"] = "Places/Bank.md".into();
         expected["nodes"][1]
@@ -486,6 +475,8 @@ mod tests {
             .ticket_for_caller_test();
         let other = Board::create(root.path(), "Vote").unwrap();
         board.undo(ticket).unwrap();
+        open.follow_write().unwrap();
+        assert_eq!(open.card("a").unwrap().file, "Gone.md");
         assert_eq!(
             (
                 fs::read(&board.path).unwrap(),

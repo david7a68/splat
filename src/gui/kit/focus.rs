@@ -87,6 +87,13 @@ pub fn note_focus(window: &Window, cx: &mut App) {
     seen.page_ask = None;
 }
 
+/// A pane that restores its scroll on return has already chosen what to show.
+/// Its focus ring comes back without asking the parent to scroll it again.
+pub(super) fn restored(focus: &FocusHandle, window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    cx.default_global::<Focus>().0.entry(id).or_default().last = Some(focus.downgrade());
+}
+
 /// The control with the keyboard comes into view in the next frame, though no key moved the
 /// keyboard: a Tab in a layer whose only Tab stop its scroll took out of view (`kit::menu`).
 pub(super) fn show_again(window: &mut Window, cx: &mut App) {

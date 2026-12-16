@@ -923,8 +923,8 @@ impl EventNames {
         self.serial
     }
 
-    /// The `best` events whose name holds `words`, the latest in story order first, and how
-    /// many hold them: places for `event`. It reads the name index.
+    /// Rank the matching names before limiting them. Within a tier, give the
+    /// latest in story order first. Return places for `event` and the full count.
     pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
         let words = words.trim().to_lowercase();
         if words.is_empty() {
@@ -932,8 +932,18 @@ impl EventNames {
         }
         let shown = self.names.holding(&words);
         let all = shown.len();
-        let found = (0..all).rev().take(best).filter_map(|row| shown.at(row));
-        (found.collect(), all)
+        let mut found: Vec<_> = (0..all)
+            .filter_map(|row| {
+                let at = shown.at(row)?;
+                Some((self.names.name_rank(at, &words)?, std::cmp::Reverse(at)))
+            })
+            .collect();
+        if found.len() > best {
+            found.select_nth_unstable(best);
+            found.truncate(best);
+        }
+        found.sort_unstable();
+        (found.into_iter().map(|(_, at)| at.0).collect(), all)
     }
 
     /// The event at place `at`.
@@ -3283,6 +3293,16 @@ mod tests {
         book.edit_event(&id, |event| event.title = "Ford".into());
         assert_eq!(names.find("Ford", 1).1, 0);
         assert_eq!(book.event_names().find("Ford", 1).1, 1);
+        let crossing = book.add(Kind::Travel, None);
+        book.edit_event(&crossing, |event| event.title = "Ford crossing".into());
+        let names = book.event_names();
+        let (best, count) = names.find("Ford", 1);
+        assert_eq!(count, 2);
+        assert_eq!(
+            best,
+            [names.place(&id).unwrap()],
+            "rank the exact event before limiting results"
+        );
     }
 
     #[test]

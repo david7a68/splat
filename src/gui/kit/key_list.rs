@@ -32,11 +32,31 @@ pub(super) fn walking(window: &Window) -> bool {
         .any(|context| context.contains(WALKS))
 }
 
+/// An implicit search result can change when files arrive. A deliberate
+/// choice follows its object, even if another row would now rank higher.
+#[derive(Clone, Copy, Default)]
+enum ActiveRow {
+    #[default]
+    None,
+    Suggested(Option<usize>),
+    Chosen(usize),
+}
+
+impl ActiveRow {
+    fn row(self) -> Option<usize> {
+        match self {
+            Self::None => None,
+            Self::Suggested(row) => row,
+            Self::Chosen(row) => Some(row),
+        }
+    }
+}
+
 /// A key list's state: its scroll and its active row. The one owner of both.
 #[derive(Default)]
 pub struct KeyList {
     scroll: UniformListScrollHandle,
-    active: Option<usize>,
+    active: ActiveRow,
     pub(super) wrap_arrows: bool,
     focus: Option<FocusHandle>,
     /// A page list's objects (`Keys::rows`), kept apart so a list stays small in a page's state.
@@ -201,7 +221,7 @@ impl KeyList {
 
     /// A measured list can only give focus to a row it draws.
     fn visible_active(&self) -> Option<usize> {
-        let row = self.active?;
+        let row = self.active.row()?;
         let list = self.objects.measured.as_ref()?;
         let bounds = list.bounds_for_item(self.line_for(row))?;
         list.viewport_bounds().intersects(&bounds).then_some(row)
@@ -209,12 +229,12 @@ impl KeyList {
 
     /// The active row of a list of `count` rows, if a key chose one.
     pub fn active(&self, count: usize) -> Option<usize> {
-        self.active.filter(|&row| row < count)
+        self.active.row().filter(|&row| row < count)
     }
 
     /// No row is active: the rows changed (a new search, the list opened again).
     pub fn reset(&mut self) {
-        self.active = None;
+        self.active = ActiveRow::None;
         self.objects.active_id = None;
         self.objects.reflow = None;
         self.objects.copied = None;
@@ -242,7 +262,7 @@ impl KeyList {
             }
             _ => command,
         };
-        let effect = command.effect(self.active.into(), count, page)?;
+        let effect = command.effect(self.active.row().into(), count, page)?;
         self.apply(effect);
         Some(effect)
     }
@@ -299,8 +319,17 @@ impl KeyList {
     }
 
     fn track_row(&mut self, row: usize, id: Option<SharedString>) {
-        self.active = Some(row);
+        self.active = ActiveRow::Chosen(row);
         self.objects.active_id = id;
+    }
+
+    /// A ranked search supplied the row, or left a tie for the DM to resolve.
+    pub fn suggested(&self) -> bool {
+        matches!(self.active, ActiveRow::Suggested(_))
+    }
+
+    pub(super) fn mark_suggested(&mut self) {
+        self.active = ActiveRow::Suggested(self.active.row());
     }
 
     fn reveal(&mut self, row: usize) {
@@ -1075,6 +1104,23 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).reveal(row);
     }
 
+    /// A new search supplies a default. On a refresh, replace only the
+    /// default. Once the user moves, the index follows their choice by id.
+    pub fn suggest(&self, view: &mut V, row: Option<usize>, reveal: bool) {
+        if matches!((self.owner)(view).active, ActiveRow::Chosen(_)) {
+            self.follow(view);
+            return;
+        }
+        (self.owner)(view).reset();
+        if let Some(row) = row {
+            self.track_active(view, row);
+            if reveal {
+                (self.owner)(view).reveal(row);
+            }
+        }
+        (self.owner)(view).mark_suggested();
+    }
+
     /// The active row, as the page draws it.
     pub fn active(&self, view: &mut V) -> Option<usize> {
         (self.owner)(view).active(self.count)
@@ -1115,7 +1161,8 @@ impl<V: 'static> Keys<V> {
         let now = (rows.index)(view).row_of(&id);
         let list = (self.owner)(view);
         match now {
-            Some(row) => list.active = Some(row),
+            Some(row) if list.suggested() => list.active = ActiveRow::Suggested(Some(row)),
+            Some(row) => list.active = ActiveRow::Chosen(row),
             None => list.reset(),
         }
     }
@@ -1817,7 +1864,7 @@ impl<V: 'static> Keys<V> {
         self.follow(view);
         let list = (self.owner)(view);
         if let Some(row) = list.objects.reflow.take()
-            && list.active == Some(row)
+            && list.active.row() == Some(row)
         {
             list.reveal(row);
         }

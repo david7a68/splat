@@ -17,9 +17,32 @@ pub enum Kind {
     Heading,
 }
 
+/// A paragraph, list item or row in the editable Markdown. The displayed words
+/// may have different lengths (labels, links and comments). Never guess which
+/// occurrence was meant by searching the whole draft for the displayed words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceLine {
+    pub number: usize,
+    start: usize,
+    end: usize,
+    stamp: u64,
+}
+
+impl SourceLine {
+    pub fn range(self, body: &str) -> Option<std::ops::Range<usize>> {
+        let bytes = self.start..self.end;
+        let raw = body.get(bytes.clone())?;
+        (crate::lookup::text_hash(raw) == self.stamp
+            && (self.start == 0 || body[..self.start].ends_with('\n'))
+            && (self.end == body.len() || body[self.end..].starts_with('\n')))
+        .then_some(bytes)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub kind: Kind,
+    pub source: SourceLine,
     /// The nearest heading above, unless it is the note's title.
     pub heading: Option<String>,
     /// Bold words and a colon at the start, such as `Look`.
@@ -31,6 +54,8 @@ pub struct Line {
     links: Vec<String>,
     /// Each link's page as the note wrote it, without embeds.
     targets: Vec<String>,
+    /// Relative Markdown links follow their source folder before the campaign root.
+    pub(super) markdown_paths: Box<[String]>,
     /// Only "See" and links. It adds no fact.
     pub bare: bool,
     /// A task line: `Some(true)` when it is ticked.
@@ -67,6 +92,31 @@ impl Line {
     /// The pages this line links to, as the note wrote each one, with any heading.
     pub fn link_targets(&self) -> &[String] {
         &self.targets
+    }
+
+    /// Follow the same destinations when indexing and displaying a backlink.
+    pub(crate) fn resolved_targets<'a>(
+        &'a self,
+        index: &'a crate::lookup::ContentIndex,
+        from: &'a crate::lookup::NoteFile,
+    ) -> impl Iterator<Item = usize> + 'a {
+        use crate::lookup::RelativeLink;
+        let resolve = move |target: &str| match index.resolve_link(target, Some(from)) {
+            super::Go::Item(at, _) => Some(at),
+            _ => None,
+        };
+        let wiki = self
+            .targets
+            .iter()
+            .filter_map(move |target| resolve(target));
+        let markdown = self.markdown_paths.iter().filter_map(move |path| {
+            match index.relative_link(path, Some(from))? {
+                RelativeLink::Note(at, _) => Some(at),
+                RelativeLink::Name(name, _) => resolve(&name),
+                RelativeLink::Missing(..) => None,
+            }
+        });
+        wiki.chain(markdown)
     }
 
     /// The line holds a date in words, such as `about 90 years ago`.
@@ -121,6 +171,16 @@ impl Line {
             Some(label) => format!("{label}: {}", self.text),
             None => self.text.clone(),
         }
+    }
+
+    /// The words in a search row and the exact editor passage they came from.
+    pub fn search_excerpt(&self, terms: &[String]) -> Option<(String, super::Passage)> {
+        let words = self.words();
+        let at = crate::matching::first_found(&words, terms)?;
+        let term = words[at.clone()].to_lowercase();
+        let shown =
+            crate::matching::cut_around(&words, at.start, crate::matching::MATCH_LINE_WIDTH);
+        Some((shown, super::Passage::Excerpt(self.source, Some(term))))
     }
 
     /// About `width` characters around the first of these lower-case names, for a long line
@@ -290,6 +350,7 @@ fn task_prefix(words: &str) -> Option<(bool, &str)> {
 
 fn line(
     kind: Kind,
+    source: SourceLine,
     heading: &Option<String>,
     log: bool,
     raw: &str,
@@ -341,6 +402,7 @@ fn line(
     };
     Some(Line {
         kind,
+        source,
         heading: heading.clone(),
         bare: kind == Kind::Heading || bare(raw),
         label,
@@ -348,6 +410,13 @@ fn line(
         lower,
         links,
         targets,
+        markdown_paths: if raw.contains("](") || raw.contains("][") {
+            super::checks::markdown_paths(raw)
+                .map(|(_, path)| path)
+                .collect()
+        } else {
+            Box::default()
+        },
         task,
         open_box: None,
         reminder: None,
@@ -381,18 +450,40 @@ pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
 pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Line> {
     /// The open block: its kind, its raw words, and for a list item its first line's number and
     /// words as read.
-    type Open = Option<(Kind, String, Option<(usize, String)>)>;
+    type Open = Option<(Kind, String, Option<(usize, String)>, usize, usize)>;
     /// The heading above, and the level of the Log heading when the lines are inside it.
     type Section = (Option<String>, Option<usize>);
-    fn close(
-        found: &mut Vec<Line>,
-        open: &mut Open,
-        (heading, log): &Section,
-        names: &HashMap<String, String>,
-    ) {
-        if let Some((kind, raw, first)) = open.take() {
+    let editor = super::edit::editor_body(body, title);
+    let head = body.len() - editor.len();
+    let prefix = body[..head].lines().count();
+    let offsets: Vec<_> = std::iter::once(0)
+        .chain(body.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let passage = |first: usize, last: usize| {
+        let start = offsets[first];
+        let end = offsets.get(last + 1).map_or(body.len(), |at| at - 1);
+        SourceLine {
+            number: first.saturating_sub(prefix),
+            start: start.saturating_sub(head),
+            end: end.saturating_sub(head),
+            stamp: crate::lookup::text_hash(&body[start..end]),
+        }
+    };
+    let close = |found: &mut Vec<Line>,
+                 open: &mut Open,
+                 (heading, log): &Section,
+                 names: &HashMap<String, String>| {
+        if let Some((kind, raw, first, start, last)) = open.take() {
             found.extend(
-                line(kind, heading, log.is_some(), &raw, names).map(|mut line| {
+                line(
+                    kind,
+                    passage(start, last),
+                    heading,
+                    log.is_some(),
+                    &raw,
+                    names,
+                )
+                .map(|mut line| {
                     if line.task.is_some() {
                         line.open_box = first;
                     } else {
@@ -402,7 +493,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 }),
             );
         }
-    }
+    };
     let mut found = Vec::new();
     let mut heading: Section = (None, None);
     let mut open: Open = None;
@@ -445,6 +536,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
             if heading.0.is_some() {
                 found.extend(line(
                     Kind::Heading,
+                    passage(number, number),
                     &heading.0,
                     heading.1.is_some(),
                     words,
@@ -466,6 +558,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 let before = found.len();
                 found.extend(line(
                     Kind::Row,
+                    passage(number, number),
                     &heading.0,
                     heading.1.is_some(),
                     text,
@@ -487,11 +580,12 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                     .as_deref()
                     .is_some_and(|name| name.eq_ignore_ascii_case("Reminders"));
             let first = (question || reminder).then(|| (number, source.to_owned()));
-            open = Some((Kind::Item, rest.to_owned(), first));
+            open = Some((Kind::Item, rest.to_owned(), first, number, number));
             continue;
         }
         match &mut open {
-            Some((_, raw, first)) => {
+            Some((_, raw, first, _, last)) => {
+                *last = number;
                 raw.push(' ');
                 raw.push_str(text);
                 // The question as read holds its continuation lines too.
@@ -500,7 +594,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                     question.push_str(source);
                 }
             }
-            None => open = Some((Kind::Paragraph, text.to_owned(), None)),
+            None => open = Some((Kind::Paragraph, text.to_owned(), None, number, number)),
         }
     }
     close(&mut found, &mut open, &heading, names);
@@ -636,6 +730,23 @@ mod tests {
         assert!(line.starts_with("- [ ] Does Zarel know"));
         assert_eq!(found[7].open_box, None);
         assert_eq!(found[5].link_targets(), ["Tournament", "Undercroft"]);
+        let (_, editor) = crate::world::edit::split_text(ZAREL, "Zarel Second").unwrap();
+        let snapshot = crate::note_editor::history::Versions::new().snapshot(editor);
+        let (_, marked) = look.search_excerpt(&["horn rings".into()]).unwrap();
+        assert_eq!(
+            &editor[marked.range(&snapshot).unwrap()],
+            "horn rings",
+            "mark the visible link label, not its hidden destination"
+        );
+        let task = found[8].source;
+        assert_eq!(&editor[task.range(editor).unwrap()], line);
+        assert!(task.range(&editor.replace("fix", "fog")).is_none());
+        let repeated = "## Quay\n\nA bell rings.\n\n## Ford\n\nA bell rings.\n";
+        let second = lines(repeated, "Road").last().unwrap().source;
+        let span = second.range(repeated).unwrap();
+        assert_eq!(span.start, repeated.rfind("A bell rings.").unwrap());
+        assert_eq!(second.number, 6);
+        assert_eq!(&repeated[span], "A bell rings.");
         let examples = lines("Ask [[Ira]] %% [[Spy]] %% or `[[Esen]]`.", "");
         assert_eq!(
             examples[0].link_targets(),

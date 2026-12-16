@@ -82,8 +82,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   character is, select the value beside **Place** and choose a location.
   An arrow alone leaves the character’s place unchanged.
 - Select words in the draft or place the cursor where a link belongs.
-  **Insert link** on a card links the draft to that note. **Remove from
-  canvas** leaves the note intact.
+  **Insert link** on a card links the draft to that note. After a word or
+  sentence, Splat adds the space before the link. Undo removes both.
+  **Remove from canvas** leaves the note intact.
 - Splat stores the layouts in `Canvases/` in the campaign folder. Each
   `.canvas` file uses [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
   Splat shows Markdown file cards and keeps unsupported items in the file.
@@ -219,6 +220,12 @@ The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
 it. A pause of 1.5 seconds starts a new Undo step. Splat also breaks long
 stretches of typing into smaller steps. Press **Ctrl+Shift+Z** to redo a step.
 
+Press **Ctrl+F** to find text. Press **Enter** to see the next match.
+Press **Ctrl+Enter** to start writing at the match or **Escape** to return
+to your earlier position. Under **Find options**, turn on **Whole word**
+and **Match case** to find `Ash` without matching `ash` or `Ashford`.
+These choices also apply to replacements until you close Find.
+
 Press **Ctrl+H** to find and replace text. Type what you want to find, press
 **Tab** and type the replacement. In **Replace with**, press **Enter** to
 replace one match or **Ctrl+Alt+Enter** to replace all editable matches.
@@ -253,8 +260,14 @@ in formatted text, press the key and start typing. If you move the caret
 before you type, the file stays unchanged. In **Source**, the keys insert
 the Markdown marks immediately.
 
+Type `#` after a note name to complete a heading, or `#^` for a block.
+Leave out the note name to choose a place in this note. Type `|` and
+the words to show before accepting the suggestion.
+
 Right-click a link and choose **Edit label** to change its words and keep
-its destination. You can also use **Shift+F10** on the link. In the block
+its destination. **Change link** or **Ctrl+K** inside the link changes
+the destination. **Remove link** keeps the words. **Open beside** opens
+the linked note in Lookup. You can also use **Shift+F10** on the link. In the block
 you are editing, click to place the caret. To follow the link, use
 **Ctrl**+click or press **Ctrl+Enter** with the caret in the link. Elsewhere,
 click the link to follow it or click a bold name to open a matching entry
@@ -302,6 +315,18 @@ would stay behind. Choose **Move files and save** to move notes, templates,
 events, recordings and processing files. If a file already exists at the
 destination, Splat stops the move. **Save without moving** leaves the files
 in the old folder. They drop out of view when Splat opens the new folder.
+
+### Link a name as you write
+
+Type `[[` and a name, or select words and press Ctrl+K. Press Enter to accept
+the highlighted row. If names tie, use the arrow keys to choose a file.
+When the name you type appears only in the text of other notes, Enter creates
+a plain note. You can still choose one of the other notes.
+
+Choose **Create by type** to make an NPC, location or another type of note.
+Search the types without typing the name again. Set **Place** if needed. Check the destination
+and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
+before you move the caret to follow the new link.
 
 ### Insert a link with a slash command
 

@@ -1949,6 +1949,17 @@ fn the_picker_works(shell: &mut Shell) {
     shell.press("escape");
     shell.expect_unclipped(search);
     shell.expect_no_target("Clear search", "Escape clears the words before closing");
+    let before = picked(shell);
+    shell.insert_text("Bridge Ambush");
+    shell.press("enter");
+    assert_eq!(
+        picked(shell),
+        before,
+        "an exact name in two folders needs a choice"
+    );
+    shell.expect_unclipped(north);
+    shell.expect_unclipped(south);
+    shell.press("escape");
     shell.insert_text("ambush");
     shell.press("tab");
     assert!(

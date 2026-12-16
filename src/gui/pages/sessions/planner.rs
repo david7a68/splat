@@ -1,7 +1,7 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
-use crate::gui::kit::RowIds;
 use crate::gui::kit::list::TreeRow;
+use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
 use crate::gui::{
     SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
@@ -12,7 +12,7 @@ use crate::sessions::{
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq)]
@@ -101,40 +101,6 @@ impl State {
 enum Line {
     Heading(usize),
     Link(String),
-}
-
-/// The outline and both heading menus number the same names in note order.
-pub(super) struct HeadingOrder {
-    places: HashMap<HeadingKey, Vec<usize>>,
-    occurrences: Vec<usize>,
-}
-
-impl HeadingOrder {
-    pub(super) fn new(headings: &Headings) -> Self {
-        let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
-        let mut occurrences = Vec::with_capacity(headings.as_slice().len());
-        for (at, heading) in headings.iter().enumerate() {
-            let same = places.entry(heading.key.clone()).or_default();
-            occurrences.push(same.len());
-            same.push(at);
-        }
-        Self {
-            places,
-            occurrences,
-        }
-    }
-
-    pub(super) fn label(&self, at: usize, heading: &sessions::Heading) -> String {
-        let count = self.places[&heading.key].len();
-        if count == 1 {
-            return heading.words.clone();
-        }
-        format!(
-            "{} · {} of {count}",
-            heading.words,
-            self.occurrences[at] + 1
-        )
-    }
 }
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.

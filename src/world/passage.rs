@@ -1,0 +1,120 @@
+//! A deliberate jump belongs to a reader visit. Resolve it against the editor's
+//! Markdown once, when opening that visit. A caret or a scroll is not a jump.
+use super::lines::SourceLine;
+use crate::note_draft::headings::{Kind, LinkHeading, block_id_start};
+use crate::note_editor::history::Snapshot;
+use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Passage {
+    Heading(String),
+    Excerpt(SourceLine, Option<String>),
+    /// An outline choice refers to a specific occurrence, even with duplicate headings.
+    Section {
+        index: usize,
+        words: String,
+    },
+}
+
+impl Passage {
+    pub fn heading(&self) -> Option<&str> {
+        match self {
+            Self::Heading(words) => Some(words),
+            _ => None,
+        }
+    }
+
+    pub fn missing(&self) -> String {
+        match self {
+            Self::Heading(words) if words.starts_with('^') => {
+                format!("This note has no block “{words}”.")
+            }
+            Self::Heading(words) | Self::Section { words, .. } => {
+                format!("This note has no heading “{words}”.")
+            }
+            Self::Excerpt(..) => "The passage changed. Search the note again.".into(),
+        }
+    }
+
+    /// The range to mark briefly. Put a caret here without selecting words
+    /// that the first typed character would replace.
+    pub fn range(&self, snapshot: &Snapshot) -> Option<Range<usize>> {
+        match self {
+            Self::Excerpt(line, term) => {
+                let bytes = line.range(&snapshot.words)?;
+                let Some(term) = term else {
+                    return Some(bytes);
+                };
+                // A link's hidden destination or a comment can contain the
+                // same word before its visible occurrence.
+                let map = crate::note_editor::projection::Projection::in_note(
+                    &snapshot.words,
+                    bytes.clone(),
+                );
+                let Some(hit) =
+                    crate::matching::first_found(map.text(), std::slice::from_ref(term))
+                else {
+                    return Some(bytes);
+                };
+                Some(
+                    bytes.start + map.source(hit.start, false)
+                        ..bytes.start + map.source(hit.end, true),
+                )
+            }
+            Self::Section { index, words } => snapshot
+                .headings()
+                .as_slice()
+                .get(*index)
+                .filter(|heading| &heading.words == words)
+                .map(|heading| heading.text.clone()),
+            Self::Heading(words) => {
+                let headings = snapshot.headings();
+                let key = LinkHeading::of_link(words);
+                if let LinkHeading::Block(id) = &key {
+                    return headings
+                        .blocks(&snapshot.words, 0..snapshot.words.len())
+                        .find_map(|block| {
+                            let Kind::Words(line) = block.kind else {
+                                return None;
+                            };
+                            let start = block_id_start(line)?;
+                            (line[start + 1..].trim() == id)
+                                .then_some(block.lines.start..block.lines.start + start)
+                        });
+                }
+                headings
+                    .iter()
+                    .find(|heading| LinkHeading::heading(&heading.words) == key)
+                    .map(|heading| heading.text.clone())
+            }
+        }
+    }
+}
+
+/// A pane reopens a note at its most recent visit. Only an explicit jump
+/// creates a new visit. Back and Forward restore the one they recorded.
+#[derive(Default)]
+pub struct Visits {
+    next: u64,
+    last: std::collections::HashMap<(Option<uuid::Uuid>, uuid::Uuid), u64>,
+}
+
+impl Visits {
+    pub fn resume(&self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> u64 {
+        self.last.get(&(campaign, note)).copied().unwrap_or(0)
+    }
+
+    pub fn jump(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> u64 {
+        self.next += 1;
+        self.restore(campaign, note, self.next);
+        self.next
+    }
+
+    pub fn restore(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid, visit: u64) {
+        if visit == 0 {
+            self.last.remove(&(campaign, note));
+        } else {
+            self.last.insert((campaign, note), visit);
+        }
+    }
+}

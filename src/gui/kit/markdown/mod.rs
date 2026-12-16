@@ -178,6 +178,7 @@ pub struct Markdown {
     on_named: Option<OnLink>,
     destinations: Option<Resolve>,
     on_press_source: Option<OnPressSource>,
+    on_missing_link: Option<super::field::RepairLink>,
     on_task_press: Option<OnTaskPress>,
     on_table: Option<OnTable>,
     /// The headings that fold, and where a press on a fold control goes (`heading_folds`).
@@ -337,8 +338,7 @@ impl SourceProbe {
     }
 
     /// The boxes the last layout's paint gives `range` of `source` (the document's words)
-    /// selected (`Markdown::selection`): the paint's own function, for tests.
-    #[cfg(test)]
+    /// selected (`Markdown::selection`), also used to mark a jump in drawn text.
     pub(crate) fn tint(
         &self,
         source: &str,
@@ -495,6 +495,7 @@ impl Markdown {
             on_named: None,
             destinations: None,
             on_press_source: None,
+            on_missing_link: None,
             on_task_press: None,
             heading_folds: None,
             on_table: None,
@@ -777,6 +778,11 @@ impl Markdown {
     );
 
     event_handler!(
+        /// Open the editor's note picker over the link at this source byte.
+        on_missing_link(usize)
+    );
+
+    event_handler!(
         /// A press on any link, with where it goes. It replaces the reader's own routing.
         on_target(&LinkTarget)
     );
@@ -860,6 +866,7 @@ struct WordsKey {
     mode: Mode,
     /// What the blocks keep of their source.
     source: parse::Source,
+    repair: bool,
     managed: Option<usize>,
     entries: bool,
     sections: Option<parse::Sections>,
@@ -1504,6 +1511,7 @@ impl Markdown {
             previews: previews.clone(),
             mode,
             source: parsed_source,
+            repair: self.on_missing_link.is_some(),
             managed: self.managed.map(|managed| managed as *const () as usize),
             entries: self.entries,
             sections: self.sections,
@@ -1566,7 +1574,15 @@ impl Markdown {
             });
             let all_folds = std::mem::take(&mut prepared.folds);
             if parsed_source != parse::Source::Literal {
-                short_links(&mut prepared.blocks, self.entries, window);
+                let repair = self.on_missing_link.is_some();
+                short_links(&mut prepared.blocks, self.entries, repair, window);
+                if repair {
+                    for row in &mut prepared.rows {
+                        row.stops.links |= prepared.blocks[row.blocks.clone()].iter().any(
+                            |block| matches!(block, Block::Paragraph(p) if !p.links.is_empty()),
+                        );
+                    }
+                }
             }
             let headings = headings(&prepared.rows, &prepared.blocks);
             kept.update(cx, |kept, _| {
@@ -2144,6 +2160,7 @@ impl RenderOnce for Markdown {
                 on_named: self.on_named.clone(),
                 ctx: ctx.clone(),
             },
+            on_missing_link: self.on_missing_link.clone(),
             on_task_press: self.on_task_press.clone(),
             on_heading_fold: self
                 .heading_folds
@@ -2301,16 +2318,12 @@ impl RenderOnce for Markdown {
         // it is taken once they are complete (`placed::Jump`).
         let jump = self.landing.as_ref().and_then(|landing| {
             let want = landing.wanted(note)?;
-            // The first of the headings with its name that this document draws: from the
-            // start on, and not under the hole.
+            // The first heading, including a heading that just opened for
+            // editing. A duplicate further down must not take its jump.
             let (row, below) = *kept.read(cx).headings.get(&want)?.iter().find(|(row, _)| {
                 #[cfg(test)]
                 HEADING_VISITS.with(|n| n.set(n.get() + 1));
-                *row >= first
-                    && *row < end
-                    && !hole_row
-                        .as_ref()
-                        .is_some_and(|hole| hole.covered.contains(row))
+                *row >= first && *row < end
             })?;
             Some(placed::Jump {
                 row,
@@ -2663,7 +2676,7 @@ fn headings(
 /// covers no other words. In prose the spare width is no-break space around the words (all of it
 /// after a link that starts its paragraph or that punctuation follows, the punctuation then part
 /// of the target); in a Skills row (`entries`) the target grows left over its own entry instead.
-fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
+fn short_links(blocks: &mut [Block], entries: bool, repair: bool, window: &Window) {
     for block in blocks {
         let Block::Paragraph(paragraph) = block else {
             continue;
@@ -2745,7 +2758,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
         };
         for index in (0..paragraph.links.len()).rev() {
             let range = paragraph.links[index].range.clone();
-            if matches!(paragraph.links[index].target, LinkTarget::Missing(_)) {
+            if !repair && matches!(paragraph.links[index].target, LinkTarget::Missing(_)) {
                 continue;
             }
             let spare = XL - width(&paragraph.words, range.clone());
@@ -2909,6 +2922,7 @@ struct Draw {
     file: Option<NoteFile>,
     /// Where a press on a link goes (`follow`).
     follow: Follow,
+    on_missing_link: Option<super::field::RepairLink>,
     on_task_press: Option<OnTaskPress>,
     /// The sections this view hides, and a press on a heading's fold control
     /// (`Markdown::heading_folds`).
@@ -3773,11 +3787,14 @@ impl Draw {
             None => {
                 #[cfg(test)]
                 TARGET_BUILDS.with(|count| count.set(count.get() + 1));
-                let (places, ranges): (Vec<usize>, Vec<_>) = paragraph
+                let (places, mut ranges): (Vec<usize>, Vec<_>) = paragraph
                     .links
                     .iter()
                     .enumerate()
-                    .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing(_)))
+                    .filter(|(_, link)| {
+                        self.on_missing_link.is_some()
+                            || !matches!(link.target, LinkTarget::Missing(_))
+                    })
                     .map(|(index, link)| (index, link.range.clone()))
                     .unzip();
                 let words = ranges
@@ -3790,6 +3807,16 @@ impl Draw {
                         )
                     })
                     .collect();
+                // The warning and the label form a single target. Keep the
+                // icon and the short-link padding out of its accessible name.
+                for (&index, range) in places.iter().zip(&mut ranges) {
+                    if matches!(paragraph.links[index].target, LinkTarget::Missing(_))
+                        && let Some(before) =
+                            text[..range.start].trim_end().strip_suffix(icons::WARN)
+                    {
+                        range.start = before.len();
+                    }
+                }
                 let targets = Rc::new(Targets {
                     places,
                     ranges: Rc::new(ranges),
@@ -3886,6 +3913,8 @@ impl Draw {
             .clone()
             .filter(|_| matches!(target, LinkTarget::Roll(_)));
         let press: super::OnAct = {
+            let repair = self.on_missing_link.clone();
+            let byte = control.source().0;
             let control = focus.clone();
             let to = to.clone();
             let target = target.clone();
@@ -3893,6 +3922,12 @@ impl Draw {
             let file = self.file.clone();
             let entry = self.entry.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
+                if matches!(target, LinkTarget::Missing(_))
+                    && let Some(repair) = &repair
+                {
+                    repair(byte, window, cx);
+                    return;
+                }
                 let from = From {
                     file: file.as_ref(),
                     entry: entry.as_ref(),
@@ -4742,17 +4777,14 @@ fn hint(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Url(url) => Some(url.clone()),
         LinkTarget::Roll(link) => Some(crate::rolls::hint(link)),
-        LinkTarget::Missing(_)
-        | LinkTarget::Note(_)
-        | LinkTarget::Relative(_)
-        | LinkTarget::Lookup(_) => None,
+        LinkTarget::Missing(_) => Some("Create a note or choose an existing one".to_owned()),
+        LinkTarget::Note(_) | LinkTarget::Relative(_) | LinkTarget::Lookup(_) => None,
     }
 }
 
 /// Where a link goes in the link index, the reader's own routing: a note link by the Obsidian
 /// rule, a bold name by its whole words. Its card shows it and a press sends it (`follow`). A
-/// web or dice link goes to no object, and a missing link has no target: its warning mark says
-/// it opens nothing.
+/// web or dice link goes to no object. An editor handles a missing link at its source byte.
 fn destination(
     target: &LinkTarget,
     from: Option<&NoteFile>,
@@ -4782,6 +4814,7 @@ fn accessible_name(
     from: Option<&NoteFile>,
 ) -> String {
     let opens = match target {
+        LinkTarget::Missing(_) => return format!("Repair link to {words}"),
         LinkTarget::Note(note) => {
             ctx.and_then(link_index)
                 .and_then(|index| match resolve(&index, note, from) {

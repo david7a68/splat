@@ -3,6 +3,83 @@
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
+/// Rename can add an Obsidian alias to either a plain note or a typed note.
+/// Preserve the property's spelling and every other property as written.
+pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
+    use super::properties::Properties;
+    const UNSAFE: &str = "Check the aliases in Obsidian before keeping the old name.";
+    let split = crate::session_notes::split_note(text);
+    let mut fields = match Properties::read(split.map(|(front, _)| front)) {
+        Properties::Read(map) => map,
+        Properties::None => Default::default(),
+        Properties::Unread { .. } => return Err(UNSAFE.into()),
+    };
+    let key = if fields.contains_key("alias") && !fields.contains_key("aliases") {
+        "alias"
+    } else {
+        "aliases"
+    };
+    let mut names = match fields.get(key) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(name)) => vec![Value::String(name.clone())],
+        Some(Value::Sequence(names)) if names.iter().all(Value::is_string) => names.clone(),
+        _ => return Err(UNSAFE.into()),
+    };
+    if names
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|name| splat::content::links::same_name(name, old))
+    {
+        return Ok(text.to_owned());
+    }
+    names.push(Value::String(old.to_owned()));
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let name = serde_json::to_string(old).map_err(|e| e.to_string())?;
+    let next = if let Some((front, _)) = split {
+        if let Some(previous) = fields.get(key).and_then(Value::as_sequence)
+            && !previous.is_empty()
+        {
+            patch_list(text, key, previous, &names)?.ok_or(UNSAFE)?
+        } else if let Some(current) = fields.get(key) {
+            // Keep the original scalar, including its quoting and comment.
+            // A later parse checks the complete mapping before we accept it.
+            let raw = front
+                .split_inclusive('\n')
+                .find_map(|line| {
+                    let (field, value) = line.split_once(':')?;
+                    (field.trim_end() == key).then_some(value)
+                })
+                .ok_or(UNSAFE)?;
+            let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+            let end = start + raw.len();
+            let updated = if current.is_string() {
+                format!("{newline}- {}- {name}{newline}", raw.trim_start())
+            } else {
+                let comment = raw.find('#').map_or("", |at| raw[at..].trim_end());
+                format!(" [{name}] {comment}{newline}")
+            };
+            format!("{}{updated}{}", &text[..start], &text[end..])
+        } else {
+            let start = front.find('\n').ok_or(UNSAFE)? + 1;
+            format!(
+                "{}{key}: [{name}]{newline}{}",
+                &text[..start],
+                &text[start..]
+            )
+        }
+    } else {
+        let body = text.trim_start_matches('\u{feff}');
+        let bom = &text[..text.len() - body.len()];
+        format!("{bom}---{newline}{key}: [{name}]{newline}---{newline}{body}")
+    };
+    fields.insert(key.into(), Value::Sequence(names));
+    let (front, _) = crate::session_notes::split_note(&next).ok_or(UNSAFE)?;
+    if Properties::read(Some(front)) != Properties::Read(fields) {
+        return Err(UNSAFE.into());
+    }
+    Ok(next)
+}
+
 /// Obsidian also reads `tag` and `alias`. Keep the spelling a hand-written note uses.
 fn property(entry: &Entry, key: &str) -> Result<(&'static str, bool), String> {
     let world = entry

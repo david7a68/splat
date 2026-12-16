@@ -801,6 +801,23 @@ impl Splat {
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
+        // Keep the same explicit clock control as the body editor in tests.
+        // A field continues to save while its reader shows another note.
+        #[cfg(not(test))]
+        if let Some(index) = self.lookup.index()
+            && let Some(campaign) = index.campaign.as_ref()
+            && self.campaigns.active_id() == Some(campaign.id)
+        {
+            let now = std::time::Instant::now();
+            for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+                if reader.next_field_save().is_some_and(|due| now >= due) {
+                    refresh.add(reader.save_fields_due(now, &index, campaign));
+                }
+                if let Some(due) = reader.next_field_save() {
+                    ctx.request_repaint_after(due.saturating_duration_since(now));
+                }
+            }
+        }
         let played = self.sessions.current_link();
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
@@ -1700,6 +1717,9 @@ impl Splat {
                 && let Some(campaign) = self.campaigns.active_campaign()
             {
                 self.world_page.reveal(campaign.id, entry.id);
+                if let Some(target) = self.lookup.passage_for(entry.id) {
+                    self.world_page.open_passage(entry.id, Some(target));
+                }
                 self.lookup.close();
                 self.page = Page::World;
             } else if !self.library.dirty() {
@@ -1758,16 +1778,19 @@ impl Splat {
         // one that an outside change refused has the files checked, so the next press reads it.
         let open = self.campaigns.active_campaign();
         let others_unsaved = self.sessions.has_unsaved_words();
-        let ends = [&mut self.world_page.reader, &mut self.lookup.reader]
-            .map(|reader| reader.follow_rename(open.as_ref(), others_unsaved));
-        for end in ends {
-            match end {
-                Some(world::model::RenameEnd::Written) => {
-                    self.lookup.files_written(lookup::Changed::Everything);
-                }
-                Some(world::model::RenameEnd::Refused) => self.lookup.check_files(),
-                None => {}
+        let mut written = lookup::Changed::Nothing;
+        let mut refused = false;
+        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+            if reader.follow_rename(open.as_ref(), others_unsaved)
+                == Some(world::model::RenameEnd::Refused)
+            {
+                refused = true;
             }
+            written.add(reader.take_written_files());
+        }
+        self.lookup.files_written(written);
+        if refused {
+            self.lookup.check_files();
         }
         self.lookup.poll(ctx, &self.campaigns);
         // The portraits of the members made by hand, found through the index's images: only

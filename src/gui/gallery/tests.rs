@@ -53,6 +53,18 @@ fn gallery_list_and_editor_share_the_window() {
             shell.press("down enter");
             shell.capture(&format!("gallery-editor__place__{width}x{height}"));
             shell.expect_unclipped("Remove filter The north road");
+            if preview {
+                shell.click("Find in preview");
+                shell.type_text("Silver");
+                assert!(shell.shows_text("1 of 1"));
+                shell.choose_menu("Find options", "Match case");
+                assert!(shell.shows_text("No matches"));
+                shell.click("Find options");
+                shell.expect_unclipped("Match case (checked)");
+                shell.expect_unclipped("Whole word");
+                shell.expect_no_target("Edit match", "the preview is read only");
+                shell.capture(&format!("gallery-editor__find__{width}x{height}"));
+            }
             (editor.size, rows, preview)
         },
     );

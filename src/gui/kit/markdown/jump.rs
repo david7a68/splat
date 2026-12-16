@@ -285,10 +285,17 @@ impl Landing {
             return;
         }
         let landing = self.clone();
-        window.defer(cx, move |_, _| {
+        window.defer(cx, move |window, _| {
             let mut pending = landing.0.borrow_mut();
             let frame = std::mem::take(&mut pending.frame);
             Self::step(&mut pending, Move::FrameEnd(frame.end()));
+            if pending
+                .jump
+                .as_ref()
+                .is_some_and(|jump| jump.state == State::Ended(Ended::NotFound))
+            {
+                window.refresh();
+            }
         });
     }
 }
@@ -298,6 +305,7 @@ impl Landing {
 pub struct PaneJump<S> {
     shown: Option<S>,
     landing: Landing,
+    missed: bool,
 }
 
 impl<S> Default for PaneJump<S> {
@@ -305,6 +313,7 @@ impl<S> Default for PaneJump<S> {
         Self {
             shown: None,
             landing: Landing::default(),
+            missed: false,
         }
     }
 }
@@ -319,6 +328,7 @@ impl<S: PartialEq> PaneJump<S> {
         heading: Option<String>,
         column: &ScrollHandle,
     ) {
+        self.missed = false;
         let mut pending = self.landing.0.borrow_mut();
         pending.jump = heading.map(|heading| Jump {
             document,
@@ -334,11 +344,21 @@ impl<S: PartialEq> PaneJump<S> {
     /// A jump for something else ends, and so does one that is over.
     pub fn shown(&mut self, now: Option<&S>) {
         let mut pending = self.landing.0.borrow_mut();
+        self.missed = self.shown.as_ref() == now
+            && pending
+                .jump
+                .as_ref()
+                .is_some_and(|jump| jump.state == State::Ended(Ended::NotFound));
         let over = pending.jump.as_ref().is_none_or(|jump| jump.state.over());
         if over || self.shown.as_ref() != now {
             pending.jump = None;
             self.shown = None;
         }
+    }
+
+    /// The last complete drawing of this document could not find the target.
+    pub fn missed(&self) -> bool {
+        self.missed
     }
 
     /// What the pane gives the readers it draws.

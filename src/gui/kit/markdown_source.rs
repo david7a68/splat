@@ -54,6 +54,13 @@ fn links(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
     })
 }
 
+/// An edit needs the original relative path, even when its file is missing.
+pub(super) fn written_target(text: &str, at: usize) -> Option<LinkTarget> {
+    links(text)
+        .find(|(range, _)| range.contains(&at))
+        .map(|(_, target)| target)
+}
+
 /// A source input never rolls dice.
 pub(crate) fn link_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
     links(text)
@@ -67,12 +74,15 @@ pub(crate) fn link_at(
     from: Option<&crate::lookup::NoteFile>,
     cx: &gpui::App,
 ) -> Option<LinkTarget> {
-    let (_, link) = links(text).find(|(range, _)| range.contains(&at))?;
+    let link = written_target(text, at)?;
     if let LinkTarget::Relative(path) = &link
         && let Some(index) = super::markdown::link_index_of(cx)
     {
         let destination = super::markdown::relative_note(path, &index, from)?;
-        LinkTarget::from_destination(&destination)
+        destination
+            .strip_prefix(crate::lookup::MISSING_LINK)
+            .map(|name| LinkTarget::Missing(name.to_owned()))
+            .or_else(|| LinkTarget::from_destination(&destination))
     } else {
         Some(link)
     }
