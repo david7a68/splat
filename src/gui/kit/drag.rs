@@ -5,6 +5,7 @@
 //! - [`source`]: what the DM drags. A source that cannot go now gets no drag: it shows no grab
 //!   cursor and starts nothing, and its own hover or name says why.
 //! - [`Ghost`]: what follows the pointer: the thing's icon and name on a raised chip.
+//! - [`in_place`]: the object itself moves, so the pointer needs no chip.
 //! - [`target`]: a place that takes one kind of drag. `accepts` says whether a drag lands here;
 //!   while one that lands is held over it, its [`Mark`] shows where it will land; a drop does
 //!   `on_drop`. A drag that does not land shows nothing and does nothing.
@@ -63,6 +64,31 @@ where
             cx.new(|_| ghost)
         }),
         None => element,
+    }
+}
+
+/// The source itself follows the pointer. Start only when GPUI crosses
+/// the drag threshold, keeping the source's own cursor (grab or resize).
+pub fn in_place<E, T: 'static>(
+    element: Stateful<E>,
+    payload: T,
+    start: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> Stateful<E>
+where
+    Stateful<E>: StatefulInteractiveElement,
+{
+    element.on_drag(payload, move |drag, _, window, cx| {
+        start(drag, window, cx);
+        cx.new(|_| NoGhost)
+    })
+}
+
+/// What a drag shows under the pointer: nothing (the source itself follows it).
+struct NoGhost;
+
+impl gpui::Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
     }
 }
 

@@ -145,6 +145,7 @@ impl Layout {
         board: &Board,
         view: Rect,
         selected: Option<&str>,
+        moving: Option<&Card>,
     ) -> (Vec<Card>, Vec<(Rect, Rect)>) {
         let (x, y) = self.cell_of(view.origin);
         let (right, bottom) = self.cell_of(view.bottom_right());
@@ -157,11 +158,17 @@ impl Layout {
             }
         }
         order.sort_unstable();
+        let front = moving.map(|card| card.id.as_str()).or(selected);
+        let card_at = |id: &str| {
+            moving
+                .filter(|card| card.id == id)
+                .or_else(|| board.card(id))
+        };
         let cards: Vec<_> = order
             .into_iter()
             .map(|i| &board.cards()[i])
-            .filter(|card| selected != Some(&card.id) && self.rect(card).intersects(&view))
-            .chain(selected.and_then(|id| board.card(id)))
+            .filter(|card| front != Some(&card.id) && self.rect(card).intersects(&view))
+            .chain(front.and_then(card_at))
             .cloned()
             .collect();
         let lines = cards
@@ -171,8 +178,8 @@ impl Layout {
             .into_iter()
             .filter_map(|i| {
                 let edge = &board.edges()[*i];
-                let from = self.rect(board.card(&edge.from)?);
-                let to = self.rect(board.card(&edge.to)?);
+                let from = self.rect(card_at(&edge.from)?);
+                let to = self.rect(card_at(&edge.to)?);
                 Some((from, to))
             })
             .collect();

@@ -47,6 +47,7 @@ pub(crate) struct State {
     names: Vec<String>,
     name_choices: Revised<ChoiceList<String>>,
     cards: controls::Cards,
+    copied: Option<kit::Copied<Subject>>,
     read_error: Option<String>,
     actions: actions::State,
     mode: Mode,
@@ -322,7 +323,7 @@ fn title(root: &SplatRoot, id: &str) -> String {
 }
 
 /// Identify both the placement and the file it showed when pressed.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Subject {
     board: String,
     card: String,

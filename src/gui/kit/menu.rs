@@ -768,6 +768,16 @@ impl LayerMenu {
         }
     }
 
+    /// Open at a point in the parent, with room to cross a narrow pane.
+    pub fn at(self, at: Point<Pixels>) -> Div {
+        div()
+            .absolute()
+            .left(at.x)
+            .top(at.y)
+            .w(HAIRLINE_WIDTH)
+            .child(super::layer::in_window(self))
+    }
+
     /// Keep the whole line clear whether the menu fits below it or opens above.
     pub(super) fn on_line(self, height: Pixels) -> Self {
         self.on_trigger(div().w_full().h(height))

@@ -520,8 +520,12 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             // A menu that opens from code (a row's right-click or Shift+F10): `LayerMenu`.
             let id = gpui::ElementId::Name("g-layer-menu".into());
             let opener = id.clone();
+            let context = id.clone();
             let open = kit::menu::is_open(&id, window, cx);
             v_flex()
+                .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                    kit::menu::open_popup(context.clone(), window, cx);
+                })
                 .child(kit::button::flush_line([kit::Button::quiet(
                     "g-layer-open",
                     "Row actions",
@@ -530,19 +534,18 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     kit::menu::open_popup(opener.clone(), window, cx)
                 })]))
                 .when(open, |column| {
-                    column.child(
-                        kit::LayerMenu::new(id)
-                            .top(kit::secondary_text("Bite against the goblin"))
-                            .item(
-                                kit::MenuItem::keyed("row-1:roll", "Roll the bite")
-                                    .heading_before("Roll")
-                                    .on_click(cx.listener(press("Roll the bite"))),
-                            )
-                            .item(
-                                kit::MenuItem::keyed("row-1:skip", "Skip the bite")
-                                    .on_click(cx.listener(press("Skip the bite"))),
-                            ),
-                    )
+                    let actions = kit::LayerMenu::new(id)
+                        .top(kit::secondary_text("Bite against the goblin"))
+                        .item(
+                            kit::MenuItem::keyed("row-1:roll", "Roll the bite")
+                                .heading_before("Roll")
+                                .on_click(cx.listener(press("Roll the bite"))),
+                        )
+                        .item(
+                            kit::MenuItem::keyed("row-1:skip", "Skip the bite")
+                                .on_click(cx.listener(press("Skip the bite"))),
+                        );
+                    column.child(div().relative().child(actions.at(Default::default())))
                 })
         });
     let saved = kit::UndoScope::new("g-saved");

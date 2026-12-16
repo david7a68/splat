@@ -265,6 +265,9 @@ Read the part's doc comment and its callers. See
 | Task | Shared behaviour | Page decision |
 | --- | --- | --- |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name | Which object's `Copied` receipt still applies |
+| Copy text or a saved file | [`Copied`](../src/gui/kit/copied.rs) writes text or a native file list and times the confirmation | Supply the owner and the text or file |
+| Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
+| Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
 | Group controls | [`group_heading`](../src/gui/kit/text.rs) keeps the title in sentence case and sets its count in muted text | Title, count and position |
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
@@ -378,6 +381,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 
 | Part | Call | Use |
 | --- | --- | --- |
+| Clipboard | `Copied::write(owner, text, window, cx)`, `Copied::file(owner, path, window, cx)` | Keep the receipt with the object. Show confirmation while `owner()` matches. Keep the file receipt alive after confirmation so other apps can paste the file. Report a failed copy. |
+| Drag | `drag::source(element, drag)`, `drag::in_place(element, payload, start)`, `drag::target(element, accepts, mark, on_drop)` | Use a chip for a transfer. Use `in_place` when the source follows the pointer, as on a canvas or a column splitter. |
 | Text (`text`) | `text(Type, Hsla, words) -> Div`, `one_line(Type, Hsla, words)`, `text::as_written(Type, Hsla, words)` (the DM's own words in a role, never in capitals), `text::lines(Type, Hsla, words, n)` (at most `n` lines, the last cut with `…`), `text::path_line(Type, Hsla, path)` (a file path cut at its start), `icon(glyph, Type, Hsla)`, `label(words, count)`, `text::group_label(words, count)`, `text::stat_heading(title)`, `heading(Heading::{Group{title,count}, Section, Panel, Name}, first: bool)`, `rule()`, `gap(Pixels)`, `text::any(element)` | Use `group_heading` for a group, `group_label` on an existing line and `label` for compact captions and column headings in tracked capitals |
 | Button (`button`) | `Button::{primary, secondary, quiet, destructive}(id, label)` or `Button::row_add(id)`, then `.icon(glyph)`, `.key("Ctrl+S")`, `.hint(words)`, `.blocked(Option<reason>)`, `.density(Density)`, `.selected(bool)`, `.fit()`, `.full_width()`, `.focus_handle(&FocusHandle)`, `.name(words)`, `.key_before(Option<key>, shown)`, `.on_click(f)` | One enabled primary per window. A dialog reserves it for its commit. Otherwise the current page owns it. On the live Run page it belongs to Next turn. Other candidates use a secondary border. A primary's key matches the colour of its words. `key_before` puts a number key before the words in `Small`, muted while the key works and faint otherwise. With `focus_handle` a button shows its focus ring whenever it has the keyboard, even when a click opened its dialog. Find it by its words, its `.name`, or `id:<id>` (`button::element_name`). |
 | Action rows (`button`) | `button::line(buttons)`, `flush_line(buttons)`, `inline_line(buttons)`, `toolbar(first)`, `inset_toolbar(first)`, `form_actions(cancel, commit)`, `inline_form_actions(cancel, commit)`, `form_with_hint(cancel, hint, commit)` | The row aligns each target and makes room for its neighbours. Give it the controls themselves. See [Buttons and actions](#buttons-and-actions). |
@@ -412,7 +417,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(..)` puts World’s search choices in the same menu. Use `chip` for a search filter and `remove_label` for the equivalent menu action. The chip shortens long values and shows the full text on hover. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, window, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, window, cx)`, `menu::any_open(window, cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, window, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
-| Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))` | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
+| Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))`, `.at(point)` for a menu at the pointer | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open). `.children_when_open(\|window, cx\| ..)` makes a costly body only while it is open, with the section's own state |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(safe).action(commit).action(Button::destructive(..)).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. Leave `L` before each destructive action at the end. The title and actions stay visible while long content scrolls. Use `.wide(width)` for comparisons within the window insets. Keep platform dialogs native. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
@@ -1251,8 +1256,10 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 - Drag (`kit::drag`) is the one way a page moves a row or brings a thing to a place with the mouse, and
   always a second way: every drop calls the same function as a key path or a menu item. `drag::source`
   gives an element the grab cursor and a payload; a thing that cannot go now gets `None`, so it shows no
-  grab cursor and starts no drag, and its hover or name says why. While it is dragged, a `drag::Ghost`
-  follows the pointer: its icon and name in `text` on a `raised` plate with a `rule` hairline.
+  grab cursor and starts no drag, and its hover or name says why. During a transfer, a `drag::Ghost`
+  shows its icon and name in `text` on a `raised` plate with a `rule` hairline.
+  When the object itself moves, `drag::in_place` leaves the pointer clear and calls the page
+  once as the drag starts.
   `drag::target` takes one kind of payload: `accepts` says whether this drag lands there, and while one
   that lands is held over it, its `Mark` shows where: `Into` outlines the target in accent, `Before` and
   `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
@@ -3018,6 +3025,19 @@ already taken. **Another type…** searches the campaign’s own types and
 accepts a new one. Keep filtered searches and **Reconnect**
 free of creation actions. Open the new card at the first empty heading of
 its World template. A World event leaves the play Timeline unchanged.
+
+Drag a card’s title to move the whole card and its arrows. Keep the point
+where the DM pressed under the pointer. Save one move on release over the
+canvas. Hide the title hint during the drag and after release until the
+pointer leaves the title. Escape or a release outside the canvas cancels the move.
+
+Right-click a card or press Shift+F10 or Menu on its title. **Copy note**
+copies the full Markdown behind the preview, including unsaved edits.
+**Copy note file** puts the saved Markdown file on the clipboard.
+**Copy note link** copies the link to this file. **Remove from canvas**
+removes the card and its arrows and keeps the World note. Delete on the
+card title does the same. Undo restores the card and arrows together.
+The editor keeps its own text menu and uses Delete for text.
 
 Drag empty space to pan. Double-click it to start **Add note** at that
 point. Keep that point even if the picker must move to fit.

@@ -242,16 +242,125 @@ fn form(
         .into_any_element()
 }
 
-fn remove(root: &mut SplatRoot, id: &str) {
+const REMOVE: &str = "Remove from canvas";
+
+pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     let state = &mut root.pages.canvas;
+    // A context menu can remove a card other than the selected one.
+    // Close only the work that needs it. The label draft stays with its pair.
+    let needs_card = match &state.mode {
+        Mode::Form { purpose, .. } => matches!(
+            purpose.field(), Input::Arrow { from, to, .. } if from == id || to == id
+        ),
+        Mode::Search {
+            placement: super::Placement::Reconnect(target),
+            ..
+        } => target == id,
+        _ => false,
+    };
     let Some(tab) = state.tab_mut() else { return };
+    if tab.board.revision() != revision {
+        return;
+    }
     match tab.board.remove_card(id) {
         Ok(()) => {
-            tab.selection = None;
-            state.reset();
+            let selected = tab.selection.as_deref() == Some(id);
+            if selected {
+                tab.selection = None;
+            }
+            if selected || needs_card {
+                state.reset();
+            }
         }
         Err(why) => state.error = Some(why),
     }
+}
+
+#[derive(Clone, Copy)]
+enum CopyNote {
+    Words,
+    File,
+    Link,
+}
+
+impl CopyNote {
+    fn copy(
+        self,
+        root: &SplatRoot,
+        owner: &super::Subject,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Result<kit::Copied<super::Subject>, String> {
+        let changed = || "The note changed. Open its menu again.".to_owned();
+        let (campaign, index) = super::super::world::world(root).ok_or_else(changed)?;
+        let at = super::resolved(root, &owner.card).ok_or_else(changed)?;
+        let item = &index.items[at];
+        if super::Subject::new(root, &owner.card, &campaign, item) != *owner {
+            return Err(changed());
+        }
+        let text = match self {
+            Self::Words => {
+                let held = root
+                    .app
+                    .world_notes
+                    .texts()
+                    .held_view(&campaign, &owner.file);
+                super::note::card_words(item, held.as_ref()).to_owned()
+            }
+            Self::File => {
+                return kit::Copied::file(
+                    owner.clone(),
+                    campaign.path.join(owner.file.path()),
+                    window,
+                    cx,
+                );
+            }
+            Self::Link => crate::gui::links::written_link(
+                &index,
+                at,
+                None,
+                splat_content_ui::note_editor::LinkContext::Prose,
+            )?
+            .text()
+            .to_owned(),
+        };
+        Ok(kit::Copied::write(owner.clone(), text, window, cx))
+    }
+}
+
+pub(super) fn card_menu(
+    root: &SplatRoot,
+    menu: gpui::ElementId,
+    id: &str,
+    revision: Revision,
+    cx: &Context<SplatRoot>,
+) -> kit::LayerMenu {
+    let mut layer = kit::LayerMenu::new(menu);
+    let owner = super::Subject::current(root, id);
+    for (action, label, icon) in [
+        (CopyNote::Words, "Copy note", icons::COPY),
+        (CopyNote::File, "Copy note file", icons::DOCUMENT),
+        (CopyNote::Link, "Copy note link", icons::LINK),
+    ] {
+        let item = kit::MenuItem::new(label).icon(icon);
+        layer = layer.item(match owner.clone() {
+            Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
+                match action.copy(root, &owner, window, cx) {
+                    Ok(receipt) => root.pages.canvas.copied = Some(receipt),
+                    Err(reason) => super::error(root, reason),
+                }
+                cx.notify();
+            })),
+            None => item.blocked(Some("Reconnect the note first.")),
+        });
+    }
+    let id = id.to_owned();
+    layer.item(
+        kit::MenuItem::new(REMOVE)
+            .removal()
+            .rule_before()
+            .on_click(kit::clicked(cx, move |root| remove(root, &id, revision))),
+    )
 }
 
 fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -367,9 +476,10 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
                         cx.notify();
                     })),
             );
-            let name = "Remove from canvas";
+            let name = REMOVE;
+            let revision = board.revision();
             let hint = format!("Remove {} and its arrows. Keep the note.", title(root, &id));
-            let click = kit::clicked(cx, move |root| remove(root, &id));
+            let click = kit::clicked(cx, move |root| remove(root, &id, revision));
             if width < px(600.) {
                 row = row.child(
                     kit::IconButton::new("canvas-remove", icons::REMOVE, name)
