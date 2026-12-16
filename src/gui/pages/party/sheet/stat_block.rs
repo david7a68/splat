@@ -320,14 +320,14 @@ impl Sheet<'_> {
         &self,
         mut levels: BTreeMap<Option<u64>, Level>,
         cx: &Context<SplatRoot>,
-    ) -> Option<gpui::Div> {
+    ) -> (Option<gpui::Div>, Option<AnyElement>) {
         let filtered = !self.search.is_empty();
         let casting = &self.record.character.casting;
         let bonuses = ["spellAttacks", "saveDcs", "modifiers"]
             .iter()
             .any(|k| !array(&casting[*k]).is_empty());
         if levels.is_empty() && (filtered || !bonuses) {
-            return None;
+            return (None, None);
         }
         let key = self.key("bonuses");
         let open = self.open(&key);
@@ -354,6 +354,13 @@ impl Sheet<'_> {
         let other = levels.remove(&None);
         let groups = levels.into_iter().chain(other.map(|v| (None, v)));
         let mut list = kit::v_flex().gap(L);
+        let selected = self
+            .root
+            .pages
+            .party
+            .spell
+            .get(&self.record.definition.splat_id);
+        let mut reader = None;
         for (level, group) in groups {
             let label = level_name(level);
             let number = group.spells.len();
@@ -372,28 +379,27 @@ impl Sheet<'_> {
             if group.spells.is_empty() {
                 tiles = tiles.child(kit::secondary_text("No listed spells"));
             }
-            tiles = tiles.children(
-                group
-                    .spells
-                    .into_iter()
-                    .map(|spell| self.spell_tile(spell, cx)),
-            );
+            for spell in group.spells {
+                let open = selected.filter(|s| s.key == spell.key);
+                if open.is_some() {
+                    reader = Some(self.spell_text(&spell, cx));
+                }
+                tiles = tiles.child(self.spell_tile(spell, open, cx));
+            }
             list = list.child(kit::v_flex().gap(XS).child(marker).child(tiles));
         }
-        Some(kit::target(column.child(list), "Party spellcasting"))
+        (
+            Some(kit::target(column.child(list), "Party spellcasting")),
+            reader,
+        )
     }
 
-    fn reader_for(&self, spell: &Spell) -> Option<&SpellReader> {
-        self.root
-            .pages
-            .party
-            .spell
-            .get(&self.record.definition.splat_id)
-            .filter(|reader| reader.key == spell.key)
-    }
-
-    fn spell_tile(&self, spell: Spell, cx: &Context<SplatRoot>) -> gpui::Div {
-        let reader = self.reader_for(&spell);
+    fn spell_tile(
+        &self,
+        spell: Spell,
+        reader: Option<&SpellReader>,
+        cx: &Context<SplatRoot>,
+    ) -> gpui::Div {
         let open = reader.is_some();
         let reveal = reader.is_some_and(|reader| reader.reveal.take());
         let owner = self.record.definition.splat_id;
@@ -654,12 +660,7 @@ pub(super) fn body(
     };
     let (attacks, levels, count) = sheet.groups();
     let actions = sheet.actions(attacks, count, cx);
-    let reader = levels
-        .values()
-        .flat_map(|level| &level.spells)
-        .find(|spell| sheet.reader_for(spell).is_some())
-        .map(|spell| sheet.spell_text(spell, cx));
-    let casting = sheet.casting(levels, cx);
+    let (casting, reader) = sheet.casting(levels, cx);
     let traits = sheet.traits(room, cx);
     let equipped = sheet.equipped(cx);
     let mut content = kit::v_flex().gap(S);
