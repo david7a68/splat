@@ -292,11 +292,12 @@ impl CopyNote {
         cx: &mut gpui::App,
     ) -> Result<kit::Copied<super::Subject>, String> {
         let changed = || "The note changed. Open its menu again.".to_owned();
-        if super::Subject::current(root, &owner.card).as_ref() != Some(owner) {
-            return Err(changed());
-        }
         let (campaign, index) = super::super::world::world(root).ok_or_else(changed)?;
         let at = super::resolved(root, &owner.card).ok_or_else(changed)?;
+        let item = &index.items[at];
+        if super::Subject::new(root, &owner.card, &campaign, item) != *owner {
+            return Err(changed());
+        }
         let text = match self {
             Self::Words => {
                 let held = root
@@ -304,7 +305,7 @@ impl CopyNote {
                     .world_notes
                     .texts()
                     .held_view(&campaign, &owner.file);
-                super::note::card_words(&index.items[at], held.as_ref()).to_owned()
+                super::note::card_words(item, held.as_ref()).to_owned()
             }
             Self::File => {
                 return kit::Copied::file(
@@ -341,22 +342,17 @@ pub(super) fn card_menu(
         (CopyNote::File, "Copy note file", icons::DOCUMENT),
         (CopyNote::Link, "Copy note link", icons::LINK),
     ] {
-        let owner = owner.clone();
-        layer = layer.item(
-            kit::MenuItem::new(label)
-                .icon(icon)
-                .blocked(owner.is_none().then_some("Reconnect the note first."))
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    let Some(owner) = &owner else { return };
-                    match action.copy(root, owner, window, cx) {
-                        Ok(receipt) => {
-                            root.pages.canvas.copied = Some(receipt);
-                        }
-                        Err(reason) => super::error(root, reason),
-                    }
-                    cx.notify();
-                })),
-        );
+        let item = kit::MenuItem::new(label).icon(icon);
+        layer = layer.item(match owner.clone() {
+            Some(owner) => item.on_click(cx.listener(move |root, _, window, cx| {
+                match action.copy(root, &owner, window, cx) {
+                    Ok(receipt) => root.pages.canvas.copied = Some(receipt),
+                    Err(reason) => super::error(root, reason),
+                }
+                cx.notify();
+            })),
+            None => item.blocked(Some("Reconnect the note first.")),
+        });
     }
     let id = id.to_owned();
     layer.item(
