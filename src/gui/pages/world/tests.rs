@@ -533,11 +533,24 @@ fn world_location_folds_keep_the_list_in_place() {
     scroll(&mut shell, 420.);
     assert_eq!(shell.expect_unclipped("Collapse Town 02").center(), at);
     assert!(!row_shown(&mut shell, "Town 17"));
+    let work = || {
+        (
+            super::list::ROWS_MADE.with(std::cell::Cell::get),
+            crate::gui::kit::key_list::ROWS_INDEXED.with(std::cell::Cell::get),
+        )
+    };
+    let before = work();
     for button in ["Expand Town 02", "Collapse Town 02", "Expand Town 02"] {
         shell.click_at(at);
         assert_eq!(shell.selected_world_note(), Some(selected));
         assert_eq!(shell.expect_unclipped(button).center(), at);
     }
+
+    assert_eq!(
+        work(),
+        before,
+        "folds reuse the rows and the keyboard index"
+    );
 
     // The open note is now one row earlier. Down must still move to its child.
     shell.click("Search the world");
@@ -566,8 +579,10 @@ fn world_location_folds_keep_the_list_in_place() {
     // A keyboard fold reveals its row even if the wheel moved it out of sight.
     scroll(&mut shell, 420.);
     assert!(!row_shown(&mut shell, "Town 17"));
+    let before = work();
     shell.press("left");
     shell.expect_unclipped("Expand Town 17");
+    assert_eq!(work(), before, "the keyboard uses the same fold path");
 }
 
 /// Whether the list shows the row of the note `name` (its target is `<name> · <second line>`).
@@ -7674,6 +7689,127 @@ fn expand_mentions_and_open_the_source_line() {
             .caret(cx)
     });
     assert_eq!(caret, body.find("Quay has lights.").unwrap());
+}
+
+/// The two identical links are far apart under one heading. Recent play
+/// shows the last one first. Neither the heading nor a text search suffices.
+#[test]
+fn a_session_excerpt_opens_the_actual_occurrence() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
+
+    let mut shell = world_over("world-session-passage", Seed::Campaign, default_size());
+    let id = flat_entry(
+        &mut shell,
+        "Quay.md",
+        "Quay",
+        "splat_type: location",
+        "By the sea.",
+    );
+    new_session_on_page(&mut shell, "The crossing");
+    let file = session_file(&mut shell);
+    let source = crate::world::note_id(&crate::world::indexed_path(&shell.campaign().path, &file));
+    let body = format!(
+        "# The crossing\n\n## What happened\n\n[[Quay|The pier]] was empty.\n\n{}[[Quay|The pier]] was empty.\n\nA vesperbell rang.\n\n{}The foxfireglyph glowed.\n\nBeyond the ford.\n\n{}",
+        "Along the road.\n\n".repeat(70),
+        "The road grew dark. ".repeat(180),
+        "After the crossing.\n\n".repeat(60)
+    );
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_note_set(&body);
+        root.app.sessions.flush();
+    });
+    let before = std::fs::read(&file).unwrap();
+    shell.show_page(Page::World);
+    shell.reload_index(Some(id));
+    shell.update_and_notify(|root| root.app.world_page.press_note(id));
+    shell.click("id:world-play-0");
+    shell.settle();
+    assert_eq!(shell.selected_world_note(), Some(source));
+    let scroll = shell.update(|root, _, _| root.pages.world.jump.scroll(source));
+    let landed = scroll.offset().y;
+    assert!(
+        landed < px(-500.) && shell.shows_text("A vesperbell rang."),
+        "Recent play opened the second link at {landed:?}"
+    );
+    shell.click("id:nav-back");
+    assert_eq!(shell.selected_world_note(), Some(id));
+    shell.click("id:nav-forward");
+    shell.settle();
+    assert_eq!(shell.selected_world_note(), Some(source));
+    assert_eq!(
+        shell.update(|root, _, _| root.pages.world.jump.scroll(source).offset().y),
+        landed
+    );
+    let stale = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(source).unwrap()];
+        item.lines
+            .iter()
+            .find_map(|line| line.search_excerpt(&["vesperbell".into()]))
+            .unwrap()
+            .1
+    });
+    shell.update(|root, _, _| {
+        root.pages
+            .world
+            .jump
+            .scroll(source)
+            .set_offset(gpui::point(px(0.), px(0.)))
+    });
+    assert!(shell.shows_text("Along the road."));
+    shell.click("Section: What happened");
+    assert!(!shell.shows_text("Along the road."));
+    shell.update_and_notify(|root| {
+        root.app
+            .world_page
+            .open_passage(source, Some(stale.clone()))
+    });
+    shell.settle();
+    assert!(
+        shell.shows_text("A vesperbell rang."),
+        "the hidden paragraph opened"
+    );
+    shell.update_and_notify(|root| root.app.world_page.press_note(id));
+    shell.click("Lookup");
+    shell.insert_text("vesperbell");
+    shell.settle();
+    let y = shell.read(|root| {
+        root.pages
+            .lookup
+            .written
+            .as_ref()
+            .expect("the session hit")
+            .scroll
+            .offset()
+            .y
+    });
+    assert!(
+        y < px(-500.) && shell.shows_text("A vesperbell rang."),
+        "Lookup shows the matching sentence at {y:?}"
+    );
+    shell.update_and_notify(|root| root.app.lookup.set_query("foxfireglyph"));
+    shell.settle();
+    assert!(
+        shell.shows_text("Beyond the ford."),
+        "Lookup shows the end of the wrapped paragraph"
+    );
+    shell.press("escape");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "the session stays read-only"
+    );
+
+    shell.update_and_notify(|root| {
+        root.app
+            .sessions
+            .gv_note_set(&body.replace("vesperbell", "wind chime"));
+        root.app.sessions.flush();
+    });
+    shell.reload_index(Some(id));
+    shell.update_and_notify(|root| root.app.world_page.open_passage(source, Some(stale)));
+    shell.settle();
+    assert!(shell.has_text(|text| text.contains("The passage changed.")));
 }
 
 /// A link to a heading in a rule's closed Source text section does not jump, and opening the

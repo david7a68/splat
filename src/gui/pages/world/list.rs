@@ -6,6 +6,8 @@
 //! its rows are data (`Flat`), made again only when what they say changes (a new load of the
 //! notes, new search words, a check or repair row), and only the rows in view are laid out. A
 //! row reads whether it is chosen from the page when it draws, so a press moves nothing.
+mod branches;
+
 use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
 use crate::gui::kit::list::{TreeRow, tree_heading};
@@ -159,7 +161,6 @@ impl ListRowData {
 /// What the rows were made from: when it is the same, the rows are too.
 #[derive(Clone, PartialEq, Default)]
 struct Key {
-    branches: u64,
     layout: Layout,
     generation: u64,
     search: String,
@@ -170,14 +171,65 @@ struct Key {
     after: Vec<Flat>,
 }
 
+/// The measured list and the keyboard see exactly the same rows. A collapsed
+/// place keeps its children's data and IDs but gives them no visible row.
+#[derive(Clone, Default)]
+struct Rows {
+    all: Vec<Flat>,
+    ids: kit::RowIndex,
+    tree: Option<std::cell::RefCell<branches::Branches>>,
+}
+
+impl Rows {
+    fn new(all: Vec<Flat>, page: &crate::world::page::WorldPage) -> Self {
+        Self {
+            ids: kit::RowIndex::new(all.iter().map(row_id)),
+            tree: page
+                .tree_shown()
+                .then(|| branches::Branches::new(&all, page).into()),
+            all,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.tree
+            .as_ref()
+            .map_or_else(|| self.all.len(), |tree| tree.borrow().len())
+    }
+
+    fn source(&self, row: usize) -> Option<usize> {
+        self.tree
+            .as_ref()
+            .map_or(Some(row), |tree| tree.borrow_mut().source(row))
+    }
+
+    fn visible(&self, at: usize) -> Option<usize> {
+        self.tree
+            .as_ref()
+            .map_or(Some(at), |tree| tree.borrow_mut().visible(at))
+    }
+
+    fn get(&self, row: usize) -> Option<&Flat> {
+        self.all.get(self.source(row)?)
+    }
+}
+
+impl kit::RowIds for Rows {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        self.ids.id(self.source(row)?)
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.visible(self.ids.row_of(id)?)
+    }
+}
+
 /// The list's rows and its virtual state.
 pub(super) struct ListCache {
     key: Option<Key>,
     /// The page's fold count the rows were made at (`WorldPage::fold_count`).
     folds: u64,
-    rows: Rc<Vec<Flat>>,
-    /// The rows by their notes and files (`row_id`), built with the rows.
-    index: Rc<kit::RowIndex>,
+    rows: Rc<Rows>,
     state: ListState,
     /// The list's keys (`kit::KeyList`): its active row, by the row's note or file.
     keys: kit::KeyList,
@@ -188,8 +240,7 @@ impl Default for ListCache {
         Self {
             key: None,
             folds: 0,
-            rows: Rc::new(Vec::new()),
-            index: Rc::default(),
+            rows: Rc::default(),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
             keys: kit::KeyList::default(),
         }
@@ -232,13 +283,13 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
 /// Before the index reloads, the old rows still give us the order the DM saw.
 pub(super) fn after_delete(root: &mut SplatRoot, id: uuid::Uuid) {
     let list = &root.pages.world.list;
-    let Some(at) = list.index.row_of(&id.to_string()) else {
+    let Some(at) = list.rows.row_of(&id.to_string()) else {
         return;
     };
     let rows = list.rows.clone();
     let next = (at + 1..rows.len())
         .chain((0..at).rev())
-        .find_map(|row| match &rows[row] {
+        .find_map(|row| match rows.get(row)? {
             Flat::Note(note) => Some((row, note.id)),
             _ => None,
         });
@@ -294,11 +345,11 @@ pub(super) fn render(
 ) -> AnyElement {
     // A note opened by any way in shows its row: the filter lets it in, its group opens.
     let reveal = root.app.world_page.take_reveal(index);
+    let changes = root.app.world_page.take_branch_changes();
     let (before, after) = small_rows(root, index);
     let page = &root.app.world_page;
     let layout = page.layout();
     let key = Key {
-        branches: page.branch_changes(),
         layout,
         generation: index.generation(),
         search: page.search().to_owned(),
@@ -317,7 +368,6 @@ pub(super) fn render(
     let changed = root.pages.world.list.key.as_ref().and_then(|old| {
         let only_notes = old.layout == layout
             && layout.stable_groups(index, old.generation)
-            && old.branches == key.branches
             && old.search.trim().is_empty()
             && old.filter.is_empty()
             && old.search == key.search
@@ -334,9 +384,24 @@ pub(super) fn render(
         root.pages.world.list.key = Some(key.clone());
     }
     let same = root.pages.world.list.key.as_ref() == Some(&key);
-    if same && root.pages.world.list.folds != folds {
-        refold(root, index);
-    } else if !same {
+    if same {
+        let cache = &mut root.pages.world.list;
+        if cache.folds != folds || !changes.is_empty() {
+            if let Some(tree) = &cache.rows.tree {
+                tree.borrow_mut().update(
+                    &cache.rows,
+                    &root.app.world_page,
+                    changes,
+                    &cache.state,
+                    &mut root.pages.lists,
+                    &place,
+                );
+                cache.folds = folds;
+            } else if cache.folds != folds {
+                refold(root, index);
+            }
+        }
+    } else {
         // The splice below moves the list to its top: its kept place comes back.
         root.pages.lists.rebuilt(&place);
         let cache = &mut root.pages.world.list;
@@ -383,9 +448,8 @@ pub(super) fn render(
         }
         rows.extend(after);
         let old = cache.state.item_count();
-        cache.state.splice(0..old, rows.len());
-        cache.index = Rc::new(kit::RowIndex::new(rows.iter().map(row_id)));
-        cache.rows = Rc::new(rows);
+        cache.rows = Rc::new(Rows::new(rows, &root.app.world_page));
+        cache.state.splice(0..old, cache.rows.len());
         cache.key = Some(key);
         cache.folds = folds;
     }
@@ -397,7 +461,7 @@ pub(super) fn render(
         .lists
         .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     if let Some(id) = reveal
-        && let Some(at) = root.pages.world.list.index.row_of(&id.to_string())
+        && let Some(at) = root.pages.world.list.rows.row_of(&id.to_string())
     {
         // A new or restored note can move the old keyboard row. Follow the
         // requested note before the list follows that old row on layout.
@@ -421,11 +485,11 @@ pub(super) fn render(
                 offset_in_item: px(0.0),
             });
         }
-        let first = search_row(index, &rows, search);
+        let first = search_row(index, &rows.all, search);
         // The first note is already visible below the checks. A reveal before
         // layout would put that row at the top and hide them.
         let reveal = first.is_some_and(|at| {
-            rows[..at]
+            rows.all[..at]
                 .iter()
                 .any(|row| matches!(row, Flat::Note(_) | Flat::Broken { .. }))
         });
@@ -458,7 +522,7 @@ pub(super) fn render(
     let outside = (!search.trim().is_empty() || scoped || !filter.is_empty() || layout.stories())
         && open
             .as_ref()
-            .is_some_and(|id| root.pages.world.list.index.row_of(id).is_none());
+            .is_some_and(|id| root.pages.world.list.rows.row_of(id).is_none());
     let filter_bar = if outside {
         filter_bar.below(
             kit::wrapping_row()
@@ -623,58 +687,61 @@ pub(super) fn render(
                 "Notes",
                 root,
                 &state,
-                move |at, window, cx| row(&rows[at], at, (&entity, &row_keys), (window, width), cx),
+                move |at, window, cx| {
+                    row(
+                        rows.get(at).expect("a visible row"),
+                        at,
+                        (&entity, &row_keys),
+                        (window, width),
+                        cx,
+                    )
+                },
                 cx,
             )
         }))
         .into_any_element()
 }
 
-/// The page's folds changed and nothing else did: each group whose fold changed loses its rows
-/// or gets them, made for that group only; every other row stays as it is.
 /// The rows after a patch of the index that changed the notes at `changed` only. A patch keeps
 /// each note's group and its order in it (`ContentIndex::follow_step`), so each changed note's
 /// row is made again where it is, and each check row takes its own place (`Flat::Gap`): no work
 /// here grows with the notes.
 fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], before: &[Flat]) {
     let rows = Rc::make_mut(&mut cache.rows);
-    let ids = Rc::make_mut(&mut cache.index);
     let state = &cache.state;
-    let remake = |at: usize, made: Flat, rows: &mut Vec<Flat>, ids: &mut kit::RowIndex| {
-        if rows[at] != made {
-            ids.set(at, row_id(&made));
-            rows[at] = made;
-            state.splice(at..at + 1, 1);
+    let remake = |at: usize, made: Flat, rows: &mut Rows| {
+        if rows.all[at] != made {
+            rows.ids.set(at, row_id(&made));
+            rows.all[at] = made;
+            if let Some(row) = rows.visible(at) {
+                state.splice(row..row + 1, 1);
+            }
         }
     };
     for (at, made) in before.iter().enumerate() {
-        remake(at, made.clone(), rows, ids);
+        remake(at, made.clone(), rows);
     }
     let terms = Rc::new(Vec::new());
     for &position in changed {
         let id = index.items[position].entry.id.to_string();
-        // A note in a folded group has no row.
-        let Some(at) = ids.row_of(&id) else {
+        // Patch hidden children too. They keep their rows until the branch reopens.
+        let Some(at) = rows.ids.row_of(&id) else {
             continue;
         };
-        let Flat::Note(old) = &rows[at] else {
+        let Flat::Note(old) = &rows.all[at] else {
             continue;
         };
         let row = crate::world::page::list_row(index, position, old.depth);
-        remake(
-            at,
-            Flat::Note(Rc::new(ListRowData::new(row, &terms))),
-            rows,
-            ids,
-        );
+        remake(at, Flat::Note(Rc::new(ListRowData::new(row, &terms))), rows);
     }
 }
 
+/// In a flat list, only an opening group's rows need to be made.
 fn refold(root: &mut SplatRoot, index: &ContentIndex) {
     let cache = &mut root.pages.world.list;
     let page = &mut root.app.world_page;
     let terms = terms(page.search());
-    let mut rows = std::mem::take(Rc::make_mut(&mut cache.rows));
+    let mut rows = std::mem::take(&mut Rc::make_mut(&mut cache.rows).all);
     let mut at = 0;
     while at < rows.len() {
         let Flat::Heading {
@@ -715,8 +782,7 @@ fn refold(root: &mut SplatRoot, index: &ContentIndex) {
         at = from + made.len();
         rows.splice(from..to, made);
     }
-    cache.index = Rc::new(kit::RowIndex::new(rows.iter().map(row_id)));
-    cache.rows = Rc::new(rows);
+    cache.rows = Rc::new(Rows::new(rows, page));
     cache.folds = page.fold_count();
 }
 
@@ -757,7 +823,7 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     } else {
         index
             .place_of(note.id)
-            .and_then(|parent| list.index.row_of(&index.items[parent].entry.id.to_string()))
+            .and_then(|parent| list.rows.row_of(&index.items[parent].entry.id.to_string()))
     };
     Some(kit::key_list::TreeNode {
         parent,
@@ -797,7 +863,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
         },
     )
     .row_menus(
-        |root: &mut SplatRoot| root.pages.world.list.index.clone(),
+        |root: &mut SplatRoot| root.pages.world.list.rows.clone(),
         |id| id.parse::<uuid::Uuid>().ok(),
         |root: &mut SplatRoot, id| {
             if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
@@ -868,7 +934,14 @@ fn row(
             folder,
             first,
             open,
-        } => heading((key, title, *count), (*folder, *first, *open), at, entity),
+        } => {
+            let open = open.and_then(|_| {
+                entity
+                    .upgrade()
+                    .map(|root| !root.read(cx).app.world_page.folded(key))
+            });
+            heading((key, title, *count), (*folder, *first, open), at, entity)
+        }
         Flat::Note(note) => {
             let root = entity.upgrade();
             let root = root.as_ref().map(|root| root.read(cx));

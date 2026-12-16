@@ -17,7 +17,8 @@ pub enum Kind {
     Heading,
 }
 
-/// A paragraph, list item or row in the editable Markdown. The displayed words
+/// A paragraph, list item or row in the editor’s Markdown, or in a read-only
+/// note’s indexed Markdown after its links were rewritten. The displayed words
 /// may have different lengths (labels, links and comments). Never guess which
 /// occurrence was meant by searching the whole draft for the displayed words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,11 +33,63 @@ impl SourceLine {
     pub fn range(self, body: &str) -> Option<std::ops::Range<usize>> {
         let bytes = self.start..self.end;
         let raw = body.get(bytes.clone())?;
-        (crate::lookup::text_hash(raw) == self.stamp
+        (!raw.is_empty()
+            && crate::lookup::text_hash(raw) == self.stamp
             && (self.start == 0 || body[..self.start].ends_with('\n'))
             && (self.end == body.len() || body[self.end..].starts_with('\n')))
         .then_some(bytes)
     }
+}
+
+/// Index links as written, but locate read-only excerpts in the document
+/// the reader receives. Walk the link replacements in order once, even
+/// when a long session mentions the same person in many paragraphs.
+pub(crate) fn indexed_note(
+    note: &super::PlainNote,
+    images: &super::Images,
+    names: &HashMap<String, String>,
+) -> (String, Vec<Line>) {
+    let mut lines = lines(&note.body, &note.name, names);
+    let shown = note
+        .body
+        .trim_start()
+        .strip_prefix(&format!("# {}\n", note.name))
+        .unwrap_or(&note.body);
+    let (body, changes) = super::rewrite_links(shown, images, names, |_| super::NOTE_LINK, true);
+    if note.role != super::Role::World {
+        let editor = super::edit::editor_body(&note.body, &note.name);
+        let mut changes = changes.into_iter().peekable();
+        let (mut copied, mut made) = (0, 0);
+        let mut project = |at: usize| {
+            let at = (shown.len() + at).checked_sub(editor.len())?;
+            while changes.peek().is_some_and(|(range, _)| range.end <= at) {
+                let (range, len) = changes.next()?;
+                made += range.start - copied + len;
+                copied = range.end;
+            }
+            if changes.peek().is_some_and(|(range, _)| range.start < at) {
+                return None;
+            }
+            made.checked_add(at.checked_sub(copied)?)
+        };
+        for line in &mut lines {
+            let source = &mut line.source;
+            let start = project(source.start);
+            let end = project(source.end);
+            if let Some((start, end)) = start.zip(end)
+                && let Some(raw) = body.get(start..end)
+            {
+                source.start = start;
+                source.end = end;
+                source.stamp = crate::lookup::text_hash(raw);
+            } else {
+                // A removed title or a line boundary lost in a link has no passage.
+                source.start = 0;
+                source.end = 0;
+            }
+        }
+    }
+    (body, lines)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

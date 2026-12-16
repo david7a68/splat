@@ -3,11 +3,13 @@
 //! same matches and the same handling of an empty result. Other code reads the words, or
 //! empties the field when something else opens.
 
-use super::super::{Hit, Landing, Lookup, Matches, WaitingFor};
+use super::super::{Hit, Landing, Lookup, Matches, WaitingFor, WrittenIn};
 
 #[derive(Default)]
 pub struct SearchWords {
     text: String,
+    /// Only a result selection requests a jump. History restores its scroll.
+    written_jump: Option<(WrittenIn, crate::design::memo::Revision)>,
     pub(super) place: Option<crate::world::SuggestedPlace>,
     /// A search or history request remains pending until its results are shown.
     pub(super) requested: bool,
@@ -35,6 +37,7 @@ impl SearchWords {
 
     fn replace(&mut self, words: &str) {
         self.place = None;
+        self.written_jump = None;
         self.state = SearchState::Idle;
         self.requested = !words.trim().is_empty();
         words.clone_into(&mut self.text);
@@ -97,7 +100,7 @@ impl Lookup {
         if !self.reader.link_choices().is_empty() {
             return;
         }
-        self.results_open = self.hits().len() != 1;
+        self.results_open = self.match_count() != 1;
         if self.query.matches().is_some_and(|found| found.ambiguous) {
             self.show_nothing_typed();
             return;
@@ -112,7 +115,7 @@ impl Lookup {
         let Some(found) = self.query.matches() else {
             return false;
         };
-        let Some(&hit) = found.hits.get(row) else {
+        let Some(hit) = found.hits.get(row) else {
             return false;
         };
         let excerpt = if matches!(hit, Hit::Entry(at) if found.source.index.items[at].in_world()) {
@@ -140,8 +143,22 @@ impl Lookup {
                 let heading = index.items[at].headings[n].clone();
                 self.preview_passage(index, at, Some(crate::world::Passage::Heading(heading)));
             }
-            Hit::Written(top) => self.show_typed(Landing::Written(top)),
+            Hit::Written(top) => {
+                self.show_typed(Landing::Written(top));
+                self.query.written_jump = self
+                    .written
+                    .get(top)
+                    .map(|note| (note.place.clone(), self.written_revision()));
+            }
         }
+    }
+
+    pub fn take_written_jump(&mut self, at: usize) -> bool {
+        let Some((place, revision)) = self.query.written_jump.take() else {
+            return false;
+        };
+        self.written_revision() == revision
+            && self.written.get(at).is_some_and(|note| note.place == place)
     }
 
     fn preview_passage(

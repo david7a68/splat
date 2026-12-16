@@ -825,7 +825,8 @@ struct ListView {
     /// The groups the DM folded, by their key in `WorldGroups`.
     folded: std::collections::BTreeSet<(u8, String)>,
     closed_places: std::collections::HashSet<Uuid>,
-    branch_changes: u64,
+    /// Branches to update in the virtual list, including ancestors opened by a reveal.
+    branch_changes: Vec<Uuid>,
     /// Counts the changes of `folded`, so a list's rows know a fold without a copy of it.
     folds: u64,
     filter: Filter,
@@ -1683,7 +1684,8 @@ pub struct ListGroup {
     pub title: String,
     /// How many notes it holds, also while it is folded.
     pub count: usize,
-    /// Its rows: none while it is folded.
+    /// Places keeps its entire tree so folding a branch never rebuilds unrelated rows.
+    /// Other layouts leave out the rows of folded groups.
     pub rows: Vec<ListRow>,
 }
 
@@ -2117,28 +2119,16 @@ impl WorldPage {
             } else {
                 view.closed_places.insert(id)
             };
-            view.branch_changes += u64::from(changed);
+            if changed {
+                view.branch_changes.push(id);
+            }
         }
     }
 
-    pub fn branch_changes(&self) -> u64 {
-        self.list_view().map_or(0, |v| v.branch_changes)
-    }
-
-    fn visible_rows(&self, index: &ContentIndex, group: &[(usize, usize)]) -> Vec<ListRow> {
-        let mut hidden = None;
-        let tree = self.tree_shown();
-        group
-            .iter()
-            .filter_map(|&(position, depth)| {
-                if hidden.is_some_and(|parent| depth > parent) {
-                    return None;
-                }
-                hidden =
-                    (tree && !self.place_open(index.items[position].entry.id)).then_some(depth);
-                Some(list_row(index, position, depth))
-            })
-            .collect()
+    pub fn take_branch_changes(&mut self) -> Vec<Uuid> {
+        self.list_view_mut()
+            .map(|view| std::mem::take(&mut view.branch_changes))
+            .unwrap_or_default()
     }
 
     /// The rows of the group `key` for the search and filter, as `list_groups` makes them.
@@ -2146,7 +2136,7 @@ impl WorldPage {
         let groups = self.groups(index);
         groups
             .get(key)
-            .map_or_else(Vec::new, |rows| self.visible_rows(index, rows))
+            .map_or_else(Vec::new, |rows| list_rows(index, rows))
     }
 
     /// The page has nothing at all: no note, no search, no form, no NPC and no error.
@@ -2188,10 +2178,10 @@ impl WorldPage {
                 folder: key.0 == 3,
                 title: key.1.clone(),
                 count: rows.len(),
-                rows: if show_heading && self.folded(key) {
+                rows: if show_heading && !self.tree_shown() && self.folded(key) {
                     Vec::new()
                 } else {
-                    self.visible_rows(index, rows)
+                    list_rows(index, rows)
                 },
             })
             .collect()
@@ -3172,6 +3162,12 @@ impl WorldPage {
             view => view,
         }
     }
+}
+
+fn list_rows(index: &ContentIndex, rows: &[(usize, usize)]) -> Vec<ListRow> {
+    rows.iter()
+        .map(|&(position, depth)| list_row(index, position, depth))
+        .collect()
 }
 
 /// One row of the list: the note's name or file, its fault, dates or status.

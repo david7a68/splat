@@ -1,4 +1,5 @@
-//! A pane owns its jump to a heading or a block id.
+//! A pane owns its jump to a heading or a block id. An excerpt uses the same
+//! landing rules in the single Markdown document that supplied its bytes.
 //!
 //! A pane (World's reader, Lookup's, the Library's) keeps one [`PaneJump`]. Its navigation asks
 //! for a heading of the reader it shows ([`PaneJump::ask`]), and once a frame it says what it
@@ -26,7 +27,9 @@
 use gpui::{App, Pixels, ScrollHandle, Window, point, px};
 use splat_content_ui::note_draft::headings::LinkHeading;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// Where a jump is in its life (see the module).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,12 +139,16 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Heading(LinkHeading),
+    Excerpt(Range<usize>),
+}
+
 /// The jump: the note and place it is for, the column it scrolls, and its state.
 struct Jump {
     document: uuid::Uuid,
-    /// The heading as asked, for `PaneJump::pending`.
-    heading: String,
-    want: LinkHeading,
+    want: Target,
     column: ScrollHandle,
     state: State,
 }
@@ -181,9 +188,43 @@ struct Pending {
 #[derive(Clone, Default)]
 pub struct Landing(Rc<RefCell<Pending>>);
 
+/// A jump into one read-only document. Keep it with the snapshot and
+/// visit that chose the excerpt. Dropping either ends the request.
+#[derive(Clone)]
+pub(crate) struct Excerpt {
+    landing: Landing,
+}
+
+impl Excerpt {
+    pub(crate) fn new(document: uuid::Uuid, bytes: Range<usize>, column: &ScrollHandle) -> Self {
+        let landing = Landing::default();
+        landing.0.borrow_mut().jump = Some(Jump {
+            document,
+            want: Target::Excerpt(bytes),
+            column: column.clone(),
+            state: State::Asked,
+        });
+        Self { landing }
+    }
+
+    pub(super) fn show(&self, reader: super::Markdown) -> super::Markdown {
+        let pending = self.landing.0.borrow();
+        let Some(jump) = pending.jump.as_ref() else {
+            return reader;
+        };
+        let Target::Excerpt(bytes) = &jump.want else {
+            return reader;
+        };
+        if reader.note() != Some(jump.document) || matches!(jump.state, State::Ended(_)) {
+            return reader;
+        }
+        reader.lands(&self.landing).selection(Some(bytes.clone()))
+    }
+}
+
 impl Landing {
     /// The place wanted in document `document`, when the jump is for it and not over.
-    pub(crate) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<LinkHeading> {
+    pub(super) fn wanted(&self, document: Option<uuid::Uuid>) -> Option<Target> {
         let pending = self.0.borrow();
         let jump = pending.jump.as_ref()?;
         (Some(jump.document) == document && !jump.state.over()).then(|| jump.want.clone())
@@ -191,7 +232,7 @@ impl Landing {
 
     /// Whether the jump is for heading `heading` (its words as drawn) of `document`.
     pub(crate) fn wants(&self, document: Option<uuid::Uuid>, heading: &str) -> bool {
-        self.wanted(document) == Some(LinkHeading::heading(heading))
+        self.wanted(document) == Some(Target::Heading(LinkHeading::heading(heading)))
     }
 
     /// No reader painted so far in this frame had a size it did not know.
@@ -228,10 +269,10 @@ impl Landing {
 
     /// A reader drew the wanted place at window y `top`, with every size above it known or not
     /// (`settled_above`): the jump lands (the column scrolls it to its top) unless it is there.
-    pub(crate) fn found(
+    pub(super) fn found(
         &self,
         document: Option<uuid::Uuid>,
-        want: &LinkHeading,
+        want: &Target,
         top: Pixels,
         settled_above: bool,
         window: &mut Window,
@@ -264,6 +305,20 @@ impl Landing {
         {
             column.set_offset(point(offset.x, to));
             crate::gui::kit::refresh_next_frame(window);
+        }
+        if settled_above && matches!(want, Target::Excerpt(_)) {
+            // An excerpt has a new Landing for each request. An older
+            // timer cannot clear the mark from a later visit.
+            let marked = Rc::downgrade(&self.0);
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    if let Some(marked) = marked.upgrade() {
+                        marked.borrow_mut().jump = None;
+                        let _ = cx.update(|window, _| window.refresh());
+                    }
+                })
+                .detach();
         }
         drop(pending);
         self.schedule(window, cx);
@@ -303,7 +358,7 @@ impl Landing {
 /// A pane's jump to a heading: the one owner of it (see the module). `S` is what the pane shows
 /// a reader of: World's and Lookup's note id, the Library's file by its owner and path.
 pub struct PaneJump<S> {
-    shown: Option<S>,
+    shown: Option<(S, String)>,
     landing: Landing,
     missed: bool,
 }
@@ -330,27 +385,27 @@ impl<S: PartialEq> PaneJump<S> {
     ) {
         self.missed = false;
         let mut pending = self.landing.0.borrow_mut();
-        pending.jump = heading.map(|heading| Jump {
+        pending.jump = heading.as_ref().map(|heading| Jump {
             document,
-            want: LinkHeading::of_link(&heading),
-            heading,
+            want: Target::Heading(LinkHeading::of_link(heading)),
             column: column.clone(),
             state: State::Asked,
         });
-        self.shown = pending.jump.is_some().then_some(shown);
+        self.shown = heading.map(|heading| (shown, heading));
     }
 
     /// Once a frame, before anything draws: what the pane shows a reader of (`None`: nothing).
     /// A jump for something else ends, and so does one that is over.
     pub fn shown(&mut self, now: Option<&S>) {
         let mut pending = self.landing.0.borrow_mut();
-        self.missed = self.shown.as_ref() == now
+        let same = self.shown.as_ref().map(|(shown, _)| shown) == now;
+        self.missed = same
             && pending
                 .jump
                 .as_ref()
                 .is_some_and(|jump| jump.state == State::Ended(Ended::NotFound));
         let over = pending.jump.as_ref().is_none_or(|jump| jump.state.over());
-        if over || self.shown.as_ref() != now {
+        if over || !same {
             pending.jump = None;
             self.shown = None;
         }
@@ -370,7 +425,7 @@ impl<S: PartialEq> PaneJump<S> {
     pub fn pending(&self) -> Option<(uuid::Uuid, String)> {
         let pending = self.landing.0.borrow();
         let jump = pending.jump.as_ref().filter(|jump| !jump.state.over())?;
-        Some((jump.document, jump.heading.clone()))
+        Some((jump.document, self.shown.as_ref()?.1.clone()))
     }
 
     /// Tests: the jump's state, over or not, until the pane drops it.

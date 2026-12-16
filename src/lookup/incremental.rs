@@ -436,9 +436,11 @@ impl ContentIndex {
 
 impl ContentIndex {
     fn revise(&mut self, at: usize, item: Item) {
+        self.change_letters(at, false);
         self.items[at].spelling(&mut self.spelling, false);
         self.items[at] = Arc::new(item);
         self.index_item(at);
+        self.change_letters(at, true);
     }
 
     fn index_item(&mut self, at: usize) {
@@ -453,6 +455,7 @@ impl ContentIndex {
     }
 
     fn forget_target(&mut self, at: usize) {
+        self.change_letters(at, false);
         let item = &self.items[at];
         let id = item.entry.id;
         if item.entry.kind == "world" {
@@ -555,6 +558,7 @@ impl ContentIndex {
         let mut names = std::mem::take(&mut self.appended);
         names.add(self, at);
         self.appended = names;
+        self.change_letters(at, true);
         let mut lists = std::mem::take(&mut self.world_lists);
         let choices = Arc::make_mut(&mut lists);
         choices.filter.put(self, at);

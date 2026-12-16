@@ -177,11 +177,12 @@ impl Lookup {
         let answer = match answer.try_recv() {
             Ok(hits) => hits,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                source
-                    .clone()
-                    .matches(self.query.trim().to_lowercase(), Vec::new(), false, "")
-            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => source.clone().matches(
+                self.query.trim().to_lowercase(),
+                Default::default(),
+                false,
+                "",
+            ),
         };
         self.keep_matches(answer);
     }
@@ -201,7 +202,7 @@ impl Lookup {
                     if self.written.get(at)?.place != *place {
                         return None;
                     }
-                    hits.iter().position(|hit| *hit == Hit::Written(at))
+                    hits.iter().position(|hit| hit == Hit::Written(at))
                 }
                 ResultAddress::Entry(file) => {
                     let index = self.index.as_ref()?;
@@ -209,7 +210,7 @@ impl Lookup {
                     if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
                         return None;
                     }
-                    hits.iter().position(|hit| match *hit {
+                    hits.iter().position(|hit| match hit {
                         Hit::Entry(pos) => {
                             pos == at
                                 && (file.heading.is_none() || index.target_of(at).1 == file.heading)
@@ -233,13 +234,13 @@ impl Lookup {
 
     /// Save the address only once, when the DM or a new search opens a row.
     pub(super) fn remember_result(&mut self, row: usize) {
-        let Some(hit) = self.hits().get(row) else {
+        let Some(hit) = self.query.matches().and_then(|found| found.hits.get(row)) else {
             return;
         };
         let Some(result) = (match hit {
             Hit::Written(at) => self
                 .written
-                .get(*at)
+                .get(at)
                 .map(|note| ResultAddress::Written(note.place.clone())),
             _ => self.result_file(row).map(ResultAddress::Entry),
         }) else {
@@ -254,13 +255,9 @@ impl Lookup {
         });
     }
 
-    fn hits(&self) -> &[Hit] {
-        self.query.matches().map_or(&[], |found| &found.hits)
-    }
-
     /// How many matches the words found.
     pub fn match_count(&self) -> usize {
-        self.hits().len()
+        self.query.matches().map_or(0, |found| found.hits.len())
     }
 
     /// The text search has not yet returned, even if the previous result list was closed.
@@ -276,11 +273,11 @@ impl Lookup {
     /// Even a sole entry can be dragged or copied from its row. A written result
     /// already on screen has no further action on its row.
     pub fn offers_results(&self) -> bool {
-        let only_open =
-            matches!(self.hits(), [Hit::Written(only)] if self.reading_written == Some(*only));
+        let only_open = self.match_count() == 1
+            && matches!(self.query.matches().and_then(|found| found.hits.get(0)), Some(Hit::Written(only)) if self.reading_written == Some(only));
         self.index.is_some()
             && !self.query.trim().is_empty()
-            && !self.hits().is_empty()
+            && self.match_count() != 0
             && !only_open
             && !self.results_open
             && (self.current.is_some() || self.reading_written.is_some())
@@ -302,7 +299,7 @@ impl Lookup {
 
     /// Enter in the field: the reader keeps the view.
     pub fn close_results(&mut self) {
-        if self.hits().is_empty()
+        if self.match_count() == 0
             || self.highlight.is_none() && self.query.matches().is_some_and(|found| found.ambiguous)
         {
             return;
@@ -326,7 +323,7 @@ impl Lookup {
         if self.index.is_none() {
             return 0;
         }
-        rows_shown(self.hits().len(), self.show_all)
+        rows_shown(self.match_count(), self.show_all)
     }
 
     /// One row of the list, by its place in it.
@@ -336,7 +333,7 @@ impl Lookup {
         }
         let found = self.query.matches()?;
         let index = &found.source.index;
-        let hit = *found.hits.get(row)?;
+        let hit = found.hits.get(row)?;
         let line = found.excerpt(row).map(|(words, _)| words);
         let terms = found.terms.clone();
         Some(match hit {
@@ -409,7 +406,7 @@ impl Lookup {
 
     /// `Show all N` is there: more matches than rows.
     pub fn more_results(&self) -> bool {
-        rows_shown(self.hits().len(), self.show_all) < self.hits().len()
+        rows_shown(self.match_count(), self.show_all) < self.match_count()
     }
 
     /// `Show all N`.
@@ -435,7 +432,7 @@ impl Lookup {
 
     /// Row `row`'s match, as the list's keys know it.
     pub fn result_id(&self, row: usize) -> Option<String> {
-        let hit = self.hits().get(row)?;
+        let hit = self.query.matches().and_then(|found| found.hits.get(row))?;
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
@@ -445,10 +442,10 @@ impl Lookup {
         let found = self.query.matches()?;
         let index = &found.source.index;
         match found.hits.get(row)? {
-            Hit::Entry(position) if row < self.result_count() => index.entry_file(*position),
+            Hit::Entry(position) if row < self.result_count() => index.entry_file(position),
             Hit::Heading(at, n) if row < self.result_count() => Some(crate::lookup::EntryFile {
-                heading: Some(index.items[*at].headings.get(*n)?.clone()),
-                ..index.entry_file(*at)?
+                heading: Some(index.items[at].headings.get(n)?.clone()),
+                ..index.entry_file(at)?
             }),
             _ => None,
         }

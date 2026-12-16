@@ -30,6 +30,8 @@ mod filtered;
 pub mod filters;
 #[path = "lookup/incremental.rs"]
 mod incremental;
+#[path = "lookup/letters.rs"]
+mod letters;
 #[path = "lookup/short_names.rs"]
 mod short_names;
 
@@ -129,8 +131,8 @@ impl WrittenSearch {
     }
 }
 
-/// One reading of the sessions and events owns its search. Opening the
-/// panel needs no index. The first search can build it on the worker.
+/// Each reading owns its search. Prepare large readings on a worker as
+/// soon as they arrive. A query can share the same work if it arrives early.
 #[derive(Clone, Default)]
 struct WrittenNotes {
     notes: imbl::Vector<Written>,
@@ -146,14 +148,30 @@ impl std::ops::Deref for WrittenNotes {
 }
 
 impl WrittenNotes {
-    fn find(&self, index: &ContentIndex, query: &str) -> (Vec<Hit>, bool) {
+    fn searches(&self) -> &WrittenSearches {
+        self.search
+            .get_or_init(|| WrittenSearches::new(self.iter()))
+    }
+
+    fn find(&self, index: &ContentIndex, query: &str) -> (letters::Hits, bool) {
         if query.is_empty() {
-            return (Vec::new(), false);
+            return (Default::default(), false);
         }
+        let written = self.searches();
+        let fresh = !index.names_exactly(query) && !written.has_title(query);
+        let hits = if !index.sections.contains_key(query)
+            && let Some(hits) = index.letters.find(&written.letters, query)
+        {
+            hits
+        } else {
+            self.ranked_hits(index, query).into()
+        };
+        (hits, fresh)
+    }
+
+    fn ranked_hits(&self, index: &ContentIndex, query: &str) -> Vec<Hit> {
         let entries = index.search_ranks(query);
-        let written = self
-            .search
-            .get_or_init(|| WrittenSearches::new(self.iter()));
+        let written = self.searches();
         let typed = Typed::new(query);
         let notes = written_ranks(written, query);
         let results = merge_hits(&entries, &notes);
@@ -178,16 +196,14 @@ impl WrittenNotes {
                 hits.push(hit);
             }
         }
-        (
-            hits,
-            !index.names_exactly(query) && !written.has_title(query),
-        )
+        hits
     }
 }
 
 #[derive(Clone, Default)]
 struct WrittenSearches {
     notes: imbl::Vector<WrittenSearch>,
+    letters: letters::Letters,
     words: matching::SearchIndex,
     /// Title count, including two sessions with the same name.
     titles: imbl::HashMap<String, usize>,
@@ -201,12 +217,15 @@ impl WrittenSearches {
             add(&notes[at].text);
         });
         let mut titles = imbl::HashMap::new();
-        for note in &notes {
+        let mut letters = letters::Letters::default();
+        for (at, note) in notes.iter().enumerate() {
+            letters.written(at, note, letters::Change::Build);
             *titles.entry(note.title.clone()).or_insert(0) += 1;
         }
         Self {
             notes,
             words,
+            letters,
             titles,
         }
     }
@@ -227,6 +246,11 @@ impl WrittenSearches {
             add(&next.title);
             add(&next.text);
         });
+        let compare = |a: usize, b: usize| a.cmp(&b);
+        self.letters
+            .written(at, &self.notes[at], letters::Change::Remove(&compare));
+        self.letters
+            .written(at, &next, letters::Change::Add(&compare));
         self.notes.set(at, next);
     }
 
@@ -844,6 +868,8 @@ pub struct ContentIndex {
     /// again on each change of the content.
     words: matching::SearchIndex,
     short_names: short_names::ShortNames,
+    letters: letters::Letters,
+    body_letters: imbl::Vector<u64>,
     /// Each campaign file's words and property values, as written (`link_texts`): a note whose
     /// words may name a file is one look-up here, not a read of every note, for a file's rename
     /// (`linking_candidates`).
@@ -1620,7 +1646,7 @@ fn note_items(
         Role::Session => "Session note",
         Role::Transcript => "Transcript",
     };
-    let lines = world::lines::lines(&note.body, &note.name, session_names);
+    let (body, lines) = world::lines::indexed_note(&note, images, session_names);
     let item = |entry: Entry, subtitle: String, lower_body: String, source: Source| Item {
         lower: entry.name.to_lowercase(),
         subtitle,
@@ -1643,13 +1669,6 @@ fn note_items(
         headings: Vec::new(),
         entry,
     };
-    // The reader already shows the name as the title.
-    let shown = note
-        .body
-        .trim_start()
-        .strip_prefix(&format!("# {}\n", note.name))
-        .unwrap_or(&note.body);
-    let body = world::with_named_links_keeping_embeds(shown, images, session_names);
     let headings = world::headings(&body);
     let mut entry = world::note_entry(&note.path, &note.name, body);
     // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
@@ -2167,7 +2186,6 @@ impl ContentIndex {
                 })
                 .collect(),
         );
-        index.index_words();
         let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
         index.bodies = Arc::new(crate::body_search::Bodies::new(
             index.items.iter().enumerate().filter_map(|(at, item)| {
@@ -2180,6 +2198,7 @@ impl ContentIndex {
                 Some((at, root, entry))
             }),
         ));
+        index.index_words();
         index.shared_world_names = Arc::new(index.find_shared_world_names());
         index.session_names = Arc::new(session_names);
         index.build_connections();
@@ -2264,9 +2283,17 @@ impl ContentIndex {
     fn index_words(&mut self) {
         let items = &self.items;
         self.short_names = short_names::ShortNames::default();
+        self.letters = letters::Letters::default();
+        self.body_letters = self
+            .bodies
+            .initial_letters(items.len())
+            .into_iter()
+            .collect();
         self.words = matching::SearchIndex::new(items.len(), |at, add| {
             let item = &items[at];
             self.short_names.add(at, item);
+            self.letters
+                .entry(at, item, self.body_letters[at], letters::Change::Build);
             if item.searched() {
                 note_words(item, add);
             } else if item.note_role() == Some(Role::Session) {
@@ -2414,8 +2441,11 @@ impl ContentIndex {
                         words.replace(at, |add| link_texts(&item, add));
                     }
                     if let Some(entry) = item.indexed_body() {
-                        Arc::make_mut(&mut next.bodies).change(at, Some(entry));
+                        next.change_letters(at, false);
+                        next.body_letters[at] =
+                            Arc::make_mut(&mut next.bodies).change(at, Some(entry));
                         next.items[at] = Arc::new(*item);
+                        next.change_letters(at, true);
                     } else if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
@@ -2517,6 +2547,8 @@ impl ContentIndex {
             session_names,
             words,
             short_names,
+            letters,
+            body_letters,
             link_words,
             bodies,
             sections,
@@ -2582,6 +2614,8 @@ impl ContentIndex {
             session_names: session_names.clone(),
             words: words.clone(),
             short_names: short_names.clone(),
+            letters: letters.clone(),
+            body_letters: body_letters.clone(),
             link_words: link_words.clone(),
             bodies: bodies.clone(),
             sections: sections.clone(),
@@ -2810,8 +2844,10 @@ impl ContentIndex {
             reason = "follow_files calls this only for a World note, which is in `world`"
         )]
         let doc = self.world.binary_search(&at).expect("a World note");
+        self.change_letters(at, false);
         self.patch_words(at, doc, &item);
         self.finish_world_change(at, item, errors);
+        self.change_letters(at, true);
     }
 
     fn patch_words(&mut self, at: usize, doc: usize, item: &Item) {
@@ -4844,6 +4880,8 @@ pub struct Lookup {
     /// What the DM wrote, from the folder read and the open draft. Each change is a new revision,
     /// which a view of a found note keys what it makes from the words by.
     written: Arc<design::memo::Revised<WrittenNotes>>,
+    /// Only one background preparation at a time, including across revisions.
+    preparing_written: Option<mpsc::Receiver<()>>,
     /// The note or event being read, in place of an entry.
     reading_written: Option<usize>,
     /// What was on screen, by identity. A new index or a reordered session list can change positions.
@@ -4901,25 +4939,36 @@ struct SearchSnapshot {
 
 impl SearchSnapshot {
     fn find(self, query: String) -> Matches {
+        #[cfg(test)]
+        let before = RANKED.get();
         let parsed = filters::Query::parse(&query);
         let (hits, new_name) = if parsed.filtered() {
             // A filter asks for World notes. Its value is never a title to create.
             let notes = self.index.filtered_hits(&parsed);
-            (notes.into_iter().map(Hit::Entry).collect(), false)
+            (
+                notes.into_iter().map(Hit::Entry).collect::<Vec<_>>().into(),
+                false,
+            )
         } else {
             self.written.find(&self.index, &query)
         };
-        self.matches(query, hits, new_name, &parsed.text)
+        let found = self.matches(query, hits, new_name, &parsed.text);
+        #[cfg(test)]
+        let found = Matches {
+            ranked: RANKED.get() - before,
+            ..found
+        };
+        found
     }
 
-    fn matches(self, query: String, hits: Vec<Hit>, new_name: bool, text: &str) -> Matches {
+    fn matches(self, query: String, hits: letters::Hits, new_name: bool, text: &str) -> Matches {
         // Exact titles and aliases come first among World notes. Count files,
         // not headings, and respect filters that leave only one candidate.
         let text = text.trim();
         let ambiguous = self.index.shared_link_name(text)
             && hits
                 .iter()
-                .filter_map(|hit| match *hit {
+                .filter_map(|hit| match hit {
                     Hit::Entry(at) if self.index.items[at].in_world() => {
                         Some(&self.index.items[at])
                     }
@@ -4930,6 +4979,8 @@ impl SearchSnapshot {
                 .count()
                 == 2;
         Matches {
+            #[cfg(test)]
+            ranked: 0,
             source: self,
             ambiguous,
             made: next_made(),
@@ -4945,6 +4996,8 @@ impl SearchSnapshot {
 type Excerpt = (String, Option<world::Passage>);
 
 struct Matches {
+    #[cfg(test)]
+    ranked: usize,
     source: SearchSnapshot,
     /// Two World notes match the exact title or alias in this result.
     ambiguous: bool,
@@ -4954,7 +5007,7 @@ struct Matches {
     query: String,
     /// Its words, marked in each row (`matching::search_terms`).
     terms: Vec<String>,
-    hits: Vec<Hit>,
+    hits: letters::Hits,
     /// Each drawn row's match line, by its place in `hits`, read the first time the row is
     /// drawn (`ContentIndex::match_line`): new words make new matches, so it is never stale.
     lines: std::cell::RefCell<HashMap<usize, Option<Excerpt>>>,
@@ -4965,7 +5018,7 @@ struct Matches {
 impl Matches {
     /// Row text and its destination come from one read of the indexed note.
     fn excerpt(&self, row: usize) -> Option<Excerpt> {
-        let hit = *self.hits.get(row)?;
+        let hit = self.hits.get(row)?;
         let index = &self.source.index;
         self.lines
             .borrow_mut()
@@ -5107,6 +5160,7 @@ impl Lookup {
             scope: None,
             current: None,
             written: Default::default(),
+            preparing_written: None,
             reading_written: None,
             trail: Default::default(),
             passage: 0,
@@ -5195,6 +5249,7 @@ impl Lookup {
     /// Load or reload in the background when the active campaign or packages change.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.search_context = Some(ctx.clone());
+        self.prepare_written(ctx);
         let active = campaigns.active_campaign();
         // At the first poll, show what was written while the app was closed; when the window
         // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
@@ -5338,6 +5393,23 @@ impl Lookup {
             let _ = visit.0.set(id);
         }
         visit
+    }
+
+    fn prepare_written(&mut self, ctx: &StateContext) {
+        if let Some(job) = &self.preparing_written {
+            if matches!(job.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                return;
+            }
+            self.preparing_written = None;
+        }
+        if self.written.len() > crate::body_search::INLINE_LIMIT
+            && self.written.search.get().is_none()
+        {
+            let notes = self.written.clone();
+            self.preparing_written = Some(ctx.background(move || {
+                notes.searches();
+            }));
+        }
     }
 
     /// The found notes, read again: a note being read stays open by where it lives, never by
@@ -7077,6 +7149,8 @@ mod tests {
             shared_world_names,
             session_names,
             words,
+            letters: _,
+            body_letters: _,
             short_names: _, // Compared via search_best in the search tests.
             link_words: _,  // Compared through link_words() below.
             bodies: _,
@@ -7834,6 +7908,14 @@ mod tests {
             assert_eq!(next.note_faults().notes(), next.world.len());
             assert_eq!(FAULT_SCANS.get(), scans, "kept unrelated fault records");
             let fresh = load();
+            let past = WrittenNotes::default();
+            for key in ["s", "l", "w"] {
+                let (hits, _) = past.find(&next, key);
+                assert!(
+                    hits.iter().eq(past.ranked_hits(&fresh, key)),
+                    "updated order for {key} after {paths:?}"
+                );
+            }
             for ((table, actual), (_, expected)) in tables(&next).into_iter().zip(tables(&fresh)) {
                 assert!(
                     actual == expected,
@@ -8612,7 +8694,16 @@ mod tests {
                 .any(|&at| index.items[at].note_role() == Some(Role::Session)),
             "the link picker finds the session note"
         );
+        let past = WrittenNotes::default();
+        for query in ["g", "i", "r", "w"] {
+            let (hits, _) = past.find(&index, query);
+            assert!(
+                hits.iter().eq(past.ranked_hits(&index, query)),
+                "aliases and headings for {query}"
+            );
+        }
         let (hits, _) = WrittenNotes::default().find(&index, "iron door");
+        let hits: Vec<_> = hits.iter().collect();
         assert!(
             matches!(hits.as_slice(), [Hit::Entry(a), Hit::Entry(b), Hit::Heading(c, _), ..]
             if index.items[*a].entry.name == "Keep" && index.items[*b].entry.name == "West Bank" && a == c),
@@ -9980,6 +10071,27 @@ mod tests {
                 place: WrittenIn::Event(at.to_string()),
             })
             .collect();
+        let mut panel = Lookup::default();
+        panel.set_written(written.clone());
+        let mut changed = written[0].clone();
+        changed.title = "A".into();
+        changed.text = "No sailors".into();
+        for round in 0..2 {
+            if round == 1 {
+                assert!(panel.replace_written(vec![changed.clone()]));
+            }
+            for key in ('a'..='z').chain('0'..='9') {
+                let query = key.to_string();
+                let expected = panel.written.ranked_hits(&index, &query);
+                let before = RANKED.get();
+                let (hits, _) = panel.written.find(&index, &query);
+                assert!(
+                    hits.iter().eq(expected),
+                    "same hits for {query} including positions and rank"
+                );
+                assert_eq!(before, RANKED.get(), "no reranking for {query}");
+            }
+        }
         let written = WrittenSearches::new(&written);
         for query in &queries {
             assert_eq!(
@@ -10118,7 +10230,43 @@ mod tests {
                 list.last_mut().unwrap().text = "The old mill".into();
                 panel.set_written(list);
                 assert!(panel.written.search.get().is_none());
+                panel.prepare_written(&StateContext::new());
                 panel.open_results();
+                panel.set_query("q");
+                assert!(panel.search_pending());
+                let mut changed = panel.written[0].clone();
+                changed.title = "Q".to_owned();
+                assert!(panel.replace_written(vec![changed]));
+                panel
+                    .preparing_written
+                    .take()
+                    .expect("index past play before typing")
+                    .recv()
+                    .unwrap();
+                panel.wait_for_load();
+                panel.finish_search();
+                assert!(panel.written.search.get().is_some());
+                assert_eq!(
+                    panel.reading_written,
+                    Some(0),
+                    "the pending query followed the new title"
+                );
+                let panel_view::search_words::SearchState::Ready(matches) = &panel.query.state
+                else {
+                    panic!("first query finished")
+                };
+                assert!(matches.hits.len() > 10_000);
+                assert!(
+                    matches.hits.iter().eq(panel
+                        .written
+                        .ranked_hits(panel.index.as_deref().unwrap(), "q"))
+                );
+                assert_eq!(
+                    matches.ranked, 0,
+                    "even on the worker the first letter uses indexed rows"
+                );
+                panel.show_all_results();
+                assert!(panel.result_row(panel.match_count() - 1).is_some());
                 panel.set_query("wheel");
                 panel.set_query("old mill");
                 panel.set_written(Vec::new());

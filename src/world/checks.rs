@@ -97,12 +97,11 @@ pub fn repair_at(
     wiki.into_iter().chain(markdown).min()
 }
 
-/// What one page still needs, and the heading to open it at.
+/// What one page still needs and the passage to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub page: usize,
     pub source: super::lines::SourceLine,
-    pub heading: Option<String>,
     pub words: String,
     /// An open question's box: its line in the page's body and that line as read.
     pub open_box: Option<(usize, String)>,
@@ -402,7 +401,6 @@ impl Checks {
             let found = |words: String| Found {
                 page,
                 source: line.source,
-                heading: line.heading.clone(),
                 words,
                 open_box: None,
             };

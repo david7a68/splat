@@ -207,12 +207,11 @@ pub struct PageFacts {
     pub detail: String,
 }
 
-/// A line from another page: its label, its words and the heading it opens at.
+/// A line from another page: its label, its words and its exact source.
 #[derive(Clone)]
 pub struct LineFacts {
     pub label: String,
     pub text: String,
-    pub heading: Option<String>,
     pub source: super::lines::SourceLine,
 }
 
@@ -234,7 +233,6 @@ pub struct PlayedLine {
     pub origin: super::lines::SourceLine,
     pub name: String,
     pub words: String,
-    pub heading: Option<String>,
     line: usize,
 }
 
@@ -436,7 +434,6 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                                 LineFacts {
                                     label,
                                     text,
-                                    heading: line.heading.clone(),
                                     source: line.source,
                                 }
                             })
@@ -495,7 +492,6 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
                 line,
                 name: source_name(index, item, source),
                 words: from.lines[line].words(),
-                heading: from.lines[line].heading.clone(),
             }
         })
         .collect()

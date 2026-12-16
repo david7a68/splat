@@ -688,6 +688,22 @@ fn word_rows(layout: &TextLayout, text: &str, map: &Map, range: &SourceRange) ->
 }
 
 impl Presses {
+    /// Read-only prose can wrap across several screens. A whole table
+    /// has one layout slot, but a match in it belongs below its fixed header.
+    pub fn excerpt_top(&self, start: usize) -> Option<Pixels> {
+        let at = SourceByte(start);
+        let hits = self.hits.borrow();
+        if let Some(row) = hits.iter().find(
+            |hit| matches!(&hit.kind, HitKind::Row(line, Look::Table(_)) if line.contains(&at)),
+        ) {
+            let header = hits.iter().find(|hit| {
+                hit.block == row.block && matches!(hit.kind, HitKind::Row(_, Look::Table(_)))
+            })?;
+            return Some((row.bounds.top() - header.bounds.size.height).max(header.bounds.top()));
+        }
+        self.point_at_source(at).map(|point| point.y)
+    }
+
     /// Where the caret at source byte `at` is drawn, as the last layout placed it (window
     /// coordinates, its line's top left): the inverse of `source_at_point` for drawn words.
     pub fn point_at_source(&self, at: SourceByte) -> Option<Point<Pixels>> {

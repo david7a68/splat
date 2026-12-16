@@ -57,21 +57,14 @@ fn go(
     move |reader, _, index, _| reader.go_to(index.position(to)?)
 }
 
-/// A World excerpt carries its actual line. A Session opens in the
-/// read-only reader, where the enclosing heading is the available anchor.
+/// Keep the specific occurrence, including for a Session in a read-only pane.
 fn go_excerpt(
     to: Uuid,
     origin: crate::world::lines::SourceLine,
-    heading: Option<String>,
 ) -> impl Fn(&mut crate::world::Reader, &Item, &ContentIndex, &Campaign) -> Option<Nav> {
     move |reader, _, index, _| {
         let source = index.position(to)?;
-        let target = if crate::world::edit::editable_text(&index.items[source], index) {
-            Some(crate::world::Passage::Excerpt(origin, None))
-        } else {
-            heading.clone().map(crate::world::Passage::Heading)
-        };
-        reader.show_passage(Some(to), target);
+        reader.show_passage(Some(to), Some(crate::world::Passage::Excerpt(origin, None)));
         Some(Nav::Item(source))
     }
 }
@@ -633,9 +626,8 @@ pub(crate) fn render_reader(
     }
     if facts.plain_note {
         column = column.children(properties(host, item));
-        column = column.children(
-            shared.map(|shown| note_text(host, shown, text, (&scroll, &landing, &find), cx)),
-        );
+        column =
+            column.children(shared.map(|shown| note_text(root, host, shown, text, &scroll, cx)));
         column = column.when(inline, |col| {
             col.child(related(root, host, item, index, cx))
         });
@@ -2683,14 +2675,11 @@ fn duplicate_values(
 /// waits for the DM's choice); a web link opens, a bold name goes to Lookup, a dice number rolls;
 /// a followed link's heading scrolls into view.
 fn note_text(
+    root: &mut SplatRoot,
     host: Host,
     shown: (std::sync::Arc<ContentIndex>, usize),
     editor: Option<AnyElement>,
-    (scroll, landing, find): (
-        &gpui::ScrollHandle,
-        &kit::markdown::Landing,
-        &kit::FindHandle,
-    ),
+    scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let column = kit::v_flex().gap(theme::S).pt(theme::S);
@@ -2705,6 +2694,16 @@ fn note_text(
         Host::Lookup => "lookup-text",
     };
     let (index, at) = shown;
+    let jump = host.jump(root);
+    let visit = (jump.campaign, index.items[at].entry.id, jump.passage);
+    let request = match std::mem::take(&mut jump.destination) {
+        DestinationState::Asked(owner, target @ crate::world::Passage::Excerpt(..))
+            if owner == visit =>
+        {
+            Some(target)
+        }
+        _ => None,
+    };
     column
         .child(NoteSections {
             id: name.into(),
@@ -2713,8 +2712,10 @@ fn note_text(
             scroll: scroll.clone(),
             on_note: std::rc::Rc::new(follow),
             host: NoteHost::Pane {
-                landing: landing.clone(),
-                find: find.clone(),
+                landing: jump.asked.landing().clone(),
+                find: jump.find.clone(),
+                visit,
+                request,
             },
         })
         .into_any_element()
@@ -2750,6 +2751,8 @@ enum NoteHost {
     Pane {
         landing: kit::markdown::Landing,
         find: kit::FindHandle,
+        visit: Reading,
+        request: Option<crate::world::Passage>,
     },
     Tile {
         find: kit::FindHandle,
@@ -2797,40 +2800,82 @@ pub(crate) fn pinned_note(
     .into_any_element()
 }
 
-/// A note's sections as one document's words (`kit::markdown::push_section`). The index wrote
-/// the note's links when it loaded (`world::with_named_links`); the Reader draws any other
-/// `[[link]]` where the parse finds it.
-fn note_words(item: &Item) -> SharedString {
-    #[cfg(test)]
-    crate::library::view::entry_work(crate::library::view::EntryWork::Text);
-    let mut words = String::new();
-    for section in
-        crate::library::presentation::reading_sections(&item.entry.body, &item.entry.name)
-    {
-        kit::markdown::push_section(&mut words, &section.title, section.body);
-    }
-    words.into()
-}
-
-/// Read-only notes and pins keep a snapshot of exactly the
-/// reader's Markdown for this reader and item revision. Its byte positions
-/// include the rewritten links and section titles.
+/// The reader removes storage sections and redraws heading text. Each
+/// section body is copied intact, so its byte offset is sufficient to
+/// locate an excerpt even if several sections have the same heading.
 struct ReadNote {
     words: SharedString,
     snapshot: Snapshot,
+    sections: Vec<(std::ops::Range<usize>, usize)>,
+    excerpt: Option<(Reading, Result<kit::markdown::Excerpt, String>)>,
     hidden: Option<(u64, kit::markdown::HiddenSections)>,
 }
 
 impl ReadNote {
     fn new(item: &Item) -> Self {
-        let words = note_words(item);
+        #[cfg(test)]
+        crate::library::view::entry_work(crate::library::view::EntryWork::Text);
+        let mut words = String::new();
+        let mut sections = Vec::new();
+        let body = &item.entry.body;
+        for section in crate::library::presentation::reading_sections(body, &item.entry.name) {
+            kit::markdown::push_section(&mut words, &section.title, section.body);
+            // reading_sections returns slices of this body. An empty
+            // section carries no source text and cannot supply a passage.
+            if !section.body.is_empty()
+                && let Some(start) =
+                    (section.body.as_ptr() as usize).checked_sub(body.as_ptr() as usize)
+                && let Some(end) = start
+                    .checked_add(section.body.len())
+                    .filter(|&end| end <= body.len())
+                && let Some(at) = words.len().checked_sub(section.body.len())
+            {
+                sections.push((start..end, at));
+            }
+        }
+        let words: SharedString = words.into();
         let snapshot = splat_content_ui::note_editor::history::Versions::new().snapshot(&words);
         snapshot.folds.update(|folds| folds.follow(&snapshot));
         Self {
             words,
             snapshot,
+            sections,
+            excerpt: None,
             hidden: None,
         }
+    }
+
+    fn excerpt(
+        &mut self,
+        host: &NoteHost,
+        item: &Item,
+        scroll: &gpui::ScrollHandle,
+    ) -> Option<Result<kit::markdown::Excerpt, String>> {
+        let NoteHost::Pane { visit, request, .. } = host else {
+            return None;
+        };
+        if let Some(target @ crate::world::Passage::Excerpt(source, term)) = request {
+            let excerpt = source.range(&item.entry.body).and_then(|bytes| {
+                let (section, at) = self.sections.iter().find(|(section, _)| {
+                    section.start <= bytes.start && bytes.end <= section.end
+                })?;
+                let range = at + (bytes.start - section.start)..at + (bytes.end - section.start);
+                let range = match term {
+                    Some(term) => crate::world::Passage::match_bytes(&self.words, range, term),
+                    None => range,
+                };
+                Some(kit::markdown::Excerpt::new(item.entry.id, range, scroll))
+            });
+            self.excerpt = Some((*visit, excerpt.ok_or_else(|| target.missing())));
+        }
+        if self
+            .excerpt
+            .as_ref()
+            .is_some_and(|(owner, _)| owner != visit)
+        {
+            self.excerpt = None;
+        }
+        self.excerpt.as_ref().map(|(_, result)| result.clone())
     }
 
     fn folds(&mut self) -> kit::markdown::HeadingFolds {
@@ -2867,17 +2912,29 @@ impl RenderOnce for NoteSections {
             cx,
             |_, _| None::<(crate::design::memo::Revision, ReadNote)>,
         );
-        let (words, folds) = kept.update(cx, |kept, _| {
+        let (words, folds, excerpt) = kept.update(cx, |kept, _| {
             let revision = item.revision();
             if kept.as_ref().is_none_or(|(seen, _)| *seen != revision) {
                 *kept = Some((revision, ReadNote::new(item)));
             }
             let (_, note) = kept.as_mut().expect("just prepared");
-            (note.words.clone(), note.folds())
+            (
+                note.words.clone(),
+                note.folds(),
+                note.excerpt(&host, item, &scroll),
+            )
         });
+        let (excerpt, warning) = match excerpt {
+            Some(Ok(excerpt)) => (Some(excerpt), None),
+            Some(Err(warning)) => (
+                None,
+                Some(kit::Message::new(kit::Tone::Warning, warning).small()),
+            ),
+            None => (None, None),
+        };
         // A note with no sections (only its title) draws no document: no reader of it is painted.
         if words.is_empty() {
-            return div().into_any_element();
+            return div().children(warning).into_any_element();
         }
         let markdown = kit::Markdown::new(id, words)
             .read_note()
@@ -2888,11 +2945,21 @@ impl RenderOnce for NoteSections {
             .jump_in(&scroll)
             .on_note(move |note, window, cx| on_note(note, window, cx));
         match host {
-            NoteHost::Pane { landing, find } => markdown
-                .sections(kit::markdown::SectionLook::Note, false)
-                .lands(&landing)
-                .find(&find)
-                .into_any_element(),
+            NoteHost::Pane { landing, find, .. } => {
+                let markdown = markdown
+                    .sections(kit::markdown::SectionLook::Note, false)
+                    .lands(&landing)
+                    .excerpt(excerpt.as_ref())
+                    .find(&find);
+                if let Some(warning) = warning {
+                    kit::v_flex()
+                        .child(warning)
+                        .child(markdown)
+                        .into_any_element()
+                } else {
+                    markdown.into_any_element()
+                }
+            }
             NoteHost::Tile { on_named, find } => kit::TileProse::show(
                 markdown
                     .find(&find)
@@ -3116,7 +3183,7 @@ fn note_questions(
                 cx,
                 Host::World,
                 id,
-                go_excerpt(id, question.source, question.heading.clone()),
+                go_excerpt(id, question.source),
             ));
         section = section.child(super::panes::question_row(
             page, index, question, row, words, cx,
@@ -3337,7 +3404,7 @@ fn related(
                         cx,
                         host,
                         id,
-                        go_excerpt(to, line.origin, line.heading),
+                        go_excerpt(to, line.origin),
                     )),
                 )
                 .child(kit::body_text(line.words).pb(theme::S));
@@ -3400,7 +3467,6 @@ fn related(
             );
             for line in &lines[first..end] {
                 let origin = line.source;
-                let heading = line.heading.clone();
                 section = section.child(
                     kit::Link::object(
                         host.id(format!("world-from-line-{kind}-{source}-{}", origin.number)),
@@ -3409,12 +3475,7 @@ fn related(
                     )
                     .small()
                     .wrap()
-                    .on_click(on_item(
-                        cx,
-                        host,
-                        id,
-                        go_excerpt(to, origin, heading),
-                    )),
+                    .on_click(on_item(cx, host, id, go_excerpt(to, origin))),
                 );
                 if mentions && editable {
                     section = section.child(kit::button::line([kit::Button::quiet(

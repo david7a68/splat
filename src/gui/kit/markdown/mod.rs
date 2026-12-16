@@ -69,6 +69,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, StrikethroughStyle, Styled, StyledImage, StyledText,
     TextRun, UnderlineStyle, Window, canvas, div, img, point, prelude::*, px,
 };
+pub(crate) use jump::Excerpt;
 #[cfg(test)]
 pub(crate) use jump::{Ended, State as JumpState};
 pub use jump::{Landing, PaneJump};
@@ -804,6 +805,15 @@ impl Markdown {
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
         self
+    }
+
+    /// Show a passage in a read-only document. A heading jump still belongs
+    /// to the pane when there is no passage for this visit.
+    pub(crate) fn excerpt(self, excerpt: Option<&Excerpt>) -> Self {
+        match excerpt {
+            Some(excerpt) => excerpt.show(self),
+            None => self,
+        }
     }
 
     /// The pane this document is drawn in, by its side of the pane's typed jump to a heading
@@ -2320,11 +2330,30 @@ impl RenderOnce for Markdown {
             let want = landing.wanted(note)?;
             // The first heading, including a heading that just opened for
             // editing. A duplicate further down must not take its jump.
-            let (row, below) = *kept.read(cx).headings.get(&want)?.iter().find(|(row, _)| {
-                #[cfg(test)]
-                HEADING_VISITS.with(|n| n.set(n.get() + 1));
-                *row >= first && *row < end
-            })?;
+            let (row, below) = match &want {
+                jump::Target::Excerpt(bytes) => {
+                    // A list marker or a quote prefix may precede the first
+                    // drawn word. Never land on the previous paragraph.
+                    let row = rows.partition_point(|row| {
+                        row.source.as_ref().is_some_and(|r| r.end <= bytes.start)
+                    });
+                    let source = rows.get(row)?.source.as_ref()?;
+                    if !(first..end).contains(&row) || source.start >= bytes.end {
+                        return None;
+                    }
+                    (row, px(0.))
+                }
+                jump::Target::Heading(heading) => *kept
+                    .read(cx)
+                    .headings
+                    .get(heading)?
+                    .iter()
+                    .find(|(row, _)| {
+                        #[cfg(test)]
+                        HEADING_VISITS.with(|n| n.set(n.get() + 1));
+                        *row >= first && *row < end
+                    })?,
+            };
             Some(placed::Jump {
                 row,
                 below,
@@ -2607,7 +2636,9 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let want = splat_content_ui::note_draft::headings::LinkHeading::heading(&heading);
+    let want = jump::Target::Heading(
+        splat_content_ui::note_draft::headings::LinkHeading::heading(&heading),
+    );
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();

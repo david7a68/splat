@@ -43,6 +43,7 @@ pub(super) struct Samples {
     list: kit::KeyList,
     preview_find: kit::FindHandle,
     preview_scroll: gpui::ScrollHandle,
+    preview_match: Option<kit::markdown::Excerpt>,
     selected: usize,
     saved: Settings,
     draft: Settings,
@@ -75,6 +76,7 @@ impl Default for Samples {
             list: kit::KeyList::default(),
             preview_find: kit::FindHandle::default(),
             preview_scroll: gpui::ScrollHandle::new(),
+            preview_match: None,
             selected: 0,
             draft: saved.clone(),
             saved,
@@ -191,6 +193,16 @@ pub(super) fn editor<V: Host>(
             let samples = &mut root.gallery_mut().layouts;
             if let Some(&index) = samples.matches.get(at) {
                 samples.selected = index;
+                let note = &samples.notes[index];
+                let terms = crate::matching::search_terms(&samples.query, false);
+                samples.preview_match =
+                    crate::matching::first_found(&note.words, &terms).map(|range| {
+                        kit::markdown::Excerpt::new(
+                            crate::world::note_id(&note.title),
+                            range,
+                            &samples.preview_scroll,
+                        )
+                    });
                 cx.notify();
             }
         },
@@ -257,7 +269,9 @@ pub(super) fn editor<V: Host>(
         .markdown_source()
         .fill()
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            root.gallery_mut().layouts.notes[index].words = words.to_owned().into();
+            let samples = &mut root.gallery_mut().layouts;
+            samples.notes[index].words = words.to_owned().into();
+            samples.preview_match = None;
         }));
     let editor = kit::Pane::editor(
         "g-editor",
@@ -293,7 +307,12 @@ pub(super) fn editor<V: Host>(
             .child(
                 kit::markdown(("g-read", index), note.words.clone())
                     .read_note()
+                    .document(crate::lookup::NoteFile::new(
+                        crate::world::note_id(&note.title),
+                        &note.title,
+                    ))
                     .jump_in(&samples.preview_scroll)
+                    .excerpt(samples.preview_match.as_ref())
                     .find(&samples.preview_find),
             );
         detail = detail.child(div().w(FORM_WIDTH).h_full().child(reader));

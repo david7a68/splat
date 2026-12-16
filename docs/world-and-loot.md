@@ -37,7 +37,8 @@
   Ctrl+Enter to put the caret there. Escape returns to your earlier caret.
   To replace a name, press Ctrl+H and choose **Whole word** and **Match case**
   in **Find options**. One Ctrl+Z in the note undoes **Replace all**.
-- **Recent play** shows excerpts from saved notes. When you edit a session,
+- **Recent play** shows excerpts from saved notes. Select the source name to
+  open the exact passage, even in a read-only session. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
 - Select **Questions** to answer open tasks. Escape keeps a separate draft for

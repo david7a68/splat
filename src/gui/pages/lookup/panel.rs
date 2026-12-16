@@ -1189,6 +1189,7 @@ fn written(
 ) -> AnyElement {
     let c = colors();
     let SplatRoot { app, pages, .. } = root;
+    let jump = app.lookup.take_written_jump(at);
     let (Some(note), Some(target)) = (app.lookup.written_at(at), app.lookup.reader_target()) else {
         return div().into_any_element();
     };
@@ -1204,9 +1205,15 @@ fn written(
         }),
         crate::lookup::WrittenIn::Event(_) => None,
     };
-    let (view, found) = pages
-        .lookup
-        .written_view(note, app.lookup.written_revision(), query);
+    let (view, found) = pages.lookup.written_view(
+        note,
+        app.lookup.written_revision(),
+        query,
+        document
+            .as_ref()
+            .filter(|_| jump)
+            .map(crate::lookup::NoteFile::id),
+    );
     let place = match note.place {
         crate::lookup::WrittenIn::Session(_) => "Open this session",
         crate::lookup::WrittenIn::Event(_) => "Open on the timeline",
@@ -1246,6 +1253,7 @@ fn written(
             .document(document)
             .find(&find)
             .jump_in(&view.scroll)
+            .excerpt(view.excerpt.as_ref())
             .when(
                 matches!(note.place, crate::lookup::WrittenIn::Session(_)),
                 |reader| reader.read_note().spelling(Default::default()),

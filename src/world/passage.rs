@@ -36,6 +36,16 @@ impl Passage {
         }
     }
 
+    /// A link's hidden destination or a comment can contain the same
+    /// word before its visible occurrence. Search this line as drawn.
+    pub fn match_bytes(words: &str, bytes: Range<usize>, term: &str) -> Range<usize> {
+        let map = crate::note_editor::projection::Projection::in_note(words, bytes.clone());
+        let Some(hit) = crate::matching::first_found(map.text(), &[term.to_lowercase()]) else {
+            return bytes;
+        };
+        bytes.start + map.source(hit.start, false)..bytes.start + map.source(hit.end, true)
+    }
+
     /// The range to mark briefly. Put a caret here without selecting words
     /// that the first typed character would replace.
     pub fn range(&self, snapshot: &Snapshot) -> Option<Range<usize>> {
@@ -45,21 +55,7 @@ impl Passage {
                 let Some(term) = term else {
                     return Some(bytes);
                 };
-                // A link's hidden destination or a comment can contain the
-                // same word before its visible occurrence.
-                let map = crate::note_editor::projection::Projection::in_note(
-                    &snapshot.words,
-                    bytes.clone(),
-                );
-                let Some(hit) =
-                    crate::matching::first_found(map.text(), std::slice::from_ref(term))
-                else {
-                    return Some(bytes);
-                };
-                Some(
-                    bytes.start + map.source(hit.start, false)
-                        ..bytes.start + map.source(hit.end, true),
-                )
+                Some(Self::match_bytes(&snapshot.words, bytes, term))
             }
             Self::Section { index, words } => snapshot
                 .headings()
