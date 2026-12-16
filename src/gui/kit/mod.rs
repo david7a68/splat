@@ -618,12 +618,21 @@ pub(crate) mod probe {
     }
 
     pub(crate) fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
+        whole_targets_where(prefix, window, |_| true)
+    }
+
+    pub(crate) fn whole_targets_where(
+        prefix: &str,
+        window: Bounds<Pixels>,
+        visible: impl Fn(Bounds<Pixels>) -> bool,
+    ) -> usize {
         TARGETS.with_borrow(|targets| {
             targets
                 .iter()
                 .filter(|target| {
                     target.name.starts_with(prefix)
                         && layout::unclipped(target.bounds, target.view.intersect(&window))
+                        && visible(target.bounds)
                 })
                 .count()
         })

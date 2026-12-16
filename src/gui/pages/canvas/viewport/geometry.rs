@@ -123,14 +123,19 @@ impl Layout {
         )
     }
 
-    pub fn placement(&self, (x, y): (i32, i32)) -> Rect {
-        Rect::new(
-            point(px(x as f32), px(y as f32)) + self.shift,
-            size(
-                px(CARD_WIDTH as f32).min(self.view.limit()),
-                px(CARD_HEIGHT as f32),
-            ),
-        )
+    /// The picker floats above the board. Near an edge, move only the
+    /// picker, leaving the chosen point and scroll position intact.
+    pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
+        let room = view.inset(S);
+        let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
+        let size = card.min(&room.size).max(&Size::default());
+        let last = room.bottom_right() - size.into();
+        let destination = position.map(|(x, y)| point(px(x as f32), px(y as f32)) + self.shift);
+        let at = destination
+            .filter(|at| Rect::new(*at, size).intersects(&view))
+            .unwrap_or(point(last.x, room.top()))
+            .clamp(&room.origin, &last);
+        (Rect::new(at - view.origin, size), destination == Some(at))
     }
 
     /// Keep the file's stacking order, with the selected card on top. A card

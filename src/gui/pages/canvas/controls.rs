@@ -302,15 +302,22 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
             )
             .into_any_element();
     }
-    row = row.child(
+    let add = if matches!(root.pages.canvas.mode, Mode::Search { .. }) {
+        kit::Button::quiet("canvas-cancel", "Cancel")
+            .icon(icons::CLOSE)
+            .reserve_label("Add note")
+            .on_click(kit::clicked(cx, super::cancel))
+    } else {
         kit::Button::quiet("canvas-add", "Add note")
             .icon(icons::ADD)
-            .compact()
             .hint("Double-click empty space to choose where the card goes.")
             .on_click(kit::clicked(cx, |root| {
-                super::search(root, super::Placement::Add(None))
-            })),
-    );
+                let room = root.pages.canvas.active.viewport.width();
+                let at = board(root).map(|board| super::viewport::next_position(board, room));
+                super::search(root, super::Placement::Add(at))
+            }))
+    };
+    row = row.child(add.compact());
     if let Some(board) = board(root)
         && !board.cards().is_empty()
     {
@@ -425,7 +432,7 @@ pub(super) fn render(
         ),
     );
     let mut controls = kit::v_flex().gap(XS).flex_none().child(head);
-    if board(root).is_some() && !matches!(root.pages.canvas.mode, Mode::Search { .. }) {
+    if board(root).is_some() {
         if kit::menu::is_open(&"canvas-cards".into(), window, cx) {
             index_cards(root);
         }

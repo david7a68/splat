@@ -173,6 +173,7 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
     capture(shell, "cards");
     shell.press("escape escape");
     shell.click("Add note");
+    capture(shell, "add");
     shell.insert_text("The winter market");
     shell.expect_unclipped("Create note");
     shell.expect_unclipped("Create by type");
@@ -354,9 +355,24 @@ fn canvas_creation() {
     shell.click("New canvas");
     shell.type_text("Low water");
     shell.press("enter");
+    let area = shell.bounds("Canvas area");
     shell.click("Add note");
+    shell.capture("session-canvas__first-note__1200x800");
+    assert!(
+        area.is_some_and(|before| shell.bounds("Canvas area") == Some(before)),
+        "search keeps the empty board in place"
+    );
+    let picker = shell.bounds("New card position");
     shell.type_text("inner sea");
     shell.press("enter");
+    // The probes measure inside the borders.
+    use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
+    assert!(
+        shell
+            .bounds("Canvas card Setting")
+            .is_some_and(|card| { picker == Some(card.dilate(FOCUS_WIDTH - HAIRLINE_WIDTH)) }),
+        "the first note replaces the picker in place"
+    );
     shell.press("enter");
     assert!(
         shell.has_target("Canvas note text"),
@@ -549,7 +565,14 @@ fn world_canvas_layout() {
                 f32::from(size.height)
             ));
             shell.expect_unclipped("Find a World note");
-            let beside = kit::probe::whole_targets("Card ", shell.expect_unclipped("Canvas area"));
+            let picker = shell
+                .expect_unclipped("Canvas note picker")
+                .dilate(crate::gui::theme::HAIRLINE_WIDTH);
+            let beside = kit::probe::whole_targets_where(
+                "Card ",
+                shell.expect_unclipped("Canvas area"),
+                |title| !picker.intersects(&title),
+            );
             shell.expect_unclipped("Card Mara Venn");
             assert!(shell.shows_text("On canvas"));
             (titles, beside)
@@ -763,10 +786,20 @@ fn world_canvas_place_here() {
     let at = beside_quay(&mut shell);
     shell.click_at_count(at, 2);
     shell.click("Cancel");
+    let quay = shell.bounds("Card Old quay");
     shell.click_at_count(at, 2);
     shell.expect_unclipped("Find a World note");
+    let preview = shell.bounds("Card Old quay");
+    assert!(
+        quay.is_some_and(|before| preview == Some(before)),
+        "opening the picker moved Old quay from {quay:?} to {preview:?}"
+    );
     shell.capture("world-canvas__placement__1200x800");
-    shell.expect_unclipped("New card position");
+    shell.expect_unclipped("Canvas note picker");
+    shell.expect_no_target(
+        "New card position",
+        "a picker shifted away from the click must not mark a false destination",
+    );
     shell.insert_text("Setting");
     shell.press("enter");
     let saved = crate::canvas::Board::open(&dir, "Low water").unwrap();
