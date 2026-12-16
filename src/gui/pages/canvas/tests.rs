@@ -786,8 +786,14 @@ fn world_canvas_place_here() {
     let at = beside_quay(&mut shell);
     shell.click_at_count(at, 2);
     shell.click("Cancel");
+    let quay = shell.bounds("Card Old quay");
     shell.click_at_count(at, 2);
     shell.expect_unclipped("Find a World note");
+    let preview = shell.bounds("Card Old quay");
+    assert!(
+        quay.is_some_and(|before| preview == Some(before)),
+        "opening the picker moved Old quay from {quay:?} to {preview:?}"
+    );
     shell.capture("world-canvas__placement__1200x800");
     shell.expect_unclipped("Canvas note picker");
     shell.expect_no_target(
