@@ -5171,15 +5171,11 @@ impl Lookup {
         self.transition(Transition::View);
     }
 
-    /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
-    /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
+    /// A view change cancels navigation. Only a campaign change retires campaign data.
     fn transition(&mut self, to: Transition) {
         self.tracker_focus = None;
         match to {
-            Transition::View => {
-                self.cancel_pending_navigation();
-                self.held.card_closed();
-            }
+            Transition::View => self.cancel_pending_navigation(),
             Transition::Campaign(campaign) => {
                 self.held.campaign_changed(campaign);
                 if self.scope.is_some() {

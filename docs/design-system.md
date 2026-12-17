@@ -3223,7 +3223,8 @@ tell the DM to save or discard it before generating another. World, Lookup and a
 `/` command draw the same fields with `kit::npc_card::npc_parts`. Put each Reroll beside
 its caption. Let traits wrap across the field. Show two to four lines, then scroll.
 After a single Reroll or Reroll all, `Undo reroll` restores the previous card, including any
-custom wording, table sources and warnings. Another edit, successful roll or closing the card ends that Undo.
+custom wording, table sources and warnings. Another edit, successful roll or ending the card ends that Undo.
+Lookup keeps the card and its Undo through searches, Trackers and closing the panel.
 Discard leaves an Undo in the World footer or Lookup panel. It restores the whole NPC
 through visits to other notes and views until a new roll, a campaign change or the end
 of the session. A held NPC blocks a campaign switch and returns after a restart.
