@@ -817,8 +817,8 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 create: self.create.is_some(),
                 alternate: self.alternate.is_some(),
             },
-            start: match &key {
-                Some(key) => Some(Active::Row(key.clone())),
+            start: match key {
+                Some(key) => Some(Active::Row(key)),
                 None if self.clear.is_some() && chosen_set => Some(Active::Clear),
                 None => None,
             },
@@ -875,15 +875,13 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         if layout.count() > 0 {
             let rows = part.clone();
             let keys = part.clone();
-            let (clear, create, chosen) = (self.clear, self.create, key);
+            let (clear, create) = (self.clear, self.create);
             let list = part.state.read(cx).list.draw(
                 child(&self.id, "list"),
                 format!("{} choices", self.name),
                 part.row_height,
                 (layout.count(), PAGE),
-                move |range, _, cx| {
-                    rows.rows(range, (&clear, &create, chosen_set.then_some(&chosen)), cx)
-                },
+                move |range, _, cx| rows.rows(range, &clear, &create, cx),
                 move |event, window, cx| keys.key(event, false, window, cx),
             );
             content = content.child(list);
@@ -899,7 +897,7 @@ struct Part<V: 'static, S: PickerSource<V>> {
     view: Entity<V>,
     state: Entity<PickerState<S::Key, S::Matches, S::Revision>>,
     rows: Rows,
-    /// The row active as it opens: the chosen object, else `clear` when nothing is chosen.
+    /// The checked row when the picker opens. A placeholder has no row.
     start: Option<Active<S::Key>>,
     on_pick: Option<OnPick<V, S::Key>>,
     alternate: Option<(SharedString, Alternate<V>)>,
@@ -1044,11 +1042,8 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
     fn rows(
         &self,
         range: Range<usize>,
-        (clear, create, chosen): (
-            &Option<SharedString>,
-            &Option<SharedString>,
-            Option<&Option<S::Key>>,
-        ),
+        clear: &Option<SharedString>,
+        create: &Option<SharedString>,
         cx: &mut App,
     ) -> Vec<AnyElement> {
         let state = self.state.read(cx);
@@ -1073,13 +1068,12 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         let mut found = found.into_iter();
         range
             .filter_map(|row| {
-                let (id, choice, words, detail, checked, icon) = match layout.slot(row)? {
+                let (id, choice, words, detail, icon) = match layout.slot(row)? {
                     Slot::Clear => (
                         "clear".to_owned(),
                         Active::Clear,
                         clear.clone()?,
                         None,
-                        chosen.is_some_and(Option::is_none),
                         None,
                     ),
                     Slot::Create => (
@@ -1087,7 +1081,6 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                         Active::Create,
                         SharedString::from(format!("{} “{words}”", create.clone()?)),
                         self.source.create_detail(self.view.read(cx), &words),
-                        false,
                         Some(icons::ADD),
                     ),
                     Slot::Alternate => (
@@ -1095,23 +1088,15 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                         Active::Alternate,
                         self.alternate.as_ref()?.0.clone(),
                         None,
-                        false,
                         Some(icons::ADD),
                     ),
                     Slot::Match(_) => {
                         let PickerRow { key, words, detail } = found.next()?;
-                        let checked = chosen.and_then(Option::as_ref) == Some(&key);
                         let id = format!("row:{key:?}");
-                        (
-                            id,
-                            Active::Row(key),
-                            words,
-                            detail,
-                            checked,
-                            self.source.row_icon(),
-                        )
+                        (id, Active::Row(key), words, detail, self.source.row_icon())
                     }
                 };
+                let checked = self.start.as_ref() == Some(&choice);
                 let drawn = Drawn { choice, version };
                 Some(self.row(
                     drawn,
@@ -1474,7 +1459,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 count,
                 (Density::Read.control() * PAGE as f32 / self.part.row_height) as usize,
             ),
-            move |range, _, cx| rows.rows(range, (&None, &create, None), cx),
+            move |range, _, cx| rows.rows(range, &None, &create, cx),
             move |event, window, cx| keys.key(event, false, window, cx),
         );
         Some(match refused {
