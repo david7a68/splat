@@ -61,7 +61,7 @@ impl Book {
     pub(super) fn rows_written(&mut self, source: Option<&str>, text: &str) {
         let file = self.file();
         let results = &mut self.results;
-        if results.acts.is_empty() && results.ruling.is_empty() && results.removal.is_empty() {
+        if results.acts.is_empty() && results.removal.is_empty() {
             return;
         }
         let mut before = source.map(formats::original_rows).unwrap_or_default();
@@ -74,9 +74,6 @@ impl Book {
         let after = formats::original_rows(text);
         results.acts.source_changed(|act| {
             act.owner.file != file || act.row.saved(&act.owner.id, &before, &after)
-        });
-        results.ruling.source_changed(|ruling| {
-            ruling.file != file || ruling.row.saved(&ruling.after.id, &before, &after)
         });
         results.removal.source_changed(|removal| {
             removal.file != file || removal.row.saved(&removal.event.id, &before, &after)

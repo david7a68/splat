@@ -373,16 +373,23 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let fields = row()
         .items_start()
         .child(
-            div().w(px(280.0)).child(kit::field(
-                "Campaign name",
-                Some("The name shows in the rail.".into()),
-                None,
+            div().w(px(280.0)).child(
                 kit::TextField::new("g-name", gallery.name.clone())
-                    .placeholder("Campaign name")
+                    .name("Name")
+                    .placeholder(gallery.kind.unwrap_or("Choose a kind"))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.gallery_mut().name = words.to_owned();
-                    })),
-            )),
+                    }))
+                    .suggestion_field(
+                        "Name",
+                        match gallery.kind {
+                            Some("Spell") => vec!["Light".into()],
+                            Some("Item") => vec!["Lantern".into()],
+                            _ => vec!["Lantern fish".into()],
+                        },
+                        None,
+                    ),
+            ),
         )
         .child(
             div().w(px(280.0)).child(kit::field(

@@ -240,6 +240,11 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// Use the line's original byte position. Lowercasing can change a word's
 /// byte length, so an offset in the folded text is not a caret position.
 pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)> {
+    matching_passage(body, needle, 16)
+}
+
+/// Keep the match near the left edge even in a narrow event row.
+pub fn matching_passage(body: &str, needle: &str, context: usize) -> Option<(usize, String)> {
     let mut start = 0;
     for line in body.split_inclusive('\n') {
         let lower = line.to_lowercase();
@@ -255,7 +260,7 @@ pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)>
             let from = line[..at]
                 .char_indices()
                 .rev()
-                .nth(15)
+                .nth(context.saturating_sub(1))
                 .map_or(0, |(at, _)| at);
             let prefix = if from > 0 { "…" } else { "" };
             let fragment: String = line[from..].trim().chars().take(120).collect();

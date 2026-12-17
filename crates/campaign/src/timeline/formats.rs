@@ -417,6 +417,15 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
         {
             meta(&mut row.event, line, &mut row.bad_sessions);
         }
+        // The run determines the kind, including in notes saved before the
+        // editor locked it. Keep the DM’s original heading on disk.
+        if row.event.run.is_some() && row.event.kind != Kind::Encounter {
+            flags.push(Flag::new(
+                row.head.number,
+                "This event links to a fight. Record a rest separately.".into(),
+            ));
+            row.event.kind = Kind::Encounter;
+        }
         if let Some(line) = row.bad_sessions {
             flags.push(session_fault(line));
         }
@@ -1160,6 +1169,20 @@ mod tests {
         assert!(text.contains("- Fight: **Bridge** ^t-fight"));
         assert!(text.contains("- Major event: **Dawn** ^t-event"));
         assert!(text.contains("- Long rest ^t-rest"));
+
+        let mut fight = event(Kind::LongRest, "t-linked".into(), "Ford".into());
+        fight.run = Some(Uuid::new_v4());
+        fight.restores = true;
+        let mixed = render(&[fight], &BTreeMap::new());
+        let (linked, flags) = parse(&mixed);
+        assert_eq!(
+            (
+                linked[0].kind,
+                flags.len(),
+                patch(&mixed, &linked, &BTreeMap::new(), false).unwrap()
+            ),
+            (Kind::Encounter, 1, mixed)
+        );
 
         // The ID moves between the block and a Day's comment in both directions.
         // Undo must also give back the DM's choice of the word Encounter.
