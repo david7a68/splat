@@ -588,6 +588,9 @@ impl ContentIndex {
             };
             put(&mut choices.notes, false);
             put(&mut choices.places, true);
+            if world::SuggestedPlace::eligible(self, at) {
+                put(&mut choices.parents, false);
+            }
             if kind == world::WorldType::NPC {
                 put(&mut choices.members, false);
             }

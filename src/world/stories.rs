@@ -66,9 +66,15 @@ impl Reminder {
         line.reminder.as_deref() == Some(self.original.as_str())
     }
 
+    pub(super) fn unique(&self, file: &str) -> Option<Self> {
+        let mut same = read(file).into_iter().filter(|cue| self.same_prompt(cue));
+        let cue = same.next()?;
+        same.next().is_none().then_some(cue)
+    }
+
     /// Remove just the prompted bullet. A stale form never clears a different reminder.
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
-        if !read(before).contains(self) {
+        if self.unique(before).as_ref() != Some(self) {
             return Err(
                 "The reminder changed. Check the note before recording the outcome.".into(),
             );

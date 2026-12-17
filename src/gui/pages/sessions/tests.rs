@@ -10707,6 +10707,50 @@ fn log_from_play() {
     shell.capture("log-from-play__04-world-changes__1200x800");
     assert!(shell.has_text(|words| words.contains(WORDS)));
 
+    shell.click("World changes");
+    shell.click(&short);
+    shell.type_text("Paid the pilot.");
+    shell.click("Close Lookup");
+    new_session(&mut shell, "The return");
+    set_plan_text(
+        &mut shell,
+        &format!("- [x] [[{VARRA}]]: Returned the key.\n"),
+    );
+    shell.update_app(|app| app.sessions.flush());
+    let before = std::fs::read_to_string(&path).unwrap();
+    let second = format!("Add to Log: {VARRA}: Returned the key.");
+    if !shell.has_target(&second) {
+        shell.click("Plan");
+    }
+    shell.click(&second);
+    shell.press("enter");
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        before,
+        "Enter cannot submit the parked scene"
+    );
+    shell.capture("log-from-play__05-choose-line__1200x800");
+    shell.click("Start new line");
+    shell.press("enter");
+    shell.settle();
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        after
+            .lines()
+            .any(|line| line.contains("Session 2") && line.contains("Returned the key.")),
+        "second scene keeps its stamp: {after}"
+    );
+    shell.click(&field);
+    shell.press("enter");
+    shell.settle();
+    let both = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        both.lines()
+            .any(|line| line.contains("Session 1") && line.contains("Paid the pilot.")),
+        "original scene keeps its stamp: {both}"
+    );
+
     // A one-row plan lends the menu the draft below. A click alone would
     // scroll a clipped item into view before pressing it.
     let over_note = crate::gui::harness::layout(

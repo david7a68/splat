@@ -6394,6 +6394,7 @@ pub struct WorldLists {
     pub notes: Arc<ChoiceList<Uuid>>,
     pub members: Arc<ChoiceList<Uuid>>,
     pub places: Arc<ChoiceList<Uuid>>,
+    pub parents: Arc<ChoiceList<Uuid>>,
     pub creatures: Arc<ChoiceList<Uuid>>,
 }
 
@@ -6475,6 +6476,15 @@ impl WorldLists {
                     .filter(|&at| {
                         world::world_type(&index.items[at].entry) == world::WorldType::NPC
                     })
+                    .map(row)
+                    .collect(),
+            ),
+            parents: kept(
+                before.map(|b| &b.parents),
+                notes
+                    .iter()
+                    .copied()
+                    .filter(|&at| world::SuggestedPlace::eligible(index, at))
                     .map(row)
                     .collect(),
             ),
@@ -8039,6 +8049,16 @@ mod tests {
         assert_eq!(places.rows(&names, 0..1)[0].key, place);
         assert_eq!(places.position(&names, &place), Some(0));
         assert_eq!(initial.world_lists.places.place(&scout), Some(0));
+        assert_eq!(
+            added.world_lists.parents.place(&scout),
+            None,
+            "exclude the NPC from new-note places"
+        );
+        assert_eq!(
+            added.world_lists.parents.place(&place),
+            Some(0),
+            "offer the new location"
+        );
         let new = "霧塔.md";
         std::fs::rename(dir.path().join(old), dir.path().join(new)).unwrap();
         std::fs::write(dir.path().join(new), location("霧塔")).unwrap();

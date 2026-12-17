@@ -1222,6 +1222,17 @@ pub fn ago(date: &str) -> Option<u64> {
     timeline::read_duration(date.strip_suffix(" ago")?.trim())
 }
 
+fn date_warning(entry: &Entry) -> Option<String> {
+    if world_type(entry) != WorldType::EVENT {
+        return None;
+    }
+    let end = until(entry)?;
+    let Some(start) = when(entry) else {
+        return Some("Add When to show this event in History.".into());
+    };
+    (ago(end)? > ago(start)?).then(|| "Until is earlier than When. Check the event dates.".into())
+}
+
 /// An event's date and its end, for a list: `120 to 90 years ago`.
 pub fn date_words(entry: &Entry) -> Option<String> {
     let when = when(entry)?.trim();
@@ -1374,6 +1385,10 @@ impl WorldDefinition {
     }
 
     pub fn suggests(&self, key: &str) -> bool {
+        Self::common(key) || self.extra_fields.contains(&key)
+    }
+
+    fn common(key: &str) -> bool {
         matches!(
             key,
             "in" | "part_of"
@@ -1383,7 +1398,7 @@ impl WorldDefinition {
                 | "image"
                 | "visibility"
                 | "relationships"
-        ) || self.extra_fields.contains(&key)
+        )
     }
 }
 
@@ -2325,6 +2340,11 @@ impl SuggestedPlace {
         Self::at(index, index.position(id)?, true)
     }
 
+    pub(crate) fn eligible(index: &ContentIndex, at: usize) -> bool {
+        let entry = &index.items[at].entry;
+        world_type(entry) == WorldType::LOCATION && Self::at(index, at, true).is_some()
+    }
+
     pub fn id(&self, index: &ContentIndex) -> Option<Uuid> {
         Some(self.resolve(index)?.id)
     }
@@ -2945,6 +2965,7 @@ pub struct Change {
     kind: ChangeKind,
     /// The notes the act made for its value (a create row): its Undo removes them too.
     created: Vec<Created>,
+    link_refusal: Option<String>,
 }
 
 /// What a change touched, which decides its Undo words and the row that shows it.
@@ -3108,6 +3129,7 @@ impl Owned<'_, '_, Change> {
             && let Some(id) = texts::file_id(&change.path, change.after())
         {
             texts.guard_identity(campaign.id, id)?;
+            crate::canvas::check_retired_id(&campaign.path, id)?;
         }
         for made in &change.created {
             texts.guard_identity(campaign.id, made.id)?;
@@ -4077,6 +4099,7 @@ pub fn next_order() -> u64 {
 #[derive(Default)]
 struct LogFields {
     fields: HashMap<LogKey, LogField>,
+    parked: HashMap<LogKey, Vec<LogField>>,
     /// 0 for none ever opened; else a stamp from `next_order`, new at each change of the keys.
     keys: u64,
     /// The campaign, session listing and open fields last checked for session renames.
@@ -4092,8 +4115,41 @@ impl LogFields {
         self.fields.entry(key).or_default()
     }
 
+    fn all(&self) -> impl Iterator<Item = (&LogKey, &LogField)> {
+        self.fields.iter().chain(
+            self.parked
+                .iter()
+                .flat_map(|(key, lines)| lines.iter().map(move |line| (key, line))),
+        )
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = (&LogKey, &mut LogField)> {
+        self.fields.iter_mut().chain(
+            self.parked
+                .iter_mut()
+                .flat_map(|(key, lines)| lines.iter_mut().map(move |line| (key, line))),
+        )
+    }
+
+    fn switch(&mut self, key: LogKey, mut next: LogField) {
+        next.field.focus = true;
+        let mut old = std::mem::replace(self.open(key), next);
+        if !old.field.words.is_empty() {
+            old.field.focus = false;
+            old.select = false;
+            old.offer = None;
+            self.parked.entry(key).or_default().push(old);
+        }
+        self.links_from = None;
+    }
+
     fn remove(&mut self, key: &LogKey) -> Option<LogField> {
         let removed = self.fields.remove(key);
+        if let Some(next) = self.parked.get_mut(key).and_then(Vec::pop) {
+            self.fields.insert(*key, next);
+            return removed;
+        }
+        self.parked.remove(key);
         if removed.is_some() {
             self.keys = next_order();
         }
@@ -4111,6 +4167,7 @@ impl LogFields {
             self.keys = next_order();
         }
         self.fields.clear();
+        self.parked.clear();
     }
 }
 
@@ -4383,6 +4440,9 @@ impl LogStamp {
 /// One open `Add to Log` field: its words, and whether its next draw selects them.
 #[derive(Default)]
 struct LogField {
+    /// An incoming request is not a draft until the DM chooses it.
+    offer: Option<Box<LogField>>,
+    moved: Option<stories::Reminder>,
     field: design::AddField,
     check: Option<recovery::LogCheck>,
     /// The entry's name, for the warnings that list unsaved work.
@@ -4791,7 +4851,7 @@ impl Reader {
         &self,
         campaign: &Campaign,
         item: &Item,
-        at: usize,
+        (at, moved): (usize, bool),
         line: &str,
         answer: &str,
         done: bool,
@@ -4800,6 +4860,11 @@ impl Reader {
         self.held
             .texts
             .write(campaign, &entry.path, entry.id, |before| {
+                if moved && done && checks::unique_task(before, line) != Some(at) {
+                    return Err(
+                        "The question changed or appears more than once. Check the note.".into(),
+                    );
+                }
                 checks::decide_file(before, at, line, answer, done).ok_or_else(|| {
                     format!(
                         "This question changed in {}. Nothing was written.",
@@ -4971,19 +5036,25 @@ impl Reader {
             return;
         }
         logs.links_from = Some(inputs);
-        for (&(owner, _), open) in &mut logs.fields {
+        for (&(owner, _), open) in logs.all_mut() {
             if owner != campaign {
                 continue;
             }
-            if let LogSource::Scene(scene) = &mut open.source
-                && let Some(now) = link(scene.id)
-            {
-                scene.link = now;
-            }
-            if let Some(stamp) = &mut open.stamp
-                && let Some(now) = stamp.session.and_then(&mut link)
-            {
-                stamp.link = Some(now);
+            let mut rename = |source: &mut LogSource, stamp: &mut Option<LogStamp>| {
+                if let LogSource::Scene(scene) = source
+                    && let Some(now) = link(scene.id)
+                {
+                    scene.link = now;
+                }
+                if let Some(stamp) = stamp
+                    && let Some(now) = stamp.session.and_then(&mut link)
+                {
+                    stamp.link = Some(now);
+                }
+            };
+            rename(&mut open.source, &mut open.stamp);
+            if let Some(offer) = &mut open.offer {
+                rename(&mut offer.source, &mut offer.stamp);
             }
         }
     }
@@ -4996,17 +5067,64 @@ impl Reader {
     }
 
     fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        self.request_log(key, name, words, source, None);
+    }
+
+    fn request_log(
+        &mut self,
+        key: LogKey,
+        name: &str,
+        words: &str,
+        source: LogSource,
+        from: Option<Uuid>,
+    ) {
         self.end(recovery(Recovery::Log, key.0, key.1));
-        let stamp = (!words.is_empty()).then(|| self.initial_stamp(&source));
-        let open = self.held.log_fields.open(key);
-        open.field.focus = true;
-        name.clone_into(&mut open.name);
-        if open.field.words.trim().is_empty() {
-            open.source = source;
-            open.stamp = stamp;
-            open.from = None;
-            words.clone_into(&mut open.field.words);
-            open.select = !words.is_empty();
+        let mut next = LogField {
+            name: name.to_owned(),
+            select: !words.is_empty(),
+            stamp: (!words.is_empty()).then(|| self.initial_stamp(&source)),
+            source,
+            from,
+            ..Default::default()
+        };
+        next.field.words = words.to_owned();
+        next.field.focus = true;
+        let logs = &mut self.held.log_fields;
+        let open = logs.open(key);
+        if open.field.words.is_empty() {
+            *open = next;
+        } else if matches!((&open.source,&next.source),(LogSource::Reminder(a),LogSource::Reminder(b)) if a.same_prompt(b))
+        {
+            open.offer = None;
+            open.field.focus = true;
+        } else {
+            open.select = false;
+            open.field.focus = true;
+            open.offer = Some(Box::new(next));
+            logs.links_from = None;
+        }
+    }
+
+    pub fn choose_log(&mut self, key: LogKey, start: bool) {
+        let logs = &mut self.held.log_fields;
+        if let Some(open) = logs.get_mut(&key)
+            && let Some(next) = open.offer.take()
+        {
+            if start {
+                logs.switch(key, *next);
+            } else {
+                open.field.focus = true;
+            }
+        }
+    }
+
+    pub fn next_log(&mut self, key: LogKey) {
+        let logs = &mut self.held.log_fields;
+        if let Some(lines) = logs.parked.get_mut(&key)
+            && !lines.is_empty()
+        {
+            let next = lines.remove(0);
+            logs.switch(key, next);
         }
     }
 
@@ -5019,20 +5137,13 @@ impl Reader {
         from: Option<Uuid>,
     ) {
         self.open_item(item);
-        let key = (campaign, item.entry.id);
-        if let Some(open) = self.held.log_fields.get_mut(&key) {
-            open.field.focus = true;
-            if matches!(&open.source, LogSource::Reminder(kept) if kept == &reminder) {
-                return;
-            }
-            if !open.field.words.trim().is_empty() {
-                self.error =
-                    Some("Finish or discard the open Log line before recording a reminder.".into());
-                return;
-            }
-        }
-        self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
-        self.held.log_fields.open(key).from = from.filter(|origin| *origin != item.entry.id);
+        self.request_log(
+            (campaign, item.entry.id),
+            &item.entry.name,
+            "",
+            LogSource::Reminder(reminder),
+            from.filter(|origin| *origin != item.entry.id),
+        );
     }
 
     /// Offer the same short chooser to links opened outside the World page.
@@ -5389,6 +5500,7 @@ impl Reader {
             Some(LogSource::Reminder(reminder)) => Some(reminder),
             _ => None,
         };
+        let mut moved = None;
         let result = (|| {
             let written =
                 self.held
@@ -5398,7 +5510,9 @@ impl Reader {
                         &item.entry.path,
                         item.entry.id,
                         |before| match reminder {
-                            Some(reminder) => reminder.record(before, &line),
+                            Some(reminder) => reminder.record(before, &line).inspect_err(|_| {
+                                moved = reminder.unique(before).filter(|cue| cue != reminder);
+                            }),
                             None => lines::add_log(before, &line),
                         },
                     )?;
@@ -5415,6 +5529,9 @@ impl Reader {
             };
             written.change(campaign.id, &item.entry.path, message, kind)
         })();
+        if let Some(open) = self.held.log_fields.get_mut(&key) {
+            open.moved = moved;
+        }
         let go = self.written(result, (item, campaign));
         if go.is_some() {
             if from.is_some() {
@@ -5663,7 +5780,7 @@ impl Reader {
         item: &Item,
         index: &ContentIndex,
         campaign: Option<&Campaign>,
-        run_problem: Option<String>,
+        (run_problem, checking_links): (Option<String>, bool),
     ) {
         self.open_item(item);
         let id = item.entry.id;
@@ -5776,9 +5893,12 @@ impl Reader {
             messages.kept(shown.outcome(frame, |result| match result {
                 ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
                     let act = if change.created.is_empty() { FooterAct::Undo } else { FooterAct::UndoLinks };
-                    Said::new(said(&change.word))
-                        .undo(change.undo_step(&item.entry.name).pressed_as(act))
-                        .into()
+                    let name = index.position(id).filter(|&at| index.shares_name(at)).map(|at| index.shown_name(at));
+                    let mut undo = change.undo_step(name.as_deref().unwrap_or(&item.entry.name)).pressed_as(act);
+                    if checking_links && !change.created.is_empty() {
+                        undo = undo.blocked(crate::sentence!("Checking notes for links."));
+                    }
+                    Said::new(said(change.link_refusal.as_ref().unwrap_or(&change.word))).undo(undo).into()
                 }
                 ReaderResult::Identity(_, change) => Said::new(said(change.message()))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
@@ -5902,9 +6022,8 @@ impl Reader {
             self.record_files(result);
         }
         match undone {
-            Ok((ReaderResult::LogDiscarded(key, mut log), ())) => {
-                log.field.focus = true;
-                *self.held.log_fields.open(key) = *log;
+            Ok((ReaderResult::LogDiscarded(key, log), ())) => {
+                self.held.log_fields.switch(key, *log);
                 None
             }
             Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
@@ -9711,6 +9830,13 @@ mod tests {
         reader.relink_log_sessions(campaign.id, 2, |id| {
             (id == s0.id).then(|| "[[Session 0 Ford]]".into())
         });
+        let _ = reader.log_enter(item, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            before_log,
+            "Enter waits for the choice"
+        );
+        reader.choose_log((campaign.id, hob), false);
         enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
 
         // The session file moves while the line is discarded. Undo must pick up the
@@ -10045,6 +10171,19 @@ mod tests {
         let fire = &index.items[index.position(story.id).unwrap()];
         lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
         lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
+        let scene = SceneSession {
+            id: Uuid::new_v4(),
+            link: "[[Session 2]]".into(),
+        };
+        let fire_key = (campaign.id, story.id);
+        lookup.open_scene_log(fire_key, "The fire", "Met the mayor.", Some(scene));
+        let _ = lookup.log_enter(fire, &campaign);
+        assert_eq!(
+            fs::read_to_string(&story_path).unwrap(),
+            before,
+            "the scene cannot clear the parked cue"
+        );
+        lookup.choose_log(fire_key, true);
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -10061,6 +10200,29 @@ mod tests {
             Some(&index),
         );
         lookup.played = Some("[[Session 2]]".into());
+        let _ = lookup.log_enter(fire, &campaign);
+        let recorded = fs::read_to_string(&story_path).unwrap();
+        assert!(
+            recorded.contains("[[Session 2]]: Met the mayor."),
+            "recover the new scene with its stamp"
+        );
+        assert!(
+            recorded.contains("Ask about the fire."),
+            "the scene leaves the cue intact"
+        );
+        lookup
+            .last_change()
+            .unwrap()
+            .undo(&lookup.held.texts, &campaign)
+            .unwrap();
+        // Checkpoint after Undo. The next crash falls between recording the
+        // outcome and retiring that draft, not before the scene Undo.
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
         assert_eq!(prompt.use_current.as_deref(), Some("Use Session 2"));
         assert_eq!(
@@ -10074,6 +10236,21 @@ mod tests {
         assert!(
             saved.contains("[[Session 1]]: Hob saw smoke. · [[Hob]] ^fire")
                 && !saved.contains("Ask about the fire")
+        );
+        let mut reverse = reader();
+        reverse.open_scene_log(fire_key, "The fire", "Keep the key.", None);
+        reverse.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
+        let _ = reverse.log_enter(fire, &campaign);
+        assert_eq!(
+            fs::read_to_string(&story_path).unwrap(),
+            saved,
+            "a reminder cannot submit the scene"
+        );
+        reverse.choose_log(fire_key, false);
+        assert_eq!(
+            reverse.log_view(fire, &index, &campaign).unwrap().words,
+            "Keep the key.",
+            "resume keeps the scene"
         );
         lookup.played = reader().played;
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
@@ -10669,6 +10846,22 @@ mod tests {
             None
         );
         assert_eq!(until(&event("splat_until: ''")), None);
+        assert!(
+            date_warning(&event("splat_until: 1 year ago"))
+                .unwrap_or_default()
+                .contains("Add When")
+        );
+        assert!(
+            date_warning(&event(
+                "splat_when: 10 years ago\nsplat_until: 12 years ago"
+            ))
+            .unwrap_or_default()
+            .contains("earlier")
+        );
+        assert_eq!(
+            date_warning(&event("splat_when: after dusk\nsplat_until: dawn")),
+            None
+        );
         // Most entries of a type decide its folder. Of two equal folders, the first by name.
         let entries = [
             ("Places/A.md", "location"),

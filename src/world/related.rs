@@ -195,7 +195,7 @@ fn source_name(index: &ContentIndex, item: &Item, source: usize) -> String {
     {
         entry.path.clone()
     } else {
-        index.name_of(&index.items[source]).to_owned()
+        index.shown_name(source)
     }
 }
 
@@ -260,7 +260,7 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
     };
     PageFacts {
         position,
-        name: index.name_of(item).to_owned(),
+        name: index.shown_name(position),
         detail,
     }
 }

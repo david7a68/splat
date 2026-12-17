@@ -6,7 +6,7 @@
 //! sections), what other notes say, and a house rule note's tracker history. Its results and
 //! their Undo, and the history's, sit in the pane's footer, so a result never moves the text.
 use crate::design::outcome::{Messages, Press};
-use crate::gui::pages::world::reader::{Host, render_reader};
+use crate::gui::pages::world::reader::{Host, render_reader, session_header};
 use crate::gui::theme::S;
 use crate::gui::{SplatRoot, kit};
 use crate::world::FooterAct;
@@ -49,7 +49,10 @@ pub(super) fn render(
             item,
             &index,
             Some(&campaign),
-            app.encounters.run().and_then(|run| run.save_problem()),
+            (
+                app.encounters.run().and_then(|run| run.save_problem()),
+                app.world_page.creations.checking(),
+            ),
         );
         crate::world::TrackerUi::history_footer(
             &crate::trackers::Reader(&mut app.trackers),
@@ -92,14 +95,14 @@ pub(super) fn render(
         cx,
     );
     let find = root.pages.lookup.jump.find.clone();
-    kit::Pane::new(("lookup-entry", id.as_u128() as u64))
+    let pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
         .find_in_header(&find)
         .children(lock)
         .child(body)
-        .messages(footer)
-        .into_any_element()
+        .messages(footer);
+    session_header(pane, root, Host::Lookup, item, cx).into_any_element()
 }
 
 /// An entry read with no campaign open (a built-in spell, a package's creature): its title and

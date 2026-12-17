@@ -144,7 +144,7 @@ fn reminder(
             |(h, _)| h.id((part, row)),
         )
     };
-    let name = story.entry.name.clone();
+    let name = index.shown_name(at);
     let mut line = kit::wrapping_row().gap_x(theme::S).child(kit::text(
         theme::Type::Label,
         theme::colors().muted,
@@ -226,9 +226,12 @@ pub(super) fn for_note(
                         let reminder = item.reminders[n].clone();
                         let mut choice =
                             kit::MenuItem::keyed(format!("story-{j}-{n}"), reminder.describe())
-                                .accessible_name(action(&item.entry.name, &reminder.describe()));
+                                .accessible_name(action(
+                                    &index.shown_name(j),
+                                    &reminder.describe(),
+                                ));
                         if previous.replace(j) != Some(j) {
-                            choice = choice.heading_before(item.entry.name.clone());
+                            choice = choice.heading_before(index.shown_name(j));
                         }
                         if let Some(warning) = index.stories.warning((j, n)) {
                             choice = choice.detail(warning.to_owned());

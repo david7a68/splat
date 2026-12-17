@@ -226,7 +226,7 @@ pub type Requested = (Reverse<usize>, String);
 #[derive(Default)]
 pub struct ProblemPages {
     pub dates: usize,
-    pub requests: Option<Requested>,
+    pub requests: Option<(Requested, usize)>,
     pub notes: [usize; 2],
     pub phrases: [String; 2],
 }
@@ -599,6 +599,17 @@ pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<St
 pub fn reopening(line: &str) -> bool {
     line.split_once('[')
         .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))
+}
+
+/// Return the current position only if the exact open task occurs once.
+pub fn unique_task(file: &str, question: &str) -> Option<usize> {
+    let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
+    let mut tasks = super::lines::lines(body, "", &Default::default())
+        .into_iter()
+        .filter_map(|line| line.open_box)
+        .filter(|(_, line)| line == question);
+    let (at, _) = tasks.next()?;
+    tasks.next().is_none().then_some(at)
 }
 
 /// The decision stays on the original task. Undo verifies the decision as well as the box.

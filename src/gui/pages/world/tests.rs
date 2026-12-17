@@ -498,6 +498,46 @@ fn world_list_and_new_npc() {
             assert!(app.world_page.reader.unsaved(story));
             assert_eq!(app.world_page.selected(), Some(story));
         });
+        shell.click("Close Lookup");
+        shell.click_through(&["New ▾", "Note…"]);
+        shell.replace_in("Name", "The red sails");
+        shell.choose_menu("Choose note type", "Storyline");
+        shell.click("Create note");
+        shell.reload_index(None);
+        let named = note_id(&mut shell, "The red sails");
+        assert!(
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                crate::world::stories::is_story(&index.items[index.position(named).unwrap()])
+            }),
+            "Type keeps the name for a storyline"
+        );
+        let faction = flat_entry(
+            &mut shell,
+            "Ferry.md",
+            "Ferry",
+            "splat_type: faction\nsplat_part_of: ['[[The red sails]]']\ntags: [river]\naliases: [Ferrymen]\nsplat_visibility: Known to party\nsplat_image: '![[Ferry.png]]'\nsplat_relationships: ['Owes [[The red sails]]']",
+            "At the dock.",
+        );
+        shell.reload_index(Some(faction));
+        shell.update_and_notify(|root| root.app.world_page.press_note(faction));
+        for lookup in [false, true] {
+            if lookup {
+                shell.update_and_notify(|root| root.app.lookup.open_id(faction));
+            }
+            shell.expect_bounds(
+                "Edit text fields",
+                "the last optional value leaves batch editing available",
+            );
+            shell.capture(&format!("world-first__filled-{lookup}__{label}"));
+            shell.click("Edit text fields");
+            let aliases = if lookup {
+                Query::under("lookup-panel", "Save aliases")
+            } else {
+                "Save aliases".into()
+            };
+            shell.expect_bounds(aliases, "batch editing opens the common fields");
+        }
     }
 }
 
@@ -1454,6 +1494,11 @@ fn world_paging_keeps_next_in_place() {
             let left = shell.expect_unclipped("Previous").left();
             if !questions && shell.read(|root| root.pages.world.separate_connections) {
                 let text = shell.expect_bounds("Text", "the editor beside Connections");
+                let start = shell.expect_text("A note for tonight.".into()).left();
+                assert!(
+                    left - start <= crate::gui::theme::READER_MEASURE + crate::gui::theme::L * 4.,
+                    "the visible prose stays beside Connections"
+                );
                 let gap = left - text.right();
                 assert!(
                     gap > px(0.) && gap <= crate::gui::theme::L * 4.,
@@ -1616,8 +1661,10 @@ fn world_suggestions_layout() {
                 next.center()
             );
             shell.expect_unclipped("New note for Missing 41");
+            assert!(shell.shows_text("Notes 41–80 of 82"));
             shell.click("Next · Notes to write");
             shell.settle();
+            assert!(shell.shows_text("Notes 81–82 of 82"));
             shell.click("New note for Missing 82");
             assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Missing 82"));
             let create = shell.expect_unclipped("Create note");
@@ -2571,6 +2618,69 @@ fn inline_world_fields_layout() {
                         && saved.contains("splat_species: Elf"),
                     "{saved}"
                 );
+                let saved = {
+                    let campaign = shell.campaign();
+                    let file = campaign.path.join("NPCs/Reed.md");
+                    shell.reload_index(None);
+                    shell.choose_menu("Add field", "Edit text fields");
+                    shell.replace_in("Occupation", "Pilot");
+                    shell.replace_in("Species", "Halflng");
+                    shell.press("left left");
+                    std::fs::write(&file, saved.replace("Boatman", "Sailor")).unwrap();
+                    shell.update_and_notify(|root| {
+                        let index = root.app.lookup.index().unwrap();
+                        let reader = if lookup {
+                            &mut root.app.lookup.reader
+                        } else {
+                            &mut root.app.world_page.reader
+                        };
+                        let _ = reader.save_fields_due(
+                            reader.next_field_save().unwrap(),
+                            &index,
+                            &campaign,
+                        );
+                    });
+                    shell.settle();
+                    shell.insert_text("i");
+                    shell.settle();
+                    shell.capture(&format!("{scenario}__conflict__{w}x{h}"));
+                    let words = shell.read_app(|app| {
+                        let reader = if lookup {
+                            &app.lookup.reader
+                        } else {
+                            &app.world_page.reader
+                        };
+                        reader
+                            .field_words(crate::world::InlineField::Species)
+                            .map(str::to_owned)
+                    });
+                    assert_eq!(
+                        words.as_deref(),
+                        Some("Halfling"),
+                        "the timer leaves the Species caret in place"
+                    );
+                    let review = shell.scroll_into_view("Overwrite with my draft");
+                    shell.click_at(review);
+                    // The review has closed. Scroll inside the reader even if the
+                    // field moved above the narrow Lookup panel’s top edge.
+                    shell.scroll(
+                        review,
+                        gpui::ScrollDelta::Pixels(gpui::point(px(0.), size.height)),
+                        gpui::Modifiers::default(),
+                    );
+                    shell.click("Save species");
+                    shell.settle();
+                    let result = std::fs::read_to_string(&file).unwrap();
+                    assert!(
+                        result.contains("splat_occupation: Pilot"),
+                        "the reviewed value was saved"
+                    );
+                    assert!(
+                        result.contains("splat_species: Halfling"),
+                        "the second field was saved"
+                    );
+                    result
+                };
                 // Keep the two-note layout above. Load the remaining examples with
                 // the saved text fields in one read of the campaign.
                 let story = entry(
@@ -2758,6 +2868,11 @@ fn inline_world_fields_layout() {
                     let saved = std::fs::read_to_string(&npc).unwrap();
                     let mut blocked = |by: &str| {
                         shell.click(&undo);
+                        shell.settle();
+                        assert!(
+                            shell.has_text(|line| line.contains(by)),
+                            "Undo names {by} in the reader"
+                        );
                         assert_eq!(
                             std::fs::read_to_string(&npc).as_deref().ok(),
                             Some(saved.as_str()),
@@ -5122,12 +5237,24 @@ fn plain_note_properties(shell: &mut Shell) {
         "Enter in Another type asks first"
     );
     let undo_type = undo_words(crate::design::outcome::Verb::Change, "Type");
+    let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
+    board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
     shell.choose_menu("Make NPC…", "Make NPC");
     shell.reload_index(None);
     let assigned = note_id(shell, "Harbor Log");
     assert_ne!(assigned, harbor);
     assert_eq!(shell.selected_world_note(), Some(assigned));
     shell.expect_unclipped(&undo_type);
+    let card = board
+        .add("Harbor Log.md", Some(assigned), 300, 40, 240, 280)
+        .unwrap();
+    shell.click(&undo_type);
+    shell.settle();
+    assert!(
+        drawn(shell, "Harbor.canvas"),
+        "the board needs the assigned ID"
+    );
+    board.remove_card(&card).unwrap();
     shell.click(&undo_type);
     shell.reload_index(Some(harbor));
     assert_eq!(shell.selected_world_note(), Some(harbor));
@@ -8013,6 +8140,53 @@ fn expand_mentions_and_open_the_source_line() {
             .caret(cx)
     });
     assert_eq!(caret, body.find("Quay has lights.").unwrap());
+    shell.press("alt-left");
+    shell.settle();
+    shell.expect_bounds("Show fewer excerpts", "Back keeps Road expanded");
+    let source_at = shell.read_app(|app| app.lookup.index().unwrap().position(source).unwrap());
+    let number = body[..caret].lines().count();
+    shell.click(&format!("id:world-link-mention-{source_at}-{number}"));
+    shell.settle();
+    let linked = shell.update(|root, window, cx| {
+        root.pages
+            .world
+            .jump
+            .editor(campaign, source, window, cx)
+            .caret(cx)
+    });
+    assert_eq!(
+        linked,
+        caret + "[[".len(),
+        "Link mention opens the edited occurrence"
+    );
+    shell.press("alt-left");
+    shell.settle();
+    let path = shell.campaign().path.join("Road.md");
+    let short = std::fs::read_to_string(&path).unwrap();
+    let mut long = short.clone();
+    for n in 1..=42 {
+        long.push_str(&format!("\n\nQuay beacon {n}."));
+    }
+    std::fs::write(&path, long).unwrap();
+    shell.reload_index(Some(id));
+    shell.update_app(|app| app.world_page.press_note(id));
+    if shell.has_target("Show all 45 excerpts") {
+        shell.click("Show all 45 excerpts");
+    }
+    shell.click("Next");
+    shell.click(Query::link("Quay beacon 42."));
+    shell.press("alt-left");
+    shell.settle();
+    shell.expect_bounds(
+        Query::link("Quay beacon 42."),
+        "Back keeps the later excerpt page",
+    );
+    std::fs::write(&path, short).unwrap();
+    shell.reload_index(Some(id));
+    shell.expect_bounds(
+        Query::link("Quay is near."),
+        "clamp the old page to the shorter source",
+    );
 }
 
 /// The two identical links are far apart under one heading. Recent play
@@ -8063,6 +8237,25 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
     assert_eq!(
         shell.update(|root, _, _| root.pages.world.jump.scroll(source).offset().y),
         landed
+    );
+    shell.click("Open this session");
+    shell.settle();
+    let caret = shell.update(|root, _, cx| {
+        crate::gui::pages::sessions::note::visible_editor(root)
+            .unwrap()
+            .caret(cx)
+    });
+    assert_eq!(
+        caret,
+        body.rfind("[[Quay").unwrap(),
+        "the editable session opens at the second link"
+    );
+    shell.press("alt-left");
+    shell.settle();
+    assert_eq!(
+        shell.selected_world_note(),
+        Some(source),
+        "Back returns to the session preview"
     );
     let stale = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -8411,6 +8604,20 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.replace_in("Thread", thread);
         shell.press("escape");
         shell.expect_bounds("Thread", "Escape leaves the unfinished task in place");
+        shell.click("Hide connections");
+        shell.show_page(Page::Sessions);
+        shell.advance_clock(std::time::Duration::from_secs(2));
+        shell.settle();
+        shell.update_app(|app| app.recovery.finish_writes(true));
+        shell.click("Draft saved locally");
+        shell.click_starting("Thread · Ira · ");
+        shell.settle();
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some(thread),
+            "return to the hidden thread with its keyboard focus"
+        );
         shell.click_starting("Questions ·");
         shell.click("Answer Who sent Ira?");
         show(&mut shell, esen);
@@ -8479,6 +8686,8 @@ fn world_unfinished_answers_and_threads_after_play() {
         );
         shell.click_starting("Resolved ");
         assert!(shell.has_target("Has Esen arrived?"));
+        shell.expect_no_target("Resume answer", "Ira is outside the resolved questions");
+        shell.expect_unclipped("All unfinished answers (1)");
         shell.capture(&format!("{NAME}__01-resume__{width}x{height}"));
         show(&mut shell, esen);
         shell.expect_no_target("Thread", "Ira's thread is private to Ira");
@@ -8502,7 +8711,40 @@ fn world_unfinished_answers_and_threads_after_play() {
             shell.read_app(|app| app.world_page.answer().map(|draft| draft.words())
                 == Some(("Ira", "Who sent Ira?", "  The ferryman")))
         );
+        let path = shell.campaign().path.join("Ira.md");
+        let old = std::fs::read_to_string(&path).unwrap();
+        let replace = |question: &str| {
+            old.replace(
+                "- [ ] Who sent Ira?",
+                &format!("From the bridge.\n\n{question}"),
+            )
+        };
+        for question in [
+            "- [ ] Where is Ira?",
+            "- [ ] Who sent Ira?\n- [ ] Who sent Ira?",
+        ] {
+            let outside = replace(question);
+            std::fs::write(&path, &outside).unwrap();
+            shell.click("Save answer");
+            shell.settle();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                outside,
+                "keep {question}"
+            );
+            shell.expect_no_target("id:world-answer-reconnect", "do not guess the question");
+        }
+        let moved = replace("- [ ] Who sent Ira?");
+        std::fs::write(&path, &moved).unwrap();
         shell.click("Save answer");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            moved,
+            "confirm the moved question"
+        );
+        shell.capture(&format!("{NAME}__reconnect__{width}x{height}"));
+        shell.click_starting("Answer moved question on line");
         shell.reload_index(None);
         assert!(
             std::fs::read_to_string(shell.campaign().path.join("Ira.md"))
@@ -8798,6 +9040,7 @@ fn world_continuity() {
             fixture_session(&mut shell, title);
         }
         let third = session_file(&mut shell);
+        let prep = shell.selected_session().unwrap();
         let task = "[[Ira]] promised [[Esen]] a chart.";
         shell.update_app(|app| {
             assert_eq!(app.sessions.gv_selected_note().unwrap().number, 3);
@@ -9086,7 +9329,13 @@ fn world_continuity() {
         );
         shell.click("Clear place");
         shell.click("Place for new note");
-        shell.type_text("Bellhaven");
+        shell.type_text("Esen");
+        shell.settle();
+        assert!(
+            shell.shows_text(&crate::design::no_matches("choices")),
+            "an exact NPC name cannot become a parent"
+        );
+        shell.replace_in("Find a location", "Bellhaven");
         shell.press("enter");
         assert!(shell.read_app(|app| app.world_page.proposed_place() == Some("Bellhaven")));
         shell.click("Clear place");
@@ -9228,7 +9477,48 @@ fn world_continuity() {
             "Ira will take Esen to the beacon.",
         ));
         capture(&mut shell, "thread-in-lookup");
-        shell.press("escape");
+        for lookup in [true, false] {
+            shell.update_and_notify(|root| root.app.sessions.open(prep));
+            shell.click(if lookup {
+                "id:lookup-world-thread-source"
+            } else {
+                "id:world-thread-source"
+            });
+            capture(
+                &mut shell,
+                if lookup {
+                    "preview-lookup"
+                } else {
+                    "preview-world"
+                },
+            );
+            shell.click("Open this session");
+            shell.settle();
+            assert_eq!(
+                shell.selected_session(),
+                Some(session),
+                "open the played session from the thread"
+            );
+            let (words, caret) = shell.update(|root, _, cx| {
+                let editor = crate::gui::pages::sessions::note::visible_editor(root).unwrap();
+                (
+                    root.app.sessions.gv_note_snapshot().unwrap().words.clone(),
+                    editor.caret(cx),
+                )
+            });
+            assert!(
+                crate::sessions::THREAD_HEADINGS
+                    .iter()
+                    .any(|heading| words[caret..].starts_with(heading)),
+                "open the editable thread heading at {caret} in {words}"
+            );
+            shell.press("alt-left");
+            shell.settle();
+            if shell.read_app(|app| app.lookup.open) {
+                shell.press("escape");
+            }
+            show(&mut shell, pilot);
+        }
         shell.click_starting("Undo add thread");
         shell.settle();
         shell.expect_no_target(added, "the addition was undone");
@@ -9254,6 +9544,14 @@ fn world_continuity() {
         shell.expect_unclipped("Back to note");
         shell.insert_text("The pilots do.");
         capture(&mut shell, "05-answer");
+        shell.click("Open task: Who owns the light?");
+        shell.settle();
+        assert!(
+            std::fs::read_to_string(shell.campaign().path.join("Places/Beacon Hall.md"))
+                .unwrap()
+                .ends_with("- [ ] Who owns the light?\n"),
+            "checkbox keeps the decision open"
+        );
         shell.expect_bounds(
             "Text",
             "the source remains in the reader during the decision",
@@ -9397,6 +9695,57 @@ fn world_continuity() {
         assert_eq!(std::fs::read_to_string(&fourth).unwrap(), outside);
         shell.expect_bounds("Thread", "the refused words stay editable");
         assert_eq!(std::fs::read(&third).unwrap(), original);
+        if width == 1200 {
+            let mut board = crate::canvas::Board::create(&shell.campaign().path, "Hall").unwrap();
+            board
+                .add("Places/Beacon Hall.md", Some(hall), 20, 40, 300, 300)
+                .unwrap();
+            shell.click_starting("Questions ·");
+            shell.click("Answer Who owns the light?");
+            shell.insert_text("The pilots do.");
+            shell.click("All questions");
+            shell.update_and_notify(|root| root.app.lookup.open_id(hall));
+            shell.click(Query::under(
+                "lookup-panel",
+                "Open task: Who owns the light?",
+            ));
+            shell.settle();
+            shell.press("ctrl-a ctrl-c");
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some("The pilots do."),
+                "the Lookup task resumes the typed answer"
+            );
+            assert!(
+                std::fs::read_to_string(&hall_file)
+                    .unwrap()
+                    .ends_with("- [ ] Who owns the light?\n"),
+                "the Lookup press leaves the question open"
+            );
+            shell.click("All questions");
+            shell.update(|_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
+            });
+            shell.click_through(&[
+                "Canvases",
+                "Reload canvases",
+                "Edit Beacon Hall",
+                "Open task: Who owns the light?",
+            ]);
+            shell.settle();
+            shell.press("ctrl-a ctrl-c");
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some("The pilots do."),
+                "the Canvas task resumes the typed answer"
+            );
+            assert!(
+                std::fs::read_to_string(&hall_file)
+                    .unwrap()
+                    .ends_with("- [ ] Who owns the light?\n"),
+                "the Canvas press leaves the question open"
+            );
+        }
     }
 }
 
@@ -9590,6 +9939,47 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         });
         shell.click(outcome);
         shell.insert_text("A stale answer.");
+        let moved = before.replace("## Reminders", "Another voice.\n\n## Reminders");
+        std::fs::write(&path, &moved).unwrap();
+        shell.press("enter");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            moved,
+            "a move needs confirmation"
+        );
+        shell.capture(&format!("world-stories__confirm-moved__{width}x{height}"));
+        shell.click("Log and clear moved reminder");
+        shell.settle();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("A stale answer. · [[Court]]"),
+            "the confirmed cue was logged"
+        );
+        shell.click("Undo log and clear");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            moved,
+            "Undo keeps the outside words"
+        );
+        shell.reload_index(Some(place));
+        shell.click(outcome);
+        shell.insert_text("A stale answer.");
+        let cue = before
+            .lines()
+            .find(|line| line.contains("might warn"))
+            .unwrap();
+        let twice = moved.replace(cue, &format!("{cue}\n{cue}"));
+        std::fs::write(&path, &twice).unwrap();
+        shell.press("enter");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            twice,
+            "repeated cues stay intact"
+        );
         let outside = before.replace("might warn", "did warn");
         std::fs::write(&path, &outside).unwrap();
         shell.press("enter");

@@ -146,6 +146,8 @@ enum Height {
     Rows(usize),
 }
 
+type ResumeTask = Rc<dyn Fn(&str, usize, &mut App) -> bool>;
+
 /// One document with an active input and its surrounding Markdown blocks.
 #[derive(IntoElement)]
 pub struct NoteEditor {
@@ -157,6 +159,7 @@ pub struct NoteEditor {
     links: Links,
     visual: Visual,
     on_edit: Option<OnEdit>,
+    resume_task: Option<ResumeTask>,
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
     document: Option<crate::lookup::NoteFile>,
@@ -226,6 +229,7 @@ impl NoteEditor {
             links: Links::default(),
             visual: Visual::default(),
             on_edit: None,
+            resume_task: None,
             on_step: None,
             on_move: None,
             document: None,
@@ -276,6 +280,15 @@ impl NoteEditor {
     /// Scroll the text in this many lines. Results take their own space below the field.
     pub fn rows(mut self, rows: usize) -> Self {
         self.height = Height::Rows(rows);
+        self
+    }
+
+    /// A pending answer can consume an open task press before it toggles.
+    pub(crate) fn resume_task(
+        mut self,
+        resume: impl Fn(&str, usize, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.resume_task = Some(Rc::new(resume));
         self
     }
 
@@ -1230,6 +1243,10 @@ fn document(
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(editor.id.clone()), "document".into());
     let (pressed, ticked, repair) = (state.clone(), state.clone(), state.clone());
+    let resume = editor
+        .resume_task
+        .clone()
+        .map(|resume| (resume, words.clone()));
     let mut reader = Markdown::new(id, words)
         .start(window.start)
         .end(window.end)
@@ -1287,6 +1304,13 @@ fn document(
             });
         })
         .on_task_press(move |act, window, cx| {
+            if !act.done()
+                && resume
+                    .as_ref()
+                    .is_some_and(|(resume, words)| resume(words, act.at(), cx))
+            {
+                return;
+            }
             ticked.update(cx, |state, cx| {
                 state.input(moves::Input::Task(act), window, cx)
             });

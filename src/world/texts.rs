@@ -341,6 +341,7 @@ impl Written {
             word,
             kind,
             created: Vec::new(),
+            link_refusal: None,
         })
     }
 }
@@ -1017,6 +1018,7 @@ impl Texts {
             word,
             kind: super::ChangeKind::Edit,
             created: Vec::new(),
+            link_refusal: None,
         })
     }
 

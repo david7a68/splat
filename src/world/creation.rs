@@ -507,13 +507,18 @@ impl Reader {
         checked: Result<Checked<Vec<Target>>, String>,
     ) -> Option<super::Go> {
         let texts = &self.held.texts;
-        let result = self.held.results.undo_by(ticket, |result| {
-            let ReaderResult::Change(_, change) = result else {
-                return Err(CHANGED.into());
-            };
-            checked?.unchanged(&campaign.path)?;
-            super::owned(change, campaign)?.undo(texts)
-        });
+        let result = self
+            .held
+            .results
+            .undo_with_ticket(ticket, |result, ticket| {
+                let ReaderResult::Change(_, change) = result else {
+                    return Err((ticket, CHANGED.into()));
+                };
+                checked
+                    .and_then(|mut checked| checked.unchanged(&campaign.path))
+                    .and_then(|_| super::owned(change, campaign)?.undo(texts))
+                    .map_err(|why| (ticket, why))
+            });
         match result {
             Ok((result, ())) => {
                 self.record_files(&result);
@@ -522,10 +527,8 @@ impl Reader {
                 }
                 Some(super::Go::Reload(note))
             }
-            Err(results::ByTicket::Failed(why)) => {
-                if self.showing == Some(note) {
-                    self.error = Some(why);
-                }
+            Err(results::ByTicket::Failed((ticket, why))) => {
+                self.held.results.refuse_links(&ticket, why);
                 None
             }
             Err(results::ByTicket::Gone) => None,

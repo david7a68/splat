@@ -232,6 +232,8 @@ pub struct Tick {
     path: String,
     /// The body line that holds the box, and that line before the tick.
     at: usize,
+    #[serde(skip)]
+    reconnected: bool,
     line: String,
     answer: String,
     /// The question's words, and the name of the note that holds it: the result says
@@ -253,6 +255,7 @@ impl AnswerId {
 pub struct AnswerDraft {
     id: AnswerId,
     tick: Tick,
+    pub moved: Option<usize>,
     /// None while the draft is parked, including after recovery.
     from: Option<View>,
     _source: crate::world::texts::AnswerSource,
@@ -260,7 +263,7 @@ pub struct AnswerDraft {
 
 /// A changed question at the same line must not inherit the earlier answer.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Question(Uuid, usize, String);
+struct Question(Uuid, String, usize);
 
 #[derive(Clone)]
 pub struct AnswerTarget(Question, AnswerId);
@@ -391,6 +394,7 @@ impl AnswerDraft {
     fn new(tick: Tick, from: Option<View>, texts: &crate::world::texts::Texts) -> Self {
         Self {
             id: AnswerId(Uuid::new_v4()),
+            moved: None,
             _source: texts.answer_source(tick.campaign, tick.note),
             tick,
             from,
@@ -415,6 +419,7 @@ pub enum AnswerAction<'a> {
     Leave,
     Discard(&'a str),
     Save(&'a ContentIndex, &'a Campaign),
+    Reconnect(&'a ContentIndex, &'a Campaign, usize),
 }
 
 struct DiscardedAnswer(Tick);
@@ -429,7 +434,7 @@ impl design::results::Kept for DiscardedAnswer {
 
 impl Tick {
     fn question_key(&self) -> Question {
-        Question(self.note, self.at, self.line.clone())
+        Question(self.note, self.line.clone(), self.at)
     }
 
     pub fn reopening(&self) -> bool {
@@ -1411,10 +1416,11 @@ impl WorldPage {
             note: item.entry.id,
             path: String::new(),
             at,
+            reconnected: false,
             line,
             answer: String::new(),
             question: found.words.clone(),
-            note_name: item.entry.name.clone(),
+            note_name: index.shown_name(found.page),
         };
         (self.can_tick(&tick) && crate::world::edit::editable_text(item, index)).then_some(tick)
     }
@@ -1422,7 +1428,9 @@ impl WorldPage {
     /// Recheck at dispatch. A checkbox drawn before Answer opened must not bypass its draft.
     fn can_tick(&self, tick: &Tick) -> bool {
         self.campaign == Some(tick.campaign)
-            && !self.answers.drafts.contains_key(&tick.question_key())
+            && self
+                .matching_answer(tick.note, tick.at, &tick.line)
+                .is_none()
     }
 
     pub fn start_answer(&mut self, tick: Tick) -> bool {
@@ -1455,11 +1463,60 @@ impl WorldPage {
         found: &crate::world::checks::Found,
     ) -> Option<&AnswerDraft> {
         let (at, line) = found.open_box.as_ref()?;
-        self.answers.drafts.get(&Question(
-            index.items[found.page].entry.id,
-            *at,
-            line.clone(),
-        ))
+        self.matching_answer(index.items[found.page].entry.id, *at, line)
+    }
+
+    fn matching_answer(&self, note: Uuid, at: usize, line: &str) -> Option<&AnswerDraft> {
+        let key = |at| Question(note, line.to_owned(), at);
+        self.answers.drafts.get(&key(at)).or_else(|| {
+            let mut same = self.answers.drafts.range(key(0)..=key(usize::MAX));
+            let (_, draft) = same.next()?;
+            same.next().is_none().then_some(draft)
+        })
+    }
+
+    pub fn answer_count(&self) -> usize {
+        self.answers.drafts.len()
+    }
+
+    /// The editor reports the byte of a live task in its own text. Its line
+    /// numbers omit the title and front matter used by the question index.
+    pub fn resume_task(
+        &mut self,
+        index: &ContentIndex,
+        note: Uuid,
+        body: &str,
+        at: usize,
+        inline: bool,
+    ) -> bool {
+        if self.answers.drafts.is_empty() {
+            return false;
+        }
+        let Some(position) = index.position(note) else {
+            return false;
+        };
+        let entry = &index.items[position].entry;
+        let prefix =
+            entry.body.len() - crate::world::edit::editor_body(&entry.body, &entry.name).len();
+        let number = body[..at].bytes().filter(|b| *b == b'\n').count();
+        let Some((_, line)) = crate::world::lines::lines(body, "", &Default::default())
+            .into_iter()
+            .filter_map(|task| task.open_box)
+            .find(|(n, _)| *n == number)
+        else {
+            return false;
+        };
+        let Some(draft) =
+            self.matching_answer(note, number + entry.body[..prefix].lines().count(), &line)
+        else {
+            return false;
+        };
+        if draft.from.is_some() && (inline || draft.tick.answer.is_empty()) {
+            return true;
+        }
+        let target = draft.target();
+        self.open_view(View::Questions);
+        self.resume_answer(&target)
     }
 
     pub fn answer_for(
@@ -1584,8 +1641,15 @@ impl WorldPage {
                     self.cancel_answer();
                 }
             }
-            AnswerAction::Save(index, campaign) => {
+            AnswerAction::Save(index, campaign) | AnswerAction::Reconnect(index, campaign, _) => {
                 let mut tick = draft.tick.clone();
+                if let AnswerAction::Reconnect(_, _, at) = action {
+                    if draft.moved != Some(at) {
+                        return;
+                    }
+                    tick.at = at;
+                    tick.reconnected = true;
+                }
                 tick.answer = tick.answer.trim().to_owned();
                 if !tick.answer.is_empty() && self.commit_tick(index, campaign, tick) {
                     self.cancel_answer();
@@ -1608,6 +1672,22 @@ impl WorldPage {
         match Self::write_tick(&self.reader, campaign, index, &tick, true) {
             Ok(path) => tick.path = path.to_owned(),
             Err(error) => {
+                if !tick.answer.is_empty()
+                    && let Some(at) = index.position(tick.note)
+                    && let Some(draft) = self
+                        .answers
+                        .selected
+                        .as_ref()
+                        .and_then(|key| self.answers.drafts.get_mut(key))
+                {
+                    draft.moved = crate::world::file_fault::read_note(
+                        &campaign.path,
+                        &index.items[at].entry.path,
+                    )
+                    .ok()
+                    .and_then(|file| crate::world::checks::unique_task(&file, &tick.line))
+                    .filter(|at| *at != draft.tick.at);
+                }
                 self.tick_error = Some((tick.note, error));
                 return false;
             }
@@ -1667,7 +1747,14 @@ impl WorldPage {
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
-        reader.write_question(campaign, item, tick.at, &tick.line, &tick.answer, done)?;
+        reader.write_question(
+            campaign,
+            item,
+            (tick.at, tick.reconnected),
+            &tick.line,
+            &tick.answer,
+            done,
+        )?;
         Ok(&item.entry.path)
     }
 
@@ -3138,7 +3225,7 @@ impl WorldPage {
                     item,
                     index,
                     Some(campaign),
-                    run_problem,
+                    (run_problem, self.creations.checking()),
                 );
                 self.page_messages(frame, &mut messages, Some(item.entry.id));
                 self.questions_messages(frame, &mut messages, campaign, Some(item.entry.id));

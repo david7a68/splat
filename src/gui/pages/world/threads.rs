@@ -190,6 +190,7 @@ impl super::State {
     }
 
     pub(crate) fn focus_thread(&mut self, campaign: Uuid, entry: Uuid, session: Uuid) {
+        self.hide_connections = false;
         self.threads.focus = Some((campaign, entry, session));
     }
 

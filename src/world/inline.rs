@@ -237,6 +237,14 @@ impl Reader {
             .is_some_and(|fields| !fields.is_empty())
     }
 
+    /// Keep the normal field order even if the DM opened them in another order.
+    pub fn open_fields(&self) -> impl Iterator<Item = InlineField> + '_ {
+        InlineField::ALL
+            .iter()
+            .copied()
+            .filter(|&field| self.field_words(field).is_some())
+    }
+
     pub fn field_words(&self, field: InlineField) -> Option<&str> {
         Some(&self.inline.get(self.showing?, field)?.words)
     }

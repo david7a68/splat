@@ -71,15 +71,9 @@ impl Document {
     }
 }
 
-// Include file nodes with a subpath, even though the board cannot display them.
-fn references(node: &Value, file: &str, id: Uuid) -> bool {
-    node["type"] == "file"
-        && node["file"] == file
-        && (node["splatNoteId"].is_null()
-            || node["splatNoteId"]
-                .as_str()
-                .and_then(|s| Uuid::parse_str(s).ok())
-                == Some(id))
+enum CardCheck<'a> {
+    Remove(&'a crate::world::creation::Target, Option<Arc<FileAct>>),
+    Retire(Uuid),
 }
 
 /// Only the original Add owns the layout before a placement. A later edit
@@ -107,10 +101,15 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
 /// Broken JSON can still contain intact file names. Decode each string with the
 /// JSON reader so escaped separators and Unicode count too. A broken string or
 /// a stray escape leaves the reference uncertain, so keep the note.
-fn may_reference(mut text: &str, file: &str, id: Uuid, linked: impl Fn(&str) -> bool) -> bool {
+fn may_reference(
+    mut text: &str,
+    file: Option<&str>,
+    id: Uuid,
+    linked: impl Fn(&str) -> bool,
+) -> bool {
     loop {
         let (plain, rest) = text.split_at(text.find('"').unwrap_or(text.len()));
-        if plain.contains(file)
+        if file.is_some_and(|file| plain.contains(file))
             || plain.contains('\\')
             || plain
                 .split(['{', '}', '[', ']', ':', ','])
@@ -125,7 +124,10 @@ fn may_reference(mut text: &str, file: &str, id: Uuid, linked: impl Fn(&str) -> 
         let Some(Ok(value)) = strings.next() else {
             return true;
         };
-        if value == file || Uuid::parse_str(&value).ok() == Some(id) || linked(&value) {
+        if file.is_some_and(|file| value == file)
+            || Uuid::parse_str(&value).ok() == Some(id)
+            || linked(&value)
+        {
             return true;
         }
         text = &rest[strings.byte_offset()..];
@@ -140,34 +142,55 @@ pub(crate) fn check_removal(
     boards: &[(String, crate::world::Stamp)],
     original: Option<Arc<FileAct>>,
 ) -> Result<Option<Change>, String> {
+    check_cards(root, CardCheck::Remove(target, original), boards)
+}
+
+/// Restoring a plain file retires its typed ID. A path-only card still opens it.
+pub(crate) fn check_retired_id(root: &Path, id: Uuid) -> Result<(), String> {
+    check_cards(root, CardCheck::Retire(id), &stamps(root)?).map(|_| ())
+}
+
+fn check_cards(
+    root: &Path,
+    check: CardCheck<'_>,
+    boards: &[(String, crate::world::Stamp)],
+) -> Result<Option<Change>, String> {
+    let (id, target, original) = match check {
+        CardCheck::Remove(target, original) => (target.id, Some(target), original),
+        CardCheck::Retire(id) => (id, None, None),
+    };
+    // Include file nodes with a subpath, even though the board cannot display them.
+    let uses = |node: &Value| {
+        if node["type"] != "file" {
+            return false;
+        }
+        let typed = &node["splatNoteId"];
+        let by_id = typed.as_str().and_then(|s| Uuid::parse_str(s).ok()) == Some(id);
+        match target {
+            Some(t) => node["file"] == t.path && (typed.is_null() || by_id),
+            None => by_id,
+        }
+    };
     let mut restore = None;
     for (path, _) in boards {
         let bytes = crate::world::file_fault::read_note(root, path)?;
+        let linked = |words: &str| target.is_some_and(|t| t.linked(path, words));
         let document = match Document::parse(path, &bytes) {
             Ok(document) => document,
-            Err(_)
-                if !may_reference(&bytes, &target.path, target.id, |words| {
-                    target.linked(path, words)
-                }) =>
-            {
+            Err(_) if !may_reference(&bytes, target.map(|t| t.path.as_str()), id, linked) => {
                 continue;
             }
             Err(why) => return Err(why),
         };
         // Text cards survive even when Undo takes back its own file card.
-        if document.nodes.iter().any(|node| {
-            node["type"] == "text"
-                && node["text"]
-                    .as_str()
-                    .is_some_and(|words| target.linked(path, words))
-        }) {
-            return Err(format!("{path} links to this note. Remove the link first."));
-        }
-        let count = document
+        if document
             .nodes
             .iter()
-            .filter(|node| references(node, &target.path, target.id))
-            .count();
+            .any(|node| node["type"] == "text" && node["text"].as_str().is_some_and(linked))
+        {
+            return Err(format!("{path} links to this note. Remove the link first."));
+        }
+        let count = document.nodes.iter().filter(|node| uses(node)).count();
         if count == 0 {
             continue;
         }

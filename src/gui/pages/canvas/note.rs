@@ -231,6 +231,7 @@ pub(super) fn render(
         view.snapshot,
         crate::gui::links::note_links(root, cx, crate::gui::links::Host::World(id)),
     )
+    .resume_task(reader::resume_task(id, cx))
     .name("Canvas note text")
     .handle(&handle)
     .fill()

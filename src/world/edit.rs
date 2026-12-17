@@ -891,7 +891,7 @@ impl Reader {
             || super::CREATION_FIELDS
                 .iter()
                 .any(|key| self.has_creation(id, key))
-            || self.held.log_fields.iter().any(|((owner, at), open)| {
+            || self.held.log_fields.all().any(|((owner, at), open)| {
                 *at == id && here(*owner) && !open.field.words.trim().is_empty()
             })
     }
@@ -932,7 +932,7 @@ impl Reader {
                             .chain(&draft.now.groups)
                             .any(|value| target.field(value)))
             })
-            || self.held.log_fields.iter().any(|((owner, id), open)| {
+            || self.held.log_fields.all().any(|((owner, id), open)| {
                 *owner == campaign && !open.field.words.is_empty() && linked(*id, &open.field.words)
             })
             || self
@@ -1017,7 +1017,7 @@ impl Reader {
     fn typed_log_lines(&self) -> impl Iterator<Item = (Uuid, &str)> + '_ {
         self.held
             .log_fields
-            .iter()
+            .all()
             .filter(|(_, open)| !open.field.words.trim().is_empty())
             .map(|((_, id), open)| (*id, open.name.as_str()))
     }
@@ -1039,9 +1039,10 @@ impl Reader {
             .copied()
             .collect();
         for key in gone {
-            if let Some(open) = self.held.log_fields.remove(&key)
-                && !open.field.words.trim().is_empty()
-            {
+            while let Some(open) = self.held.log_fields.remove(&key) {
+                if open.field.words.trim().is_empty() {
+                    continue;
+                }
                 // Each lost draft keeps its own notice, also a second one from the same entry.
                 self.held.gone_log_lines.push(super::GoneLog {
                     field: super::GoneField::Log,

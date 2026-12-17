@@ -83,6 +83,7 @@ pub(crate) fn link_mention(
             .text_refused("The notes changed. Choose the mention again.".into());
         return;
     }
+    let mut passage = None;
     let saved = host
         .reader(root)
         .link_mention(&campaign, from, item, |body| {
@@ -98,11 +99,16 @@ pub(crate) fn link_mention(
             let link =
                 crate::gui::links::written_link(&index, to, Some(&body[hit.clone()]), context)?;
             let mut after = body.to_owned();
-            after.replace_range(hit, link.text());
+            after.replace_range(hit.clone(), link.text());
+            passage = Some(crate::world::Passage::Excerpt(
+                line.replaced(&after, link.text().len(), hit.len()),
+                Some(body[hit].to_owned()),
+            ));
             Ok(after)
         });
     if saved {
         root.app.lookup.files_written(index.changed_note(source));
+        host.reader(root).show_passage(Some(source), passage);
         host.take_nav(root, Nav::Item(at), &index);
     }
 }
