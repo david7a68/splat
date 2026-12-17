@@ -581,6 +581,7 @@ enum Resolved {
 }
 
 const REPEATED: &str = "This heading occurs more than once. Rename it or choose another.";
+const GONE: &str = "This heading is gone. Choose another section.";
 
 /// Recheck the same name even for tiles that were saved before the note changed.
 fn unique_section(
@@ -2084,7 +2085,7 @@ pub(in crate::gui::pages::screen) fn pin_issue(
         return Some("Open the note again before pinning this section.");
     };
     if !choices.rows.contains_key(&HeadingKey::of(&section.heading)) {
-        return Some("This heading is gone. Choose another section.");
+        return Some(GONE);
     }
     choices.blocked(&section.heading)
 }
@@ -2110,10 +2111,35 @@ pub(in crate::gui::pages::screen) fn check_pin(
         });
         let body = crate::world::edit::split_text(&note, name.as_deref().unwrap_or_default())
             .map_or(note.as_str(), |(_, body)| body);
-        // A new heading may still be in the draft. A second copy on disk is ambiguous.
-        unique_section(&crate::sessions::headings(body), &section.heading)?;
+        if unique_section(&crate::sessions::headings(body), &section.heading)?.is_none()
+            && !pending_heading(root, path, campaign.id)
+        {
+            return Err(GONE.into());
+        }
     }
     Ok(())
+}
+
+/// The live words have one match and the file has none. Only a draft based on
+/// the unchanged file can have added it. Use the same revision and file check as links.
+fn pending_heading(root: &mut SplatRoot, path: &str, campaign: Uuid) -> bool {
+    let Ok((owner, Revision::Draft(base))) = source(root, &Target::Note(path.to_owned())).of()
+    else {
+        return false;
+    };
+    let id = match owner {
+        NoteId::Draft(NoteDraft::Session(_)) => {
+            return root.app.sessions.has_unsaved_words()
+                && root.app.sessions.gv_check_link(base).is_ok();
+        }
+        NoteId::Draft(NoteDraft::World { id, .. }) => id,
+        NoteId::Read(file) => file.id(),
+    };
+    let texts = root.app.world_notes.texts();
+    texts
+        .waiting_at(campaign, path)
+        .is_some_and(|draft| draft.revision == base)
+        && texts.check_link(campaign, id, base).is_ok()
 }
 
 impl Settings {

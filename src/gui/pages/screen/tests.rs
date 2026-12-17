@@ -5094,11 +5094,53 @@ fn entry_tile_links_open_in_lookup() {
         before,
         "a new duplicate heading prevents placement"
     );
+    fs::write(&file, unique.replace("## Vault", "## Cellar")).unwrap();
+    shell.press("enter");
+    assert_eq!(
+        path.read().unwrap(),
+        before,
+        "a renamed heading prevents placement before Lookup refreshes"
+    );
+    assert!(
+        shell.shows_text("This heading is gone. Choose another section."),
+        "the map explains why the heading cannot be pinned"
+    );
     fs::write(&file, &unique).unwrap();
     shell.click("Try again");
     assert!(
         painted_in(&mut shell, "Vault").contains("The vault is under the keep."),
         "the repaired pin shows the section"
+    );
+
+    // The outline offers a new heading before autosave. Pinning it must not save the note.
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The keep");
+    let session = session_file(&mut shell);
+    let saved = fs::read(&session).unwrap();
+    shell.update_and_notify(|root| {
+        root.app
+            .sessions
+            .gv_note_set("## Ramparts\n\nTwo guards.\n")
+    });
+    shell.choose_menu("Left panel view", "Outline");
+    shell.click_through(&["Ramparts", "id:outline-pin"]);
+    let layout = path.read().unwrap();
+    fs::write(&session, [saved.as_slice(), b"\nOutside edit.\n"].concat()).unwrap();
+    shell.press("enter");
+    assert_eq!(
+        path.read().unwrap(),
+        layout,
+        "a draft cannot supply a heading over an outside edit"
+    );
+    fs::write(&session, &saved).unwrap();
+    shell.click("Try again");
+    assert!(
+        path.read_to_string().unwrap().contains("Ramparts"),
+        "a new heading in the open draft can be pinned"
+    );
+    assert_eq!(
+        fs::read(&session).unwrap(),
+        saved,
+        "the heading is still local"
     );
 }
 
