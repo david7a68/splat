@@ -619,35 +619,31 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 ),
         );
     let spell_id = gpui::ElementId::from("g-spell");
+    let spell_name = "Globe of Invulnerability";
     let display = std::sync::Arc::new(crate::library::reader::SpellDisplay {
         printed_level: None,
         facts: vec![
-            ("Level".into(), "2".into()),
-            ("School".into(), "Enchantment".into()),
+            ("Level".into(), "6".into()),
+            ("School".into(), "Abjuration".into()),
             ("Casting time".into(), "Action".into()),
-            ("Range".into(), "60 feet".into()),
+            ("Range".into(), "Self".into()),
+            ("Concentration".into(), "Yes".into()),
         ],
-        description: "A humanoid must make a Wisdom saving throw or be Paralyzed.".into(),
+        description: "A barrier blocks lower-level spells.".into(),
     });
-    let mut spell_view =
-        crate::rolls::plain::spell_tile("Hold Person", "DC 14 Wisdom", display.clone());
-    spell_view.set_spell(display.clone());
-    if !gallery.spell_open {
-        spell_view.facts = Some("Casting time: Action · Range: 60 feet".into());
-    }
-    let spell = kit::action_tile::tile(
+    let spell = kit::action_tile::spell(
         spell_id,
-        spell_view,
-        kit::action_tile::Press::Disclosure {
-            open: gallery.spell_open,
-            toggle: std::rc::Rc::new(kit::clicked(cx, |root| {
-                let sample = root.gallery_mut();
-                sample.spell_open = !sample.spell_open;
-            })),
-        },
+        crate::rolls::plain::spell_tile(
+            spell_name,
+            "Self · Action · Concentration",
+            display.clone(),
+        ),
+        gallery.spell_open,
+        kit::clicked(cx, |root| {
+            let sample = root.gallery_mut();
+            sample.spell_open = !sample.spell_open;
+        }),
         None,
-        &crate::rolls::RollSource::text("Gallery"),
-        kit::action_tile::Layout::Compact,
     );
     let lists = div()
         .w(px(200.0))
@@ -680,13 +676,21 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().campaign = 2)),
         )
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
-        .child(flex_row().child(spell))
+        .child(kit::text(Type::Heading, c.text, "Level 6").mb(theme::XS))
+        .child(spell)
         .when(gallery.spell_open, |column| {
-            column.child(kit::spell::compact(
-                "g-spell-description",
-                &display,
-                kit::spell::Mode::Reference,
-            ))
+            column.child(
+                kit::action_tile::spell_reader(
+                    "g-spell-reader",
+                    kit::action_tile::spell_heading(spell_name, "Level 6"),
+                    kit::spell::compact(
+                        "g-spell-description",
+                        &display,
+                        kit::spell::Mode::Reference,
+                    ),
+                )
+                .max_h(L * 6.),
+            )
         })
         .child(
             kit::Link::object(

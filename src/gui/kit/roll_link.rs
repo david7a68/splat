@@ -225,10 +225,7 @@ impl RollNumber {
         let shown = div().child(super::markdown::select::label(self.words.clone()));
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
-        let number = div()
-            .border_b(HAIRLINE_WIDTH)
-            .border_color(c.accent.opacity(0.6))
-            .child(shown);
+        let number = roll_label(shown);
         let row = matches!(self.layout, Layout::Row { .. });
         let body = match self.layout {
             Layout::Score(score) => {
@@ -298,6 +295,14 @@ impl RollNumber {
             });
         (element, hint)
     }
+}
+
+/// The same quiet underline marks a roll in a score, a row or a spell tile.
+pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
+    div()
+        .border_b(HAIRLINE_WIDTH)
+        .border_color(colors().accent.opacity(0.6))
+        .child(shown)
 }
 
 impl RenderOnce for RollNumber {

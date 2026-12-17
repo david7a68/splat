@@ -213,15 +213,13 @@ impl State {
                         Self::Waiting { to: now, .. } | Self::Shown { to: now, .. } => *now == to,
                         _ => true,
                     };
-                    if same {
-                        // Moving between keyboard and pointer on the same link
-                        // keeps its wait, scroll position or Escape dismissal.
-                        match self {
-                            Self::Waiting { cause: owner, .. }
-                            | Self::Shown { cause: owner, .. }
-                            | Self::Hidden { cause: owner, .. } => *owner = cause,
-                            Self::Idle => unreachable!(),
-                        }
+                    if same
+                        && let Self::Waiting { cause: owner, .. }
+                        | Self::Shown { cause: owner, .. }
+                        | Self::Hidden { cause: owner, .. } = self
+                    {
+                        // Changing input on one link keeps its wait, position or dismissal.
+                        *owner = cause;
                         // Another box of the same link, or the same link again.
                         if cause == Cause::Pointer
                             && let Some(under) = self.under_mut()

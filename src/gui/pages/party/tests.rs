@@ -268,13 +268,12 @@ fn list_and_sheet() {
     let no_matches = "No actions, spells or traits match. Try fewer words.";
     shell.type_in("Filter this page", "fire bolt");
     shell.expect_unclipped("Attacks 1");
-    shell.expect_unclipped("Fire Bolt");
+    let fire_bolt = shell.expect_unclipped("Fire Bolt");
     assert!(shell.shows_text("Action descriptions 0"));
     shell.expect_no_target("Dagger", "the filter hides the first tile");
     assert!(!shell.has_text(|s| s.contains("match this filter.")));
     assert!(!shell.shows_text(no_matches), "the attack matches");
     shell.capture("party__04c-filtered-attack__1200x800");
-    let fire_bolt = shell.expect_unclipped("Fire Bolt");
     crate::gui::pages::reader::tests::rest_pointer(&mut shell, fire_bolt.center());
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     let card = shell.expect_unclipped("Link card");
@@ -289,7 +288,7 @@ fn list_and_sheet() {
         shell.replace_in("Filter this page", search);
         shell.expect_unclipped("Fire Bolt");
     }
-    shell.click("Fire Bolt");
+    shell.click("Roll Fire Bolt");
     assert!(
         shell.read(|root| {
             let reader = &root.app.party.reader;
@@ -314,11 +313,13 @@ fn list_and_sheet() {
         ("v, s", "Components: V, S"),
     ] {
         shell.replace_in("Filter this page", search);
-        shell.expect_unclipped(&format!("Ash Veil · {fact}"));
+        shell.expect_unclipped(&format!(
+            "Ash Veil · 30 ft · Action · Concentration · {fact}"
+        ));
     }
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
-    shell.expect_unclipped("Ash Veil · Concentration");
+    shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration");
     shell.replace_in("Filter this page", "concentration: no");
     shell.expect_unclipped("Mage Hand · Concentration: No");
     shell.replace_in("Filter this page", "not on this sheet");
@@ -422,6 +423,22 @@ fn full_ribbon(shell: &mut Shell) {
     shell.click_starting("Iselle Marrowind · ");
 }
 
+fn expect_sheet_color(shell: &mut Shell, x: gpui::Pixels, y: gpui::Pixels, color: gpui::Hsla) {
+    let picture = shell.screenshot();
+    let scale = picture.width() as f32 / f32::from(shell.size().width);
+    let at = |v: gpui::Pixels| (f32::from(v) * scale) as u32;
+    let actual = picture.get_pixel(at(x), at(y)).0;
+    let color = gpui::Rgba::from(color);
+    let expected = [color.r, color.g, color.b].map(|v| (v * 255.).round() as u8);
+    assert!(
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(a, b)| a.abs_diff(b) <= 3),
+        "expected {expected:?} at {x:?}, {y:?}, found {actual:?}"
+    );
+}
+
 #[test]
 fn linked_sheet_layout() {
     let views = crate::gui::harness::layout(
@@ -474,24 +491,104 @@ fn linked_sheet_layout() {
             let marker = shell.expect_unclipped("Cantrips 3");
             let slots = shell.expect_unclipped("Level 1 spell slots · 3/4 remaining");
             let empty = shell.expect_unclipped("Level 2 spell slots · 0/3 remaining");
+            if size.width == px(1200.) {
+                expect_sheet_color(
+                    shell,
+                    slots.left() + crate::gui::theme::S / 2.,
+                    slots.center().y,
+                    crate::gui::theme::colors().muted,
+                );
+            }
             let missile = shell.expect_unclipped("Magic Missile");
-            assert!(
-                slots.right() <= missile.left()
-                    && slots.top() >= missile.top()
-                    && slots.bottom() <= missile.bottom()
-            );
-            assert!(empty.top() > slots.bottom() && empty.right() <= missile.left());
+            let level = shell.expect_unclipped("Level 1 spells 2");
             let spell = shell.expect_unclipped("Fire Bolt");
-            let read = shell.expect_unclipped("Read Fire Bolt");
-            assert!(
-                marker.right() <= spell.left() && spell.left() - marker.left() <= px(56.),
-                "only a short label separates the spells from the edge: {marker:?}, {spell:?}"
+            let roll = shell.expect_unclipped("Roll Fire Bolt");
+            let last_cantrip = shell.expect_unclipped("Mage Hand");
+            let tile_width = px(160.) - crate::gui::theme::HAIRLINE_WIDTH * 2.;
+            assert_eq!(
+                [
+                    spell.size.width,
+                    last_cantrip.size.width,
+                    missile.size.width
+                ],
+                [tile_width; 3],
+                "each spell keeps one column, even on a short row"
             );
             assert!(
-                spell.right() <= read.left()
-                    && spell.contains(&gpui::point(spell.center().x, read.center().y)),
-                "the printed spell is separate from the attack: {read:?}, {spell:?}"
+                marker.bottom() <= spell.top()
+                    && (marker.left() - spell.left()).abs() <= crate::gui::theme::HAIRLINE_WIDTH
+                    && level.top() - last_cantrip.bottom().max(roll.bottom())
+                        >= crate::gui::theme::L
+                    && level.bottom() <= missile.top(),
+                "the heading starts above its first tile and a wider gap ends the group: \
+                 {marker:?}, {spell:?}, {level:?}, {missile:?}"
             );
+            assert!(
+                level.left() < slots.left()
+                    && level.top() <= slots.top()
+                    && slots.bottom() <= level.bottom()
+                    && empty.top() > missile.bottom()
+                    && empty.left() == slots.left()
+                    && shell.shows_text("No slots left"),
+                "slot markers follow their level: {level:?}, {slots:?}, {empty:?}"
+            );
+            assert!(
+                spell.bottom() <= roll.top()
+                    && spell.left() == roll.left()
+                    && roll.size.width == spell.size.width
+                    && roll.size.height >= crate::gui::theme::MIN_TARGET,
+                "the roll is a separate row under the spell: {roll:?}, {spell:?}"
+            );
+            shell.update_app(|app| {
+                let mut wizard = app.party.sheet("9100002").unwrap().clone();
+                wizard.source.raw["spells"]["class"][0]["definition"]["description"] =
+                    ("<p>Hurl a mote of fire at a creature or object. Make a ranged spell attack.</p>".repeat(48)
+                        + "<p>At level 17 the damage increases to 4d10.</p>").into();
+                app.party.take_read(wizard);
+            });
+            shell.click("Fire Bolt");
+            shell.settle();
+            let grid = shell.expect_unclipped("party-sheet-body");
+            let reader = shell.expect_unclipped("Spell reader");
+            let heading = shell.expect_unclipped("Spell reader heading");
+            let close = shell.expect_unclipped("Close spell");
+            let text = shell.expect_unclipped("Reading area");
+            assert!(reader.top() >= grid.bottom() && grid.size.height > reader.size.height);
+            assert!(heading.top() >= reader.top() && heading.bottom() <= text.top());
+            assert!(heading.contains(&close.center()));
+            let visible_spell = shell.expect_unclipped("Fire Bolt");
+            let visible_roll = shell.expect_unclipped("Roll Fire Bolt");
+            assert_eq!(visible_spell.left(), spell.left());
+            assert_eq!(visible_spell.size, spell.size);
+            assert_eq!(
+                visible_roll.bottom(),
+                roll.bottom().min(grid.bottom()),
+                "move only enough to keep the whole tile in view"
+            );
+            shell.capture(&format!(
+                "party-spell-reader__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.height == px(640.) {
+                assert!(!shell.shows_text("At level 17 the damage increases to 4d10."));
+                tab_to_entry(shell, "Roll Fire Bolt");
+                shell.press("space");
+                shell.expect_unclipped("Sheet roll");
+                tab_to_entry(shell, "Reading area");
+                shell.press("end");
+                assert!(shell.shows_text("At level 17 the damage increases to 4d10."));
+                assert_eq!(shell.expect_unclipped("Spell reader heading"), heading);
+                shell.click("Close spell");
+                shell.click("Filter stat block");
+                tab_to_entry(shell, "Fireball");
+                shell.press("enter");
+                shell.settle();
+                shell.expect_unclipped("Fireball");
+                shell.expect_unclipped("Close spell");
+                shell.click("Filter stat block");
+            }
+            shell.click("Close spell");
             for tab in ["Equipment", "Features", "Background"] {
                 shell.click(tab);
                 let body = shell.expect_unclipped("party-sheet-body");
@@ -509,30 +606,6 @@ fn linked_sheet_layout() {
                 ));
             }
             shell.click("Stat block");
-            shell.update_app(|app| {
-                let mut sheet = app.party.sheet("9100002").unwrap().clone();
-                add_cantrip(&mut sheet);
-                app.party.take_read(sheet);
-            });
-            shell.click("Ash Veil");
-            shell.capture(&format!(
-                "party-sheet-spell__layout__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
-            let spell = cantrip_layout(shell);
-            shell.click("Read Fire Bolt");
-            assert!(
-                shell.shows_text("Hurl a mote of fire at a creature or object."),
-                "the second open spell must come into view at {size:?}"
-            );
-            assert!(shell.shows_text("Range: 120 ft"));
-            shell.capture(&format!(
-                "party-sheet-second-spell__layout__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
-            shell.expect_no_target("Sheet roll", "reading the printed damage does not roll it");
             // Two copies have the same printed rules. Only the one from the
             // staff must be cast as a ritual, at a particular level and DC.
             shell.update_app(|app| {
@@ -552,8 +625,8 @@ fn linked_sheet_layout() {
             });
             shell.click("Filter stat block");
             shell.type_in("Filter this page", "ember ward");
-            let normal = shell.target_starting("Ember Ward · Casting time: 1 action");
-            let ritual = shell.target_starting("Ember Ward · Casting time: Ritual only");
+            let normal = shell.target_starting("Ember Ward · Touch · Action");
+            let ritual = shell.target_starting("Ember Ward · Touch · Ritual only");
             shell.expect_unclipped(&normal);
             let tile = shell.expect_unclipped(&ritual);
             crate::gui::pages::reader::tests::rest_pointer(shell, tile.center());
@@ -587,16 +660,18 @@ fn linked_sheet_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
-            (view.size, shell.whole_rows("party-member-"), spell)
+            (
+                view.size,
+                shell.whole_rows("party-member-"),
+                text.size.height,
+            )
         },
     );
     assert!(
-        views.narrow.2.height > views.desktop.2.height,
-        "wider spellcasting columns need fewer lines: {views:?}"
-    );
-    assert!(
-        !views.minimum.2.fireball && views.narrow.2.fireball,
-        "{views:?}"
+        views.minimum.2 < views.compact.2
+            && views.compact.2 < views.desktop.2
+            && views.desktop.2 < views.tall.2,
+        "a taller reader shows more lines: {views:?}"
     );
     assert!(views.minimum.0.height < views.narrow.0.height);
     assert!(
@@ -642,7 +717,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Casting details");
     assert!(shell.has_text(|s| s.contains("Spell text shows the printed numbers.")));
     shell.click("Casting details");
-    shell.click("Read Fire Bolt");
+    shell.click("Fire Bolt");
     assert!(shell.shows_text("Hurl a mote of fire at a creature or object."));
     assert!(shell.shows_text("Range: 120 ft"));
     let fire_bolt = shell.expect_unclipped("Fire Bolt");
@@ -650,7 +725,12 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     shell.expect_no_target("Link card", "the attack already has an open description");
     shell.expect_no_target("Sheet roll", "reading a spell does not roll it");
-    shell.click("Read Fire Bolt");
+    shell.expect_unclipped("Close spell");
+    shell.click("Mage Hand");
+    assert!(!shell.shows_text("Hurl a mote of fire at a creature or object."));
+    assert!(shell.shows_text("A spectral hand appears within range."));
+    shell.click("Close spell");
+    shell.expect_no_target("Close spell", "the grid gets the space back");
     let first = card(&mut shell, "9100001");
     let next = card(&mut shell, "9100002");
     assert_eq!(first.top(), next.top());
@@ -749,7 +829,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         app.party.take_read(wizard);
     });
     shell.click_through(&["Filter spells", "Ritual"]);
-    shell.expect_unclipped("Light · Casting time: Ritual");
+    shell.expect_unclipped("Light · Ritual");
     shell.expect_no_target(
         "Spiritual Weapon",
         "a mention in the spell name is not a tag",
@@ -848,6 +928,13 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     assert_eq!(shell.accessible("Button", "Light")["expanded"], true);
     let path = shell.capture("party-disclosures__01-spell__1200x800");
     shell.expect_focus_ring(&path, "Light");
+    let panel = shell.expect_unclipped("Spell reader");
+    let heading = shell.expect_unclipped("Spell reader heading");
+    let c = crate::gui::theme::colors();
+    shell.expect_ring_color(&path, "Spell reader heading", c.hairline);
+    assert_eq!(heading.origin, panel.origin);
+    assert_eq!(heading.right(), panel.right());
+
     shell.click("Filter this page");
     shell.press("ctrl-a backspace");
     assert!(
@@ -855,8 +942,15 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         "clearing the filter keeps Light open"
     );
     let path = shell.capture("party-disclosures__01b-unfocused-spell__1200x800");
-    shell.expect_ring_color(&path, "Light", crate::gui::theme::colors().selected);
-    shell.expect_ring_color(&path, "Mage Hand", crate::gui::theme::colors().raised);
+    shell.expect_ring_color(&path, "Light", c.selected_mark);
+    shell.expect_ring_color(&path, "Mage Hand", c.raised);
+    let light = shell.expect_unclipped("Light");
+    expect_sheet_color(
+        &mut shell,
+        light.left() + crate::gui::theme::XS,
+        light.center().y,
+        c.selected,
+    );
     tab_to_entry(&mut shell, "Light");
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     shell.expect_no_target(
@@ -896,7 +990,8 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.expect_no_target("Magic Missile · Always prepared", "the exact inverse");
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
-    shell.expect_unclipped("Ash Veil · Concentration");
+    shell.expect_unclipped("Ash Veil");
+    assert!(shell.shows_text("30\u{a0}ft ·\u{a0}Action ·\u{a0}Concentration"));
     assert!(!shell.shows_text("A cloud of ash rises."));
     shell.capture("party-disclosures__02-cantrip__1200x800");
     shell.click("Filter this page");

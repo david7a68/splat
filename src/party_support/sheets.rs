@@ -964,7 +964,7 @@ pub enum Preparation {
 }
 
 impl Preparation {
-    fn label(self) -> Option<&'static str> {
+    pub fn label(self) -> Option<&'static str> {
         match self {
             Self::Always => Some("Always prepared"),
             Self::Unprepared => Some("Not prepared"),

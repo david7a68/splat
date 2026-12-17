@@ -364,8 +364,8 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, messages, menus, a dialog and Markdown.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
-  Hover over Light or focus it with Tab. The card shows Read spell above its casting facts.
-  Open Light to read the reference in place. Focus it again and check that the card stays closed.
+  Hover over Globe of Invulnerability or focus it with Tab. The card shows Read spell above its casting facts.
+  Open Globe of Invulnerability to read the reference in place. Focus it again and check that the card stays closed.
   Pause on Prestidigitation to read its spell card. Use the wheel or, with the link
   focused, Page Down and Page Up to scroll a long card.
 - **List and editor** lets you search, choose a session with the arrows and Enter,

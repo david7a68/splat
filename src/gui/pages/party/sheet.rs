@@ -138,6 +138,7 @@ pub(super) fn view(
     let searching =
         root.pages.party.filter != Filter::Closed || !root.pages.party.search.is_empty();
     let mut stat_search = None;
+    let mut spell_reader = None;
     if let Some(record) = record {
         let live = root
             .app
@@ -265,7 +266,9 @@ pub(super) fn view(
             String::new()
         };
         if page == 0 {
-            body = body.child(stat_block::body(root, record, &search, inner, cx));
+            let (block, reader) = stat_block::body(root, record, &search, inner, cx);
+            body = body.child(block);
+            spell_reader = reader;
             if search.is_empty() {
                 body = body
                     .child(kit::gap(M))
@@ -287,10 +290,12 @@ pub(super) fn view(
     let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope())
         .child(body)
         .messages(sync_footer(root, connected, cx));
-    column = column.child(kit::target(
-        div().flex_1().min_h_0().child(pane),
-        "party-sheet-body",
-    ));
+    column = column
+        .child(kit::target(
+            div().flex_1().min_h_0().child(pane),
+            "party-sheet-body",
+        ))
+        .children(spell_reader);
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()
         .when_some(side, |row, side| {

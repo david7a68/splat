@@ -21,6 +21,12 @@ use splat_party_page::PartyHeader;
 pub(crate) use by_hand::save_key;
 pub(crate) use inventory::escape;
 
+struct SpellReader {
+    key: String,
+    /// Opening the reader shortens the grid. Reveal the tile once, then let the DM scroll.
+    reveal: std::cell::Cell<bool>,
+}
+
 /// This area's GPUI-only state, kept in `root.pages.party`.
 #[derive(Default)]
 pub struct State {
@@ -42,6 +48,8 @@ pub struct State {
     pub(crate) open: std::collections::HashSet<String>,
     /// One request to bring the description into view, owned by its sheet and occurrence.
     reveal_spell: std::cell::Cell<Option<String>>,
+    /// The spell in each character's reader, independent of the current filter.
+    spell: std::collections::HashMap<uuid::Uuid, SpellReader>,
     /// The sheet's content entry and character check, for Technical details.
     pub(crate) checked: Option<sheet::Checked>,
     /// The selected sheet's prepared spell descriptions, shared with Run.

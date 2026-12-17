@@ -45,7 +45,7 @@ def spell_definition(body):
     source = re.sub(r'^<!-- SRD page \d+ -->\n\n', '', body.strip(), flags=re.M)
     title, header, rest = source.split('\n\n', 2)
     description, _, layout = rest.rpartition('\n\nOriginal layout: ')
-    if not description.strip() or not layout or '\n' in layout:
+    if not description.strip() or '\n' in layout:
         raise ValueError('Expected a spell description followed by its original layout')
     text = clean(header)
     level = re.search(r'\bLevel ([1-9]) ('+'|'.join(SCHOOLS)+r') \(([^)]+)\)', text)

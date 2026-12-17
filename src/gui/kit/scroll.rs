@@ -35,11 +35,27 @@ pub struct ScrollColumn {
 }
 
 impl ScrollColumn {
+    /// A bounded passage of text gets the reader's keys when it overflows.
+    pub fn reading(self) -> impl IntoElement {
+        ReadingColumn(self)
+    }
+
     /// Let a short column end after its content. In a bounded flex column, only
     /// overflow scrolls and receives the usual keyboard focus requests.
     pub fn fit(mut self) -> Self {
         self.fill = false;
         self
+    }
+}
+
+#[derive(IntoElement)]
+struct ReadingColumn(ScrollColumn);
+
+impl RenderOnce for ReadingColumn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let column = self.0;
+        let handle = offset(&column.id, window, cx);
+        reading(column.id, &handle, column.content, column.fill, window, cx).into_any_element()
     }
 }
 
