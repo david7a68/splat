@@ -94,6 +94,10 @@ pub(crate) struct File {
 }
 
 impl File {
+    pub(crate) fn at_risk(&self) -> bool {
+        self.failure().is_some() && self.drafts.changed()
+    }
+
     pub(crate) fn failure(&self) -> Option<(&str, bool)> {
         self.write_error
             .as_deref()
@@ -255,6 +259,15 @@ impl Recovery {
             self.campaign = campaign.and_then(|c| File::read(store, Some(c.id)));
         }
         changed
+    }
+
+    /// Library drafts follow the selected campaign. Without one they live in Settings.
+    pub(crate) fn active_or_global(&self) -> Option<&File> {
+        self.campaign.as_ref().or(self.global.as_ref())
+    }
+
+    pub(crate) fn active_or_global_mut(&mut self) -> Option<&mut File> {
+        self.campaign.as_mut().or(self.global.as_mut())
     }
 
     pub fn drafts_mut(&mut self) -> Option<&mut Drafts> {

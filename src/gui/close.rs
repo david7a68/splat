@@ -19,14 +19,13 @@ fn close_origin(window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<gpui
 
 fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
     let origin = close_origin(window, cx);
-    let cancel = cx.listener(move |root, _: &(), window, cx| {
+    std::rc::Rc::new(kit::on_window_act(cx, move |root, window, cx| {
         root.app.close_state = CloseState::Open;
         if let Some(origin) = &origin {
             window.focus(origin, cx);
         }
         cx.notify();
-    });
-    std::rc::Rc::new(move |window, cx| cancel(&(), window, cx))
+    }))
 }
 
 /// Keep the window alive for the worker, and let the DM cancel the close at any time.

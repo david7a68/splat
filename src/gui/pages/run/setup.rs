@@ -1,7 +1,7 @@
 //! The Setup phase: the title, Roll NPCs
 //! and Begin combat with its reason, Add to fight and Undo; each participant's row with its
 //! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close fight.
-use super::{Side, on_command, on_run, panel, plain, roster};
+use super::{Side, on_command, on_run, on_run_plain, panel, roster};
 use crate::encounter_run::{Command, FocusTarget, Panel, Participant, RowFocus, Run, start, view};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -779,16 +779,14 @@ fn initiative_field(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Any
                     }
                 }
             }))
-            .on_enter(plain(cx, move |root, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut()
-                    && !run
-                        .setup_inputs
-                        .get(&index)
-                        .is_some_and(|value| Run::invalid_total(value))
+            .on_enter(on_run_plain(cx, move |run| {
+                if !run
+                    .setup_inputs
+                    .get(&index)
+                    .is_some_and(|value| Run::invalid_total(value))
                 {
                     run.initiative_entered(index);
                 }
-                cx.notify();
             })),
         )
         .into_any_element()

@@ -210,10 +210,7 @@ fn body(
             .masked()
             .disabled(busy)
             .focus(focus_cookie && !busy)
-            .on_enter(super::act(cx, |root, _, cx| {
-                connect(root);
-                cx.notify();
-            }))
+            .on_enter(kit::on_act(cx, connect))
             .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.settings.set_cookie(words);
             }))
@@ -371,9 +368,8 @@ pub(super) fn dialog(
                     },
                 )),
             )
-            .on_escape(super::act(cx, |root, _, cx| {
+            .on_escape(kit::on_act(cx, |root| {
                 root.pages.settings.account_question = None;
-                cx.notify();
             }))
             .present(window, cx),
     )

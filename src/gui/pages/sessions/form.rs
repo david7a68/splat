@@ -35,8 +35,7 @@ fn input(
     cx: &mut Context<SplatRoot>,
 ) -> kit::TextField {
     let id = gpui::ElementId::Name(format!("session-form-{field:?}-{key}").into());
-    let entity = cx.weak_entity();
-    let step = entity.clone();
+    let step = cx.weak_entity();
     kit::TextField::new(id, words)
         .name(label)
         .when(matches!(field, FormField::Date), |input| {
@@ -59,12 +58,9 @@ fn input(
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             root.app.sessions.gv_form_set(field, words)
         }))
-        .on_enter(move |_, cx| {
-            let _ = entity.update(cx, |root, cx| {
-                root.app.sessions.gv_form_create();
-                cx.notify();
-            });
-        })
+        .on_enter(kit::on_act(cx, |root| {
+            root.app.sessions.gv_form_create();
+        }))
 }
 
 pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
@@ -293,7 +289,9 @@ pub(super) fn delete_dialog(
             "Delete for good",
         ),
     };
-    let entity = cx.entity().downgrade();
+    let keep = move |root: &mut SplatRoot| {
+        root.app.sessions.keep_session(question);
+    };
     let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
         .child(kit::body_text(words.trim_end().to_owned()));
     for (at, path) in ask.paths().enumerate() {
@@ -335,29 +333,20 @@ pub(super) fn delete_dialog(
     Some(
         dialog
             .action(
-                kit::Button::destructive("delete-session-confirm", confirm).on_click(cx.listener(
-                    move |root, _, _, cx| {
+                kit::Button::destructive("delete-session-confirm", confirm).on_click(kit::clicked(
+                    cx,
+                    move |root| {
                         root.app
                             .sessions
                             .confirm_delete_session(&root.app.timeline, question);
-                        cx.notify();
                     },
                 )),
             )
             .action(
-                kit::Button::secondary("delete-session-keep", "Keep the session").on_click(
-                    cx.listener(move |root, _, _, cx| {
-                        root.app.sessions.keep_session(question);
-                        cx.notify();
-                    }),
-                ),
+                kit::Button::secondary("delete-session-keep", "Keep the session")
+                    .on_click(kit::clicked(cx, keep)),
             )
-            .on_escape(move |_, cx| {
-                let _ = entity.update(cx, |root, cx| {
-                    root.app.sessions.keep_session(question);
-                    cx.notify();
-                });
-            })
+            .on_escape(kit::on_act(cx, keep))
             .present(window, cx),
     )
 }

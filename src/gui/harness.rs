@@ -895,6 +895,16 @@ impl Shell {
         self.read_app(|app| app.world_page.selected())
     }
 
+    pub(crate) fn world_caret(&mut self, campaign: uuid::Uuid, id: uuid::Uuid) -> usize {
+        self.update(|root, window, cx| {
+            root.pages
+                .world
+                .jump
+                .editor(campaign, id, window, cx)
+                .caret(cx)
+        })
+    }
+
     pub(crate) fn library_source_open(&mut self) -> bool {
         self.read_app(|app| app.library.source_open())
     }

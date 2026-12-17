@@ -132,10 +132,7 @@ impl SplatRoot {
                 file.confirm_copy();
             }
         }
-        let failed = app
-            .recovery
-            .files()
-            .any(|file| file.failure().is_some() && file.drafts.changed());
+        let failed = app.recovery.files().any(crate::recovery::File::at_risk);
         app.recovery.at_risk = if failed {
             app.local_drafts(pages, true)
         } else {

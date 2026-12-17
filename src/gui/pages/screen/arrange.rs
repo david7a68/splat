@@ -1268,10 +1268,8 @@ pub(super) fn rename_dialog(
     let close_label = open.keep.as_deref().unwrap_or("Cancel").to_owned();
     let (refused, here) = (open.refused.clone(), open.pending.target_here());
     let focus = std::mem::take(&mut root.pages.screen.arrange.rename_focus);
-    let entity = cx.entity().downgrade();
-    let on_enter = entity.clone();
-    let enter = move |window: &mut Window, cx: &mut gpui::App| {
-        let _ = on_enter.update(cx, |root, cx| save_rename(root, owner, window, cx));
+    let save = move |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+        save_rename(root, owner, window, cx)
     };
     let mut dialog = kit::Dialog::new("screen-rename-grid", "Rename grid").child(kit::field(
         "Name",
@@ -1290,7 +1288,7 @@ pub(super) fn rename_dialog(
                 }
                 cx.notify();
             }))
-            .on_enter(enter),
+            .on_enter(kit::on_window_act(cx, save)),
     ));
     if let Some(reason) = &refused {
         dialog = dialog.child(settings::refusal(reason, "grid"));
@@ -1305,15 +1303,11 @@ pub(super) fn rename_dialog(
             .action(
                 kit::Button::primary("screen-rename-save", "Rename")
                     .blocked((!here).then_some("This grid is no longer in DM screen.json."))
-                    .on_click(
-                        cx.listener(move |root, _, window, cx| {
-                            save_rename(root, owner, window, cx)
-                        }),
-                    ),
+                    .on_click(cx.listener(move |root, _, window, cx| save(root, window, cx))),
             )
-            .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| owner.escape(root, window, cx));
-            })
+            .on_escape(kit::on_window_act(cx, move |root, window, cx| {
+                owner.escape(root, window, cx)
+            }))
             .present(window, cx),
     )
 }

@@ -1114,8 +1114,10 @@ fn due_row(
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     edit.edit(&mut root.app.trackers, words);
                 }))
-                .on_escape(act(cx, move |root| cancel.edit(&mut root.app.trackers, "")))
-                .on_enter(act(cx, submit(false))),
+                .on_escape(kit::on_act(cx, move |root| {
+                    cancel.edit(&mut root.app.trackers, "")
+                }))
+                .on_enter(kit::on_act(cx, submit(false))),
             );
         }
         block = block.child(controls).children(
@@ -1452,35 +1454,20 @@ fn number_field(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.trackers.set_typed(&AskedIn::Trackers, words);
         }))
-        .on_enter(act(cx, move |root| {
+        .on_enter(kit::on_act(cx, move |root| {
             root.app.trackers.end_asking(&AskedIn::Trackers, true);
             if amount && root.app.trackers.pressed() {
                 root.pages.trackers.hold.press();
             }
         }))
-        .on_escape(act(cx, cancel_number))
-        .on_blur(act(cx, |root| {
+        .on_escape(kit::on_act(cx, cancel_number))
+        .on_blur(kit::on_act(cx, |root| {
             root.app.trackers.blur_asking(&AskedIn::Trackers)
         }))
 }
 
 fn cancel_number(root: &mut SplatRoot) {
     root.app.trackers.end_asking(&AskedIn::Trackers, false);
-}
-
-/// A handler with no event (a field's Enter, Escape or focus lost) that changes the root, then
-/// draws again.
-pub(crate) fn act(
-    cx: &Context<SplatRoot>,
-    change: impl Fn(&mut SplatRoot) + 'static,
-) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let root = cx.entity().downgrade();
-    move |_, cx| {
-        let _ = root.update(cx, |root, cx| {
-            change(root);
-            cx.notify();
-        });
-    }
 }
 
 /// The history of a house rule note in its reader (World's hook): see `history::render`.

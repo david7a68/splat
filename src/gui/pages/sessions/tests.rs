@@ -169,6 +169,13 @@ fn set_note(shell: &mut Shell, words: &str) {
     shell.update_and_notify(|root| root.app.sessions.gv_note_set(words));
 }
 
+fn edit_on_disk_then_flush(shell: &mut Shell) {
+    shell.update_and_notify(|root| {
+        root.app.sessions.simulate_disk_change();
+        root.app.sessions.flush();
+    });
+}
+
 /// Insert the fixture's plan text in the open session note.
 fn set_plan_text(shell: &mut Shell, plan: &str) {
     let words = note_words(shell);
@@ -284,10 +291,7 @@ fn session_notes_main_states() {
         &mut shell,
         &format!("{words}\nMy words during the conflict.\n"),
     );
-    shell.update_and_notify(|root| {
-        root.app.sessions.simulate_disk_change();
-        root.app.sessions.flush();
-    });
+    edit_on_disk_then_flush(&mut shell);
     assert!(shell.read_app(|app| {
         app.sessions
             .gv_draft_state()
@@ -905,10 +909,7 @@ fn session_conflict_layout() {
                 shell.click("Note text");
                 shell.press("ctrl-end");
                 shell.type_text("Typed before the outside edit.");
-                shell.update_and_notify(|root| {
-                    root.app.sessions.simulate_disk_change();
-                    root.app.sessions.flush();
-                });
+                edit_on_disk_then_flush(shell);
             },
             |shell| {
                 shell.expect_no_target(
@@ -1076,10 +1077,7 @@ fn session_conflict_layout() {
     shell.press("ctrl-end ctrl-f");
     shell.type_text("draft");
     shell.press("shift-enter");
-    shell.update_and_notify(|root| {
-        root.app.sessions.simulate_disk_change();
-        root.app.sessions.flush();
-    });
+    edit_on_disk_then_flush(&mut shell);
     shell.settle();
     let note = note_handle(&mut shell);
     let editor = shell.expect_unclipped("Note text");
@@ -2142,8 +2140,7 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
             shell.capture(&format!("session-recording-disclosures__preview__{size}"));
             shell.press("escape");
             shell.click(&format!("id:recording-read-{}-3", wav.display()));
-            shell.click("Find in recording");
-            shell.type_text("ford");
+            shell.type_in("Find in recording", "ford");
             shell.expect_unclipped("Recording text");
             shell.capture(&format!("session-recording-disclosures__reader__{size}"));
             height
@@ -2958,10 +2955,7 @@ fn session_recording_states() {
     shell.click("Start recording");
     set_note(&mut shell, "Keep this draft.");
     shell.choose_menu("Left panel view", "Recordings");
-    shell.update_and_notify(|root| {
-        root.app.sessions.simulate_disk_change();
-        root.app.sessions.flush();
-    });
+    edit_on_disk_then_flush(&mut shell);
     assert!(shell.read_app(|app| app.sessions.gv_conflict()));
     shell.expect_unclipped("Stop recording");
     shell.expect_unclipped("Hide left panel");
@@ -3359,10 +3353,7 @@ fn session_carry_over_offered() {
         &mut shell,
         &format!("{words}\nWords during the conflict.\n"),
     );
-    shell.update_and_notify(|root| {
-        root.app.sessions.simulate_disk_change();
-        root.app.sessions.flush();
-    });
+    edit_on_disk_then_flush(&mut shell);
     shell.press("alt-right");
     assert_eq!(
         open(&mut shell),
@@ -3474,9 +3465,7 @@ fn recording_find_and_reprocess() {
                 .any(|event| event.place == "Ford")),
             "Add uses the matched marker"
         );
-        shell.click("Find in recording");
-        shell.press("ctrl-a");
-        shell.type_text("ferry");
+        shell.replace_in("Find in recording", "ferry");
         shell.click("Go to match");
         shell.settle();
         assert!(
@@ -3587,32 +3576,33 @@ fn recording_shortcut_keeps_the_active_field_and_pending_choice() {
     );
 }
 
+fn fail_recording_review(shell: &mut Shell, reason: &str) {
+    shell.update_and_notify(|root| {
+        root.app
+            .sessions
+            .simulate_job(crate::processing::Progress::Asking {
+                pass: crate::processing::Pass::Review,
+                seconds: 9,
+            });
+        root.app.sessions.simulate_job_end(Err(reason.into()));
+    });
+}
+
 #[test]
 fn recording_retry_names_the_clip() {
     let views = crate::gui::harness::layouts("recording-clips", Seed::Campaign, |shell| {
         new_session_on_page(shell, "Night watch");
         shell.update_and_notify(|root| root.app.processing.simulate_keys());
-        let fail = |shell: &mut Shell, reason: &str| {
-            shell.update_and_notify(|root| {
-                root.app
-                    .sessions
-                    .simulate_job(crate::processing::Progress::Asking {
-                        pass: crate::processing::Pass::Review,
-                        seconds: 9,
-                    });
-                root.app.sessions.simulate_job_end(Err(reason.into()));
-            });
-        };
         for _ in 0..2 {
             shell.click_through(&["Record", "Start recording", "Stop recording"]);
-            fail(shell, "Service busy.");
+            fail_recording_review(shell, "Service busy.");
         }
         shell.capture_layout("recording-failed");
         assert!(
             shell.shows_text("2026-01-01 19:00 (2)"),
             "the alert identifies the later same-minute clip"
         );
-        fail(shell, crate::processing::CANCELLED);
+        fail_recording_review(shell, crate::processing::CANCELLED);
         shell.capture_layout("recording-cancelled");
         assert!(
             shell.has_target("Continue processing: 2026-01-01 19:00 (2)"),
@@ -3796,17 +3786,7 @@ fn recording_banner_priority() {
     );
 
     // A cancelled replacement has the same risk, even when the banner is on another page.
-    shell.update_and_notify(|root| {
-        root.app
-            .sessions
-            .simulate_job(crate::processing::Progress::Asking {
-                pass: crate::processing::Pass::Review,
-                seconds: 9,
-            });
-        root.app
-            .sessions
-            .simulate_job_end(Err(crate::processing::CANCELLED.into()));
-    });
+    fail_recording_review(&mut shell, crate::processing::CANCELLED);
     shell.click("World");
     assert!(
         shell.read_app(|app| app
@@ -8452,8 +8432,7 @@ fn interrupted_entry_names() {
         shell.has_text(|line| line.contains("Half tide")),
         "Ctrl+K resumes a bare slash"
     );
-    shell.click("Place for new note");
-    shell.type_text("Gate");
+    shell.type_in("Place for new note", "Gate");
     shell.press("enter");
     shell.click("Place for new note");
     shell.click("Clear place");
@@ -8467,8 +8446,7 @@ fn interrupted_entry_names() {
         "a second location starts empty"
     );
     shell.type_text("High tide");
-    shell.click("Place for new note");
-    shell.type_text("Gate");
+    shell.type_in("Place for new note", "Gate");
     shell.press("enter escape");
     checkpoint(&mut shell);
     let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
@@ -9372,11 +9350,9 @@ fn inline_world_types() {
         expect_draft_picker(&mut shell);
         frames.push(shell.expect_unclipped("Note text"));
         shell.capture(&format!("session-inline-link__02-types__{w}x{h}"));
-        shell.click("Place for new note");
-        shell.type_text("Gate");
+        shell.type_in("Place for new note", "Gate");
         shell.press("enter");
-        shell.click("Find a type");
-        shell.type_text("npc");
+        shell.type_in("Find a type", "npc");
         shell.press("enter");
         shell.type_text(" to wait.");
         assert!(note_words(&mut shell).contains("Ask [[Nerava]] to wait."));
@@ -9420,11 +9396,9 @@ fn inline_world_types() {
         shell.press("shift-left shift-left shift-left shift-left ctrl-k");
         shell.replace_in("Find a note", "River Ward");
         shell.click("Create by type…");
-        shell.click("Place for new note");
-        shell.type_text("Gate");
+        shell.type_in("Place for new note", "Gate");
         shell.press("enter");
-        shell.click("Find a type");
-        shell.type_text("faction");
+        shell.type_in("Find a type", "faction");
         std::fs::write(dir.join("Groups/River Ward.md"), "Outside").unwrap();
         shell.press("enter");
         shell.capture(&format!("session-inline-link__collision__{w}x{h}"));
@@ -10851,6 +10825,16 @@ fn namesakes_in_a_completed_scene() {
     );
 }
 
+fn start_storyline_from_outline(shell: &mut Shell, original: &str, task: &str) {
+    shell.choose_menu("Left panel view", "Outline");
+    shell.click("Note text");
+    shell.update(|root, window, cx| {
+        page_note_handle(root).set_caret(original.find(task).unwrap(), window, cx)
+    });
+    shell.settle();
+    shell.click("Make storyline…");
+}
+
 #[test]
 fn storyline_copy_keeps_the_task_destinations() {
     use crate::gui::pages::lookup::tests::world_entry;
@@ -10874,13 +10858,7 @@ fn storyline_copy_keeps_the_task_destinations() {
         links.sections("./Court").is_none(),
         "a missing sibling does not suggest the root Court"
     );
-    shell.choose_menu("Left panel view", "Outline");
-    shell.click("Note text");
-    shell.update(|root, window, cx| {
-        page_note_handle(root).set_caret(original.find("Check").unwrap(), window, cx)
-    });
-    shell.settle();
-    shell.click("Make storyline…");
+    start_storyline_from_outline(&mut shell, original, "Check");
     shell.type_text("Gate/Inner/The signal");
     shell.press("enter");
     shell.settle();
@@ -14570,13 +14548,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.reload_index(Some(story));
         let original = "## Garden\n\nGo to [[../Places/Court|Court]].\n\n## River\n\nNo clerk. `[[Court]]` %% [[Court]] %%\n\n## Open threads\n\n- [ ] Return the lantern to [[../Places/Court|Court]].  ^lamp-1\n";
         set_note(&mut shell, original);
-        shell.choose_menu("Left panel view", "Outline");
-        shell.click("Note text");
-        shell.update(|root, window, cx| {
-            page_note_handle(root).set_caret(original.find("lantern").unwrap(), window, cx)
-        });
-        shell.settle();
-        shell.click("Make storyline…");
+        start_storyline_from_outline(&mut shell, original, "lantern");
         shell.type_text("A lantern");
         shell.capture(&format!("story-prep__01-title__{width}x{height}"));
         expect_draft_picker(&mut shell);

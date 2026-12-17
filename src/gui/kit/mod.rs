@@ -253,8 +253,20 @@ pub fn on_act<V: 'static>(
     cx: &gpui::Context<V>,
     change: impl Fn(&mut V) + 'static,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
-    let act = on_edit(cx, move |view, (): &()| change(view));
-    move |window, cx| act(&(), window, cx)
+    on_window_act(cx, move |view, _, cx| {
+        change(view);
+        cx.notify();
+    })
+}
+
+/// Use when a key needs the window or might do nothing. The handler decides
+/// whether to request a frame. For an unconditional edit, use [`on_act`].
+pub fn on_window_act<V: 'static>(
+    cx: &gpui::Context<V>,
+    act: impl Fn(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
+    let listener = cx.listener(move |view, _: &(), window, cx| act(view, window, cx));
+    move |window, cx| listener(&(), window, cx)
 }
 
 /// A handler with no event (Escape in a dialog, Enter in a field).

@@ -2050,8 +2050,6 @@ fn scene_field(
     link_error: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let entity = cx.entity().downgrade();
-    let close = entity.clone();
     let blocked = words.trim().is_empty().then_some("Type the scene first.");
     let link = kit::Picker::new(
         "plan-scene-link",
@@ -2087,24 +2085,18 @@ fn scene_field(
         .focus(focus)
         .name("Plan a scene: words, a person or a place")
         .placeholder("Plan a scene")
-        .on_escape(move |_, cx| {
-            let _ = close.update(cx, |root, cx| {
-                act(root, PlanAct::Scene(input, SceneEdit::Close));
-                cx.notify();
-            });
-        })
+        .on_escape(kit::on_act(cx, move |root| {
+            act(root, PlanAct::Scene(input, SceneEdit::Close))
+        }))
         .on_change(kit::on_edit(cx, move |root, words: &str| {
             act(
                 root,
                 PlanAct::Scene(input, SceneEdit::Words(words.to_owned())),
             );
         }))
-        .on_enter(move |_, cx| {
-            let _ = entity.update(cx, |root, cx| {
-                act(root, PlanAct::Scene(input, SceneEdit::Add));
-                cx.notify();
-            });
-        });
+        .on_enter(kit::on_act(cx, move |root| {
+            act(root, PlanAct::Scene(input, SceneEdit::Add))
+        }));
     // Equal words on two sessions still need separate text history and picker state.
     kit::v_flex()
         .id(id(format!("plan-scene-{}", input.session)))

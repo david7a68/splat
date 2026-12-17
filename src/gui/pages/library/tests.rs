@@ -6967,11 +6967,10 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     panic!("Tab never reached the Spell descriptions link");
 }
 
-/// A link to a heading the spell lacks moves nothing; a sync that adds it later moves nothing.
-fn a_heading_added_on_disk_does_not_jump() {
-    let mut shell = Shell::new("library-navigation", Seed::Campaign);
-    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
+/// Follow the link from Ash Exposure while Ashfall has no Lantern ford heading.
+fn follow_missing_heading(shell: &mut Shell) -> (std::path::PathBuf, String) {
+    let path = package_folder(shell).join("Rules/Ash Exposure.md");
+    let spell = package_folder(shell).join("Spells/Ashfall.md");
     let old = std::fs::read_to_string(&spell).unwrap();
     let mut text = std::fs::read_to_string(&path).unwrap();
     let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
@@ -6979,11 +6978,18 @@ fn a_heading_added_on_disk_does_not_jump() {
         .id;
     text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
     std::fs::write(path, text).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    open_row(&mut shell, "Ash Exposure · ");
+    library(shell);
+    scope(shell, "Ashen Marches");
+    open_row(shell, "Ash Exposure · ");
     let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
     shell.click_at(at.center());
+    (spell, old)
+}
+
+/// A link to a heading the spell lacks moves nothing; a sync that adds it later moves nothing.
+fn a_heading_added_on_disk_does_not_jump() {
+    let mut shell = Shell::new("library-navigation", Seed::Campaign);
+    let (spell, old) = follow_missing_heading(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     let start = shell.read(|root| root.pages.library.reader_scroll.offset().y);
     assert_eq!(start, px(0.), "the link moved nothing");
@@ -7002,20 +7008,7 @@ fn a_heading_added_on_disk_does_not_jump() {
 /// heading in the copy, though the index knows the spell by their id.
 fn a_second_copy_with_the_heading_does_not_jump() {
     let mut shell = Shell::new("library-navigation", Seed::Campaign);
-    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
-    let old = std::fs::read_to_string(&spell).unwrap();
-    let mut text = std::fs::read_to_string(&path).unwrap();
-    let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
-        .unwrap()
-        .id;
-    text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
-    std::fs::write(path, text).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    open_row(&mut shell, "Ash Exposure · ");
-    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
-    shell.click_at(at.center());
+    let (spell, old) = follow_missing_heading(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     let second = spell.with_file_name("Ashfall Copy.md");
     let fill = "Trail conditions.\n\n".repeat(70);
@@ -7143,20 +7136,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
 /// Back, Forward, a second press and a search.
 fn a_link_to_a_missing_heading_ends_at_once() {
     let mut shell = Shell::new("library-navigation", Seed::Campaign);
-    let path = package_folder(&mut shell).join("Rules/Ash Exposure.md");
-    let spell = package_folder(&mut shell).join("Spells/Ashfall.md");
-    let old = std::fs::read_to_string(&spell).unwrap();
-    let mut text = std::fs::read_to_string(&path).unwrap();
-    let id = splat::content::Entry::parse("Spells/Ashfall.md", &old)
-        .unwrap()
-        .id;
-    text.push_str(&format!("\n\n[[{id}#Lantern ford|Find ford]]\n"));
-    std::fs::write(path, text).unwrap();
-    library(&mut shell);
-    scope(&mut shell, "Ashen Marches");
-    open_row(&mut shell, "Ash Exposure · ");
-    let at = shell.expect_bounds(Query::link("Find ford"), "the heading link");
-    shell.click_at(at.center());
+    follow_missing_heading(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
 
     // Ashfall has no Lantern ford: the request ends with the spell's complete frame.

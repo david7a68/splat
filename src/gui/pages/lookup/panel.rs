@@ -197,12 +197,9 @@ pub(crate) fn view(
     .clear_with(
         "lookup-search-clear",
         has_entry,
-        super::super::settings::act(cx, |root, _, cx| {
-            root.app.lookup.clear_search();
-            cx.notify();
-        }),
+        kit::on_act(cx, |root| root.app.lookup.clear_search()),
     )
-    .on_enter(super::super::settings::act(cx, |root, window, cx| {
+    .on_enter(kit::on_window_act(cx, |root, window, cx| {
         if root.app.lookup.accept_search() {
             super::focus_reader(root, window, cx);
         }
@@ -313,10 +310,6 @@ pub(crate) fn view(
     if let Some(name) = lookup.discarded_name() {
         let step =
             crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Discard, name);
-        let press = cx.listener(|root: &mut SplatRoot, _: &(), _, cx| {
-            root.app.lookup.undo_discard_generated();
-            cx.notify();
-        });
         column = column.child(
             Message::new(
                 Tone::Info,
@@ -326,7 +319,9 @@ pub(crate) fn view(
                 &root.pages.lookup.undo_scope(),
                 None,
                 Button::quiet("lookup-undo-discard-npc", step.label()).density(Density::Read),
-                move |window, cx| press(&(), window, cx),
+                kit::on_act(cx, |root| {
+                    root.app.lookup.undo_discard_generated();
+                }),
             )),
         );
     }
