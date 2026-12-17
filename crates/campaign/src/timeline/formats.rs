@@ -416,7 +416,8 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             row.own(line, field);
             continue;
         } else {
-            if line.range.start == row.end && !raw.trim().is_empty() {
+            // A comment at the left edge is the DM's, between events: it stays when one goes.
+            if line.range.start == row.end && !raw.trim().is_empty() && !raw.starts_with('%') {
                 row.end = line.range.end;
             }
             continue;
@@ -839,8 +840,34 @@ mod tests {
             ## Day 01:   Begins\n  %% My words %%\n%% splat id=t-day %%\n\n\
             - Encounter: **Bridge** ^t-fight\n  - Result: Round 1 %% splat order=1 %%\n\n  - weather: rain\n\n\
             A paragraph from the DM.\n- Long rest ^t-rest\n- Travel: Road ^t-road\n  %% Keep this. %%\n  - Notes: Watch.\n    And listen.\n\n\
-            ## Day 2\n%% splat id=t-two %%\n\n- Event: **Gate** ^t-gate\n\nAfter the gate.\n";
+            ## Day 2\n%% splat id=t-two %%\n\n- Event: **Gate** ^t-gate\n%% Ask about the map. %%\n\nAfter the gate.\n";
         let sessions = none();
+        // While an event is deleted, the file keeps every word that was not its own, also through
+        // a new read of a file whose words around it changed.
+        let Read {
+            mut story,
+            mut events,
+            ..
+        } = read(text, None);
+        events.retain(|event| event.id != "t-gate" && event.id != "t-rest");
+        story.spell(&events, &sessions);
+        let deleted = story.text(&day_numbers(&events));
+        let expected = text
+            .replace("- Long rest ^t-rest\n", "")
+            .replace("- Event: **Gate** ^t-gate\n", "");
+        assert_eq!(deleted, expected, "a delete keeps the DM's comment");
+        let outside = deleted.replace("A paragraph from the DM.", "The DM's new paragraph.");
+        let old = std::mem::replace(&mut story, read(&outside, None).story);
+        story.keep_hidden(old);
+        let kept = story.text(&day_numbers(&events));
+        assert_eq!(
+            kept, outside,
+            "keeping a removal changes no word of the file"
+        );
+        let at = story.show("t-rest").unwrap();
+        events.insert(at, story.piece(at).unwrap().item.clone());
+        let shown = "The DM's new paragraph.\n- Long rest ^t-rest\n\n- Travel: Road";
+        assert!(story.text(&day_numbers(&events)).contains(shown));
         for seed in 1..400_u64 {
             let mut random = seed;
             let mut pick = |n: usize| {

@@ -628,6 +628,18 @@ struct Draft {
     waits: bool,
 }
 
+/// What a close left for the Timeline. A failed write from before drafts held the whole text
+/// (its events before and after the DM's edit) is read once, as a draft that waits for the DM.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Left {
+    Draft(Draft),
+    Write {
+        before: Vec<Event>,
+        edited: Vec<Event>,
+    },
+}
+
 /// The short cause beside an event and the full explanation beside the file's retry.
 /// Keep them together so a read or retry clears both at once.
 #[derive(Debug)]
@@ -1513,9 +1525,9 @@ impl Book {
             return;
         }
         // A campaign has one Timeline. Its session folder can move while Splat is closed.
-        let (claim, draft) =
-            drafts.claim::<Draft>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
-        if let Some(draft) = draft {
+        let (claim, left) =
+            drafts.claim::<Left>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
+        if let Some(draft) = left.map(|left| self.draft_of(left)) {
             if self.unreadable().is_some() {
                 self.draft = Some(draft);
             } else {
@@ -1538,6 +1550,36 @@ impl Book {
             self.drafted = now;
         } else {
             claim.resolved(drafts);
+        }
+    }
+
+    fn draft_of(&self, left: Left) -> Draft {
+        let (before, edited) = match left {
+            Left::Draft(draft) => return draft,
+            Left::Write { before, edited } => (before, edited),
+        };
+        // Its rows are the edited ones, or for an add, a delete or a move, all of them.
+        let mut events = edited;
+        if before
+            .iter()
+            .map(|e| &e.id)
+            .eq(events.iter().map(|e| &e.id))
+        {
+            let mut all = self.events.clone();
+            for event in events {
+                match self.position(&event.id) {
+                    Some(at) => all[at] = event,
+                    None => all.push(event),
+                }
+            }
+            events = all;
+        }
+        let mut story = self.story.clone();
+        story.spell(&events, &self.session_links);
+        Draft {
+            text: story.text(&day_numbers(&events)),
+            base: None,
+            waits: true,
         }
     }
 
@@ -2549,6 +2591,32 @@ mod tests {
         again.recover(&mut drafts);
         assert!(!again.unsaved());
         assert!(drafts.is_empty());
+        // A failed write that an older Splat left (the edited rows before and after) is read
+        // once, as a draft that waits for the DM.
+        #[derive(serde::Serialize)]
+        struct Write<'a> {
+            before: [&'a Event; 1],
+            edited: [Event; 1],
+        }
+        let mut edited = again.events[0].clone();
+        edited.notes = "Older words".into();
+        let kind = recovery::Kind::TIMELINE_FAILED;
+        let (claim, _) = drafts.claim::<()>(&again.draft_editor, kind);
+        let before = [&again.events[0]];
+        claim.update(
+            &mut drafts,
+            Write {
+                before,
+                edited: [edited],
+            },
+        );
+        drafts.restart();
+        let mut old = self::book(moved.path());
+        old.recover(&mut drafts);
+        assert!(old.conflict(), "the DM chooses");
+        assert_eq!(old.events[0].notes, "Older words");
+        assert_eq!(old.events.len(), again.events.len());
+        assert_eq!(fs::read_to_string(&path).unwrap(), draft.as_ref());
     }
 
     /// A fight's own update never asks: it is made again on the file as it is now.

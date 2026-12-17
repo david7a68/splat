@@ -30,8 +30,18 @@ struct Hidden<T> {
     piece: Piece<T>,
     /// The words after it, which stay in the text.
     after: String,
-    /// It took one blank line from the words before it, so its neighbours keep one between them.
-    took_line: bool,
+    line: Line,
+}
+
+/// The blank line that comes back with a hidden item.
+#[derive(Clone, Copy, Debug)]
+enum Line {
+    None,
+    /// It took one from the words before it, so its neighbours keep one between them.
+    Before,
+    /// It was kept through a new read: the words around it are the file's, and the line that
+    /// parts it from the next item comes only when it does.
+    After,
 }
 
 impl<T> Gap<T> {
@@ -129,15 +139,17 @@ impl<T: Item + Clone> Pieces<T> {
         let after = self.gaps.remove(at + 1);
         let gap = &mut self.gaps[at];
         let before = gap.before_end();
-        let took_line =
-            (before == "\n" || before.ends_with("\n\n")) && after.words.starts_with('\n');
-        if took_line {
+        let line = if (before == "\n" || before.ends_with("\n\n")) && after.words.starts_with('\n')
+        {
             before.pop();
-        }
+            Line::Before
+        } else {
+            Line::None
+        };
         gap.hidden.push(Hidden {
             piece,
             after: after.words,
-            took_line,
+            line,
         });
         gap.hidden.extend(after.hidden);
     }
@@ -149,9 +161,11 @@ impl<T: Item + Clone> Pieces<T> {
             Some((at, hidden))
         })?;
         let later = self.gaps[at].hidden.split_off(hidden + 1);
-        let gone = self.gaps[at].hidden.pop()?;
-        if gone.took_line {
-            self.gaps[at].before_end().push('\n');
+        let mut gone = self.gaps[at].hidden.pop()?;
+        match gone.line {
+            Line::None => {}
+            Line::Before => self.gaps[at].before_end().push('\n'),
+            Line::After => gone.after.insert(0, '\n'),
         }
         self.items.insert(at, gone.piece);
         self.gaps.insert(
@@ -191,8 +205,8 @@ impl<T: Item + Clone> Pieces<T> {
             }
             gap.hidden.retain(|gone| !came_back(gone));
             now.hidden.extend(gap.hidden.into_iter().map(|gone| Hidden {
-                after: "\n".into(),
-                took_line: false,
+                after: String::new(),
+                line: Line::After,
                 ..gone
             }));
         }
