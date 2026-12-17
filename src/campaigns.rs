@@ -1845,7 +1845,15 @@ impl Campaigns {
     pub fn import_drafts(&self) -> impl Iterator<Item = (&str, &str)> {
         self.imports
             .iter()
-            .map(|(id, fields)| (id.as_str(), fields.2.as_str()))
+            .map(|(id, fields)| {
+                // Early drafts have only the local name and folder.
+                let name = if fields.2.trim().is_empty() {
+                    &fields.0
+                } else {
+                    &fields.2
+                };
+                (id.as_str(), name.as_str())
+            })
             .chain(match &self.owner {
                 FormOwner::Import { id, name } => Some((id.as_str(), name.as_str())),
                 _ => None,

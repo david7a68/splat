@@ -889,6 +889,82 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     ));
 }
 
+/// An earlier Add and a remote import shared the global draft file with Library
+/// before their tuples gained the path origin and remote display name.
+#[test]
+fn older_campaign_drafts_keep_their_neighbours_without_an_open_campaign() {
+    const NAME: &str = "earlier-campaign-drafts";
+    let mut shell = Shell::small(NAME, Seed::Empty);
+    let size = shell.size();
+    let path = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
+    shell.update_app(|app| app.library.set_package_name("My maps"));
+    assert!(shell.close_window());
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["entries"]["campaign-add"] = serde_json::json!(["The ford", "My local folder"]);
+    file["entries"]["campaign-import"] =
+        serde_json::json!({"9002": ["Salt Road", "Sea cliffs"], "42": ["", "Private path"]});
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let mut shell = shell.restart_after_close(NAME, size);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.expect_unclipped("Review Import #42");
+    shell.click("Review Import Salt Road · #9002");
+    shell.click("Copy draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Salt Road\nSea cliffs"),
+        "the earlier import keeps its name and folder"
+    );
+    shell.click_through(&[
+        "Discard draft",
+        "Close",
+        "id:rail-saved-drafts-trigger",
+        "Resume Package draft",
+    ]);
+    shell.click("id:library-package-name");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("My maps"),
+        "import discard preserves the Library form"
+    );
+    shell.replace_in("id:library-package-name", "My maps revised");
+    shell.click_through(&["id:rail-saved-drafts-trigger", "New campaign · Settings"]);
+    shell.replace_in("Campaign name", "The west ford");
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
+        "My local folder",
+        "a folder with no recorded origin stays fixed"
+    );
+    shell.click_through(&[
+        "id:rail-saved-drafts-trigger",
+        "Discarded drafts",
+        "Undo discard of Import Salt Road · #9002",
+    ]);
+    let mut shell = shell.reopen(NAME);
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "The west ford",
+        "import Undo preserves the local edit through restart"
+    );
+    assert_eq!(
+        shell.update_app(|app| app.library.package_form_view(&app.campaigns).name),
+        "My maps revised",
+        "import Undo preserves the new package name through restart"
+    );
+    shell.click_through(&[
+        "id:rail-saved-drafts-trigger",
+        "Review Import Salt Road · #9002",
+        "Copy draft",
+    ]);
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Salt Road\nSea cliffs"),
+        "the restored import can still be reviewed after a restart"
+    );
+}
+
 #[test]
 fn checked_folder_layout() {
     let folder = tempfile::tempdir().unwrap();

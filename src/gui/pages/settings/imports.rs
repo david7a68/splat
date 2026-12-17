@@ -28,7 +28,11 @@ impl Splat {
             .map(|(id, remote)| {
                 let target = self.import_target(id);
                 let name = target.unwrap_or(remote);
-                let label = format!("Import {name} · #{id}");
+                let label = if name.trim().is_empty() {
+                    format!("Import #{id}")
+                } else {
+                    format!("Import {name} · #{id}")
+                };
                 let id = id.to_owned();
                 let live = target.is_some();
                 let title = if live {
