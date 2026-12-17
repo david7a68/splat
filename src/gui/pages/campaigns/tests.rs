@@ -2875,6 +2875,12 @@ fn list_formats_campaign() {
             menu.left() >= edge.right(),
             "the needed entry menu {menu:?} crosses the package splitter {edge:?}"
         );
+        let entry = shell.target_starting("Ember Cultist · ");
+        let row = shell.expect_bounds(&entry, "the entry whose users are shown");
+        assert!(
+            menu.bottom() <= row.top() || menu.top() >= row.bottom(),
+            "the needed entry menu {menu:?} covers its own row {row:?}"
+        );
         list_capture(shell, size, "06b-needed-users");
         shell.click(Query::menu(&action));
         shell.expect_index();
