@@ -10,7 +10,7 @@
   folder and select **Add campaign**. Each D&D Beyond campaign can link to
   one local campaign.
 - **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
-  your campaigns first, then **No campaign** and **Add campaign**. To remove
+  your campaigns first, then **Close campaign** if one is open, then **Add campaign**. To remove
   a registration, open **More actions** on its row. The campaign files stay.
 - **Campaign page.** It opens on **Packages**, where a campaign gets its
   content: **Add package…** opens **Manage packages** in the Library. During a

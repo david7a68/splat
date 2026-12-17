@@ -2,7 +2,7 @@
 //! The status list scrolls between the fixed page and panel controls.
 use super::draft_links::{self, follow_status, switch_drafts};
 use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
-use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
+use crate::gui::kit::{WithTooltip as _, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::unsaved::RailAction;
 use crate::{Page, SettingsTab, settings::Account};
@@ -58,8 +58,8 @@ pub fn render(
         return div().id("rail").size_full();
     }
     let c = colors();
-    let page = match root.app.visible_page() {
-        Some(Page::Run) => Some(Page::Encounters),
+    let page = match root.app.page {
+        Page::Run => Page::Encounters,
         other => other,
     };
     let mut top = v_flex()
@@ -77,7 +77,7 @@ pub fn render(
         .child(
             kit::NavItem::new("nav-screen", icons::SCREEN, Page::Screen.name())
                 .hint(super::keys::page_hint(Page::Screen))
-                .selected(page == Some(Page::Screen))
+                .selected(page == Page::Screen)
                 .on_click(cx.listener(|root, event, window, cx| {
                     activate_page(root, Page::Screen, event, window, cx)
                 })),
@@ -98,7 +98,7 @@ pub fn render(
                 item.name(),
             )
             .hint(super::keys::page_hint(item))
-            .selected(page == Some(item))
+            .selected(page == item)
             .on_click(cx.listener(move |root, event, window, cx| {
                 activate_page(root, item, event, window, cx)
             })),
@@ -117,7 +117,7 @@ pub fn render(
             ),
         );
     }
-    let slot = status_slot(root, window, cx);
+    let (live, slot) = status_slot(root, window, cx);
     let lower = lower_group(root, page, window, cx);
     div()
         .id("rail")
@@ -128,7 +128,7 @@ pub fn render(
         .bg(c.rail)
         .border_r(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
-        .child(top.flex_none())
+        .child(top.children(live).flex_none())
         .child(
             div()
                 .flex_1()
@@ -166,6 +166,9 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         active.map(Some),
     )
     .group_at(all.len())
+    .when_some(campaigns.switch_error().and(active), |menu, id| {
+        menu.trigger_label(Some(id), format!("Still open · {label}"))
+    })
     .one_line()
     .placeholder(label)
     .small()
@@ -222,7 +225,12 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
 
 /// The status slot above Lookup: a recording, the rail's statuses, the trackers' sign, and words
 /// that could not be saved, each leading to where the DM can act.
-fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
+fn status_slot(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> (Option<kit::status::StatusLink>, Div) {
+    let mut live = None;
     let app = &root.app;
     let mut slot = v_flex()
         .gap(RAIL_ITEM_GAP)
@@ -265,13 +273,21 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
         };
         let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
             .icon_color(theme::color(status.icon_color()));
+        let recording = app.sessions.recording();
+        let stop = if recording {
+            "Ctrl+Shift+R to stop recording. "
+        } else {
+            ""
+        };
         let line = kit::status_link("rail-recording", shown)
-            .hint(format!("{full} · Open the recording in Session."))
+            .hint(format!("{full} · {stop}Open the recording in Session."))
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.open_live_recording();
                 root.show_page(Page::Sessions, cx);
             }));
-        if app.sessions.job_warned() || state == "Failed" {
+        if recording {
+            live = Some(line);
+        } else if app.sessions.job_warned() || state == "Failed" {
             slot = slot.child(line);
         } else {
             information = information.child(line);
@@ -343,7 +359,7 @@ fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot
                 ))),
         );
     }
-    slot.child(waiting).child(information)
+    (live, slot.child(waiting).child(information))
 }
 
 /// Read failures stay with the file faults. The Due count belongs to Trackers.
@@ -435,16 +451,15 @@ pub(super) fn rail_status(
             .into_any_element();
     }
     let Some(action) = action else {
-        let line = h_flex()
+        let line = v_flex()
             .pl(XS)
-            .gap(XS)
             .child(kit::status(&status))
             .when(updating, |line| {
-                line.child(kit::icon(
+                line.child(kit::status(&kit::Status::new(
                     icons::BUSY,
-                    Type::Small,
+                    "Updating",
                     colors().connection.busy,
-                ))
+                )))
             });
         return if account.is_some() {
             div()
@@ -472,7 +487,7 @@ pub(super) fn rail_status(
 /// Lookup, Trackers, Notes, Settings and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
-    page: Option<Page>,
+    page: Page,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -542,10 +557,12 @@ fn lower_group(
                 app.sessions.notes_open && app.page != Page::Sessions,
             )
             .waiting(waiting)
-            .hint(if app.page == Page::Sessions {
+            .hint(if app.campaigns.active_id().is_none() {
+                "Open or add a campaign to take notes (Ctrl+J)"
+            } else if app.page == Page::Sessions {
                 "Go to What happened (Ctrl+J)"
             } else if waiting {
-                "Notes will return when you close Lookup. Go to Notes now (Ctrl+J)"
+                "Return to Notes (Ctrl+J)"
             } else {
                 "Open or close this session’s notes beside the page (Ctrl+J)"
             })
@@ -557,7 +574,7 @@ fn lower_group(
                     div().flex_1().min_w_0().child(
                         kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
                             .hint(Some("Open Settings (Ctrl+,)".to_owned()))
-                            .selected(page == Some(Page::Settings))
+                            .selected(page == Page::Settings)
                             .on_click(cx.listener(|root, event, window, cx| {
                                 activate_page(root, Page::Settings, event, window, cx)
                             })),

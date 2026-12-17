@@ -244,8 +244,9 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
 
 /// Every section of the Keys panel on `page`: the page's own keys first, where a short window
 /// shows them without a scroll, then the app's.
-pub(crate) fn sections(page: Page) -> Vec<Section> {
-    let mut all = page_sections(page);
+pub(crate) fn sections(page: impl Into<Option<Page>>) -> Vec<Section> {
+    let page = page.into();
+    let mut all = page.map(page_sections).unwrap_or_default();
     all.push(
         Section::new("On every page", APP_KEYS)
             .orders(ORDERED)
@@ -256,12 +257,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     // actual shortcuts, including disabled commands and their reasons.
     if matches!(
         page,
-        Page::Encounters
-            | Page::Sessions
-            | Page::Timeline
-            | Page::World
-            | Page::Party
-            | Page::Campaign
+        Some(
+            Page::Encounters
+                | Page::Sessions
+                | Page::Timeline
+                | Page::World
+                | Page::Party
+                | Page::Campaign
+        )
     ) {
         use kit::RowGesture;
         let shared: Vec<_> = kit::ROW_KEYS
@@ -468,7 +471,7 @@ pub(crate) fn layer(
 /// Read down the first column and then the second. Keep each group together.
 fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let mut keys = sections(root.app.page);
+    let mut keys = sections(root.app.content_page());
     if root.keys_for_note {
         // The menu has focus now. Put the shortcuts for the editor it came from first.
         if let Some(at) = keys

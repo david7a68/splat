@@ -754,6 +754,7 @@ impl Splitter {
             .role(Role::Splitter)
             .aria_label(name.clone())
             .aria_description(KEY_HELP)
+            .tooltip(super::tooltip::tip(KEY_HELP.into()))
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.modifiers.modified() {
                     return;
@@ -775,11 +776,14 @@ impl Splitter {
                     _ => return,
                 };
                 let width = width.clamp(self.range.start, self.range.end);
+                cx.stop_propagation();
+                if width == now {
+                    return;
+                }
                 state.update(cx, |state, cx| {
                     state.resize_panel(self.column, width, window, cx)
                 });
                 save(&state, cx);
-                cx.stop_propagation();
                 window.refresh();
             })
             .child(record)

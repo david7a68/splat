@@ -24,7 +24,8 @@
 //!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
-//! the first and the last, a typed letter or digit goes to the next item whose words start with
+//! the first and the last. Page Up and Page Down move by a view, keeping one row of context.
+//! A typed letter or digit goes to the next item whose words start with
 //! it, and Enter or Space acts. Each item keeps its own focus under its key, so the keyboard stays
 //! on the same item when the items around it change. The layer opens
 //! under its trigger, or above it when there is more room there, inside the pane or column that
@@ -383,6 +384,7 @@ struct MenuRow {
     /// The item's identity in its menu (`MenuItem::keyed`, `Dropdown::keyed`).
     key: ItemId,
     focus: FocusHandle,
+    bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     /// The first letter or digit of its words, in lower case (type-ahead).
     initial: Option<char>,
     act: Option<OnClick>,
@@ -419,6 +421,21 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         "up" if !mods.shift => (at + count - 1) % count,
         "home" if !mods.shift => 0,
         "end" if !mods.shift => count - 1,
+        key @ ("pageup" | "pagedown") if !mods.shift => {
+            // Leave the current row in view. Headers, blocked choices and wrapped
+            // details occupy space even though none is a separate keyboard stop.
+            let height = state(window, cx).scroll.bounds().size.height;
+            let from = rows[at].bounds.get();
+            if key == "pagedown" {
+                rows.partition_point(|row| row.bounds.get().bottom() <= from.top() + height)
+                    .saturating_sub(1)
+                    .max(at + 1)
+                    .min(count - 1)
+            } else {
+                rows.partition_point(|row| row.bounds.get().top() < from.bottom() - height)
+                    .min(at.saturating_sub(1))
+            }
+        }
         key @ ("enter" | "space") if !mods.shift => {
             let button = if key == "enter" {
                 KeyboardButton::Enter
@@ -1036,7 +1053,9 @@ impl MenuItem {
         let reading = (self.choice_hint.is_some() || natural.is_some_and(|width| width > room))
             && focus.is_focused(window)
             && window.last_input_was_keyboard();
+        let beside = self.choice_hint.is_some();
         let hint = self.choice_hint.unwrap_or_else(|| self.label.clone());
+        let bounds = Rc::new(std::cell::Cell::default());
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -1088,7 +1107,14 @@ impl MenuItem {
             })
             // The words keep one line while the layer's room allows; a narrow room wraps them,
             // or cuts them at their end for a one-line item, whole on hover.
-            .when(self.one_line, |row| row.tooltip(tip(hint.clone())))
+            .when(self.one_line, |row| {
+                if beside {
+                    let (bounds, hint) = (bounds.clone(), hint.clone());
+                    row.tooltip(move |_, cx| super::tooltip::beside(bounds.get(), hint.clone(), cx))
+                } else {
+                    row.tooltip(tip(hint.clone()))
+                }
+            })
             .child(
                 super::v_flex()
                     .flex_1()
@@ -1110,12 +1136,22 @@ impl MenuItem {
                         .pl(S),
                 )
             })
-            .when(reveal, |row| {
-                row.relative().child(super::on_prepaint(reveal_row))
-            })
+            .relative()
+            .child(super::on_prepaint({
+                let bounds = bounds.clone();
+                move |rect, window, cx| {
+                    bounds.set(rect);
+                    if reveal {
+                        reveal_row(rect, window, cx);
+                    }
+                }
+            }))
             .when(reading, |row| {
-                row.relative()
-                    .child(super::tooltip::anchored("menu-label", hint))
+                if beside {
+                    row.child(super::tooltip::beside_focus(hint))
+                } else {
+                    row.child(super::tooltip::anchored("menu-label", hint))
+                }
             });
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
@@ -1153,6 +1189,7 @@ impl MenuItem {
         let keys = enabled.then(|| MenuRow {
             key: self.id.clone(),
             focus,
+            bounds,
             initial: initial(&self.label),
             act,
         });

@@ -38,8 +38,9 @@ This reference describes how Splat behaves across pages. The
   the page under it (a field, a list); a small choice such as the touchpad
   speed is no row of tabs. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
-  for and offers **Add campaign** (or **Choose a campaign**) and **Open the
-  Library**.
+  for. Use **Add campaign** for your first campaign, or **Open a campaign**
+  to select one. You can also **Open the Library**. If you want to import a
+  campaign, choose **Connect to D&D Beyond…** on the first setup form.
 - **Lookup** (Ctrl+K) opens beside any page. With words selected on one line
   in a note, Ctrl+K opens the link picker for those words. When Lookup is
   open, Ctrl+K from another pane selects the search text. From inside
@@ -121,8 +122,8 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
-- On Session, `Headings` shows the word count and lists all headings. Both
-  `Headings` and `Outline` put the caret below an empty heading.
+- On Session, `Sections` shows the word count and lists all headings. Both
+  `Sections` and `Outline` put the caret below an empty heading.
   Ctrl+J opens a fresh line at the end of `What happened` or, without that
   heading, at the end of the note. Opening the line adds nothing to the file.
 - Ctrl+H in a session note opens the find bar with a `Replace with` row.

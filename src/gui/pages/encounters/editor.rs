@@ -16,8 +16,8 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::state_context::{Slot, StateContext};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
@@ -1896,22 +1896,6 @@ fn result_id(result: &ResultRow) -> String {
     format!("{}:{}", result.id, result.party)
 }
 
-/// Keep the delayed tooltip clear of Add and the buttons in the rows above and below it.
-struct FightPreview {
-    add: gpui::Bounds<Pixels>,
-    words: gpui::SharedString,
-}
-
-impl gpui::Render for FightPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::anchored()
-            .anchor(gpui::Anchor::TopRight)
-            .attach(self.add, gpui::Anchor::BottomLeft)
-            .offset(gpui::point(-XS, XS))
-            .child(kit::tooltip::tip_box(self.words.clone()))
-    }
-}
-
 fn open_in_world(id: impl Into<ElementId>) -> kit::Button {
     kit::Button::quiet(id, "Open in World").density(Density::Read)
 }
@@ -2002,11 +1986,7 @@ fn result_row(
                                 .upgrade()
                                 .map(|root| words(root.read(cx)))
                                 .unwrap_or_default();
-                            cx.new(|_| FightPreview {
-                                add: bounds.get(),
-                                words: words.into(),
-                            })
-                            .into()
+                            kit::tooltip::beside(bounds.get(), words.into(), cx)
                         })
                 },
             );

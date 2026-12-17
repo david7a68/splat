@@ -639,7 +639,10 @@ impl Campaigns {
         if adding {
             self.finish_add(FormKept::Added {
                 id: campaign.id,
-                words: format!("Added “{}”.", self.campaign_label(&campaign)),
+                words: format!(
+                    "Added “{}”.",
+                    self.campaign_label(campaign.id).unwrap_or(campaign.name)
+                ),
             });
         } else {
             self.clear_form();
@@ -708,11 +711,7 @@ impl Campaigns {
         if let Err(error) = self.persist(after) {
             return Err(copy.roll_back(error));
         }
-        let name = self
-            .labeled_campaigns()
-            .find(|(c, _)| c.id == id)
-            .map(|(_, label)| label)
-            .unwrap_or_else(|| self.name.clone());
+        let name = self.campaign_label(id).unwrap_or_else(|| self.name.clone());
         let warning = copy.warning().map(str::to_owned);
         self.finish_add(FormKept::CopyRegistered {
             words: copy_registered(&name),
@@ -724,10 +723,10 @@ impl Campaigns {
         Ok(())
     }
 
-    fn campaign_label(&self, campaign: &Campaign) -> String {
+    fn campaign_label(&self, id: Uuid) -> Option<String> {
         self.labeled_campaigns()
-            .find(|(c, _)| c.id == campaign.id)
-            .map_or_else(|| campaign.name.clone(), |(_, label)| label)
+            .find(|(c, _)| c.id == id)
+            .map(|(_, label)| label)
     }
 
     pub fn all(&self) -> &[Campaign] {
@@ -1279,7 +1278,18 @@ impl Campaigns {
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         if let Err(error) = self.persist(data) {
-            self.switch_error = Some(error);
+            let tried = id.and_then(|id| self.campaign_label(id)).map_or_else(
+                || "Could not close the campaign.".to_owned(),
+                |name| format!("Could not open “{name}”."),
+            );
+            let kept = self
+                .active_id()
+                .and_then(|id| self.campaign_label(id))
+                .map_or_else(
+                    || "No campaign is open.".to_owned(),
+                    |name| format!("“{name}” is still open."),
+                );
+            self.switch_error = Some(format!("{tried} {kept} {error}"));
         }
     }
 

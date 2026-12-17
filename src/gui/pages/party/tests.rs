@@ -1852,6 +1852,14 @@ fn party_read_feedback() {
             assert!(shell.has_text(|s| s.starts_with("Reading…")));
             assert_eq!(positions(shell), before);
             assert!(!shell.shows_text("Already refreshing."));
+            use crate::gui::theme::{Type, TypeFace as _};
+            let account = shell
+                .text_bounds(|s| s == "Connected")
+                .expect("account status");
+            assert!(
+                account.size.height <= Type::Small.line_px(),
+                "keep Connected on one line: {account:?}"
+            );
             shell.capture(&format!("party-read__refreshing__{dims}"));
             let roster = shell.read_app(|app| app.party.reader.members.clone());
             finish(Ok(roster));

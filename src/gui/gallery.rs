@@ -409,6 +409,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     gallery.kind,
                 )
                 .placeholder("Choose a kind")
+                .compact_choices(
+                    px(220.),
+                    [
+                        "A monster or ally",
+                        "A magical effect",
+                        "Equipment or treasure",
+                    ]
+                    .map(String::from),
+                )
                 .on_select(kit::on_edit(cx, |root, kind: &&str| {
                     root.gallery_mut().kind = Some(*kind);
                 })),

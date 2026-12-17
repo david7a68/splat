@@ -43,6 +43,39 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
+/// Keep a row's hint out of the neighbouring rows. GPUI flips it to the
+/// other side of the trigger if that side has more room.
+pub fn beside(target: Bounds<Pixels>, words: SharedString, cx: &mut App) -> AnyView {
+    cx.new(|_| Beside { target, words }).into()
+}
+
+struct Beside {
+    target: Bounds<Pixels>,
+    words: SharedString,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        side_box(self.words.clone()).attach(self.target, gpui::Anchor::BottomRight)
+    }
+}
+
+fn side_box(words: SharedString) -> gpui::Anchored {
+    gpui::anchored()
+        .offset(gpui::point(S * 2., XS))
+        .snap_to_window_with_margin(S)
+        .child(tip_box(words).whitespace_normal())
+}
+
+/// A compact menu reserves room to its right for the focused row's details.
+pub(super) fn beside_focus(words: SharedString) -> gpui::Div {
+    div()
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .child(gpui::deferred(side_box(words)).with_priority(4))
+}
+
 /// Wrap a hint clear of its whole control or action row, even in a single-line button.
 /// Open above when there is no room below.
 pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {

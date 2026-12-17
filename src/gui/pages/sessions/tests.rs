@@ -12440,6 +12440,11 @@ fn notebook_layout() {
             let automatic = shell.has_target("Comparison session");
             let title = shell.expect_unclipped("Session picker");
             let lookup = shell.expect_unclipped("Keep Lookup open");
+            let divider = shell.expect_unclipped("Resize Lookup column");
+            assert!(
+                divider.left() - draft.left() <= crate::gui::theme::PANEL_DRAG_MAX_WIDTH * 2.,
+                "keep Lookup beside the writing area: {draft:?} to {divider:?}"
+            );
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let capture = |shell: &mut Shell, view: &str| {

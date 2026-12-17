@@ -694,9 +694,9 @@ impl Splat {
         self.encounters.carry = carry;
     }
 
-    /// The page the rail marks.
-    fn visible_page(&self) -> Option<Page> {
-        Some(self.page)
+    /// During campaign setup the rail still names the page, but its data and keys are absent.
+    fn content_page(&self) -> Option<Page> {
+        (!self.page.needs_campaign() || self.campaigns.active_id().is_some()).then_some(self.page)
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {

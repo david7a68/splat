@@ -342,7 +342,10 @@ impl Splat {
     }
 
     fn current_item(&self) -> Item {
-        let item = match self.page {
+        let Some(page) = self.content_page() else {
+            return Item::Page(self.page);
+        };
+        let item = match page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
             Page::Sessions => self.sessions.selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
@@ -370,10 +373,10 @@ impl Splat {
     /// Whether the page shown is settled: what it reads has been read. A page in between (a
     /// load, a reload) is no place.
     fn settled(&self) -> bool {
-        match self.page {
-            Page::World => self.lookup.index().is_some(),
-            Page::Encounters => self.encounters.is_read(),
-            Page::Library => self.library.settled(),
+        match self.content_page() {
+            Some(Page::World) => self.lookup.index().is_some(),
+            Some(Page::Encounters) => self.encounters.is_read(),
+            Some(Page::Library) => self.library.settled(),
             _ => true,
         }
     }

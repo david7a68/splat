@@ -7212,8 +7212,26 @@ fn window_history_layout() {
             assert_eq!(back.right(), forward.left());
             assert!(first.left() >= back.left() && first.right() > forward.right());
             assert!(settings.right() <= keys.left());
+            let visits = shell.whole_rows("nav-back-menu");
+            let page = (f32::from(scroll.bounds().size.height) / f32::from(first.size.height))
+                .floor() as usize
+                - 1;
+            shell.press("pagedown");
+            let destination = format!("Beacon district · Pier {}", 47 - page);
+            let row = shell.expect_unclipped(&destination);
+            assert!(
+                crate::gui::kit::probe::focused()
+                    .is_some_and(|(focus, _)| focus.contains(&row.center())),
+                "Page Down focuses {destination} with one row of overlap"
+            );
+            shell.press("pageup enter");
+            assert_eq!(
+                shell.selected_world_note(),
+                Some(note_id(shell, "Beacon district · Pier 47")),
+                "Page Up returns to the first visit before Enter"
+            );
             History {
-                visits: shell.whole_rows("nav-back-menu"),
+                visits,
                 settings: settings.size.width,
             }
         },

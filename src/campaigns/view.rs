@@ -60,7 +60,9 @@ impl Campaigns {
             return;
         };
         let campaign = data.campaigns.remove(at);
-        let label = self.campaign_label(&campaign);
+        let label = self
+            .campaign_label(id)
+            .unwrap_or_else(|| campaign.name.clone());
         let opened = (data.active_campaign_id == Some(id)).then(|| {
             data.active_campaign_id = data.campaigns.first().map(|c| c.id);
             data.active_campaign_id
@@ -78,11 +80,7 @@ impl Campaigns {
                     .and_then(|store| store.baseline())
                     .map(<[u8]>::to_vec);
                 if let (Some(before), Some(written)) = (before, written) {
-                    let opened_label = opened.flatten().and_then(|id| {
-                        self.labeled_campaigns()
-                            .find(|(c, _)| c.id == id)
-                            .map(|(_, label)| label)
-                    });
+                    let opened_label = opened.flatten().and_then(|id| self.campaign_label(id));
                     self.results.record(FormKept::Removed(super::Removal {
                         campaign,
                         label,
