@@ -151,12 +151,62 @@ pub struct Drafts {
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
 struct Entry {
-    value: Value,
+    value: Arc<Stored>,
     #[serde(skip)]
     state: State,
     /// Close decisions can outlive a pass but never an edit or a new owner.
     #[serde(skip)]
     revision: Arc<()>,
+}
+
+/// Every draft file write takes cheap references to immutable revisions. A large
+/// editor can defer conversion to JSON until the writer needs its bytes.
+#[derive(Deserialize)]
+#[serde(from = "Value")]
+enum Stored {
+    Ready(Value),
+    Deferred {
+        encode: Box<dyn Fn() -> serde_json::Result<Box<serde_json::value::RawValue>> + Send + Sync>,
+        bytes: std::sync::OnceLock<Box<serde_json::value::RawValue>>,
+    },
+}
+
+impl From<Value> for Stored {
+    fn from(value: Value) -> Self {
+        Self::Ready(value)
+    }
+}
+
+impl Stored {
+    fn raw(&self) -> serde_json::Result<&serde_json::value::RawValue> {
+        let Self::Deferred { encode, bytes } = self else {
+            unreachable!()
+        };
+        if let Some(raw) = bytes.get() {
+            return Ok(raw);
+        }
+        let encoded = encode()?;
+        Ok(bytes.get_or_init(|| encoded))
+    }
+
+    fn restore<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
+        match self {
+            Self::Ready(value) => T::deserialize(value),
+            Self::Deferred { .. } => serde_json::from_str(self.raw()?.get()),
+        }
+    }
+}
+
+impl Serialize for Stored {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Ready(value) => value.serialize(serializer),
+            Self::Deferred { .. } => self
+                .raw()
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -230,7 +280,7 @@ impl Claim {
                 .entries
                 .entry(key.into_owned())
                 .or_insert_with(|| Entry {
-                    value: Value::Null,
+                    value: Arc::new(Stored::Ready(Value::Null)),
                     state: State::Invalid,
                     revision: Arc::default(),
                 });
@@ -238,23 +288,43 @@ impl Claim {
             entry.revision = Arc::default();
             return;
         };
-        if let Some(entry) = drafts.entries.get_mut(key.as_ref()) {
+        if let Some(entry) = drafts.entries.get_mut(key.as_ref())
+            && matches!(&*entry.value, Stored::Ready(old) if old == &value)
+        {
             entry.state = State::Seen(self.editor);
-            if entry.value == value {
-                return;
-            }
-            entry.value = value;
-            entry.revision = Arc::default();
-        } else {
-            drafts.entries.insert(
-                key.into_owned(),
-                Entry {
-                    value,
-                    state: State::Seen(self.editor),
-                    revision: Arc::default(),
+            return;
+        }
+        Self::install(drafts, key, self.editor, Stored::Ready(value));
+    }
+
+    /// The editor tracks its own revisions and calls unchanged between edits.
+    pub fn defer<T: Serialize>(
+        self,
+        drafts: &mut Drafts,
+        freeze: impl Fn() -> T + Send + Sync + 'static,
+    ) {
+        if self.can_write(drafts) {
+            Self::install(
+                drafts,
+                self.kind.0,
+                self.editor,
+                Stored::Deferred {
+                    encode: Box::new(move || serde_json::value::to_raw_value(&freeze())),
+                    bytes: Default::default(),
                 },
             );
         }
+    }
+
+    fn install(drafts: &mut Drafts, key: Cow<'static, str>, editor: Weak<()>, value: Stored) {
+        drafts.entries.insert(
+            key.into_owned(),
+            Entry {
+                value: Arc::new(value),
+                state: State::Seen(editor),
+                revision: Arc::default(),
+            },
+        );
         drafts.changed = true;
     }
 
@@ -434,7 +504,7 @@ impl Drafts {
             }
             Some(entry) => {
                 entry.revision = Arc::default();
-                match T::deserialize(&entry.value) {
+                match entry.value.restore::<T>() {
                     Ok(value) => {
                         restored = Some(value);
                         Access::Held(Arc::downgrade(&entry.revision))
@@ -474,6 +544,24 @@ impl Drafts {
         for entry in self.entries.values_mut() {
             entry.state = State::Pending;
         }
+    }
+
+    /// Capture only the file fields. Claims and pass tokens stay with the editor.
+    pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
+        #[derive(Serialize)]
+        struct File {
+            campaign: Option<Uuid>,
+            entries: BTreeMap<String, Arc<Stored>>,
+        }
+        let snapshot = File {
+            campaign: self.campaign,
+            entries: self
+                .entries
+                .iter()
+                .map(|(k, v)| (k.clone(), v.value.clone()))
+                .collect(),
+        };
+        move || serde_json::to_vec(&snapshot)
     }
 
     pub fn changed(&self) -> bool {

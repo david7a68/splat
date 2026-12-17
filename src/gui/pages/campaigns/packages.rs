@@ -332,7 +332,7 @@ fn repairs(
         let toggle_path = row.path.clone();
         column = column.child(
             div().pb(S).child(
-                Message::new(Tone::Error, row.words).actions_under().action(
+                Message::new(row.tone, row.words).actions_under().action(
                     Button::secondary(
                         ("content-repair-toggle", at),
                         if row.state.is_some() {
@@ -657,18 +657,6 @@ fn issues(
         }
         message.into_any_element()
     };
-    if !issues.shown {
-        if issues.flags.is_empty() {
-            return None;
-        }
-        let flags: Vec<AnyElement> = issues
-            .flags
-            .into_iter()
-            .enumerate()
-            .map(|(at, f)| flag(f, at, cx))
-            .collect();
-        return Some(kit::v_flex().gap(XS).children(flags).into_any_element());
-    }
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.needed_shown();
@@ -1275,8 +1263,8 @@ fn package_column(
                                 let source =
                                     kit::text::path_line(Type::Small, c.muted, row.path.clone())
                                         .ml_auto()
-                                        .w(width / 3.0)
-                                        .min_w_0()
+                                        .min_w(width / 3.0)
+                                        .max_w(width * 0.6)
                                         .id(id("content-entry-file", entry))
                                         .with_tooltip(row.path);
                                 kit::target(source, format!("id:content-entry-file-{entry}"))

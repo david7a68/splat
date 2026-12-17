@@ -1293,7 +1293,22 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
 
 /// Keep each existing choice on its task. Return the input indices in the order a reload
 /// will see them, including newly ticked tasks and additions at the end.
-pub fn patch_packages(text: &str, packages: Vec<Value>) -> Result<(String, Vec<usize>), String> {
+pub fn patch_packages(
+    text: &str,
+    mut packages: Vec<Value>,
+) -> Result<(String, Vec<usize>), String> {
+    // A parsed UUID need not have the spelling the DM gave it.
+    let spellings: std::collections::BTreeMap<_, _> = package_tasks(text)
+        .into_iter()
+        .filter_map(|task| Some((Uuid::parse_str(&task.id).ok()?, task.id)))
+        .collect();
+    for choice in &mut packages {
+        if let Ok(id) = Uuid::parse_str(words(&choice["package"], "id"))
+            && let Some(spelling) = spellings.get(&id)
+        {
+            choice["package"]["id"] = spelling.clone().into();
+        }
+    }
     let mut order: Vec<_> = (0..packages.len()).collect();
     let changes = [("splat_packages", Some(Value::Sequence(packages)))];
     let after = patch_lists(text, &changes, Some(&mut order))?;
@@ -1766,9 +1781,7 @@ pub fn write_resolved_except(
     if entry.kind == "campaign" {
         let preserved: std::collections::BTreeSet<_> = package_tasks(text)
             .into_iter()
-            .filter(|task| {
-                !task.enabled || (task.id.is_empty() && unresolved.contains(task.name.as_str()))
-            })
+            .filter(|task| !task.enabled || unresolved.contains(task.name.as_str()))
             .flat_map(|task| task.lines.into_iter().skip(1).map(|line| line.start))
             .collect();
         for cell in package_section_lines(text) {

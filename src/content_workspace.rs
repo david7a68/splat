@@ -988,9 +988,53 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
     campaign_package::Destinations::new(document.campaign.id, packages)
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg(any(test, feature = "test-support"))]
+pub mod reference_work {
+    use std::cell::Cell;
+    thread_local! {
+        pub static RESOLVED: Cell<usize> = const { Cell::new(0) };
+        pub static COPIED: Cell<usize> = const { Cell::new(0) };
+        pub static COMPARED: Cell<usize> = const { Cell::new(0) };
+        pub static ENCODED: Cell<usize> = const { Cell::new(0) };
+        pub static MEMBERSHIP: Cell<usize> = const { Cell::new(0) };
+    }
+    pub fn take() -> [usize; 4] {
+        [
+            RESOLVED.replace(0),
+            COPIED.replace(0),
+            COMPARED.replace(0),
+            ENCODED.replace(0),
+        ]
+    }
+    pub fn encode<S: serde::Serializer>(
+        id: &Option<uuid::Uuid>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        ENCODED.set(ENCODED.get() + 1);
+        serde::Serialize::serialize(id, serializer)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Clone for EntryRef {
+    fn clone(&self) -> Self {
+        reference_work::COPIED.set(reference_work::COPIED.get() + 1);
+        Self {
+            id: self.id,
+            key: self.key.clone(),
+            link: self.link.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(not(any(test, feature = "test-support")), derive(Clone))]
 #[serde(deny_unknown_fields)]
 pub struct EntryRef {
+    #[cfg_attr(
+        any(test, feature = "test-support"),
+        serde(serialize_with = "reference_work::encode")
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1000,6 +1044,8 @@ pub struct EntryRef {
 }
 impl PartialEq for EntryRef {
     fn eq(&self, other: &Self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        reference_work::COMPARED.set(reference_work::COMPARED.get() + 1);
         if self.id.is_some() || self.key.is_some() || other.id.is_some() || other.key.is_some() {
             self.id == other.id && self.key == other.key
         } else {
@@ -1170,13 +1216,26 @@ impl PackageSelection {
             .collect();
         let named = |path: &str| match files.note(path) {
             Some(entry) if own.contains(&entry.id) => None,
+            Some(entry) if entry.kind == "campaign" => Some((None, path.to_owned())),
             Some(entry) => Some((Some(entry.id), entry.name.clone())),
             None => {
                 let stem = path.trim_end_matches(".md");
                 Some((None, stem.rsplit('/').next().unwrap_or(stem).to_owned()))
             }
         };
-        let mut notes: Vec<(Option<Uuid>, String)> = paths.into_iter().filter_map(named).collect();
+        let mut listed: Vec<_> = paths
+            .into_iter()
+            .filter_map(|path| Some((named(path)?, path)))
+            .collect();
+        listed.sort_by(|a, b| a.0.1.cmp(&b.0.1));
+        for group in listed.chunk_by_mut(|a, b| a.0.1 == b.0.1) {
+            if group.len() > 1 {
+                for ((_, name), path) in group {
+                    *name = format!("{name} · {path}");
+                }
+            }
+        }
+        let mut notes: Vec<_> = listed.into_iter().map(|(note, _)| note).collect();
         // By name, as the words list them.
         notes.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
         // A note whose requirements cannot be read may use these entries too: by its file.
@@ -1712,6 +1771,8 @@ impl Catalogue {
     }
 
     pub fn resolve_ref(&self, reference: &EntryRef) -> Result<Uuid, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        reference_work::RESOLVED.set(reference_work::RESOLVED.get() + 1);
         if reference.id.is_none()
             && reference.key.is_none()
             && let Some(raw) = reference.link.as_deref()
@@ -2205,9 +2266,9 @@ impl Catalogue {
                 continue;
             };
             for (dep, _) in references.iter().filter_map(|r| self.resolved_entry(r)) {
-                result.require(dep, None, &mut queue, || {
-                    format!("{} ({})", entry.name, entry.path)
-                });
+                let reason = format!("{} ({})", entry.name, entry.path);
+                result.broken.entry(dep).or_default().insert(reason.clone());
+                result.require(dep, None, &mut queue, || reason);
             }
         }
         queue.extend(
@@ -2218,65 +2279,93 @@ impl Catalogue {
         );
         // Only the campaign's own entries can be queued twice, as both roots and dependencies.
         let mut visited_private = HashSet::new();
-        let mut groups = BTreeSet::new();
-        // One issue for each thing that is missing, however many entries need it.
-        let mut missing_packages = BTreeSet::new();
-        let mut missing_entries = BTreeMap::<String, MissingDependency>::new();
+        let mut groups = HashMap::new();
+        result.selection_errors = result.errors.len();
         while let Some(id) = queue.pop_front() {
             let entry = &self.entries[&id];
             if entry.private && !visited_private.insert(id) {
                 continue;
             }
+            let edges = self.edges(id);
             if entry.entry.kind == "rule_group" {
-                groups.insert(id);
+                groups.insert(id, edges.groups(self));
             }
-            match content::required_references(&entry.entry) {
-                content::Requirements::Unknown(e) => {
-                    result.errors.push(format!("{}: {e}", entry.entry.name));
-                }
-                content::Requirements::Known(refs) => {
-                    for reference in refs {
-                        match self.resolved_entry(&reference) {
-                            Some((dep, target)) => {
-                                if !entry.private && target.private {
-                                    result.errors.push(format!(
-                                        "{} requires private campaign content: {}",
-                                        entry.entry.name, target.entry.name
-                                    ));
-                                    continue;
-                                }
-                                result.require(dep, Some(id), &mut queue, || {
-                                    entry.entry.name.clone()
-                                });
-                            }
-                            None => match self.missing_package(&reference) {
-                                Some(package) => {
-                                    missing_packages.insert(package);
-                                }
-                                None => {
-                                    let issue =
-                                        missing_entries.entry(reference.to_string()).or_default();
-                                    issue.owners.insert(id);
-                                    issue.target.get_or_insert_with(|| reference.clone());
-                                    if issue.line.is_none() {
-                                        issue.line = content::list_formats::row_linking(
-                                            &entry.entry,
-                                            &reference,
-                                        )
-                                        .and_then(|line| u32::try_from(line).ok());
-                                    }
-                                    if let Some((name, creature)) =
-                                        entry.entry.fields.values().find_map(|value| {
-                                            missing_reference_context(value, &reference)
-                                        })
-                                    {
-                                        issue.names.extend(name);
-                                        issue.creature |= creature;
-                                    }
-                                }
-                            },
+            for dep in edges.targets {
+                result.require(dep, Some(id), &mut queue, || entry.entry.name.clone());
+            }
+            if !edges.faults.is_empty() {
+                result.faults.insert(id, edges.faults);
+            }
+        }
+        self.describe_faults(&mut result, !selections::cycles(&groups).is_empty());
+        result
+    }
+
+    fn edges(&self, id: Uuid) -> Edges {
+        let entry = &self.entries[&id];
+        let mut edges = Edges::default();
+        match content::required_references(&entry.entry) {
+            content::Requirements::Unknown(e) => {
+                edges
+                    .faults
+                    .push(LinkFault::Invalid(format!("{}: {e}", entry.entry.name)));
+            }
+            content::Requirements::Known(refs) => {
+                for reference in refs {
+                    match self.resolved_entry(&reference) {
+                        Some((_, target)) if !entry.private && target.private => {
+                            edges.faults.push(LinkFault::Invalid(format!(
+                                "{} requires private campaign content: {}",
+                                entry.entry.name, target.entry.name
+                            )));
                         }
+                        Some((dep, _)) => {
+                            edges.targets.insert(dep);
+                        }
+                        None => edges.faults.push(match self.missing_package(&reference) {
+                            Some(package) => LinkFault::Package(package.to_owned()),
+                            None => LinkFault::Entry(reference),
+                        }),
                     }
+                }
+            }
+        }
+        edges
+    }
+
+    fn describe_faults(&self, result: &mut Closure, cycle: bool) {
+        result.errors.truncate(result.selection_errors);
+        result.missing_dependencies.clear();
+        let mut missing_packages = BTreeSet::new();
+        let mut missing_entries = BTreeMap::<String, MissingDependency>::new();
+        for (&id, faults) in &result.faults {
+            let entry = &self.entries[&id].entry;
+            for fault in faults {
+                let reference = match fault {
+                    LinkFault::Invalid(words) => {
+                        result.errors.push(words.clone());
+                        continue;
+                    }
+                    LinkFault::Package(package) => {
+                        missing_packages.insert(package);
+                        continue;
+                    }
+                    LinkFault::Entry(reference) => reference,
+                };
+                let issue = missing_entries.entry(reference.to_string()).or_default();
+                issue.owners.insert(id);
+                issue.target.get_or_insert_with(|| reference.clone());
+                if issue.line.is_none() {
+                    issue.line = content::list_formats::row_linking(entry, reference)
+                        .and_then(|line| u32::try_from(line).ok());
+                }
+                if let Some((name, creature)) = entry
+                    .fields
+                    .values()
+                    .find_map(|value| missing_reference_context(value, reference))
+                {
+                    issue.names.extend(name);
+                    issue.creature |= creature;
                 }
             }
         }
@@ -2323,50 +2412,42 @@ impl Catalogue {
             result.errors.push(issue.message.clone());
             result.missing_dependencies.push(issue);
         }
-        // Cycles between named rule groups are invalid selection units.
-        fn visit(
-            cat: &Catalogue,
-            id: Uuid,
-            active: &mut BTreeSet<Uuid>,
-            done: &mut BTreeSet<Uuid>,
-        ) -> bool {
-            if done.contains(&id) {
-                return false;
-            }
-            if !active.insert(id) {
-                return true;
-            }
-            // A rule group whose requirements are unknown is its own fault, which its load names.
-            if let content::Requirements::Known(refs) =
-                content::required_references(&cat.entries[&id].entry)
-            {
-                for r in refs {
-                    if let Some((dep, target)) = cat.resolved_entry(&r)
-                        && target.entry.kind == "rule_group"
-                        && visit(cat, dep, active, done)
-                    {
-                        return true;
-                    }
-                }
-            }
-            active.remove(&id);
-            done.insert(id);
-            false
+        if cycle {
+            result
+                .errors
+                .push("Rule-group dependency cycle. Repair the group references.".into());
         }
-        let mut done = BTreeSet::new();
-        for id in groups {
-            if visit(self, id, &mut BTreeSet::new(), &mut done) {
-                result
-                    .errors
-                    .push("Rule-group dependency cycle. Repair the group references.".into());
-                break;
-            }
-        }
-        result
     }
 }
+
+#[derive(Clone)]
+enum LinkFault {
+    Invalid(String),
+    Package(String),
+    Entry(Reference),
+}
+
+#[derive(Default)]
+struct Edges {
+    targets: BTreeSet<Uuid>,
+    faults: Vec<LinkFault>,
+}
+
+impl Edges {
+    fn groups(&self, catalogue: &Catalogue) -> Vec<Uuid> {
+        self.targets
+            .iter()
+            .copied()
+            .filter(|id| catalogue.entries[id].entry.kind == "rule_group")
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct Closure {
+    selection_errors: usize,
+    faults: BTreeMap<Uuid, Vec<LinkFault>>,
+    broken: HashMap<Uuid, BTreeSet<String>>,
     pub missing_dependencies: Vec<MissingDependency>,
     pub direct: BTreeSet<Uuid>,
     pub required: BTreeMap<Uuid, BTreeSet<String>>,
@@ -2497,6 +2578,10 @@ fn campaign_metadata(entry: &Entry, mut campaign: Campaign) -> Result<Campaign, 
     Ok(campaign)
 }
 
+#[path = "content_workspace/selections.rs"]
+mod selections;
+pub use selections::{Dependencies, WorkingChoices};
+
 pub struct CampaignDocument {
     pub campaign: Campaign,
     pub path: String,
@@ -2505,6 +2590,9 @@ pub struct CampaignDocument {
     pub selections: Vec<PackageSelection>,
     // A choice made by name cannot gain an id that another task already has.
     keep_by_name: BTreeMap<Uuid, String>,
+    // A named task can start matching an already chosen id after a folder change.
+    // The explicit choice alone grants access. Keep its companion until deselection.
+    companions: BTreeMap<String, Uuid>,
     // Keep these tasks on disk, out of the choices that can enable a module or enter a draft.
     unresolved: Vec<PackageSelection>,
 }
@@ -2718,6 +2806,7 @@ impl CampaignDocument {
             text,
             selections,
             keep_by_name: BTreeMap::new(),
+            companions: BTreeMap::new(),
             unresolved: Vec::new(),
         })
     }
@@ -2779,6 +2868,7 @@ impl CampaignDocument {
             text,
             selections,
             keep_by_name: BTreeMap::new(),
+            companions: BTreeMap::new(),
             unresolved: Vec::new(),
         })
     }
@@ -2804,6 +2894,11 @@ impl CampaignDocument {
         Ok(document)
     }
     fn resolve_packages(&mut self, modules: &[Module]) {
+        let explicit: BTreeSet<_> = self
+            .selections
+            .iter()
+            .filter_map(|s| s.package.id)
+            .collect();
         let mut manifests = None;
         let listed = std::cell::LazyCell::new(|| {
             content::list_formats::package_tasks(&self.text)
@@ -2830,6 +2925,10 @@ impl CampaignDocument {
                     content::formats::Readable::new(&manifests)
                 });
                 if let Ok(id) = manifests.resolve(raw, |_| true) {
+                    if explicit.contains(&id) {
+                        self.companions.insert(raw.to_owned(), id);
+                        continue;
+                    }
                     if listed.contains(&id) {
                         self.keep_by_name.insert(id, raw.to_owned());
                     }
@@ -2853,8 +2952,28 @@ impl CampaignDocument {
         &self,
         selections: &[PackageSelection],
     ) -> Result<(String, Vec<usize>), String> {
+        let mut preserved = Vec::new();
+        for named in &self.unresolved {
+            if let Some(&id) = named
+                .package
+                .link
+                .as_ref()
+                .and_then(|link| self.companions.get(link))
+            {
+                let Some(choice) = selections.iter().find(|s| s.package.id == Some(id)) else {
+                    continue;
+                };
+                if selections_in(&self.path, &self.text)?
+                    .iter()
+                    .any(|old| old.package.id == Some(id) && old.selection != choice.selection)
+                {
+                    return Err(self.companion_error(id, named));
+                }
+            }
+            preserved.push(named);
+        }
         // Match the original named tasks before a newly chosen namesake can claim one.
-        let choices = self.unresolved.iter().chain(selections);
+        let choices = preserved.iter().copied().chain(selections);
         // Callers without a catalogue still have their named tasks in selections.
         let names = choices
             .clone()
@@ -2883,9 +3002,25 @@ impl CampaignDocument {
         )?;
         let order = order
             .into_iter()
-            .filter_map(|i| i.checked_sub(self.unresolved.len()))
+            .filter_map(|i| i.checked_sub(preserved.len()))
             .collect();
         Ok((text, order))
+    }
+
+    fn companion_error(&self, id: Uuid, named: &PackageSelection) -> String {
+        let name = named.display_name();
+        let lines = content::list_formats::package_tasks(&self.text)
+            .into_iter()
+            .filter(|task| {
+                (task.id.is_empty() && task.name == name) || Uuid::parse_str(&task.id) == Ok(id)
+            })
+            .map(|task| (self.text[..task.lines[0].start].lines().count() + 1).to_string())
+            .collect::<Vec<_>>();
+        format!(
+            "Check {name} on lines {} of {}. Keep one checked task before changing its entries.",
+            lines.join(" and "),
+            self.path
+        )
     }
 
     /// The one write of the package choices (Save selections and Remove). A write that drops a
@@ -2923,6 +3058,16 @@ impl CampaignDocument {
         note_path(&self.campaign.path, &self.path)?;
         self.baseline = Some(text.clone());
         self.text = text;
+        self.unresolved.retain(|named| {
+            named
+                .package
+                .link
+                .as_ref()
+                .and_then(|link| self.companions.get(link))
+                .is_none_or(|id| self.selections.iter().any(|s| s.package.id == Some(*id)))
+        });
+        self.companions
+            .retain(|_, id| self.selections.iter().any(|s| s.package.id == Some(*id)));
         self.selections = order
             .into_iter()
             .map(|i| self.selections[i].clone())
@@ -2955,7 +3100,18 @@ fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
                 (_, Selection::All) => false,
                 (Selection::All, Selection::Selected { .. }) => true,
                 (Selection::Selected { entries: had }, Selection::Selected { entries: has }) => {
-                    had.iter().any(|entry| !has.contains(entry))
+                    fn key(entry: &EntryRef) -> (Option<Uuid>, Option<&str>, Option<&str>) {
+                        #[cfg(test)]
+                        reference_work::MEMBERSHIP.set(reference_work::MEMBERSHIP.get() + 1);
+                        let link = if entry.id.is_none() && entry.key.is_none() {
+                            entry.link.as_deref()
+                        } else {
+                            None
+                        };
+                        (entry.id, entry.key.as_deref(), link)
+                    }
+                    let kept: HashSet<_> = has.iter().map(key).collect();
+                    had.iter().any(|entry| !kept.contains(&key(entry)))
                 }
             },
         },
@@ -4565,6 +4721,39 @@ mod tests {
         );
         assert!(!closure.required.contains_key(&optional_id));
         assert!(closure.errors.is_empty());
+        // A direct choice can also be needed by another entry. Clearing that
+        // choice must leave the requirement, without changing the optional item.
+        let mut live = closure;
+        let mut graph = Dependencies::new(&cat);
+        graph.reset(&live, &cat);
+        graph.tick(&cat, &mut live, dep_id, true);
+        graph.tick(&cat, &mut live, dep_id, false);
+        assert_eq!(
+            live.required,
+            cat.closure(&selection, owner).required,
+            "a direct choice returns to required"
+        );
+        let private = entry("Private spell", "spell");
+        let private_id = private.id;
+        cat.insert(private, Uuid::new_v4(), true).unwrap();
+        require(
+            &mut cat.entries.get_mut(&optional_id).unwrap().entry,
+            private_id,
+        );
+        let mut graph = Dependencies::new(&cat);
+        graph.reset(&live, &cat);
+        graph.tick(&cat, &mut live, optional_id, true);
+        assert!(
+            live.errors
+                .iter()
+                .any(|e| e.contains("requires private campaign content")),
+            "private target remains unavailable"
+        );
+        graph.tick(&cat, &mut live, optional_id, false);
+        assert!(
+            live.errors.is_empty(),
+            "the private target fault ends with its source"
+        );
         let later = entry("Later addition", "item");
         let later_id = later.id;
         cat.insert(later, owner, false).unwrap();
@@ -4597,6 +4786,23 @@ mod tests {
         cat.insert(b, owner, true).unwrap();
         let closure = cat.closure(&[], owner);
         assert!(closure.errors.iter().any(|e| e.contains("cycle")));
+        for id in [a_id, b_id] {
+            cat.entries.get_mut(&id).unwrap().private = false;
+        }
+        let mut graph = Dependencies::new(&cat);
+        let mut live = Closure::default();
+        graph.tick(&cat, &mut live, a_id, true);
+        graph.tick(&cat, &mut live, b_id, true);
+        graph.tick(&cat, &mut live, a_id, false);
+        assert_eq!(
+            live.errors, closure.errors,
+            "one live root keeps the cycle warning"
+        );
+        graph.tick(&cat, &mut live, b_id, false);
+        assert!(
+            live.errors.is_empty(),
+            "the last root clears the cycle warning"
+        );
     }
     #[test]
     fn patch_preserves_unrelated_frontmatter_comments_and_body() {
@@ -4808,6 +5014,116 @@ mod tests {
             format!("{text}- [x] Guide ^{guide}\n"),
             "adding Book without a catalogue keeps both Guide tasks"
         );
+
+        // Removing the other Guide makes the old name match the explicit task.
+        let reopen = || CampaignDocument::load_with_modules(&campaign, &registered[..2]).unwrap();
+        let mut doc = reopen();
+        doc.selections
+            .retain(|choice| choice.package.id != Some(book));
+        doc.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{cleared}- [x] Guide ^{guide}\n"),
+            "the second Guide disappeared after choosing by id"
+        );
+        let named = "- [x] Guide\n  - Only:   [[Goblin]]\n";
+        let explicit = format!("- [x] Guide ^{}\n", guide.to_string().to_uppercase());
+        for (order, tasks) in [
+            ("named first", format!("{named}{explicit}")),
+            ("id first", format!("{explicit}{named}")),
+        ] {
+            let both = format!("{head}## Packages\n\n{tasks}- [x] Book ^{book}\n");
+            fs::write(&path, &both).unwrap();
+            let mut doc = reopen();
+            doc.selections
+                .retain(|choice| choice.package.id != Some(book));
+            doc.save()
+                .expect("an unrelated edit keeps both Guide tasks");
+            let expected = both.replace("[x] Book", "[ ] Book");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                expected,
+                "preserve both Guide tasks: {order}"
+            );
+            let mut doc = reopen();
+            assert_eq!(
+                doc.selections,
+                [PackageSelection::all(Some("Guide".into()), guide)],
+                "one explicit grant: {order}"
+            );
+            doc.selections[0].selection = Selection::Selected {
+                entries: vec![EntryRef::id(book)],
+            };
+            let reason = doc.save().unwrap_err();
+            let lines = expected
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains("[x] Guide"))
+                .map(|(i, _)| (i + 1).to_string())
+                .collect::<Vec<_>>();
+            assert!(
+                reason.contains(&format!(
+                    "Guide on lines {} of Campaign.md",
+                    lines.join(" and ")
+                )),
+                "ambiguous edits identify both lines: {reason}"
+            );
+            doc.selections.clear();
+            doc.save().unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                expected.replace("[x] Guide", "[ ] Guide"),
+                "clearing Guide disables both tasks: {order}"
+            );
+        }
+
+        let id = book.to_string().to_uppercase();
+        let manual = format!(
+            "{head}## Packages\n\n{named}{explicit}  - Only:   [[{id}]]\n- [x] Book ^{book}\n"
+        );
+        fs::write(&path, &manual).unwrap();
+        let mut doc = reopen();
+        doc.selections.retain(|s| s.package.id != Some(book));
+        doc.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            manual.replace("[x] Book", "[ ] Book"),
+            "an unrelated save keeps both handwritten subsets"
+        );
+        assert_eq!(
+            reopen().selections[0].selection,
+            Selection::Selected {
+                entries: vec![EntryRef::id(book)]
+            },
+            "only the explicit subset grants access"
+        );
+
+        for size in [50_000, 100_000] {
+            let choices = |n: u128| {
+                [PackageSelection {
+                    package: EntryRef::id(guide),
+                    name: None,
+                    selection: Selection::Selected {
+                        entries: (1..=n)
+                            .map(|id| EntryRef::id(Uuid::from_u128(id)))
+                            .collect(),
+                    },
+                }]
+            };
+            let saved = choices(size);
+            for (n, narrower) in [(size, false), (size + 1, false), (size - 1, true)] {
+                reference_work::MEMBERSHIP.set(0);
+                reference_work::COMPARED.set(0);
+                let actual = narrows(&saved, &choices(n));
+                let work = reference_work::MEMBERSHIP.get() + reference_work::COMPARED.get();
+                eprintln!("membership {size} -> {n}: {work}");
+                assert_eq!(
+                    (actual, work <= 2 * size as usize + 2),
+                    (narrower, true),
+                    "selection narrowing work at {size} -> {n}"
+                );
+            }
+        }
     }
     #[test]
     fn a_built_in_that_names_itself_copies_and_the_copy_names_the_copy() {
@@ -5332,6 +5648,33 @@ mod tests {
         );
         for number in 0..3 {
             fs::remove_file(campaign.join(format!("Entry {number}.md"))).unwrap();
+        }
+
+        let twin = |file: &str| {
+            let note = note_text("Ambush", "world", None);
+            write(file, &format!("{note}\nSee [[{needed}|Wolf]].\n"));
+        };
+        twin("First.md");
+        twin("Second.md");
+        let users = PackageSelection {
+            name: None,
+            package: EntryRef::id(package),
+            selection: Selection::Selected {
+                entries: vec![EntryRef::id(needed)],
+            },
+        }
+        .campaign_users(
+            &catalogue,
+            Some(&content::read_folder(campaign).unwrap()),
+            None,
+        );
+        assert_eq!(
+            names(&users),
+            ["Ambush · First.md", "Ambush · Second.md"],
+            "duplicate users keep their paths"
+        );
+        for path in ["First.md", "Second.md"] {
+            fs::remove_file(campaign.join(path)).unwrap();
         }
 
         // #1117: every link a reader follows uses a package's entry, as a reference field does:

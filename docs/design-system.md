@@ -2889,7 +2889,7 @@ campaign ownership). Each repair keeps its answer and asks again only when its d
 reads the disk or parses a draft on an unchanged frame. A Save that fails on the disk (read only, missing, a write
 error) is an action-time failure: that repair's state slot says `Not saved`, and its cause is a reason in the
 footer (`Notes/Broken.md is not saved. This file is read only. Make it writable, then Save again.`), until its next edit, its successful Save, a reload or another campaign. The failure shows only there:
-the message above stops at `Fix it here or in World.` While it shows, `Save repaired note` stays open for a retry but is secondary; the next
+a valid draft says `The repair to Notes/Broken.md is ready to save.` The selections lock asks the DM to save that repair first. While the failure shows, `Save repaired note` stays open for a retry but is secondary; the next
 edit gives the primary back. A refusal that Save's own check finds at Save is Invalid with its cause, never `Not
 saved.` Another repair's edit, Save or failure leaves it. Each
 repair editor's accessible name holds its file (`Note text: Notes/Broken.md`), in Campaign and World. A repair blocks the package save
@@ -2998,7 +2998,10 @@ is no use of the original. After `Remove from this
 campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
 campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
 follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
-choice per note. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
+choice per note, four at a time. First, Previous, Next and Last move between groups of notes.
+Use the file path to tell equal names apart in these actions, in dependency repairs and in the removal review.
+Identify the campaign record by its file name and omit its Lookup action. Keep other issues and repairs visible.
+Remove waits until the DM saves or discards pending package choices. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
 `Undo recover <folder>`). The choices start at the warning text, below its words, in this order: the repairs
 (Use this folder, Find the folder…), the `Open <name>` choices, Technical details, then Remove from this campaign.
 A refused folder pick is the answer to the DM's last act, so it comes first in the footer, above the package

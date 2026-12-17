@@ -48,12 +48,95 @@ struct Uses {
     stale: bool,
     /// Each answer a frame asked for (`of`), with the files' generation it was made for: a
     /// frame that shows one reads it here. A load clears them.
-    answers: std::sync::Mutex<Vec<(PackageSelection, u64, PackageUsers)>>,
+    answers: std::sync::Mutex<Vec<(EntryRef, u64, Arc<Usage>)>>,
+}
+
+#[derive(Default, Debug)]
+struct Usage {
+    users: PackageUsers,
+    open: Vec<(Uuid, String)>,
+    words: Option<design::outcome::Sentence>,
+    owner: Uuid,
+}
+
+impl std::ops::Deref for Usage {
+    type Target = PackageUsers;
+    fn deref(&self) -> &PackageUsers {
+        &self.users
+    }
+}
+
+#[cfg(test)]
+thread_local! { static LABEL_COPIES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)}; }
+
+impl Usage {
+    fn new(owner: Uuid, users: PackageUsers) -> Self {
+        let open = users
+            .notes
+            .iter()
+            .filter_map(|(id, name)| {
+                let id = (*id)?;
+                #[cfg(test)]
+                LABEL_COPIES.set(LABEL_COPIES.get() + 1);
+                Some((id, name.clone()))
+            })
+            .collect();
+        let words = users_words(&users, false);
+        Self {
+            owner,
+            users,
+            open,
+            words,
+        }
+    }
+
+    fn actions(
+        &self,
+        mut fault: design::outcome::FaultMessage<ContentPress>,
+        start: usize,
+    ) -> design::outcome::FaultMessage<ContentPress> {
+        use design::outcome::{Choice, ChoiceKind, MessageChoice};
+        const PAGE: usize = 4;
+        let start = start.min(self.open.len().saturating_sub(1) / PAGE * PAGE);
+        let end = (start + PAGE).min(self.open.len());
+        for (id, name) in &self.open[start..end] {
+            fault = fault.choice(Choice::named_as(
+                ChoiceKind::Safe,
+                crate::choice!("Open {}", name),
+                ContentPress::OpenEntry(*id),
+            ));
+        }
+        if start > PAGE {
+            fault = fault.choice(Choice::new(
+                MessageChoice::Choice("First notes"),
+                ContentPress::Users(self.owner, 0),
+            ));
+        }
+        if start > 0 {
+            fault = fault.choice(Choice::new(
+                MessageChoice::Choice("Previous notes"),
+                ContentPress::Users(self.owner, start - PAGE),
+            ));
+        }
+        if end < self.open.len() {
+            fault = fault.choice(Choice::new(
+                MessageChoice::Choice("Next notes"),
+                ContentPress::Users(self.owner, end),
+            ));
+        }
+        if end + PAGE < self.open.len() {
+            fault = fault.choice(Choice::new(
+                MessageChoice::Choice("Last notes"),
+                ContentPress::Users(self.owner, (self.open.len() - 1) / PAGE * PAGE),
+            ));
+        }
+        fault
+    }
 }
 
 impl Uses {
     /// The answer for `selection`, kept until the files are read again or a load comes in.
-    fn of(&self, selection: &PackageSelection, catalogue: &Catalogue) -> PackageUsers {
+    fn of(&self, selection: &PackageSelection, catalogue: &Catalogue) -> Arc<Usage> {
         let generation = self.files.as_ref().map_or(0, |files| files.generation());
         let mut answers = self
             .answers
@@ -61,7 +144,7 @@ impl Uses {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((_, _, users)) = answers
             .iter()
-            .find(|(asked, made, _)| asked == selection && *made == generation)
+            .find(|(asked, made, _)| asked == &selection.package && *made == generation)
         {
             return users.clone();
         }
@@ -71,8 +154,9 @@ impl Uses {
             .and_then(|id| self.members.get(&id))
             .map(|members| &**members);
         let users = selection.campaign_users(catalogue, self.files.as_deref(), known);
-        answers.retain(|(asked, made, _)| asked != selection && *made == generation);
-        answers.push((selection.clone(), generation, users.clone()));
+        let users = Arc::new(Usage::new(selection.package.id.unwrap_or_default(), users));
+        answers.retain(|(asked, made, _)| asked != &selection.package && *made == generation);
+        answers.push((selection.package.clone(), generation, users.clone()));
         users
     }
 
@@ -117,13 +201,15 @@ impl Uses {
 
 pub struct Snapshot {
     document: recovery::Document,
+    moved: std::collections::HashMap<Uuid, Module>,
     /// If the recovered choices and Campaign.md both changed, Discard shows the current file.
     /// Until then, no action may write the old choices over it.
-    conflicting_choices: Option<Vec<PackageSelection>>,
+    conflicting_choices: Option<Arc<Vec<PackageSelection>>>,
     catalogue: Arc<Catalogue>,
     /// The document's choices and what they require. Edits set `document.recount`
     /// until the counts are updated in place or `refresh` rebuilds them.
     closure: Closure,
+    dependencies: crate::content_workspace::Dependencies,
     /// The entries the closure needs, by name, with their words (`Needed`).
     needed: Needed,
     /// What the page shows on each frame from the catalogue and the closure (`Counted`).
@@ -176,10 +262,13 @@ impl Snapshot {
                 Some((selection.package.id?, whole.targets(&catalogue)?))
             })
             .collect();
+        let document = recovery::Document::new(document, &catalogue);
         let mut snapshot = Self {
             conflicting_choices: None,
+            moved: Default::default(),
             members,
             closure: Closure::default(),
+            dependencies: crate::content_workspace::Dependencies::new(&catalogue),
             needed: Needed::default(),
             counted: Counted::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
@@ -187,7 +276,7 @@ impl Snapshot {
             issues: None,
             entry_ids: None,
             entry_words,
-            document: recovery::Document::new(document),
+            document,
         };
         snapshot.refresh();
         snapshot
@@ -197,36 +286,72 @@ impl Snapshot {
         if self.document.recount {
             self.close(
                 self.catalogue
-                    .closure(&self.document.selections, self.document.campaign.id),
+                    .closure(&self.document.ordered(), self.document.campaign.id),
             );
         }
     }
 
     /// Replace dependent answers together after a load or a change to the dependency graph.
     fn close(&mut self, mut closure: Closure) {
-        // Only repeated names need the full menu labels. Keep the separate reasons
-        // from broken files, which have no Lookup ID. Do this once per closure.
-        for (id, reasons) in &mut closure.required {
-            let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
-                continue;
-            };
-            let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
-            for user in users {
-                let name = self.catalogue.entries[user].entry.name.as_str();
-                groups.entry(name).or_default().push(user);
-            }
-            for (name, group) in groups {
-                if group.len() > 1 {
-                    reasons.remove(name);
-                    let labels = CampaignContent::user_labels(self, group.into_iter());
-                    reasons.extend(labels.into_iter().map(|(_, label)| label));
-                }
-            }
+        self.dependencies.reset(&closure, &self.catalogue);
+        for id in closure.required.keys().copied().collect::<Vec<_>>() {
+            Self::distinct_reasons(&self.catalogue, &mut closure, &id);
         }
         self.needed = Needed::new(&self.catalogue, &closure);
         self.counted = Counted::new(&self.catalogue, &closure);
         self.closure = closure;
         self.document.recount = false;
+        self.issues = None;
+    }
+    fn distinct_reasons(catalogue: &Catalogue, closure: &mut Closure, id: &Uuid) {
+        // Only repeated names need the full menu labels. Keep the separate reasons
+        // from broken files, which have no Lookup ID. Do this once per closure.
+        let Some(reasons) = closure.required.get_mut(id) else {
+            return;
+        };
+        let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
+            return;
+        };
+        let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+        for user in users {
+            let name = catalogue.entries[user].entry.name.as_str();
+            groups.entry(name).or_default().push(user);
+        }
+        for (name, group) in groups {
+            if group.len() > 1 {
+                reasons.remove(name);
+                let labels = CampaignContent::user_labels(catalogue, group.into_iter());
+                reasons.extend(labels.into_iter().map(|(_, label)| label));
+            }
+        }
+    }
+
+    fn tick(&mut self, id: Uuid, checked: bool) {
+        let changes = self
+            .dependencies
+            .tick(&self.catalogue, &mut self.closure, id, checked);
+        #[cfg(any(test, feature = "test-support"))]
+        view::CATALOGUE_READ.with(|count| count.set(count.get() + changes.len()));
+        for (id, was_direct, was_required) in changes {
+            let entry = &self.catalogue.entries[&id];
+            let required = self.closure.required.contains_key(&id);
+            if required {
+                Self::distinct_reasons(&self.catalogue, &mut self.closure, &id);
+            }
+            if required != was_required {
+                self.needed.set(id, required, &entry.entry.name);
+            }
+            if self.catalogue.selectable(id)
+                && let Some(counts) = self.counted.packages.get_mut(&entry.owner)
+            {
+                let ticked = usize::from(required || self.closure.direct.contains(&id));
+                let before = usize::from(was_required || was_direct);
+                counts.required =
+                    counts.required + usize::from(required) - usize::from(was_required);
+                counts.ticked = counts.ticked + ticked - before;
+                self.counted.chosen = self.counted.chosen + ticked - before;
+            }
+        }
         self.issues = None;
     }
 }
@@ -309,6 +434,7 @@ impl Counted {
 #[derive(Default)]
 struct Needed {
     ids: Vec<Uuid>,
+    positions: std::collections::HashMap<Uuid, usize>,
     names: splat_content::matching::NameList,
     /// The matches of the last search words (in lower case).
     kept: Option<(String, Arc<Vec<Uuid>>)>,
@@ -316,33 +442,49 @@ struct Needed {
 
 impl Needed {
     fn new(catalogue: &Catalogue, closure: &Closure) -> Self {
-        let mut ids: Vec<Uuid> = closure.required.keys().copied().collect();
-        ids.sort_by_cached_key(|id| catalogue.entries[id].entry.name.to_lowercase());
+        let ids: Vec<Uuid> = closure.required.keys().copied().collect();
         let names = splat_content::matching::NameList::new(
             ids.iter()
                 .map(|id| catalogue.entries[id].entry.name.as_str()),
         );
         Self {
+            positions: ids.iter().enumerate().map(|(at, id)| (*id, at)).collect(),
             ids,
             names,
             kept: None,
         }
     }
 
-    /// The needed entries whose names hold `words` (in lower case), in name order: kept for
-    /// these words.
-    fn holding(&mut self, words: String) -> Arc<Vec<Uuid>> {
+    fn set(&mut self, id: Uuid, required: bool, name: &str) {
+        let at = *self.positions.entry(id).or_insert_with(|| {
+            self.ids.push(id);
+            self.ids.len() - 1
+        });
+        self.names.rename(at, if required { name } else { "" });
+        self.kept = None;
+    }
+
+    fn holding(
+        &mut self,
+        words: String,
+        catalogue: &Catalogue,
+        closure: &Closure,
+    ) -> Arc<Vec<Uuid>> {
         if let Some((kept, shown)) = &self.kept
             && *kept == words
         {
             return shown.clone();
         }
-        let found = self.names.holding(&words);
-        let shown = Arc::new(
+        let mut ids: Vec<_> = if words.is_empty() {
+            closure.required.keys().copied().collect()
+        } else {
+            let found = self.names.holding(&words);
             (0..found.len())
                 .filter_map(|at| Some(self.ids[found.at(at)?]))
-                .collect::<Vec<_>>(),
-        );
+                .collect()
+        };
+        ids.sort_by_cached_key(|id| (catalogue.entries[id].entry.name.to_lowercase(), *id));
+        let shown = Arc::new(ids);
         self.kept = Some((words, shown.clone()));
         shown
     }
@@ -415,6 +557,9 @@ impl Repair {
         };
         repair.check(campaign);
         repair
+    }
+    fn ready(&self) -> bool {
+        self.dirty() && self.refusal.is_none()
     }
     /// Ask Save's question of the draft again.
     fn check(&mut self, campaign: &Campaign) {
@@ -616,7 +761,7 @@ enum Payload {
         file: std::path::PathBuf,
         selections: Vec<PackageSelection>,
         baseline: Option<String>,
-        conflicting_choices: Option<Vec<PackageSelection>>,
+        conflicting_choices: Option<Arc<Vec<PackageSelection>>>,
     },
     ManifestWrite {
         package: Uuid,
@@ -835,6 +980,7 @@ pub enum ContentPress {
     /// An encounter: one that uses an unavailable package's creatures, or one that a removal
     /// left without creatures.
     OpenEntry(Uuid),
+    Users(Uuid, usize),
     /// An unavailable package's details link: it shows or hides the package's reference.
     Details(usize),
 }
@@ -1005,8 +1151,11 @@ enum PackageChange {
 #[derive(Default)]
 pub struct CampaignContent {
     draft_editor: splat_content::recovery::Editor,
+    repair_checkpoint: Vec<design::text_draft::DraftKey>,
+    review_checkpoint: BTreeSet<String>,
     /// The unavailable packages whose Technical details are open, by their reference.
     details: BTreeSet<String>,
+    user_pages: std::collections::HashMap<Uuid, usize>,
     /// The page's kept results, each with the order its action took (newest first) and what
     /// its action left (`Payload`): the one owner of each result's words and Undo.
     results: design::Results<PageOwner, PageKept>,
@@ -1016,7 +1165,7 @@ pub struct CampaignContent {
     active: Option<Campaign>,
     pending: Option<mpsc::Receiver<Loaded>>,
     snapshot: Option<Snapshot>,
-    saved_selections: Vec<PackageSelection>,
+    saved_selections: Arc<Vec<PackageSelection>>,
     module: Option<Uuid>,
     dependencies: bool,
     search: String,
@@ -1033,7 +1182,7 @@ pub struct CampaignContent {
     error: Option<String>,
     /// The newest failure or warning leads the footer (ruling Q-x). See [`Answer`].
     answer: Option<Answer>,
-    disabled_selections: std::collections::BTreeMap<Uuid, Selection>,
+    disabled_selections: Arc<std::collections::BTreeMap<Uuid, Selection>>,
     refresh_pending: bool,
     /// What the campaign's notes use, for the package questions. See [`Uses`].
     uses: Uses,
@@ -1086,7 +1235,7 @@ struct RemovedPackage {
     warning: Option<design::outcome::Sentence>,
     before: Vec<PackageSelection>,
     after: Vec<PackageSelection>,
-    users: PackageUsers,
+    users: Arc<Usage>,
 }
 
 /// A folder recovery must keep the selected package's identity. `name` is the package the DM
@@ -1117,7 +1266,14 @@ fn find_package_folder(
     Ok(module)
 }
 
+#[cfg(test)]
+thread_local! {
+    static FOLDER_WALKS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
 fn relocated_package(module: &Module, registered: &[Module]) -> Option<Module> {
+    #[cfg(test)]
+    FOLDER_WALKS.with(|walks| walks.set(walks.get() + 1));
     let parents: BTreeSet<_> = std::iter::once(module)
         .chain(registered)
         .filter_map(|module| module.path.parent())
@@ -1146,8 +1302,17 @@ fn relocated_package(module: &Module, registered: &[Module]) -> Option<Module> {
 /// None when no note uses them. The one wording for the unavailable package's message, the
 /// package list and the removal's warning.
 pub fn users_words(users: &PackageUsers, now: bool) -> Option<design::outcome::Sentence> {
-    let names: Vec<_> = users.notes.iter().map(|(_, name)| name.as_str()).collect();
-    let names = design::and_list(&names);
+    let names: Vec<_> = users
+        .notes
+        .iter()
+        .take(3)
+        .map(|(_, name)| name.as_str())
+        .collect();
+    let names = if users.notes.len() > 3 {
+        format!("{} and {} more", names.join(", "), users.notes.len() - 3)
+    } else {
+        design::and_list(&names)
+    };
     let known = match (users.notes.len(), now) {
         (0, _) => None,
         (1, false) => Some(crate::sentence!("{} uses its entries.", names)),
@@ -1189,9 +1354,15 @@ fn unknown_words(users: &PackageUsers, now: bool) -> Option<design::outcome::Sen
         &users
             .unknown
             .iter()
+            .take(3)
             .map(|path| path.rsplit('/').next().unwrap_or(path))
             .collect::<Vec<_>>(),
     );
+    let names = if users.unknown.len() > 3 {
+        format!("{names} and {} more", users.unknown.len() - 3)
+    } else {
+        names
+    };
     Some(match (users.unknown.len(), now) {
         (0, _) => return None,
         (1, false) => crate::sentence!(
@@ -1696,9 +1867,7 @@ impl CampaignContent {
 
     /// Whether package selections differ from the last saved ones.
     pub fn selections_changed(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|s| s.document.changed(&self.saved_selections))
+        self.snapshot.as_ref().is_some_and(|s| s.document.changed())
     }
 
     pub fn selection_draft(&self) -> Option<Uuid> {
@@ -2139,12 +2308,11 @@ impl CampaignContent {
             self.search.clear();
             self.module = None;
         }
-        self.disabled_selections.clear();
+        self.disabled_selections = Arc::default();
         end_results(&mut self.results, campaign.id, |payload| {
             matches!(payload, Payload::Package { .. })
         });
         self.repairs.clear();
-        let modules = campaigns.modules().to_vec();
         self.active = Some(campaign.clone());
         self.snapshot = None;
         self.error = None;
@@ -2152,7 +2320,29 @@ impl CampaignContent {
             .answer
             .take()
             .filter(|answer| matches!(answer.cause, Cause::Unsynced));
-        self.pending = Some(ctx.background(move || load_snapshot(&campaign, &modules)));
+        self.start_read(ctx, campaigns, campaign);
+    }
+
+    fn start_read(&mut self, ctx: &StateContext, campaigns: &Campaigns, campaign: Campaign) {
+        let modules = campaigns.modules().to_vec();
+        let retired = campaigns.unregistered_modules().to_vec();
+        self.pending = Some(ctx.background(move || {
+            let (repairs, mut result) = load_snapshot(&campaign, &modules);
+            if let Ok(snapshot) = &mut result {
+                for choice in &snapshot.document.selections {
+                    if let Some(known) = modules
+                        .iter()
+                        .chain(&retired)
+                        .find(|m| Some(m.id) == choice.package.id)
+                        && !known.path.is_dir()
+                        && let Some(moved) = relocated_package(known, &modules)
+                    {
+                        snapshot.moved.insert(known.id, moved);
+                    }
+                }
+            }
+            (repairs, result)
+        }));
     }
 
     /// A load that came in: its repairs, its snapshot or its error (`show`'s step).
@@ -2202,8 +2392,9 @@ impl CampaignContent {
                         Ok(mut snapshot) => {
                             self.error = None;
                             self.uses.loaded(&snapshot);
+                            self.user_pages.clear();
                             campaigns.remember_campaign_document(&snapshot.document);
-                            let saved = snapshot.document.selections.clone();
+                            let saved = snapshot.document.choices.base().clone();
                             if self.saved_selections != saved {
                                 end_results(&mut self.results, campaign, |payload| {
                                     matches!(payload, Payload::Package { .. })
@@ -2211,15 +2402,15 @@ impl CampaignContent {
                             }
                             self.forget_changed_removal(&snapshot.document);
                             if let Some(previous) = self.snapshot.take()
-                                && previous.document.changed(&self.saved_selections)
+                                && previous.document.changed()
                             {
                                 let before = previous
                                     .conflicting_choices
                                     .unwrap_or_else(|| std::mem::take(&mut self.saved_selections));
-                                let choices = previous.document.selections.clone();
+                                let choices = previous.document.ordered();
                                 snapshot.conflicting_choices =
-                                    (before != saved && choices != saved).then_some(before);
-                                snapshot.document.selections = choices;
+                                    (before != saved && choices != *saved).then_some(before);
+                                snapshot.document.replace(&snapshot.catalogue, choices);
                             }
                             self.saved_selections = saved;
                             if self.module.is_none() {
@@ -2257,7 +2448,7 @@ impl CampaignContent {
         campaigns: &Campaigns,
         active: &Campaign,
     ) -> design::outcome::Messages<'f, ContentPress> {
-        use design::outcome::{Choice, ChoiceKind, FaultMessage, MessageChoice};
+        use design::outcome::{Choice, FaultMessage, MessageChoice};
         let mut messages = design::outcome::Messages::new();
         let locked = self.dirty();
         let warnings = self.package_warnings_of(campaigns);
@@ -2358,16 +2549,8 @@ impl CampaignContent {
             .removal(active.id)
             .and_then(|removed| removed.warning.as_ref().map(|warning| (removed, warning)))
         {
-            let mut fault = FaultMessage::new(&ContentFault::LeftWithout(warning));
-            // A note that is an entry opens; a plain file is named in the words only.
-            for (id, name) in &removed.users.notes {
-                let Some(id) = id else { continue };
-                fault = fault.choice(Choice::named_as(
-                    ChoiceKind::Safe,
-                    crate::choice!("Open {}", name),
-                    ContentPress::OpenEntry(*id),
-                ));
-            }
+            let fault = FaultMessage::new(&ContentFault::LeftWithout(warning));
+            let fault = self.user_actions(fault, &removed.users);
             messages.outcome(fault);
         }
         // A failed write names its file. Validation is shown beside the affected editor.
@@ -2425,6 +2608,9 @@ impl CampaignContent {
             }
             // An encounter opens in Lookup by its id, whatever the page holds now.
             (ContentPress::OpenEntry(id), _) => self.open_lookup = Some(id),
+            (ContentPress::Users(id, start), _) => {
+                self.user_pages.insert(id, start);
+            }
             (ContentPress::Undo, None) | (ContentPress::WriteCampaign, _) => {}
             (press, _) => self.package_press(ctx, campaigns, press),
         }
@@ -2496,13 +2682,14 @@ impl CampaignContent {
             }
             Payload::Package { module, before, .. } => {
                 let snapshot = self.snapshot_for_undo()?;
-                let selections = &mut snapshot.document.selections;
+                let mut selections = snapshot.document.ordered();
                 selections.retain(|item| {
                     snapshot.catalogue.resolve_ref(&item.package).ok() != Some(*module)
                 });
                 if let Some((at, selection)) = before {
                     selections.insert((*at).min(selections.len()), selection.clone());
                 }
+                snapshot.document.replace(&snapshot.catalogue, selections);
             }
             Payload::Discarded {
                 file,
@@ -2517,27 +2704,27 @@ impl CampaignContent {
                     return Err(());
                 }
                 let snapshot = self.snapshot_for_undo()?;
-                snapshot.document.selections = selections.clone();
+                snapshot
+                    .document
+                    .replace(&snapshot.catalogue, selections.clone());
                 snapshot.conflicting_choices.clone_from(conflicting_choices);
             }
             Payload::Removed(removed) => {
-                let document = &mut self.snapshot_for_undo()?.document;
-                if document.selections != removed.after {
+                let snapshot = self.snapshot_for_undo()?;
+                let document = &mut snapshot.document;
+                if document.changed() || document.selections != removed.after {
                     self.fail(
                         Cause::Failed,
                         "Package selections changed. Review them here.".into(),
                     );
                     return Err(());
                 }
-                let after = document.selections.clone();
-                document.selections = removed.before.clone();
-                match document.save() {
+                match document.save(&snapshot.catalogue, removed.before.clone()) {
                     Ok(()) => {
-                        self.saved_selections = document.selections.clone();
+                        self.saved_selections = document.choices.base().clone();
                         self.wrote_choices();
                     }
                     Err(error) => {
-                        document.selections = after;
                         self.fail(Cause::Failed, undo_failed(&error));
                         return Err(());
                     }
@@ -2593,7 +2780,8 @@ impl CampaignContent {
         };
         let catalogue = &snapshot.catalogue;
         let document = &mut snapshot.document;
-        for selection in &mut document.selections {
+        let mut choices = document.ordered();
+        for selection in &mut choices {
             if let Some(module) = catalogue
                 .resolve_ref(&selection.package)
                 .ok()
@@ -2602,9 +2790,9 @@ impl CampaignContent {
                 selection.name = Some(module.name.clone());
             }
         }
-        match document.save() {
+        match document.save(catalogue, choices) {
             Ok(()) => {
-                self.saved_selections = document.selections.clone();
+                self.saved_selections = document.choices.base().clone();
                 end_results(&mut self.results, document.campaign.id, Payload::plain);
                 self.answer = None;
                 self.error = None;
@@ -2625,7 +2813,8 @@ impl CampaignContent {
         let catalogue = &snapshot.catalogue;
         let unavailable = snapshot
             .document
-            .selections
+            .choices
+            .base()
             .iter()
             .enumerate()
             .filter(|(_, s)| {
@@ -2635,7 +2824,11 @@ impl CampaignContent {
                     .is_none_or(|id| !catalogue.modules.iter().any(|m| m.id == id))
             })
             .map(|(index, selection)| {
-                let mut selection = selection.clone();
+                let mut selection = PackageSelection {
+                    name: selection.name.clone(),
+                    package: selection.package.clone(),
+                    selection: Selection::All,
+                };
                 let registered = campaigns
                     .modules()
                     .iter()
@@ -2653,8 +2846,8 @@ impl CampaignContent {
                 let unregistered = registered.is_none() && known.is_some();
                 let relocated = known
                     .as_ref()
-                    .filter(|known| !known.path.is_dir())
-                    .and_then(|known| relocated_package(known, campaigns.modules()));
+                    .and_then(|known| snapshot.moved.get(&known.id))
+                    .cloned();
                 let message = if let (Some(old), Some(moved)) = (&known, &relocated) {
                     format!(
                         "{} moved from {}/ to {}/.",
@@ -2685,6 +2878,20 @@ impl CampaignContent {
     /// each broken manifest and each chosen package that is not available, with its choices. A
     /// choice that writes waits for the page's unsaved changes (`locked_when`: its reason's room
     /// stays, so nothing moves).
+    fn user_actions(
+        &self,
+        fault: design::outcome::FaultMessage<ContentPress>,
+        users: &Usage,
+    ) -> design::outcome::FaultMessage<ContentPress> {
+        users.actions(
+            fault,
+            self.user_pages
+                .get(&users.owner)
+                .copied()
+                .unwrap_or_default(),
+        )
+    }
+
     fn package_messages(
         &self,
         messages: &mut design::outcome::Messages<'_, ContentPress>,
@@ -2736,7 +2943,7 @@ impl CampaignContent {
             };
             messages.outcome(fault);
         }
-        let unsaved_any = unsaved || self.repairs.iter().any(Repair::dirty);
+
         for Unavailable {
             index: i,
             selection,
@@ -2751,13 +2958,14 @@ impl CampaignContent {
                 .as_ref()
                 .filter(|_| relocated.is_none())
                 .map(|known| folder_words(&known.path));
-            let users = self.uses.of(selection, catalogue);
-            let used_by = users_words(&users, false);
+            let users = self
+                .uses
+                .of(&snapshot.document.choices.base()[*i], catalogue);
             let reference = selection.package.label();
             let mut fault = FaultMessage::new(&ContentFault::Unavailable {
                 message,
                 it_was: it_was.as_deref(),
-                used_by: used_by.as_ref(),
+                used_by: users.words.as_ref(),
                 reference: self
                     .details
                     .contains(reference.as_str())
@@ -2791,24 +2999,18 @@ impl CampaignContent {
                         ContentPress::Find(*i),
                     )
                     .locked_when(
-                        unsaved_any,
+                        unsaved,
                         crate::sentence!("Save or discard changes before finding the folder."),
                     ),
                 )
-                .choice(Choice::new(
-                    MessageChoice::Lose("Remove from this campaign"),
-                    ContentPress::Remove(*i),
-                ));
-            // The campaign notes that use its entries, each a way to open it.
-            for (id, name) in users.notes.into_iter() {
-                // A plain file is named in the words only.
-                let Some(id) = id else { continue };
-                fault = fault.choice(Choice::named_as(
-                    ChoiceKind::Safe,
-                    crate::choice!("Open {}", name),
-                    ContentPress::OpenEntry(id),
-                ));
-            }
+                .choice(
+                    Choice::new(
+                        MessageChoice::Lose("Remove from this campaign"),
+                        ContentPress::Remove(*i),
+                    )
+                    .locked_when(self.selections_changed(), wait()),
+                );
+            fault = self.user_actions(fault, &users);
             // The package's identifier stays out of the words until the DM opens its details.
             fault = fault.choice(Choice::new(
                 MessageChoice::Link {
@@ -2824,6 +3026,13 @@ impl CampaignContent {
     /// Do a package fault's choice from the footer: on the state this frame reads, by the
     /// package's id or the selection's place.
     fn package_press(&mut self, ctx: &StateContext, campaigns: &Campaigns, press: ContentPress) {
+        if matches!(press, ContentPress::Remove(_)) && self.selections_changed() {
+            self.fail(
+                Cause::Failed,
+                "Save or discard package selections first.".into(),
+            );
+            return;
+        }
         let unavailable = self.package_warnings_of(campaigns).unavailable;
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
@@ -2912,7 +3121,9 @@ impl CampaignContent {
             return;
         };
         let found = match press {
-            ContentPress::UseFolder(_) => relocated.map(Ok),
+            ContentPress::UseFolder(_) => relocated.map(|m| {
+                find_package_folder(&selection.package, selection.name.as_deref(), &m.path)
+            }),
             ContentPress::Register(_) => known.as_ref().map(|known| {
                 find_package_folder(&selection.package, selection.name.as_deref(), &known.path)
             }),
@@ -2950,15 +3161,15 @@ impl CampaignContent {
                 self.fail(Cause::Failed, recovery::CHANGED.to_owned());
                 return;
             }
-            let selection = document.selections[i].clone();
+            let name = selection.display_name().to_owned();
             let before = document.selections.clone();
-            let users = self.uses.of(&selection, catalogue);
-            document.selections.remove(i);
-            match document.save() {
+            let users = self.uses.of(&before[i], catalogue);
+            let mut choices = before.clone();
+            choices.remove(i);
+            match document.save(catalogue, choices) {
                 Ok(()) => {
-                    self.saved_selections = document.selections.clone();
+                    self.saved_selections = document.choices.base().clone();
                     self.removal_text_preparations += 1;
-                    let name = selection.display_name().to_owned();
                     let (words, warning) = removal_words(&name, &users);
                     new_result!(
                         self,
@@ -2974,7 +3185,6 @@ impl CampaignContent {
                     self.wrote_choices();
                 }
                 Err(error) => {
-                    document.selections = before;
                     self.answer = answer_in(&self.active, Cause::Failed, error);
                 }
             }
@@ -3004,18 +3214,13 @@ fn issue_errors<'c>(
                         .is_some_and(|entry| error.contains(&entry.entry.path))
             })
         })
-        .chain(&closure.errors)
+        .chain(
+            closure
+                .errors
+                .iter()
+                .filter(|error| !error.starts_with("Selected package unavailable: ")),
+        )
         .collect()
-}
-
-/// Whether a chosen package is not in the catalogue.
-fn missing_package(catalogue: &Catalogue, document: &CampaignDocument) -> bool {
-    document.selections.iter().any(|selection| {
-        catalogue
-            .resolve_ref(&selection.package)
-            .ok()
-            .is_none_or(|id| !catalogue.modules.iter().any(|module| module.id == id))
-    })
 }
 
 /// Read what the Packages page shows: invalid notes to repair, and the campaign's packages.
@@ -3045,8 +3250,22 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
 
 /// `needed by Ember Cultist, Arena Final`: the one form of what keeps an entry selected, in the
 /// package list's rows and in `Included automatically` (round 28 FB7).
-fn needed_by(reasons: impl Iterator<Item = String>) -> String {
-    format!("needed by {}", reasons.collect::<Vec<_>>().join(", "))
+fn reason_names(reasons: &BTreeSet<String>) -> String {
+    const LIMIT: usize = 8;
+    let mut names = reasons
+        .iter()
+        .take(LIMIT)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if reasons.len() > LIMIT {
+        names.push_str(&format!(" and {} more", reasons.len() - LIMIT));
+    }
+    names
+}
+
+fn needed_by(reasons: &BTreeSet<String>) -> String {
+    format!("needed by {}", reason_names(reasons))
 }
 
 /// A test's Apply that has not finished (`CampaignContent::hold_apply`).

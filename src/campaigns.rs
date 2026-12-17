@@ -840,6 +840,10 @@ impl Campaigns {
         self.data.modules.get(*self.module_positions.get(&id)?)
     }
 
+    pub fn unregistered_modules(&self) -> &[crate::persistence::Module] {
+        &self.data.unregistered_modules
+    }
+
     pub fn unregistered_module(&self, id: Uuid) -> Option<&crate::persistence::Module> {
         self.data
             .unregistered_modules

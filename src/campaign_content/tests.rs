@@ -406,7 +406,7 @@ fn loaded_page(active: &Campaign) -> CampaignContent {
     let snapshot = snapshot.unwrap();
     CampaignContent {
         active: Some(active.clone()),
-        saved_selections: snapshot.document.selections.clone(),
+        saved_selections: snapshot.document.choices.base().clone(),
         snapshot: Some(snapshot),
         repairs,
         ..Default::default()
@@ -448,6 +448,17 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
         "an older Discard cannot drop new words"
     );
     content.recover(&mut drafts);
+    drafts.finish();
+    let first_pass = drafts.writer()().unwrap();
+    drafts.saved();
+    content.recover(&mut drafts);
+    drafts.finish();
+    assert_eq!(
+        (drafts.changed(), drafts.writer()().unwrap()),
+        (false, first_pass),
+        "an idle package checkpoint keeps both drafts"
+    );
+
     drafts.restart();
 
     let outside = crate::library::note_text("Outside", "rule", None);
@@ -517,13 +528,8 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let page = || {
         let mut content = loaded_page(&active);
         // The DM unticks every package.
-        content
-            .snapshot
-            .as_mut()
-            .unwrap()
-            .document
-            .selections
-            .clear();
+        let snapshot = content.snapshot.as_mut().unwrap();
+        snapshot.document.replace(&snapshot.catalogue, Vec::new());
         content
     };
     let load = || {
@@ -577,6 +583,21 @@ fn a_broken_note_blocks_only_what_it_requires() {
         "only what the broken note requires stays chosen, by its name and file"
     );
 
+    let mut editing = page();
+    editing.save_bar().unwrap();
+    let module = catalogue.entries[&needed].owner;
+    editing.toggle_entry(module, needed, true);
+    assert!(
+        !editing
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .closure
+            .direct
+            .contains(&needed),
+        "a broken file keeps its required entry locked"
+    );
+
     // Bytes that are not text: no repair editor can open it, and it still locks Save.
     let bad = temp.path().join("Notes/Bad.md");
     fs::write(&bad, [0xff, 0xfe, 0x00]).unwrap();
@@ -598,12 +619,17 @@ fn a_broken_note_blocks_only_what_it_requires() {
     assert_eq!(repairs, 3);
     assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Broken.md first."));
     // Neither write of the choices drops one: Save (as Ctrl+S) and the removal of a package
-    // that is not available, which writes every pending choice too.
+    // that is not available while another package has pending choices.
     let manifest = temp.path().join("Campaign.md");
     let before = fs::read(&manifest).unwrap();
     let mut content = page();
-    content.snapshot.as_mut().unwrap().document.selections.push(
-        crate::content_workspace::PackageSelection::all(Some("Gone".into()), Uuid::new_v4()),
+    let snapshot = content.snapshot.as_mut().unwrap();
+    snapshot.document.replace(
+        &snapshot.catalogue,
+        vec![crate::content_workspace::PackageSelection::all(
+            Some("Gone".into()),
+            Uuid::new_v4(),
+        )],
     );
     content.save_now();
     content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
@@ -668,12 +694,14 @@ fn a_broken_note_blocks_only_what_it_requires() {
     fs::remove_file(temp.path().join("Notes/Broken.md")).unwrap();
     let mut content = page();
     assert!(content.save_bar().unwrap().repair.is_none(), "Save is open");
-    content.snapshot.as_mut().unwrap().document.selections.push(
-        crate::content_workspace::PackageSelection {
+    let snapshot = content.snapshot.as_mut().unwrap();
+    snapshot.document.replace(
+        &snapshot.catalogue,
+        vec![crate::content_workspace::PackageSelection {
             name: Some("Gone".into()),
             package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
             selection: crate::content_workspace::Selection::All,
-        },
+        }],
     );
     // A note that parses: only its `splat_requires` is unread (`Requirements::Unknown`).
     fs::write(
@@ -759,7 +787,7 @@ fn closure_follows_a_selection_change() {
         "a new campaign uses the built-in package"
     );
     let snapshot = content.snapshot.as_mut().unwrap();
-    snapshot.document.selections.clear();
+    snapshot.document.replace(&snapshot.catalogue, Vec::new());
     frame(&mut content);
     assert_eq!(direct(&content), 0);
 
@@ -800,6 +828,33 @@ fn closure_follows_a_selection_change() {
             edited.entries.insert(id, entry);
             ids.push(id);
         }
+        let require = |entry: &mut crate::content_workspace::IndexedEntry, targets: &[Uuid]| {
+            entry.entry.fields.insert(
+                "splat_requires".into(),
+                serde_yaml_ng::to_value(
+                    targets
+                        .iter()
+                        .copied()
+                        .map(EntryRef::id)
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap(),
+            );
+        };
+        for (at, targets) in [
+            (4, vec![ids[5]]),
+            (6, vec![ids[7]]),
+            (7, vec![ids[6]]),
+            (8, vec![ids[9], ids[10]]),
+            (9, vec![ids[11]]),
+            (10, vec![ids[11]]),
+        ] {
+            require(edited.entries.get_mut(&ids[at]).unwrap(), &targets);
+        }
+        require(
+            edited.entries.get_mut(&ids[size as usize - 1]).unwrap(),
+            &ids[..size as usize - 1],
+        );
         edited.modules[0].entries = ids;
         // A reload: the snapshot, and its index of each package, made once in the load.
         content.snapshot = Some(Snapshot::new(document.into_inner(), catalogue));
@@ -822,6 +877,131 @@ fn closure_follows_a_selection_change() {
             2,
             "one visit per independent choice at {size}"
         );
+        // The same edit with another 99,999 choices already on disk.
+        use crate::content_workspace::reference_work;
+        let catalogue = content.snapshot.as_ref().unwrap().catalogue.clone();
+        let ids = &catalogue.modules[0].entries;
+        let mut saved = CampaignDocument::load(&active).unwrap();
+        let mut entries = ids[..size as usize - 1]
+            .iter()
+            .copied()
+            .map(EntryRef::id)
+            .collect::<Vec<_>>();
+        entries.push(EntryRef::id(Uuid::from_u128(0xdead)));
+        saved.selections = vec![PackageSelection {
+            name: Some("Book".into()),
+            package: EntryRef::id(package),
+            selection: Selection::Selected { entries },
+        }];
+        let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
+        let snapshot = Snapshot::new(saved, catalogue.clone());
+        let mut page = CampaignContent {
+            active: Some(active.clone()),
+            saved_selections: snapshot.document.choices.base().clone(),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        let mut tick = |page: &mut CampaignContent, at: usize, checked: bool, limit: usize| {
+            reference_work::take();
+            let before = view::CATALOGUE_READ.get();
+            page.toggle_entry(package, ids[at], checked);
+            frame(page);
+            page.recover(&mut drafts);
+            drafts.finish();
+            let work = reference_work::take();
+            let visits = view::CATALOGUE_READ.get() - before;
+            eprintln!(
+                "size {size} tick {at} {checked}: resolved, copied, compared, encoded {work:?}, graph rows {visits}"
+            );
+            assert_eq!(
+                work, [0; 4],
+                "a tick and checkpoint visit no other references"
+            );
+            assert!(
+                (1..=limit).contains(&visits),
+                "work follows affected graph rows: {visits} vs {limit}"
+            );
+            let snapshot = page.snapshot.as_ref().unwrap();
+            let choices = snapshot.document.ordered();
+            let full = catalogue.closure(&choices, active.id);
+            let counts = Counted::new(&catalogue, &full);
+            assert!(
+                snapshot.closure.direct == full.direct
+                    && snapshot.closure.required == full.required
+                    && snapshot.closure.users == full.users
+                    && snapshot.closure.errors == full.errors
+                    && snapshot.counted.chosen == counts.chosen,
+                "incremental choices differ from full closure at {at}"
+            );
+            if at == 0 && !checked {
+                let writer = drafts.writer();
+                let encoded = std::thread::spawn(move || {
+                    reference_work::take();
+                    let _ = writer().unwrap();
+                    reference_work::take()[3]
+                })
+                .join()
+                .unwrap();
+                let _ = drafts.writer()().unwrap();
+                assert_eq!(
+                    (encoded, reference_work::take()[3]),
+                    (2 * size as usize + 1, 0),
+                    "the writer encodes one revision once"
+                );
+            }
+            if checked && at < size as usize - 1 {
+                assert!(
+                    !page.selections_changed()
+                        && drafts.is_empty()
+                        && choices == *page.saved_selections,
+                    "reticking restores the saved order and clears the draft"
+                );
+            }
+        };
+        for at in [
+            0,
+            size as usize / 2,
+            size as usize - 2,
+            4,
+            8,
+            12,
+            13,
+            14,
+            15,
+        ] {
+            let limit = if at == 8 { 4 } else { 2 };
+            tick(&mut page, at, false, limit);
+            tick(&mut page, at, true, limit);
+        }
+        // A root needing every entry affects the whole book when it changes.
+        tick(&mut page, size as usize - 1, true, ids.len());
+        tick(&mut page, size as usize - 1, false, ids.len());
+        tick(&mut page, 6, false, 2);
+        tick(&mut page, 7, false, 2);
+        for at in [4, 6, 8] {
+            content.toggle_entry(package, ids[at], true);
+            frame(&mut content);
+            let snapshot = content.snapshot.as_ref().unwrap();
+            let full = catalogue.closure(&snapshot.document.ordered(), active.id);
+            assert_eq!(
+                snapshot.closure.required, full.required,
+                "live pair, cycle and diamond at {at}"
+            );
+            content.toggle_entry(package, ids[at], false);
+            frame(&mut content);
+            assert!(
+                content
+                    .snapshot
+                    .as_ref()
+                    .unwrap()
+                    .closure
+                    .required
+                    .is_empty(),
+                "the last root releases its dependencies at {at}"
+            );
+        }
+        drop(page);
+        drop(catalogue);
         // Every entry of the package is needed by the campaign's entries: "Find a needed entry"
         // reads the needed names' index, made with the closure (`Snapshot::close`).
         let snapshot = content.snapshot.as_mut().unwrap();
@@ -1210,6 +1390,46 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
     // Ruling R21 (G45): the repairs, then the links, then `Remove from this campaign` last, in
     // the lose form (the kit draws it `L` after the others).
     moved(&mut page, "watch", "watch-moved");
+    let file = first.path.join("Campaign.md");
+    let original = fs::read(&file).unwrap();
+    page.content.toggle_package(first.id, toll.id, false);
+    let locked = page
+        .lines()
+        .into_iter()
+        .flat_map(|line| line.choices)
+        .find(|choice| choice.words == "Remove from this campaign")
+        .unwrap();
+    assert!(
+        locked.lock.reason().is_some(),
+        "Remove waits for pending Toll"
+    );
+    page.content
+        .package_press(&page.ctx, &page.campaigns, ContentPress::Remove(1));
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        original,
+        "removal cannot save Toll"
+    );
+    page.content.discard_choices();
+    page.press_choice("Remove from this campaign");
+    page.settle();
+    page.press_undo("Undo remove Watch");
+    page.settle();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        original,
+        "Undo restores Watch and leaves Toll checked"
+    );
+    FOLDER_WALKS.set(0);
+    for _ in 0..20 {
+        page.frame();
+        let _ = page.lines();
+    }
+    assert_eq!(
+        FOLDER_WALKS.get(),
+        0,
+        "drawing a moved package does no folder walks"
+    );
     let order = [
         "Use this folder",
         "Find the folder…",
@@ -1307,8 +1527,10 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
     // leads the footer; its successful retry ends it.
     pick(&mut page, "toll-a");
     assert!(page.message(refusal).is_some());
-    page.content.snapshot.as_mut().unwrap().document.selections[1].name =
-        Some("Toll of the old road".into());
+    let snapshot = page.content.snapshot.as_mut().unwrap();
+    let mut choices = snapshot.document.ordered();
+    choices[1].name = Some("Toll of the old road".into());
+    snapshot.document.replace(&snapshot.catalogue, choices);
     fs::write(&file, &outside).unwrap();
     page.frame();
     let refreshed = page.refreshed;
@@ -1852,7 +2074,7 @@ fn removal_of_a_moved_package_names_its_users() {
         let (repairs, snapshot) = load_snapshot(&active, &modules);
         let snapshot = snapshot.unwrap();
         content.uses.loaded(&snapshot);
-        content.saved_selections = snapshot.document.selections.clone();
+        content.saved_selections = snapshot.document.choices.base().clone();
         content.snapshot = Some(snapshot);
         content.repairs = repairs;
     };
@@ -1863,14 +2085,9 @@ fn removal_of_a_moved_package_names_its_users() {
     load(&mut content);
     // An outside edit while the package choices have a draft: the page does not load, and what
     // the notes use follows the edit all the same.
-    let saved = content.saved_selections.clone();
-    content
-        .snapshot
-        .as_mut()
-        .unwrap()
-        .document
-        .selections
-        .clear();
+    let saved = content.saved_selections.as_ref().clone();
+    let snapshot = content.snapshot.as_mut().unwrap();
+    snapshot.document.replace(&snapshot.catalogue, Vec::new());
     let den = format!(
         "{}\n![[Cinder Wolf]]\n",
         crate::library::note_text("Den", "world", None)
@@ -1901,7 +2118,8 @@ fn removal_of_a_moved_package_names_its_users() {
         2,
         "the draft does not stop the answer: {users:?}"
     );
-    content.snapshot.as_mut().unwrap().document.selections = saved;
+    let snapshot = content.snapshot.as_mut().unwrap();
+    snapshot.document.replace(&snapshot.catalogue, saved);
     // The package moves: Splat cannot find it, and the page still knows what it held.
     fs::rename(&folder, temp.path().join("moved")).unwrap();
     let mut fresh = CampaignContent {
@@ -1910,6 +2128,68 @@ fn removal_of_a_moved_package_names_its_users() {
     };
     load(&mut content);
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    let mut many = CampaignContent {
+        active: Some(active.clone()),
+        ..Default::default()
+    };
+    load(&mut many);
+    let users = Arc::new(Usage::new(
+        package.id,
+        PackageUsers {
+            notes: (1..=10_000)
+                .map(|at| (Some(Uuid::from_u128(at)), format!("Note {at}")))
+                .collect(),
+            ..Default::default()
+        },
+    ));
+    let generation = many.uses.files.as_ref().unwrap().generation();
+    many.uses
+        .answers
+        .lock()
+        .unwrap()
+        .push((EntryRef::id(package.id), generation, users.clone()));
+    let action = |page: &CampaignContent, label: &str| {
+        page.footer_lines(&campaigns, &active)
+            .into_iter()
+            .find_map(|line| {
+                line.press_choice(
+                    line.choices
+                        .iter()
+                        .position(|choice| choice.words == label)?,
+                )
+            })
+            .unwrap()
+    };
+    LABEL_COPIES.set(0);
+    let mut controls = 0;
+    for _ in 0..20 {
+        let rows = many.footer_lines(&campaigns, &active);
+        controls += rows
+            .iter()
+            .flat_map(|line| &line.choices)
+            .filter(|choice| choice.words.starts_with("Open "))
+            .count();
+    }
+    eprintln!(
+        "10,000 users over 20 draws: {controls} Open controls, {} label copies",
+        LABEL_COPIES.get()
+    );
+    assert_eq!(
+        LABEL_COPIES.get(),
+        0,
+        "quiet draws reuse cached user labels"
+    );
+    assert_eq!(controls, 80, "only four note actions per draw");
+    let ctx = StateContext::new();
+    for label in ["Last notes", "Open Note 10000"] {
+        let press = action(&many, label);
+        many.footer_press(&ctx, &campaigns, &active, press);
+    }
+    assert_eq!(
+        many.open_lookup,
+        Some(Uuid::from_u128(10_000)),
+        "the last note still opens"
+    );
     let warning = |content: &mut CampaignContent| {
         content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
         let removed = content.removal(active.id).expect("the removal's result");

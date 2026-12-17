@@ -3549,6 +3549,28 @@ fn package_rename() {
     );
     assert!(!shown(&mut shell, "Splat cannot find Ashen Marches"));
     shell.capture("package-rename__08-package-folder-moved-on-disk__1200x800");
+    let check_users = |shell: &mut Shell| {
+        shell.expect_no_target(
+            "Open The Emberfall Marches",
+            "Campaign.md is a selection record",
+        );
+        for name in ["Bridge Ambush", "Shrine of Cinders"] {
+            shell.click(&format!("Open {name}"));
+            shell.expect_index();
+            assert_eq!(
+                shell.lookup_entry_name().as_deref(),
+                Some(name),
+                "the warning opens its note"
+            );
+            shell.press("escape");
+        }
+    };
+    check_users(&mut shell);
+    shell.click("Remove from this campaign");
+    shell.expect_campaign_content();
+    check_users(&mut shell);
+    shell.click("Undo remove Ashen Marches");
+    shell.expect_campaign_content();
     // 09: a folder that holds another package is refused.
     let wrong = package.with_file_name("wrong-package");
     std::fs::create_dir(&wrong).unwrap();
