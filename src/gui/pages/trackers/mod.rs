@@ -849,7 +849,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 } else {
                     ("Day marks", None)
                 };
-                (day, mark.title(), group, status)
+                (day, group, status)
             })
         })
         .collect();
@@ -902,20 +902,13 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     for heading in ["Coming up", "Finished", "Day marks"] {
         let mut group = scheduled
             .iter()
-            .filter(|(_, _, label, _)| *label == heading)
+            .filter(|(_, label, _)| *label == heading)
             .peekable();
         if group.peek().is_some() {
             column = column.child(kit::group_heading(heading, 0, false));
         }
-        for (day, name, _, status) in group {
-            column = column.child(day_heading(
-                day,
-                name,
-                status.clone(),
-                &controls,
-                window,
-                cx,
-            ));
+        for (day, _, status) in group {
+            column = column.child(day_heading(day, status.clone(), &controls, window, cx));
         }
     }
     for (note, name) in &trackers.rules.empty_notes {
@@ -1135,12 +1128,15 @@ struct Controls<'a> {
 /// A reminder keeps the same name and History target when it moves to Due.
 fn day_heading(
     day: &crate::trackers::Dated,
-    name: &str,
     status: Option<String>,
     controls: &Controls<'_>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
+    let name = day
+        .def
+        .as_ref()
+        .map_or(day.key.as_str(), |mark| mark.title());
     let (note, key) = (day.note, day.key.clone());
     let id = ElementId::Name(format!("trackers-history-{note}-{key}").into());
     let handle = controls.keyboard.control(&id, window, cx);
