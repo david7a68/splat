@@ -198,7 +198,13 @@ struct Splat {
     /// Where Close fight goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
-    carry_key: Option<(Option<uuid::Uuid>, design::memo::Revision, bool, Page, bool)>,
+    carry_key: Option<(
+        Option<uuid::Uuid>,
+        design::memo::Revision,
+        bool,
+        design::memo::Revision,
+        bool,
+    )>,
     /// New events and runs go to a session dated before today.
     old_session: bool,
     art: art::Loader,
@@ -638,7 +644,7 @@ impl Splat {
             session,
             self.timeline.revision(),
             self.run_fact.is_some(),
-            self.page,
+            self.encounters.saved_runs_revision(),
             directory.is_some(),
         );
         let only_words = self.carry_key.as_ref().is_some_and(|kept| {
@@ -669,17 +675,12 @@ impl Splat {
         let state = timeline::party_state(self.timeline.events(), session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
-            .map(|campaign| {
+            .map(|_| {
                 let mut tonight = party::Tonight::new(state.rest_order, state.rested);
                 for (run, name) in state.fights {
-                    let read = directory
-                        .as_ref()
-                        .ok_or_else(String::new)
-                        .and_then(|directory| encounter_run::find_run(directory, campaign.id, run))
-                        .and_then(|path| encounter_run::party_at_end(&path, campaign.id));
-                    match read {
-                        Ok(values) => tonight.after_fight(run, &name, values),
-                        Err(_) => tonight.missing.push(name),
+                    match self.encounters.saved_party(run) {
+                        Some(values) => tonight.after_fight(run, &name, values.clone()),
+                        None => tonight.missing.push(name),
                     }
                 }
                 tonight
@@ -1734,6 +1735,9 @@ impl Splat {
     pub fn check_files(&mut self) {
         self.lookup.check_files();
         self.sessions.check_files();
+        if let Some(campaign) = self.campaigns.active_campaign() {
+            self.encounters.read_runs_again(&campaign);
+        }
         self.party.by_hand.reload();
     }
 

@@ -124,6 +124,12 @@ impl Encounters {
     }
 
     pub fn set_folder(&mut self, kind: CombatFolder, words: &str) {
+        if kind == CombatFolder::Runs
+            && !self.folder_unsaved(kind)
+            && let Some(active) = self.active.clone()
+        {
+            self.read_runs_again(&active);
+        }
         if let Some(snapshot) = &self.snapshot {
             let folder = self.settings.folder_mut(kind);
             folder
@@ -175,7 +181,7 @@ impl Encounters {
 
     /// The rules and house rule notes wait for the editor and any open run.
     fn change_waits(&self) -> Option<&'static str> {
-        settings_wait(self.has_run(), self.draft_dirty())
+        settings_wait(self.run(), self.draft_dirty())
     }
 
     /// Why `Make a house rule note` waits: the run settings cannot change now, or the form has
@@ -220,7 +226,7 @@ impl Encounters {
     /// The rules' save row: the word, the repair of an unread choice, Save's weight and why it
     /// waits. It ends the last Save's `Saved` and the discard's draft at the form's first edit.
     pub fn run_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
-        let open = (self.has_run(), self.draft_dirty());
+        let open = self.change_waits();
         let snapshot = self.snapshot.as_ref()?;
         Some(run_row_of(
             snapshot,
@@ -240,14 +246,11 @@ impl Encounters {
 
     /// Only changing the run folder can leave saved runs behind.
     pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
-        let wait = settings_wait(self.has_run(), self.folder_locked(kind));
+        let wait = settings_wait(self.run(), self.folder_locked(kind));
         let left = if kind == CombatFolder::Runs {
-            self.runs_left_now(active)?
-                .as_ref()
-                .map(|left| left.files)
-                .map_err(drop)
+            self.runs_left_now(active)
         } else {
-            Ok(0)
+            None
         };
         let file = kind.value(&self.snapshot.as_ref()?.saved_options);
         let folder = self.settings.folder(kind);
@@ -262,11 +265,16 @@ impl Encounters {
             state = state.waits(wait);
         } else if folder.draft.conflict(file) {
             state = state.waits(CHOOSE_CONFLICT);
-        } else if changed && left.is_err() {
-            state =
-                state.waits("Could not read saved runs. Check the old run folder before saving.");
-        } else if left.is_ok_and(|files| files > 0) {
-            state = state.commits_elsewhere(CHOOSE_MOVE);
+        } else if matches!(left, Some(Err(_))) {
+            state = state.waits("Check the run folder below.");
+        } else if let Some(Ok(review)) = left
+            && review.has_files()
+        {
+            state = state.commits_elsewhere(if review.duplicate || review.files == 0 {
+                "Choose below to leave these files in place."
+            } else {
+                CHOOSE_MOVE
+            });
         }
         Some(RunRow { state, changed })
     }
@@ -326,7 +334,7 @@ impl Encounters {
     }
 
     fn commit_folder(&mut self, kind: CombatFolder, active: &Campaign, runs: Runs) {
-        if settings_wait(self.has_run(), self.folder_locked(kind)).is_some() {
+        if settings_wait(self.run(), self.folder_locked(kind)).is_some() {
             return;
         }
         let Some(snapshot) = &mut self.snapshot else {
@@ -338,7 +346,14 @@ impl Encounters {
             return;
         }
         let words = state.draft.shown(file).as_str().trim().to_owned();
-        let result = write_folder(kind, &words, active, snapshot, runs);
+        let result = write_folder(
+            kind,
+            &words,
+            active,
+            snapshot,
+            runs,
+            self.runs_left.as_ref(),
+        );
         match result {
             Ok(warning) => {
                 state.result = FolderResult::Saved(words.as_str().into(), warning);
@@ -350,7 +365,12 @@ impl Encounters {
                     self.want_refresh();
                 }
             }
-            Err(error) => state.result = FolderResult::Failed(error),
+            Err(error) => {
+                state.result = FolderResult::Failed(error);
+                if kind == CombatFolder::Runs {
+                    self.read_runs_again(active);
+                }
+            }
         }
     }
 
@@ -475,9 +495,11 @@ impl Encounters {
                     self.undo_by_ticket(ticket, Some((active, campaigns.modules())));
                 }
             }
-            FooterPress::MoveRuns => self.commit_folder(CombatFolder::Runs, active, Runs::Move),
-            FooterPress::SaveWithoutMoving => {
-                self.commit_folder(CombatFolder::Runs, active, Runs::Leave)
+            FooterPress::MoveRuns(rev) => {
+                self.commit_folder(CombatFolder::Runs, active, Runs::Move(rev))
+            }
+            FooterPress::SaveWithoutMoving(rev) => {
+                self.commit_folder(CombatFolder::Runs, active, Runs::Leave(rev))
             }
             FooterPress::KeepMine => {
                 if let Some(snapshot) = &self.snapshot {
@@ -495,8 +517,8 @@ impl Encounters {
 /// The run warning replaces Save when the old folder has files.
 enum Runs {
     Check,
-    Move,
-    Leave,
+    Move(design::memo::Revision),
+    Leave(design::memo::Revision),
 }
 
 fn write_folder(
@@ -505,6 +527,7 @@ fn write_folder(
     active: &Campaign,
     snapshot: &mut Snapshot,
     runs: Runs,
+    preview: Option<&super::Preview>,
 ) -> Result<Option<String>, String> {
     use crate::encounter_settings::{move_runs, run_directory, runs_left, save_folder};
 
@@ -512,11 +535,40 @@ fn write_folder(
     let options = &mut snapshot.saved_options;
     if kind == CombatFolder::Runs {
         let old = options.folder.as_str();
-        if matches!(runs, Runs::Move) {
-            return move_runs(words, old, active, baseline);
+        let target = run_directory(words, active)?;
+        if target.is_file() {
+            return Err("Choose a folder for saved runs, not a file.".into());
         }
-        let left = runs_left(&run_directory(old, active)?, &run_directory(words, active)?)?;
-        if !left.is_empty() && matches!(runs, Runs::Check) {
+        if let Ok(source) = run_directory(old, active) {
+            match runs {
+                Runs::Check => {
+                    if !runs_left(&source, &target)?.is_empty() {
+                        return Err(CHOOSE_MOVE.into());
+                    }
+                }
+                Runs::Move(rev) | Runs::Leave(rev) => {
+                    let Some(((shown, generation), shown_preview)) = preview else {
+                        return Err(CHOOSE_MOVE.into());
+                    };
+                    let Ok(review) = &**shown_preview else {
+                        return Err(CHOOSE_MOVE.into());
+                    };
+                    if rev != shown_preview.revision()
+                        || *generation != snapshot.runs_read.revision()
+                        || shown.trim() != words
+                    {
+                        return Err("The run folder changed. Review its files again.".into());
+                    }
+                    if matches!(runs, Runs::Move(_)) {
+                        if review.duplicate || review.files == 0 {
+                            return Err(CHOOSE_MOVE.into());
+                        }
+                        return move_runs(words, old, active, baseline, &review.reviewed);
+                    }
+                    review.reviewed.check(&source, &target)?;
+                }
+            }
+        } else if !matches!(runs, Runs::Check) {
             return Err(CHOOSE_MOVE.into());
         }
     }
@@ -534,11 +586,20 @@ fn write_folder(
 
 /// Why the run settings cannot change now: an open encounter draft (its Save writes the same
 /// settings), or an open run (it reads them). The one answer every change of them asks.
-pub(super) fn settings_wait(run_open: bool, draft_open: bool) -> Option<&'static str> {
+fn settings_wait(
+    run: Option<&crate::encounter_run::Run>,
+    draft_open: bool,
+) -> Option<&'static str> {
     if draft_open {
         Some("Save or discard the open encounter first.")
-    } else if run_open {
-        Some("Close the open run to save run settings.")
+    } else if let Some(run) = run {
+        Some(
+            if matches!(run.state().phase, crate::encounter_run::Phase::Running) {
+                "Pause the fight to save run settings."
+            } else {
+                "Close the fight to save run settings."
+            },
+        )
     } else {
         None
     }
@@ -554,7 +615,7 @@ pub(super) fn run_row_of<'a>(
     snapshot: &Snapshot,
     draft: &settings_drafts::RulesDraft,
     active: &Campaign,
-    (run_open, draft_open): (bool, bool),
+    wait: Option<&'static str>,
     rules_saved: &mut Option<(Uuid, crate::encounter_settings::Rules)>,
     discarded_rules: &mut Option<settings_drafts::RulesDraft>,
 ) -> RunRow<'a> {
@@ -587,7 +648,7 @@ pub(super) fn run_row_of<'a>(
     if let Some(write) = repair {
         state = state.repairs(write);
     }
-    if let Some(wait) = settings_wait(run_open, draft_open) {
+    if let Some(wait) = wait {
         state = state.waits(wait);
     } else if draft.conflict(file) {
         state = state.waits(CHOOSE_CONFLICT);

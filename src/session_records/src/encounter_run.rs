@@ -24,17 +24,52 @@ pub enum FindRunFault {
 
 /// `find_run`, keeping the folder's cause typed, so a page says it as Encounters does.
 pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, FindRunFault> {
+    crate::saved_runs::SavedRuns::none().recheck(directory, campaign, id)
+}
+
+pub(crate) fn check_run(
+    directory: &Path,
+    campaign: Uuid,
+    id: Uuid,
+    known: &crate::saved_runs::Observations,
+) -> Result<PathBuf, FindRunFault> {
     let folder = |fault| FindRunFault::Folder(fault);
     let unreadable = |error: std::io::Error| folder(RunFolderFault::unreadable(directory, &error));
     let mut found = Vec::new();
     for file in RunFolderFault::read(directory).map_err(folder)? {
         let path = file.map_err(unreadable)?.path();
-        if path.extension().is_some_and(|ext| ext == "json")
-            && read_saved(&path, campaign).is_ok_and(|run| run.id == id)
+        if !path.extension().is_some_and(|ext| ext == "json") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path);
+        if meta.as_ref().is_ok_and(|file| !file.is_file()) {
+            continue;
+        }
+        if known
+            .get(&path)
+            .filter(|seen| {
+                seen.campaign == campaign
+                    && seen.stamp.is_some()
+                    && meta
+                        .as_ref()
+                        .is_ok_and(|m| Some(crate::stamp::Stamp::of(m)) == seen.stamp)
+            })
+            .map_or_else(
+                || read_saved(&path, campaign).is_ok_and(|run| run.id == id),
+                |seen| seen.id == Some(id),
+            )
         {
             found.push(path);
         }
     }
+    resolve_run(directory, id, found)
+}
+
+pub(crate) fn resolve_run(
+    directory: &Path,
+    id: Uuid,
+    found: Vec<PathBuf>,
+) -> Result<PathBuf, FindRunFault> {
     match found.as_slice() {
         [path] => Ok(path.clone()),
         [] => Err(FindRunFault::File(format!(

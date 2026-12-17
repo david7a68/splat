@@ -8,16 +8,33 @@
 //! own file while it is open, over its own row. The Encounters page, the Session plan and the
 //! Timeline all hold this value, so none of them can scan the rows once for each encounter or
 //! for each frame.
+use crate::encounter_run::{FindRunFault, RunFolderFault};
 use crate::encounter_run::{SavedRunInfo, Standing};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
+/// File facts shared with the plan. An unsettled stamp cannot establish identity.
+pub struct Observation {
+    pub campaign: Uuid,
+    pub stamp: Option<crate::stamp::Stamp>,
+    pub id: Option<Uuid>,
+    pub party: BTreeMap<Uuid, (i64, i64)>,
+    pub print: Option<splat_campaign::file_batch::BytesPrint>,
+}
+pub type Observations = HashMap<PathBuf, Arc<Observation>>;
+
 /// The rows of one list of the run files, newest first, with their index.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SavedRuns {
-    rows: Vec<SavedRunInfo>,
-    index: Index,
+    rows: Arc<[SavedRunInfo]>,
+    index: Arc<Index>,
+    /// An open fight shadows only its own path and ID. Keep the immutable
+    /// disk rows and their positions across changes to this one live row.
+    live: Option<Arc<SavedRunInfo>>,
+    files: Arc<Observations>,
+    fault: Option<RunFolderFault>,
 }
 
 /// Where the rows are, as positions in `SavedRuns::rows`, in its order.
@@ -100,7 +117,58 @@ impl SavedRuns {
                 }
             }
         }
-        Self { rows, index }
+        Self {
+            rows: rows.into(),
+            index: Arc::new(index),
+            ..Default::default()
+        }
+    }
+
+    pub fn observed(mut self, files: Arc<Observations>, fault: Option<RunFolderFault>) -> Self {
+        self.files = files;
+        self.fault = fault;
+        self
+    }
+
+    /// Resolve the last list without touching disk. A duplicate has no winner.
+    pub fn resolve(&self, directory: &Path, id: Uuid) -> Result<PathBuf, FindRunFault> {
+        if let Some(fault) = &self.fault {
+            return Err(FindRunFault::Folder(fault.clone()));
+        }
+        crate::encounter_run::resolve_run(
+            directory,
+            id,
+            self.with_id(id).map(|row| row.path.clone()).collect(),
+        )
+    }
+
+    /// Recheck uniqueness at the action. The caller must still check the chosen bytes.
+    pub fn recheck(
+        &self,
+        directory: &Path,
+        campaign: Uuid,
+        id: Uuid,
+    ) -> Result<PathBuf, FindRunFault> {
+        crate::encounter_run::check_run(directory, campaign, id, &self.files)
+    }
+
+    pub fn observed_file(&self, path: &Path) -> Option<&Observation> {
+        self.files.get(path).map(Arc::as_ref)
+    }
+
+    pub fn party(&self, id: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+        let mut rows = self.with_id(id);
+        let row = rows.next()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        Some(
+            &self
+                .files
+                .get(&row.path)
+                .filter(|file| file.id == Some(id))?
+                .party,
+        )
     }
 
     /// No runs: what a page holds before the runs are read.
@@ -111,27 +179,47 @@ impl SavedRuns {
 
     /// The list found no run file (a file of any standing, readable or not).
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.live.is_none()
     }
 
     pub fn len(&self) -> usize {
         self.rows.len()
+            + usize::from(self.live.as_ref().is_some_and(|live| {
+                self.on_disk(&live.path)
+                    .is_none_or(|row| !covers(live, row))
+            }))
     }
 
     /// Every row, newest first: a walk, and each row it passes is counted.
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        self.disk_rows()
+            .filter(|row| self.live.as_ref().is_none_or(|live| !covers(live, row)))
+            .chain(self.live.as_deref().into_iter().inspect(|_| walked(1)))
+    }
+
+    fn disk_rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
         self.rows.iter().inspect(|_| walked(1))
     }
 
     /// The row read from the file at `path`, as the list found it: what a delete of that file
     /// checks against.
     pub fn at(&self, path: &Path) -> Option<&SavedRunInfo> {
+        let live = self.live.as_deref().filter(|live| live.path == path);
+        self.on_disk(path)
+            .filter(|row| live.is_none_or(|open| !covers(open, row)))
+            .or(live)
+    }
+
+    fn on_disk(&self, path: &Path) -> Option<&SavedRunInfo> {
         self.index.by_path.get(path).map(|&at| &self.rows[at])
     }
 
     /// Each row with the run id `id` (more than one: a sync conflict's copy).
     pub fn with_id(&self, id: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        let live = self.live.as_deref().filter(|live| live.id == Some(id));
         self.at_each(self.index.by_id.get(&id))
+            .filter(move |row| live.is_none_or(|open| !covers(open, row)))
+            .chain(live)
     }
 
     /// The first unfinished row with the run id `id`.
@@ -198,7 +286,10 @@ pub struct RunsNow<'a> {
 impl<'a> RunsNow<'a> {
     /// `open`: the open run as it is now, if one is open and has a file.
     pub fn new(open: Option<SavedRunInfo>, rows: &'a SavedRuns) -> Self {
-        Self { open, rows }
+        Self {
+            open: open.or_else(|| rows.live.as_deref().cloned()),
+            rows,
+        }
     }
 
     /// The open run as it is now, if one is open and has a file.
@@ -208,14 +299,14 @@ impl<'a> RunsNow<'a> {
 
     /// Every row of the list, newest first, the open run's own among them.
     pub fn rows(&self) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
-        self.rows.iter()
+        self.rows.disk_rows()
     }
 
     /// The rows the open run does not stand over: the other fights, as their files have them.
     pub fn beside(&self) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         let open: Option<SavedRunInfo> = self.open.clone();
         self.rows
-            .iter()
+            .disk_rows()
             .filter(move |row| open.as_ref().is_none_or(|open| !covers(open, row)))
     }
 
@@ -247,7 +338,7 @@ impl<'a> RunsNow<'a> {
         let rows = self.rows.index.unfinished.len();
         let covered = open.is_some_and(|open| {
             self.rows
-                .at(&open.path)
+                .on_disk(&open.path)
                 .is_some_and(|row| row.standing == Standing::Unfinished && covers(open, row))
         });
         let open = open.is_some_and(|open| open.standing == Standing::Unfinished);
@@ -356,12 +447,15 @@ impl<'a> RunsNow<'a> {
         self.open
             .as_ref()
             .filter(|open| open.path == path)
-            .or_else(|| self.rows.at(path))
+            .or_else(|| self.rows.on_disk(path))
     }
 
     /// The runs as they stand, as one list: the other rows, newest first, then the open run.
     /// What the Session plan and the Timeline hold, made again only when the runs change.
     pub fn as_they_stand(&self) -> SavedRuns {
-        SavedRuns::new(self.beside().chain(self.open()).cloned().collect())
+        SavedRuns {
+            live: self.open.clone().map(Arc::new),
+            ..self.rows.clone()
+        }
     }
 }

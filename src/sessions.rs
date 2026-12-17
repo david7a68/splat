@@ -3226,8 +3226,11 @@ pub struct RecordedRewards {
 type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<RecordedRewards>>;
 
 fn listed_loot(text: &str) -> ListedLoot {
-    outline(text)
-        .blocks
+    listed_blocks(outline(text).blocks)
+}
+
+fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
+    blocks
         .into_iter()
         .map(|block| {
             let loot = block.loot.into_iter().map(str::to_owned).collect();
@@ -4552,6 +4555,14 @@ mod tests {
             );
             folder.remember().unwrap();
             scan(&mut folder);
+            let before = folder_read::file_reads();
+            let book = crate::timeline::Book::default();
+            let _ = folder.prior_xp(ids[size - 1], &book);
+            assert_eq!(
+                folder_read::file_reads(),
+                before,
+                "inheriting XP reads no earlier notes at {size} sessions"
+            );
             let changed = dir.path().join("Session 7.md");
             fs::write(&changed, note_text(ids[7], 7, "Ford at night")).unwrap();
             scan(&mut folder);

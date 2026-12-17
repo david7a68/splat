@@ -3284,18 +3284,18 @@ impl Sessions {
         plan: &Plan<'_>,
     ) -> Option<(String, FightBlockView)> {
         let open = self.open_event.clone()?;
-        let event = book.events().iter().find(|event| event.id == open)?;
+        let event = book.events().get(book.position(&open)?)?;
         let run = event.run?;
         if plan.open_run == Some(run) {
             return None;
         }
-        let path = self.keep_fight(run, plan);
-        let (_, _, result, _) = self.fight.as_ref()?;
-        let view = match result {
+        self.keep_fight(run, plan);
+        let fight = self.fight.as_ref()?;
+        let view = match &fight.result {
             Err(fault) => FightBlockView::Fault(Box::new(super::plan::fight_fault_line(fault))),
             Ok(summary) => FightBlockView::Ended {
                 cells: super::plan::fight_cells(summary, plan.party),
-                path,
+                path: fight.path(),
                 log: self.show_fight_log.then(|| summary.log.clone()),
             },
         };

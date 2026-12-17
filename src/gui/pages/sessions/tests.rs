@@ -1086,6 +1086,14 @@ fn plain_evening_states() {
         "its players' final HP show, each with its whole line: {names:?}"
     );
     shell.capture("plain-evening__04-session-last: played fight open__1200x800");
+    shell.settle();
+    let reads = splat_campaign::encounter_run::body_reads();
+    shell.frame_cost(3);
+    assert_eq!(
+        splat_campaign::encounter_run::body_reads(),
+        reads,
+        "an expanded fight reads no run bodies on redraw"
+    );
     shell.click("Log");
     assert!(
         shell.read_app(|app| app.sessions.gv_fight_log_open()),
@@ -1127,6 +1135,54 @@ fn plain_evening_states() {
     assert!(
         bounds.top() >= frame.top() && bounds.bottom() <= frame.bottom(),
         "the caret {bounds:?} is in view in {frame:?}"
+    );
+    // A sync edits the same file, then leaves two files with its ID.
+    let path = shell.read_app(|app| {
+        app.encounters
+            .saved_runs()
+            .iter()
+            .find(|row| row.encounter == PLAIN_PLAYED)
+            .unwrap()
+            .path
+            .clone()
+    });
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let brannoch = file["state"]["participants"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["name"] == "Brannoch Vale")
+        .unwrap();
+    brannoch["hp"] = 57.into();
+    std::fs::write(&path, file.to_string()).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    assert!(
+        crate::gui::kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with("Brannoch Vale: 57/62 HP")),
+        "the same file has new HP"
+    );
+    let twin = path.with_file_name("Twin.json");
+    std::fs::copy(&path, &twin).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    assert!(
+        shell.has_text(|words| words.contains("Several files use run")),
+        "name the ambiguous fight"
+    );
+    std::fs::remove_file(twin).unwrap();
+    shell.update_app(|app| app.check_files());
+    shell.settle();
+    let reads = splat_campaign::encounter_run::body_reads();
+    shell.show_page(Page::Campaign);
+    shell.show_page(Page::Sessions);
+    shell.settle();
+    assert_eq!(
+        splat_campaign::encounter_run::body_reads(),
+        reads,
+        "switching pages reads no run bodies"
     );
     new_session(&mut shell, "The Shrine");
     assert!(

@@ -304,21 +304,22 @@ impl Options {
         catalogue: &Catalogue,
         closure: &Closure,
     ) -> Result<Self, String> {
-        let folder = match entry
+        let raw = entry
             .fields
             .get("splat_run_storage")
             .and_then(|v| v.get("directory"))
-        {
-            Some(v) => v.as_str().ok_or("Run directory must be text.")?.into(),
-            None => CombatFolder::Runs.default_name().into(),
-        };
+            .cloned()
+            .unwrap_or_else(|| CombatFolder::Runs.default_name().into());
+        let problem = run_directory(raw.as_str().unwrap_or_default(), campaign)
+            .err()
+            .map(|why| format!("Campaign.md: {why}"));
+        let folder = FolderValue { raw, problem };
         let mut result = Self {
             folder,
             encounter_folder: CombatFolder::Encounters.read_note(entry, campaign),
             group_folder: CombatFolder::Groups.read_note(entry, campaign),
             ..Default::default()
         };
-        result.directory(campaign)?;
         if let Some(reference) = entry
             .fields
             .get("splat_rule_choices")
@@ -390,30 +391,9 @@ impl Options {
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
         run_directory(self.folder.as_str(), campaign)
     }
-    /// Existing run files that a folder change would hide, including unreadable saves.
-    pub fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
-        runs_left(&old.directory(campaign)?, &self.directory(campaign)?)
-    }
-
-    /// Stage every save without replacing a file, then change the folder (`move_runs`).
-    pub fn move_runs_and_save(
-        &self,
-        old: &Self,
-        campaign: &Campaign,
-        baseline: &str,
-    ) -> Result<Option<String>, String> {
-        move_runs(
-            self.folder.as_str(),
-            old.folder.as_str(),
-            campaign,
-            baseline,
-        )
-    }
-
     /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
     /// holds it. A sync warning travels with the committed settings.
     pub fn save(&self, campaign: &Campaign, baseline: &str) -> Result<Option<String>, String> {
-        self.directory(campaign)?;
         let document = document_at(campaign, baseline)?;
         let entry = Entry::parse(&document.path, &document.text)?;
         let relative = "Rules/Encounter Initiative.md";
@@ -496,13 +476,15 @@ impl Options {
                 choices.remove(inspiration::CHOICE);
             }
         }
-        let mut fields = vec![
-            ("splat_rule_choices", Some(choices.into())),
-            (
+        let mut fields = vec![("splat_rule_choices", Some(choices.into()))];
+        // A rule edit must not rewrite a bad folder field, including a non-text value.
+        if self.folder.problem().is_none() {
+            self.directory(campaign)?;
+            fields.push((
                 "splat_run_storage",
                 Some(run_storage(self.folder.as_str())?),
-            ),
-        ];
+            ));
+        }
         // The in-play list changes only when a switch changed, so a campaign with no house rule
         // note gains no key.
         if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
@@ -568,7 +550,7 @@ pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, Strin
 }
 
 /// The run files in `from` that a change to `to` would hide, including unreadable saves.
-pub fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
     if from == to
         || !from
             .try_exists()
@@ -576,7 +558,7 @@ pub fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
     {
         return Ok(Vec::new());
     }
-    if to.exists() && fs::canonicalize(from).ok() == fs::canonicalize(to).ok() {
+    if same_folder(from, to) {
         return Ok(Vec::new());
     }
     fs::read_dir(from)
@@ -597,23 +579,67 @@ pub fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
         .map(|files| files.into_iter().flatten().collect())
 }
 
-/// The run folder's move: stage every save without replacing a file, and change the folder
-/// (`save_folder`) only after all copies exist.
-pub fn move_runs(
+pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
+    from == to
+        || fs::canonicalize(to)
+            .is_ok_and(|target| fs::canonicalize(from).is_ok_and(|old| old == target))
+}
+
+/// Every regular JSON file seen at review. Only verified saves have a print.
+/// The others, including files owned by another campaign, stay where they are.
+#[derive(Default)]
+pub(crate) struct ReviewedRuns(
+    std::collections::BTreeMap<PathBuf, Option<crate::file_batch::BytesPrint>>,
+);
+
+impl ReviewedRuns {
+    pub(crate) fn record(&mut self, path: PathBuf, print: Option<crate::file_batch::BytesPrint>) {
+        self.0.insert(path, print);
+    }
+
+    pub(crate) fn check(&self, from: &Path, target: &Path) -> Result<(), String> {
+        let files = runs_left(from, target)?;
+        if files.len() != self.0.len() || files.iter().any(|file| !self.0.contains_key(file)) {
+            return Err("The run folder changed. Review its files before moving runs.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Stage the reviewed saves without replacing a file, then change the folder.
+pub(crate) fn move_runs(
     folder: &str,
     old: &str,
     campaign: &Campaign,
     baseline: &str,
+    review: &ReviewedRuns,
 ) -> Result<Option<String>, String> {
     let target = run_directory(folder, campaign)?;
-    let files = runs_left(&run_directory(old, campaign)?, &target)?;
+    let source_folder = run_directory(old, campaign)?;
+    review.check(&source_folder, &target)?;
     fs::create_dir_all(&target).map_err(splat_content::file_fault::on_make_folder(&target))?;
     let mut copied = Vec::new();
     let mut copy_warning = None;
     let result = (|| {
-        for source in &files {
+        for (source, print) in &review.0 {
+            let Some(print) = print else {
+                // A sync can put a second claimant under an excluded name.
+                if splat_campaign::encounter_run::read_saved(source, campaign.id).is_ok() {
+                    return Err(format!(
+                        "{} is now a save of this campaign. Review the run folder again.",
+                        source.display()
+                    ));
+                }
+                continue;
+            };
             let destination = target.join(source.file_name().ok_or("Invalid run file name")?);
-            let bytes = fs::read(source).map_err(splat_content::file_fault::on_read(source))?;
+            let bytes = splat_campaign::encounter_run::read_saved_bytes(source)?;
+            if crate::file_batch::BytesPrint::of(&bytes) != *print {
+                return Err(format!(
+                    "{} changed. Review the run folder again.",
+                    source.display()
+                ));
+            }
             // The one write path: a first creation, refused where a file has the path.
             match crate::file_batch::write(&destination, None, &bytes) {
                 crate::file_batch::Written::Done(()) => {}
@@ -632,6 +658,7 @@ pub fn move_runs(
             }
             copied.push((source.clone(), destination, bytes));
         }
+        review.check(&source_folder, &target)?;
         save_folder(CombatFolder::Runs, folder, campaign, baseline).map(|(_, warning)| warning)
     })();
     // Each copy and each source goes only while it holds the bytes this move read
@@ -1116,6 +1143,34 @@ mod tests {
     fn campaign(root: &Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Test", root);
         with_document(campaign)
+    }
+
+    // These staging tests select the exact bytes to exercise rollback independently
+    // of the run parser. The page supplies only rows from the verified index.
+    impl Options {
+        fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
+            runs_left(&old.directory(campaign)?, &self.directory(campaign)?)
+        }
+
+        fn move_runs_and_save(
+            &self,
+            old: &Self,
+            campaign: &Campaign,
+            baseline: &str,
+        ) -> Result<Option<String>, String> {
+            let mut review = ReviewedRuns::default();
+            for path in self.runs_left_in(old, campaign)? {
+                let bytes = fs::read(&path).unwrap();
+                review.record(path, Some(crate::file_batch::BytesPrint::of(&bytes)));
+            }
+            move_runs(
+                self.folder.as_str(),
+                old.folder.as_str(),
+                campaign,
+                baseline,
+                &review,
+            )
+        }
     }
 
     #[test]

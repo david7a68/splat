@@ -3086,10 +3086,12 @@ holds its place in every state; while the folder change leaves saved runs it wai
 (`Choose below to move the runs or not.`), and Move runs and save and Save without moving are the folder warning's
 two choices in the block's messages under it, offered only while no run and no encounter draft locks the folder. A choice's answer
 (a failed move) shows in the frame after its press, as every footer press's does. The warning says the DM
-cannot undo a folder move. Move runs and save copies all files without replacement, saves the settings,
+cannot undo a folder move. Count unreadable files and other campaigns’ saves separately.
+A duplicate ID blocks Move. Move runs and save checks the reviewed names and bytes again.
+It copies only verified runs of this campaign without replacement, saves the settings,
 then removes unchanged originals. If the system cannot confirm a copy or the settings, Splat keeps both
 sets of files and shows the warning. Save without moving leaves files in the old folder. Block
-run-settings saves while a run is open. Folder changes name hidden unfinished runs and their states. A move
+run-settings saves while a run is open. Name Pause for a live fight and Close for Setup and ended fights. Folder changes name hidden unfinished runs and their states. A move
 result gives counts and destination without another Saved label. A moved run has confirmation and `Undo move <fight>`
 until the next note or plan edit.
 

@@ -1412,8 +1412,7 @@ impl Run {
             .fight
             .storage()
             .and_then(|s| s.baseline())
-            .and_then(|bytes| serde_json::from_slice::<super::SavedRun>(bytes).ok())
-            .map_or(0, |saved| saved.state.log.len());
+            .map_or(0, super::FileBytes::log_len);
         let changes: Vec<_> = self
             .fight
             .history()

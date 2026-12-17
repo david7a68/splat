@@ -1374,15 +1374,25 @@ impl Draft {
         self.setup.add_slot(id, party, actor_key())
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
+    #[cfg(test)]
     fn save(
         &mut self,
         campaign: &Campaign,
         modules: &[Module],
     ) -> Result<crate::file_batch::FileAct, ActFault> {
+        self.save_with(campaign, modules, None)
+    }
+
+    fn save_with(
+        &mut self,
+        campaign: &Campaign,
+        modules: &[Module],
+        current: Option<&Snapshot>,
+    ) -> Result<crate::file_batch::FileAct, ActFault> {
         if let Some(reason) = &self.pending_move {
             return Err(reason.clone().into());
         }
-        let snapshot = self.check_now(campaign, modules)?;
+        let snapshot = self.check_now(campaign, modules, current)?;
         let files = disk::Files::for_save(&campaign.path, &snapshot)?;
         self.recovery.check(
             &files,
@@ -1498,16 +1508,45 @@ impl Draft {
     }
     /// Save's and Start's check: read the campaign now and check this draft against that read.
     /// A refusal carries the read, so the page shows what the check saw (`take_refused_read`).
-    fn check_now(&self, campaign: &Campaign, modules: &[Module]) -> Result<Snapshot, ActFault> {
-        let read = FreshRead::make(campaign, modules)?;
-        match self.validate(&read.snapshot) {
-            Ok(()) => Ok(read.snapshot),
+    fn check_now<'a>(
+        &self,
+        campaign: &Campaign,
+        modules: &[Module],
+        current: Option<&'a Snapshot>,
+    ) -> Result<CheckedRoster<'a>, ActFault> {
+        let basis = reading::Basis::begin(reading::Inputs { campaign, modules });
+        let document = CampaignDocument::load_with_modules(campaign, modules)?;
+        let catalogue = Catalogue::load(modules, Some(campaign))?;
+        self.check_roster(campaign, current, basis, document, catalogue)
+    }
+
+    fn check_roster<'a>(
+        &self,
+        campaign: &Campaign,
+        current: Option<&'a Snapshot>,
+        basis: reading::Basis,
+        document: CampaignDocument,
+        catalogue: Arc<Catalogue>,
+    ) -> Result<CheckedRoster<'a>, ActFault> {
+        // Catalogue checks every source generation, the campaign and its modules.
+        // Only the same build can reuse the resolved selection and roster.
+        if let Some(snapshot) = current
+            && snapshot.catalogue.revision() == catalogue.revision()
+            && snapshot.campaign_text == document.text
+            && self.validate(snapshot).is_ok()
+        {
+            return Ok(CheckedRoster::Current(snapshot));
+        }
+        let snapshot = Snapshot::from_catalogue(campaign, document, catalogue)?;
+        match self.validate(&snapshot) {
+            Ok(()) => Ok(CheckedRoster::Fresh(Box::new(snapshot))),
             Err(refusal) => Err(ActFault::Refused {
                 refusal,
-                read: Box::new(read),
+                read: Box::new(FreshRead { snapshot, basis }),
             }),
         }
     }
+
     fn validate(&self, snapshot: &Snapshot) -> Result<(), Invalid> {
         #[cfg(any(test, feature = "test-support"))]
         VALIDATIONS.with(|count| count.set(count.get() + 1));
@@ -2932,6 +2971,21 @@ impl NpcNames {
     }
 }
 
+enum CheckedRoster<'a> {
+    Current(&'a Snapshot),
+    Fresh(Box<Snapshot>),
+}
+
+impl std::ops::Deref for CheckedRoster<'_> {
+    type Target = Snapshot;
+    fn deref(&self) -> &Snapshot {
+        match self {
+            Self::Current(snapshot) => snapshot,
+            Self::Fresh(snapshot) => snapshot,
+        }
+    }
+}
+
 struct Snapshot {
     campaign: Uuid,
     revision: Uuid,
@@ -2954,8 +3008,7 @@ struct Snapshot {
     /// The saved runs as the last read of the run folder found them. Read only through
     /// `Encounters::runs_now`, which puts the open run over its own row.
     runs: runs::Rows,
-    /// Moves to the open run so Pause, the refreshed list and recovery
-    /// copies all use the same observation of unchanged files.
+    /// Pause and recovery copies consult the same index as the list.
     run_index: crate::encounter_run::RunIndex,
     /// The files of the run folder that did not read, by path, from the same read as `runs`
     /// (#1165). None of them is a run row.
@@ -3128,8 +3181,22 @@ impl Snapshot {
     }
 
     fn load(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
+        let mut snapshot = Self::roster(campaign, modules)?;
+        snapshot.load_runs(campaign);
+        Ok(snapshot)
+    }
+
+    fn roster(campaign: &Campaign, modules: &[Module]) -> Result<Self, String> {
         let document = CampaignDocument::load_with_modules(campaign, modules)?;
         let catalogue = Catalogue::load(modules, Some(campaign))?;
+        Self::from_catalogue(campaign, document, catalogue)
+    }
+
+    fn from_catalogue(
+        campaign: &Campaign,
+        document: CampaignDocument,
+        catalogue: Arc<Catalogue>,
+    ) -> Result<Self, String> {
         let closure = catalogue.closure(&document.selections, campaign.id);
         let main_source = crate::content_workspace::builtin_manifest().id;
         let mut creatures: Vec<_> = catalogue
@@ -3305,23 +3372,6 @@ impl Snapshot {
             .chain(&closure.errors)
             .cloned()
             .collect();
-        let directory = options.directory(campaign)?;
-        // Noted before the list is read, so a run saved while it reads is counted.
-        let runs_seen = splat_campaign::changes::Seen::begin([(
-            directory.as_path(),
-            &splat_campaign::changes::ANY,
-        )]);
-        let mut run_index = crate::encounter_run::RunIndex::default();
-        let read = run_index.list(&directory, campaign.id);
-        // A folder the timeline names runs in is not one that was never made.
-        let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
-            && !crate::sessions::folder(campaign)
-                .ok()
-                .and_then(|folder| fs::read_to_string(folder.join("Timeline.md")).ok())
-                .is_some_and(|text| {
-                    text.lines()
-                        .any(|line| line.trim_start().starts_with("run:"))
-                });
         let entry_names = catalogue
             .entries
             .values()
@@ -3352,9 +3402,9 @@ impl Snapshot {
             saved_options: options,
             campaign_text: document.text,
             runs: runs::Rows::default(),
-            run_index,
+            run_index: Default::default(),
             unread_files: Vec::new(),
-            runs_seen,
+            runs_seen: splat_campaign::changes::Seen::begin([]),
             basis: None,
             runs_read: crate::design::memo::Revised::new(()),
             runs_unread: None,
@@ -3375,8 +3425,30 @@ impl Snapshot {
                 .map(|group| (group.path.clone(), model::Preview::group(group))),
         );
         snapshot.groups = groups::GroupList::new(groups, &snapshot.catalogue);
-        snapshot.take_run_list(read, missing);
         Ok(snapshot)
+    }
+
+    fn load_runs(&mut self, campaign: &Campaign) {
+        let directory = self.runs_directory(campaign);
+        self.runs_seen = splat_campaign::changes::Seen::begin(
+            directory
+                .as_deref()
+                .ok()
+                .map(|path| (path, &splat_campaign::changes::ANY)),
+        );
+        let read = directory
+            .map_err(crate::encounter_run::RunFolderFault::Setting)
+            .and_then(|dir| self.run_index.files().list(&dir, campaign.id));
+        // A folder the timeline names runs in is not one that was never made.
+        let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
+            && !crate::sessions::folder(campaign)
+                .ok()
+                .and_then(|folder| fs::read_to_string(folder.join("Timeline.md")).ok())
+                .is_some_and(|text| {
+                    text.lines()
+                        .any(|line| line.trim_start().starts_with("run:"))
+                });
+        self.take_run_list(read, missing);
     }
     /// AB1: the one classification of a run list read, for the first load, a reload and every
     /// refresh. Runs that read replace the list. A folder known not to be there may never have
@@ -3393,11 +3465,12 @@ impl Snapshot {
         self.runs_read.revise(|_| crate::design::memo::Changed::Yes);
         match read {
             Ok(folder) => {
-                self.runs = runs::Rows::new(folder.runs);
+                self.runs = runs::Rows::new(folder.runs)
+                    .observed(self.run_index.files().observations(), None);
                 self.unread_files = folder.unread;
             }
             Err(error) => {
-                self.runs = runs::Rows::default();
+                self.runs = runs::Rows::default().observed(Default::default(), Some(error.clone()));
                 self.unread_files = Vec::new();
                 if missing {
                     self.runs_missing = Some(error);
@@ -3913,7 +3986,7 @@ impl FreshRead {
         // from it: its basis no longer holds then, and the idle page reads again.
         let basis = reading::Basis::begin(reading::Inputs { campaign, modules });
         Ok(Self {
-            snapshot: Snapshot::load(campaign, modules)?,
+            snapshot: Snapshot::roster(campaign, modules)?,
             basis,
         })
     }
@@ -4092,8 +4165,8 @@ pub enum FooterPress {
     UndoPackageChoice,
     /// Rules and runs: the run folder warning's choices (ruling M4). `Save run settings` waits
     /// in its place while the folder change leaves saved runs.
-    MoveRuns,
-    SaveWithoutMoving,
+    MoveRuns(design::memo::Revision),
+    SaveWithoutMoving(design::memo::Revision),
     /// A run settings draft's conflict with the file: the DM keeps their values.
     KeepMine,
 }
@@ -4338,7 +4411,7 @@ pub struct Encounters {
     /// The runs the run folder draft leaves in the saved folder, for the two folders and the
     /// run list's revision they were read for (`runs_left_now`). A frame with no change reads no
     /// folder and opens no run.
-    runs_left: Option<(RunsLeftKey, Result<RunsLeft, String>)>,
+    runs_left: Option<Preview>,
     /// The house rule note `Make a house rule note` made, for its Undo
     /// (`KeptResult::HouseRuleMade`).
     made_rule: Option<crate::encounter_settings::MadeRule>,
@@ -5195,6 +5268,10 @@ impl Encounters {
         self.runs_now().as_they_stand()
     }
 
+    pub fn saved_party(&self, run: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+        self.snapshot.as_ref()?.runs.party(run)
+    }
+
     /// Every encounter the campaign has, for a session's plan.
     /// Row 123: which read of the campaign's encounters and groups this is. It changes when
     /// they are read again or a saved encounter changes them, so a copy of their names is made
@@ -5944,7 +6021,7 @@ impl Encounters {
             self.run_path(&path, active, modules);
         } else {
             // This draft is not the open one, so no refusal watch follows it: its words fail.
-            let act = match draft.save(active, modules) {
+            let act = match draft.save_with(active, modules, self.snapshot.as_ref()) {
                 Ok(act) => act,
                 Err(error) => {
                     self.fail(error.into_text());
@@ -6206,8 +6283,8 @@ impl Encounters {
     /// (`Run::hold_file`), so its own saves are no news to the list.
     fn install_run(&mut self, mut run: crate::encounter_run::Run) {
         run.hold_file(InWindow(()));
-        if let Some(snapshot) = &mut self.snapshot {
-            run.run_index = std::mem::take(&mut snapshot.run_index);
+        if let Some(snapshot) = &self.snapshot {
+            run.run_index = snapshot.run_index.clone();
         }
         self.run = Some(run);
     }
@@ -6292,7 +6369,7 @@ impl Encounters {
             self.refused(error);
             return;
         }
-        let outcome = draft.save(active, modules);
+        let outcome = draft.save_with(active, modules, self.snapshot.as_ref());
         draft.groups_written = false;
         match outcome {
             Ok(act) => {
@@ -6453,9 +6530,34 @@ impl Encounters {
     /// What every new read does before it becomes the list (`land`, `reload_snapshot`): a
     /// refresh keeps the old read's creature names, and the run settings drafts drop the edits
     /// the file now holds. The saved settings and the manifest's text are the new read's.
-    fn take_read(&mut self, snapshot: &mut Snapshot, keep_names: bool) {
-        if let Some(run) = &mut self.run {
-            run.run_index = std::mem::take(&mut snapshot.run_index);
+    fn take_read(&mut self, snapshot: &mut Snapshot, keep_names: bool, campaign: &Campaign) {
+        if let Some(old) = &mut self.snapshot
+            && old.campaign == campaign.id
+            && old
+                .basis
+                .as_ref()
+                .is_none_or(|basis| basis.campaign.path == campaign.path)
+            && old.runs_directory(campaign) == snapshot.runs_directory(campaign)
+        {
+            // Content reads do not own the latest fight list. Keep the live generation,
+            // including a Pause, repair or Undo that landed while this read was in flight.
+            std::mem::swap(&mut old.runs, &mut snapshot.runs);
+            std::mem::swap(&mut old.unread_files, &mut snapshot.unread_files);
+            std::mem::swap(&mut old.runs_seen, &mut snapshot.runs_seen);
+            std::mem::swap(&mut old.runs_read, &mut snapshot.runs_read);
+            std::mem::swap(&mut old.runs_missing, &mut snapshot.runs_missing);
+            std::mem::swap(&mut old.runs_unread, &mut snapshot.runs_unread);
+            std::mem::swap(&mut old.run_index, &mut snapshot.run_index);
+        } else if snapshot.run_index.files().is_empty()
+            && snapshot.runs_unread.is_none()
+            && snapshot.runs_missing.is_none()
+        {
+            snapshot.load_runs(campaign);
+        }
+        if let Some(run) = &mut self.run
+            && !snapshot.run_index.files().is_empty()
+        {
+            run.run_index = snapshot.run_index.clone();
         }
         if keep_names && let Some(old) = &self.snapshot {
             snapshot.keep_known_names(old);
@@ -6472,7 +6574,11 @@ impl Encounters {
         } = landed;
         match result {
             Ok(mut snapshot) => {
-                self.take_read(&mut snapshot, kind == reading::Kind::Refresh);
+                self.take_read(
+                    &mut snapshot,
+                    kind == reading::Kind::Refresh,
+                    &basis.campaign,
+                );
                 snapshot.basis = Some(basis);
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
@@ -6512,13 +6618,18 @@ impl Encounters {
     /// were read (a run closed or let its file go, a save deleted or put back, a recovery
     /// copy), they are read again now. A quiet frame compares two counts.
     fn follow_run_folder(&mut self) {
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.runs_seen.holds())
+        let copied = self.run.as_mut().and_then(|run| {
+            run.copied.take().filter(|seen| seen.holds())?;
+            run.path().map(std::path::Path::to_owned)
+        });
+        if (copied.is_some()
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.runs_seen.holds()))
             && let Some(active) = self.active.clone()
         {
-            self.read_runs_again(&active);
+            self.read_run_list(&active, copied.as_deref());
         }
     }
     /// Read the campaign again now: a row must not show a new creature as unavailable.
@@ -6559,10 +6670,10 @@ impl Encounters {
             mut snapshot,
             basis,
         } = read;
-        snapshot.basis = Some(basis);
         // The saved settings and the manifest's text are this read's; the DM's drafts stay
         // where they live (`take_read`).
-        self.take_read(&mut snapshot, keep_names);
+        self.take_read(&mut snapshot, keep_names, &basis.campaign);
+        snapshot.basis = Some(basis);
         // Every new snapshot, however it was read, says the same about the run folder.
         self.note_run_folder(&mut snapshot);
         self.snapshot = Some(snapshot);
@@ -6697,7 +6808,7 @@ impl Encounters {
         if fresh.baseline != draft.baseline {
             return Err("The encounter changed on disk. Reload it before running.".into());
         }
-        let snapshot = fresh.check_now(campaign, modules)?;
+        let snapshot = fresh.check_now(campaign, modules, self.snapshot.as_ref())?;
         let mut rows = Vec::new();
         // The participants the rows before this one make (`encounter_run::keyed`).
         let mut placed = 0usize;
@@ -6783,7 +6894,7 @@ impl Encounters {
         run.configure_storage(
             campaign.id,
             &snapshot.runs_directory(campaign)?,
-            snapshot.saved_options.rules.initiative,
+            snapshot.saved_options.rules.initiative.clone(),
         )?;
         run.guard_campaign(&campaign.path);
         if fresh.setup.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
@@ -6840,17 +6951,15 @@ impl Encounters {
     /// The DM closed the run on the Run page: it goes, and the list reads its
     /// runs again.
     pub fn close_shown_run(&mut self, active: &Campaign, pending_forms: bool) {
-        let Some(mut run) = self.run.take() else {
+        let Some(run) = self.run.take() else {
             return;
         };
         // A setup nobody touched holds nothing. It would only be a line to remove later.
         let fault = run.remove_untouched_setup(pending_forms);
-        if let Some(snapshot) = &mut self.snapshot {
-            snapshot.run_index = std::mem::take(&mut run.run_index);
-        }
         // Release the live file before the list notes its change count.
+        let closed = run.path().map(std::path::Path::to_owned);
         drop(run);
-        self.read_runs_again(active);
+        self.read_run_list(active, closed.as_deref());
         if let Some(error) = fault {
             self.fail(error);
         }
@@ -6880,6 +6989,10 @@ impl Encounters {
         self.reload_snapshot(active, modules);
     }
     pub fn read_runs_again(&mut self, active: &Campaign) {
+        self.read_run_list(active, None);
+    }
+
+    fn read_run_list(&mut self, active: &Campaign, written: Option<&std::path::Path>) {
         let Some(mut s) = self.snapshot.take() else {
             return;
         };
@@ -6891,15 +7004,23 @@ impl Encounters {
                 .ok()
                 .map(|directory| (directory, &splat_campaign::changes::ANY)),
         );
-        let index = self
-            .run
-            .as_mut()
-            .map_or(&mut s.run_index, |run| &mut run.run_index);
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
-            .and_then(|dir| index.list(&dir, active.id));
-        let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)));
-        s.take_run_list(read, missing);
+            .and_then(|dir| {
+                let mut files = s.run_index.files();
+                match written {
+                    Some(path) => files.after_write(&dir, active.id, path).map(Some),
+                    None => files.changes(
+                        &dir,
+                        active.id,
+                        s.runs_unread.is_some() || s.runs.is_empty(),
+                    ),
+                }
+            });
+        if let Some(read) = read.transpose() {
+            let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)));
+            s.take_run_list(read, missing);
+        }
         self.note_run_folder(&mut s);
         self.snapshot = Some(s);
         // The new list is read now, between polls: its revision is published now too, so what
@@ -7549,8 +7670,8 @@ impl Encounters {
             FooterPress::ChooseFolder
             | FooterPress::EditHouseRule
             | FooterPress::ReplaceMissing(_)
-            | FooterPress::MoveRuns
-            | FooterPress::SaveWithoutMoving
+            | FooterPress::MoveRuns(_)
+            | FooterPress::SaveWithoutMoving(_)
             | FooterPress::KeepMine => {}
         }
     }
@@ -7976,7 +8097,9 @@ impl Encounters {
             return Err(changed.to_owned());
         }
         draft.setup.repeatable = true;
-        let act = draft.save(active, modules).map_err(ActFault::into_text)?;
+        let act = draft
+            .save_with(active, modules, self.snapshot.as_ref())
+            .map_err(ActFault::into_text)?;
         let warning = act.warning().map(str::to_owned);
         let id = Removal(id);
         let kept = KeptReady {
@@ -8428,59 +8551,52 @@ impl Encounters {
         }
     }
 
-    /// The runs the folder draft leaves in the saved folder (`runs_left`): read again only when
-    /// one of the two folders or the run list changed, so a frame with no change reads no folder
-    /// and opens no run. A commit reads the folder again itself. `None` before the settings are
-    /// read.
-    fn runs_left_now(&mut self, active: &Campaign) -> Option<&Result<RunsLeft, String>> {
+    /// A destination edit changes neither the source nor the files the DM reviewed.
+    fn runs_left_now(&mut self, active: &Campaign) -> Option<Result<Arc<RunsLeft>, String>> {
         let snapshot = self.snapshot.as_ref()?;
         let saved = &snapshot.saved_options.folder;
-        let from = crate::encounter_settings::run_directory(saved.as_str(), active);
-        let to = crate::encounter_settings::run_directory(
-            self.settings
-                .folder(CombatFolder::Runs)
-                .draft
-                .shown(saved)
-                .as_str(),
-            active,
-        );
-        let key = (
-            from.clone().ok(),
-            to.clone().ok(),
-            snapshot.runs_read.revision(),
-        );
-        if self.runs_left.as_ref().is_none_or(|(seen, _)| *seen != key) {
+        let draft = &self.settings.folder(CombatFolder::Runs).draft;
+        if draft.is_empty() {
+            return None;
+        }
+        let words = draft.shown(saved).as_str();
+        let key = (words.to_owned(), snapshot.runs_read.revision());
+        if let Some((seen, result)) = &self.runs_left
+            && seen == &key
+        {
+            return Some((**result).clone());
+        }
+        let result = (|| {
+            let target = crate::encounter_settings::run_directory(words, active)?;
+            if target.is_file() {
+                return Err("Choose a folder for saved runs, not a file.".to_owned());
+            }
+            let Ok(source) = snapshot.runs_directory(active) else {
+                return Ok(Arc::new(RunsLeft::default()));
+            };
+            if crate::encounter_settings::same_folder(&source, &target) {
+                return Ok(Arc::new(RunsLeft::default()));
+            }
+            // A missing directory leaves no files to move. The list still
+            // explains if it had saves, and Save rechecks for new arrivals.
+            if let Some(fault) = &snapshot.runs_unread
+                && !matches!(fault, crate::encounter_run::RunFolderFault::Missing(_))
+            {
+                return Err(fault.message());
+            }
+            if let Some(((_, revision), preview)) = &self.runs_left
+                && *revision == key.1
+                && let Ok(review) = &**preview
+                && review.has_files()
+            {
+                return Ok(review.clone());
+            }
             #[cfg(any(test, feature = "test-support"))]
             RUNS_LEFT_READS.with(|reads| reads.set(reads.get() + 1));
-            let left = from
-                .and_then(|from| to.and_then(|to| crate::encounter_settings::runs_left(&from, &to)))
-                .map(|files| {
-                    // A file that does not read may hold an unfinished fight or not: its count
-                    // is said apart (#1165).
-                    let (mut runs, mut unread) = (Vec::new(), 0);
-                    for path in &files {
-                        match crate::encounter_run::RunFile::read(path, active.id) {
-                            crate::encounter_run::RunFile::Read(run) => {
-                                if !run.state_words(true).starts_with("Ended") {
-                                    runs.push(run);
-                                }
-                            }
-                            crate::encounter_run::RunFile::Unread(_) => unread += 1,
-                        }
-                    }
-                    RunsLeft {
-                        files: files.len(),
-                        unfinished: runs.len(),
-                        unread,
-                        single: runs
-                            .first()
-                            .filter(|_| files.len() == 1)
-                            .map(|run| format!("{} ({})", run.name, run.state_words(true))),
-                    }
-                });
-            self.runs_left = Some((key, left));
-        }
-        self.runs_left.as_ref().map(|(_, left)| left)
+            Ok(Arc::new(RunsLeft::review(snapshot)))
+        })();
+        self.runs_left = Some((key, design::memo::Revised::new(result.clone())));
+        Some(result)
     }
 
     /// Each folder shows its own Undo, conflict and save result. Only runs can move.
@@ -8505,7 +8621,7 @@ impl Encounters {
             messages.kept(shown.outcome(frame, |_| folder_discarded(kind)));
         }
         let left = if kind == CombatFolder::Runs {
-            self.runs_left_now(active).cloned()
+            self.runs_left_now(active)
         } else {
             None
         };
@@ -8515,47 +8631,67 @@ impl Encounters {
         let value = kind.value(&snapshot.saved_options);
         let saved = value.as_str();
         let folder = self.settings.folder(kind);
+        if let Some(Err(problem)) = &left {
+            messages.outcome(design::outcome::FaultMessage::new(&EncounterFault::Failed(
+                problem.clone(),
+            )));
+        }
         if let Some(Ok(left)) = &left
-            && left.files > 0
+            && left.has_files()
         {
-            let words = match &left.single {
-                Some(run) => format!(
-                    "{run} stays in {saved}. From the new folder, Splat will not show it or resume it."
-                ),
-                None => {
-                    let unknown = match left.unread {
-                        0 => String::new(),
-                        1 => " Splat cannot read 1, so whether it is unfinished is unknown."
-                            .to_owned(),
-                        n => format!(
-                            " Splat cannot read {n}, so whether they are unfinished is unknown."
-                        ),
-                    };
-                    format!(
-                        "{} {} in {saved}. {} {} unfinished.{unknown} From the new folder, Splat will not show these runs or resume them.",
-                        design::count(left.files, "saved run", "saved runs"),
-                        if left.files == 1 { "stays" } else { "stay" },
-                        left.unfinished,
-                        if left.unfinished == 1 { "is" } else { "are" }
-                    )
+            let mut words = left.single.clone().unwrap_or_else(|| {
+                format!(
+                    "{} in {saved}. {} {} unfinished.",
+                    design::count(left.files, "saved run", "saved runs"),
+                    left.unfinished,
+                    if left.unfinished == 1 { "is" } else { "are" }
+                )
+            });
+            match left.unread {
+                0 => (),
+                1 => {
+                    words.push_str(" Splat cannot read 1, so whether it is unfinished is unknown.")
                 }
-            };
-            // M4: the warning's two choices are the folder's commit while it leaves
-            // runs; none while a run or the open encounter locks the folder (the save row
-            // says why).
-            let mut warning = design::outcome::FaultMessage::new(&EncounterFault::RunsLeft(
-                format!("{words} You cannot undo a move."),
+                n => words.push_str(&format!(
+                    " Splat cannot read {n}, so whether they are unfinished is unknown."
+                )),
+            }
+            if left.foreign > 0 {
+                words.push_str(&format!(
+                    " Other campaigns own {}.",
+                    design::count(left.foreign, "file", "files")
+                ));
+            }
+            if left.foreign + left.unread > 0 {
+                words.push_str(" These files stay here.");
+            }
+            if left.duplicate {
+                words.push_str(" Resolve duplicate run IDs before moving runs.");
+            } else if left.files > 0 {
+                words.push_str(
+                    " Move runs and save transfers this campaign’s runs. You cannot undo a move.",
+                );
+            }
+            words.push_str(&format!(
+                " Save without moving leaves all files in {saved}. Splat will no longer list them."
             ));
-            if !run_open && !draft_open && !folder.draft.conflict(value) {
-                for (words, press) in [
-                    ("Move runs and save", FooterPress::MoveRuns),
-                    ("Save without moving", FooterPress::SaveWithoutMoving),
-                ] {
+            let mut warning = design::outcome::FaultMessage::new(&EncounterFault::RunsLeft(words));
+            if !run_open
+                && !draft_open
+                && !folder.draft.conflict(value)
+                && let Some((_, preview)) = &self.runs_left
+            {
+                let revision = preview.revision();
+                if left.files > 0 && !left.duplicate {
                     warning = warning.choice(design::outcome::Choice::new(
-                        design::outcome::MessageChoice::Choice(words),
-                        press,
+                        design::outcome::MessageChoice::Choice("Move runs and save"),
+                        FooterPress::MoveRuns(revision),
                     ));
                 }
+                warning = warning.choice(design::outcome::Choice::new(
+                    design::outcome::MessageChoice::Choice("Save without moving"),
+                    FooterPress::SaveWithoutMoving(revision),
+                ));
             }
             messages.outcome(warning);
         }
@@ -8587,26 +8723,66 @@ impl Encounters {
     }
 }
 
-/// The runs a folder change leaves in the saved folder, as its warning says them.
-#[derive(Clone, Debug, PartialEq)]
+/// The source list and the exact verified subset the warning offers to move.
+#[derive(Default)]
 struct RunsLeft {
-    /// Run files, unreadable saves included.
     files: usize,
-    /// The runs among them that have not ended.
     unfinished: usize,
-    /// The files among them that do not read as a run.
     unread: usize,
-    /// The one run, `<name> (<state>)`, when it is the only file and it has not ended.
+    foreign: usize,
+    duplicate: bool,
     single: Option<String>,
+    reviewed: crate::encounter_settings::ReviewedRuns,
 }
 
-/// What `RunsLeft` was read for: the saved folder, the draft's folder, and the run list's
-/// revision.
-type RunsLeftKey = (
-    Option<std::path::PathBuf>,
-    Option<std::path::PathBuf>,
-    crate::design::memo::Revision,
+impl RunsLeft {
+    fn has_files(&self) -> bool {
+        self.files + self.unread + self.foreign > 0
+    }
+
+    fn review(snapshot: &Snapshot) -> Self {
+        let mut left = Self::default();
+        for row in snapshot.runs.iter() {
+            let print = snapshot
+                .runs
+                .observed_file(&row.path)
+                .and_then(|file| file.print);
+            left.reviewed.record(row.path.clone(), print);
+            if print.is_none() {
+                left.unread += 1;
+                continue;
+            }
+            left.files += 1;
+            if row.standing == crate::encounter_run::Standing::Unfinished {
+                left.unfinished += 1;
+            }
+            if snapshot.runs.len() == 1 && snapshot.unread_files.is_empty() {
+                let state = row.label.split(" · Last: ").next().unwrap_or(&row.label);
+                left.single = Some(format!("{} ({state}).", row.encounter));
+            }
+            left.duplicate |= row
+                .id
+                .is_some_and(|id| snapshot.runs.with_id(id).nth(1).is_some());
+        }
+        for file in &snapshot.unread_files {
+            if file.cause == crate::encounter_run::UnreadCause::NotAFile {
+                continue;
+            }
+            left.reviewed.record(file.path.to_path_buf(), None);
+            match file.cause {
+                crate::encounter_run::UnreadCause::Foreign => left.foreign += 1,
+                _ => left.unread += 1,
+            }
+        }
+        left
+    }
+}
+
+type Preview = (
+    RunsLeftKey,
+    design::memo::Revised<Result<Arc<RunsLeft>, String>>,
 );
+type RunsLeftKey = (String, crate::design::memo::Revision);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -8880,6 +9056,226 @@ mod tests {
         (run.path().unwrap().to_owned(), run.id())
     }
 
+    #[test]
+    fn roster_at_scale_reuses_the_same_read_without_listing_history() {
+        let (_dir, active) = temp_campaign(campaign);
+        let mut draft = Draft::new();
+        draft.name = "Guard duty".into();
+        draft.add(stat_creature(&active.path, "Guard", 12), false);
+        let mut catalogue = Catalogue::load(&[], Some(&active)).unwrap();
+        let model = catalogue
+            .entries
+            .values()
+            .find(|entry| !entry.private)
+            .unwrap()
+            .clone();
+        let edited = Arc::make_mut(&mut catalogue);
+        for at in 0..100_000 {
+            let id = Uuid::from_u128((1 << 112) + at);
+            let mut entry = model.clone();
+            entry.entry.id = id;
+            entry.entry.name = format!("Marker {at}");
+            entry.entry.path = format!("Entries/Marker {at}.md");
+            entry.entry.key = Some(format!("marker-{at}"));
+            edited.entries.insert(id, entry);
+        }
+        let document = || CampaignDocument::load(&active).unwrap();
+        let snapshot = Snapshot::from_catalogue(&active, document(), catalogue.clone()).unwrap();
+        let basis = reading::Basis::begin(reading::Inputs {
+            campaign: &active,
+            modules: &[],
+        });
+        let checked = draft
+            .check_roster(&active, Some(&snapshot), basis, document(), catalogue)
+            .unwrap();
+        assert!(
+            matches!(checked, CheckedRoster::Current(_)),
+            "one participant reuses the 100000-entry roster"
+        );
+    }
+
+    #[test]
+    fn folder_move_requires_the_reviewed_campaign_files() {
+        let (_dir, active) = temp_campaign(campaign);
+        let (path, id) = paused_run(&active, "Bridge");
+        let source = path.parent().unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let mut other = splat_campaign::encounter_run::read_saved(&path, active.id).unwrap();
+        other.campaign = Uuid::new_v4();
+        let foreign = serde_json::to_vec(&other).unwrap();
+        fs::write(source.join("other.json"), &foreign).unwrap();
+        fs::write(source.join("settings.json"), b"{}").unwrap();
+        let mut page = Page::on(&active);
+        page.page.open_saved_run(&path, &active);
+        assert_eq!(
+            page.page.make_house_rule_blocked(),
+            Some("Pause the fight to save run settings."),
+            "live fight names Pause"
+        );
+        page.page
+            .run_mut()
+            .unwrap()
+            .apply(crate::encounter_run::Command::End("Won".into()))
+            .unwrap();
+        assert_eq!(
+            page.page.make_house_rule_blocked(),
+            Some("Close the fight to save run settings."),
+            "ended fight names Close"
+        );
+        page.page.close_shown_run(&active, false);
+        page.page.set_folder(CombatFolder::Runs, "Moved");
+        let press = |page: &mut Page| {
+            page.page
+                .folder_lines(CombatFolder::Runs, &active)
+                .into_iter()
+                .find_map(|line| {
+                    let at = line
+                        .choices
+                        .iter()
+                        .position(|choice| choice.words == "Move runs and save")?;
+                    line.press_choice(at)
+                })
+                .expect("move choice")
+        };
+        let act = |page: &mut Page, press| {
+            page.page
+                .folder_press(CombatFolder::Runs, &active, &page.campaigns, press);
+        };
+        let stale = press(&mut page);
+        page.page.set_folder(CombatFolder::Runs, "Changed target");
+        let _current = press(&mut page);
+        act(&mut page, stale);
+        assert!(
+            page.page.folder_unsaved(CombatFolder::Runs),
+            "a stale choice cannot approve a new destination"
+        );
+        page.page.set_folder(CombatFolder::Runs, "Moved");
+        let first = press(&mut page);
+        let ended = fs::read(&path).unwrap();
+        let twin = source.join("late.json");
+        fs::write(&twin, &bytes).unwrap();
+        act(&mut page, first);
+        assert!(
+            page.page.folder_unsaved(CombatFolder::Runs),
+            "a late file requires another review"
+        );
+        assert!(
+            page.page.saved_runs().resolve(source, id).is_err(),
+            "a duplicate has no winner"
+        );
+        assert_eq!(fs::read(&path).ok(), Some(ended), "keep the ended fight");
+        assert_eq!(
+            fs::read(&twin).ok(),
+            Some(bytes.clone()),
+            "keep the paused twin"
+        );
+        let lines = page.page.folder_lines(CombatFolder::Runs, &active);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.words.contains("Resolve duplicate run IDs")),
+            "explain the duplicate"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.words.contains("Other campaigns own 1 file")),
+            "identify the foreign save"
+        );
+        fs::remove_file(&twin).unwrap();
+        page.page.read_runs_again(&active);
+        // The list of names stays the same, but one unknown is now a claimant.
+        let changed = press(&mut page);
+        fs::write(source.join("settings.json"), &bytes).unwrap();
+        act(&mut page, changed);
+        assert!(
+            page.page.folder_unsaved(CombatFolder::Runs),
+            "an unknown now claims this run"
+        );
+        fs::write(source.join("settings.json"), b"{}").unwrap();
+        page.page.read_runs_again(&active);
+        let second = press(&mut page);
+        other.campaign = active.id;
+        other.name = "Changed".into();
+        fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        act(&mut page, second);
+        assert!(
+            page.page.folder_unsaved(CombatFolder::Runs),
+            "a replaced save requires another review"
+        );
+        let third = press(&mut page);
+        act(&mut page, third);
+        let moved = active.path.join("Moved").join(path.file_name().unwrap());
+        assert_eq!(
+            fs::read(moved).ok(),
+            Some(serde_json::to_vec(&other).unwrap()),
+            "move the verified save"
+        );
+        assert!(!path.exists(), "remove the unchanged original");
+        assert_eq!(
+            fs::read(source.join("other.json")).ok(),
+            Some(foreign),
+            "keep foreign saves"
+        );
+        assert_eq!(
+            fs::read(source.join("settings.json")).ok(),
+            Some(b"{}".to_vec()),
+            "keep unknown files"
+        );
+    }
+
+    #[test]
+    fn a_bad_run_folder_leaves_the_other_settings_available() {
+        let (_dir, active) = temp_campaign(campaign);
+        let manifest = active.path.join("Campaign.md");
+        let text = fs::read_to_string(&manifest).unwrap().replacen(
+            "splat_schema: 2",
+            "splat_schema: 2\nsplat_run_folder: ../Runs",
+            1,
+        );
+        fs::write(&manifest, text).unwrap();
+        let mut page = Encounters {
+            active: Some(active.clone()),
+            ..Default::default()
+        };
+        page.refresh_now(&active, &[]);
+        assert_eq!(
+            page.folder(CombatFolder::Runs),
+            Some("../Runs"),
+            "retain the saved path for repair"
+        );
+        assert_eq!(
+            page.folder(CombatFolder::Groups),
+            Some("Encounter Groups"),
+            "groups still load"
+        );
+        page.set_folder(CombatFolder::Runs, "");
+        assert_eq!(
+            page.runs_left_now(&active).unwrap().err().as_deref(),
+            Some("Enter a run folder."),
+            "a blank destination needs a name"
+        );
+        page.set_folder(CombatFolder::Runs, "Fights");
+        page.save_folder(CombatFolder::Runs, &active);
+        // Read in a new editor so an unsaved draft cannot mask a failed repair.
+        let mut page = Encounters {
+            active: Some(active.clone()),
+            ..Default::default()
+        };
+        page.refresh_now(&active, &[]);
+        assert_eq!(
+            page.folder(CombatFolder::Runs),
+            Some("Fights"),
+            "repair without opening an invalid source"
+        );
+        page.set_folder(CombatFolder::Runs, "../Runs");
+        assert_eq!(
+            page.runs_left_now(&active).unwrap().err().as_deref(),
+            Some("Run folders cannot contain “..”."),
+            "identify a bad destination"
+        );
+    }
+
     /// #955: an older background read never lands after a newer state. Each walk-through holds a
     /// read that has its result from before the act, then lets it land.
     #[test]
@@ -8987,6 +9383,7 @@ mod tests {
             run.has_disk_conflict(),
             "the open run meets the synced file"
         );
+        let before_copy = crate::encounter_run::folder_work();
         run.save_as_new_run().unwrap();
         held.release();
         assert_ne!(
@@ -8996,6 +9393,11 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.standing(id), Some(Standing::Ended));
+        assert_eq!(
+            crate::encounter_run::folder_work()[0] - before_copy[0],
+            1,
+            "copy checks the folder only once"
+        );
 
         // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
         // runs after it (a listed run holds nothing): the read lands while the fight goes on.

@@ -59,8 +59,12 @@ impl RunFile {
         let read = read_saved_bytes(path)
             .map_err(|detail| (UnreadCause::Open, detail))
             .and_then(|bytes| {
-                Run::from_bytes(path, bytes, campaign)
-                    .map_err(|detail| (UnreadCause::NotARun, detail))
+                use splat_campaign::encounter_run::{ListedFault, listed_file};
+                let saved = listed_file(path, &bytes, campaign).map_err(|fault| match fault {
+                    ListedFault::Foreign(detail) => (UnreadCause::Foreign, detail),
+                    ListedFault::Invalid(detail) => (UnreadCause::NotARun, detail),
+                })?;
+                Run::from_saved(path, bytes, saved).map_err(|detail| (UnreadCause::NotARun, detail))
             });
         match read {
             Ok((run, _)) => Self::Read(Box::new(run)),
@@ -76,6 +80,8 @@ pub enum UnreadCause {
     Open,
     /// Its bytes are not a run of this campaign that Splat reads.
     NotARun,
+    Foreign,
+    NotAFile,
 }
 
 /// A file in the run folder that does not read (#1165). Its words are made once, at the read:
@@ -101,8 +107,10 @@ impl UnreadRunFile {
             )
             .into();
         let words = match cause {
-            UnreadCause::Open => format!("Splat cannot open {name} in the run folder."),
-            UnreadCause::NotARun => {
+            UnreadCause::Open | UnreadCause::NotAFile => {
+                format!("Splat cannot open {name} in the run folder.")
+            }
+            UnreadCause::NotARun | UnreadCause::Foreign => {
                 format!("Splat cannot read {name} in the run folder as a run of this campaign.")
             }
         };
@@ -129,6 +137,8 @@ mod index;
 pub use ad_hoc::RunCreature;
 pub use effect::Condition;
 pub(crate) use index::RunIndex;
+#[cfg(any(test, feature = "test-support"))]
+pub use index::folder_work;
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::inspiration::Inspiration;
 #[cfg(test)]
@@ -635,6 +645,9 @@ pub use page::RunPage;
 
 pub struct Run {
     pub(crate) run_index: RunIndex,
+    /// A successful recovery copy must publish both its new file and the
+    /// original the live fight just released, even if no held write landed.
+    pub(crate) copied: Option<splat_campaign::changes::Seen>,
     draft_editor: splat_content::recovery::Editor,
     fight: Fight,
     pub page: RunPage,
@@ -1348,6 +1361,7 @@ impl Run {
     fn from_state(id: Uuid, name: String, state: State, setup_details: String) -> Self {
         Self {
             run_index: RunIndex::default(),
+            copied: None,
             page: RunPage::new(&state.phase),
             fight: Fight::new(state),
             name,
@@ -3439,9 +3453,29 @@ mod storage {
     /// puts back what the file held, never the run serialized again. A clone shares the
     /// bytes: each step that saw the same file holds the one copy.
     #[derive(Clone)]
-    pub struct FileBytes(Arc<[u8]>);
+    pub struct FileBytes(
+        Arc<[u8]>,
+        crate::file_batch::Print,
+        Arc<std::sync::OnceLock<usize>>,
+    );
 
     impl FileBytes {
+        fn new(bytes: Vec<u8>) -> Self {
+            let print = crate::file_batch::Print::of(&bytes);
+            Self(bytes.into(), print, Default::default())
+        }
+
+        pub(super) fn log_len(&self) -> usize {
+            *self.2.get_or_init(|| {
+                serde_json::from_slice::<super::SavedRun>(self)
+                    .map_or(0, |saved| saved.state.log.len())
+            })
+        }
+
+        pub(super) fn print(&self) -> crate::file_batch::Print {
+            self.1
+        }
+
         /// The one copy that clones share, for counting it once (`Run::bound_files`).
         pub fn id(&self) -> *const () {
             Arc::as_ptr(&self.0).cast()
@@ -3491,7 +3525,7 @@ mod storage {
             campaign: Uuid,
             baseline: Option<Vec<u8>>,
         ) -> Self {
-            let baseline = baseline.map(|bytes| FileBytes(bytes.into()));
+            let baseline = baseline.map(FileBytes::new);
             Self {
                 path,
                 hold: None,
@@ -3519,7 +3553,7 @@ mod storage {
         ) {
             let bytes = bytes.map(|bytes| match bytes {
                 Bytes::Kept(kept) => kept,
-                Bytes::New(bytes) => FileBytes(bytes.into()),
+                Bytes::New(bytes) => FileBytes::new(bytes),
             });
             if join.as_ref().is_some_and(|open| {
                 *self.path != *open.path
@@ -3583,7 +3617,12 @@ impl Run {
         let latest = storage
             .path
             .parent()
-            .and_then(|directory| self.run_index.latest(directory, storage.campaign).ok())
+            .and_then(|directory| {
+                self.run_index
+                    .files()
+                    .latest(directory, storage.campaign)
+                    .ok()
+            })
             .unwrap_or(self.recovery.closed_order);
         self.recovery.closed_order = latest.saturating_add(1);
         self.changed();
@@ -3906,6 +3945,7 @@ impl Run {
             .to_owned();
         let copy_number = self
             .run_index
+            .files()
             .next_copy(directory, storage.campaign, &base_name)
             .map_err(|error| error.message())?;
         // Hold both files during the write. A refusal drops only the candidate.
@@ -3930,6 +3970,9 @@ impl Run {
         self.fight.save_step(SaveMove::Open(copy));
         self.fight.rebuild_all(Rebuilt::Changed);
         self.saved(receipt, false);
+        self.copied = self.path().and_then(Path::parent).map(|folder| {
+            splat_campaign::changes::Seen::begin([(folder, &splat_campaign::changes::ANY)])
+        });
         self.error = None;
         Ok(())
     }
@@ -4022,7 +4065,16 @@ impl Run {
         bytes: Vec<u8>,
         campaign: Uuid,
     ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
-        let mut saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
+        let saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
+        Self::from_saved(path, bytes, saved)
+    }
+
+    fn from_saved(
+        path: &Path,
+        bytes: Vec<u8>,
+        mut saved: SavedRun,
+    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
+        let campaign = saved.campaign;
         let saved_undo = saved.undo.take();
         let panel = match saved.state.phase {
             Phase::Setup => Panel::Encounter,
@@ -4055,7 +4107,7 @@ impl Run {
     }
     #[cfg(test)]
     pub fn list(directory: &Path, campaign: Uuid) -> Result<RunFolder, RunFolderFault> {
-        RunIndex::default().list(directory, campaign)
+        RunIndex::default().files().list(directory, campaign)
     }
 
     /// This run as a row on the Encounters page, as it is now and not as its file has it.
@@ -4109,7 +4161,7 @@ impl Run {
                 .fight
                 .storage()
                 .and_then(|storage| storage.baseline())
-                .map(|bytes| splat_campaign::file_batch::Print::of(bytes)),
+                .map(FileBytes::print),
             path,
         }
     }

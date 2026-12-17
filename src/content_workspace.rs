@@ -1242,6 +1242,8 @@ impl RunSource {
 #[derive(Default)]
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 pub struct Catalogue {
+    /// A new build, including a change to any folder, module or campaign input.
+    built: crate::design::memo::Revised<()>,
     pub modules: Vec<ModuleIndex>,
     /// Current manifest names, qualified by folder only when names repeat.
     package_labels: HashMap<Uuid, String>,
@@ -1749,6 +1751,10 @@ impl Catalogue {
                 .unwrap_or_else(|| namespace.to_owned())
         })
     }
+    pub fn revision(&self) -> crate::design::memo::Revision {
+        self.built.revision()
+    }
+
     /// Every page builds this catalogue from the same folders, often at the same time.
     /// The last one built is reused while its inputs are unchanged.
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
@@ -1874,6 +1880,7 @@ impl Catalogue {
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let mut result = Self::with_builtin()?;
+        result.built = Default::default();
         result.neighbours = neighbours;
         result.campaign_files = campaign
             .and(folders.last())

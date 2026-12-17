@@ -3419,12 +3419,51 @@ fn run_folder_defect() {
     // not, so the warning says its count apart from the unfinished runs'.
     let campaign = shell.campaign();
     let folder = shell.read_app(|app| app.encounters.run_directory(&campaign).unwrap());
+    // 2,001 files sharing one folder. Of these, one is this campaign’s,
+    // one cannot be read and the others belong to another campaign.
+    let path = shell.read_app(|app| {
+        app.encounters
+            .saved_runs()
+            .iter()
+            .next()
+            .unwrap()
+            .path
+            .clone()
+    });
+    let mut foreign = splat_campaign::encounter_run::read_saved(&path, campaign.id).unwrap();
+    foreign.campaign = uuid::Uuid::new_v4();
+    foreign.undo = None;
+    let bytes = serde_json::to_vec(&foreign).unwrap();
+    for n in 0..1999 {
+        splat_campaign::file_batch::outside::write(
+            folder.join(format!("Foreign {n}.json")),
+            &bytes,
+        )
+        .unwrap();
+    }
     splat_campaign::file_batch::outside::write(folder.join("Broken run.json"), "{ not a run")
         .expect("a file that does not read");
     let id = campaign.id;
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
-    shell.type_text("Elsewhere");
+    let start = crate::encounter_run::folder_work();
+    shell.type_text("E");
+    shell.settle();
+    let before = crate::encounter_run::folder_work();
+    assert_eq!(
+        [before[0] - start[0], before[1] - start[1]],
+        [1, 2001],
+        "one source pass at 2001 files"
+    );
+    for letter in "lsewhere".chars() {
+        shell.type_text(&letter.to_string());
+        shell.settle();
+    }
+    assert_eq!(
+        crate::encounter_run::folder_work(),
+        before,
+        "typing the destination does not scan the source"
+    );
     assert_eq!(
         shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).map(str::to_owned)),
         Some("Elsewhere".to_owned())
@@ -3453,6 +3492,10 @@ fn run_folder_defect() {
         ),
         "the unknown count is said apart: {warning}"
     );
+    assert!(
+        warning.contains("1 saved run in"),
+        "only verified saves count: {warning}"
+    );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
     // A frame with no change reads no folder and opens no run for the warning.
     shell.settle();
@@ -3462,6 +3505,34 @@ fn run_folder_defect() {
         crate::encounters::runs_left_reads() - reads,
         0,
         "an unchanged frame does not read the runs the change leaves"
+    );
+}
+
+#[test]
+fn run_folder_choices_layout() {
+    let fields = crate::gui::harness::layout(
+        "run-folder-choices",
+        Seed::Campaign,
+        |shell| {
+            shell.show_page(Page::Campaign);
+            shell.click("Link and folder");
+            shell.poll_until(200, |shell| {
+                shell.read_app(|app| app.encounters.run_form().is_some())
+            });
+            shell.update_app(|app| app.encounters.set_folder(CombatFolder::Runs, "Elsewhere"));
+            shell.scroll_into_view("Save without moving");
+        },
+        |shell| {
+            shell.expect_unclipped("Move runs and save");
+            shell.expect_unclipped("Save without moving");
+            shell
+                .expect_bounds("Save run folder", "the disabled commit stays in place")
+                .top()
+        },
+    );
+    assert!(
+        fields.desktop < fields.narrow,
+        "more width brings both columns into view"
     );
 }
 

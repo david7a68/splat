@@ -75,7 +75,15 @@ pub fn now() -> u64 {
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn file_time(path: &std::path::Path) -> Option<u64> {
     std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
+        .ok()
+        .as_ref()
+        .and_then(modified_time)
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn modified_time(metadata: &std::fs::Metadata) -> Option<u64> {
+    metadata
+        .modified()
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|elapsed| elapsed.as_secs())
@@ -179,8 +187,8 @@ pub fn device() -> (Uuid, String) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use closed::{
-    character_cache, device, file_time, image_stamp, local_clock, local_stamp, new_uuid, now,
-    pick_folder, pick_images, today,
+    character_cache, device, file_time, image_stamp, local_clock, local_stamp, modified_time,
+    new_uuid, now, pick_folder, pick_images, today,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -276,6 +284,10 @@ pub mod closed {
     }
 
     /// The fixed clock, for a file too: a real one would change every capture of its date.
+    pub fn modified_time(_: &std::fs::Metadata) -> Option<u64> {
+        Some(FIXED_NOW)
+    }
+
     pub fn file_time(_: &std::path::Path) -> Option<u64> {
         Some(FIXED_NOW)
     }

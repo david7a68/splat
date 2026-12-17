@@ -11,7 +11,6 @@ use crate::{
             Messages, Notice, Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
         },
     },
-    encounter_run::fight_summary,
     encounters::PlanFight,
     lookup::ContentIndex,
     resolved::Resolved,
@@ -330,25 +329,30 @@ pub(crate) enum FightFault {
     Other(String),
 }
 
-/// The open played fight's summary, with the run's file as last found (or why not), by its run.
-pub(crate) type KeptFight = (
-    Uuid,
-    Option<Result<std::path::PathBuf, crate::encounter_run::FindRunFault>>,
-    Result<crate::encounter_run::FightSummary, FightFault>,
-    // The summary's log as read: a hash of its entries, taken once at the read, which keys the
-    // Log's laid-out view (`log_view`), so a log read again with other words is laid out again.
-    LogRevision,
-);
+type FoundRun = Result<
+    (
+        std::path::PathBuf,
+        Option<splat_campaign::file_batch::Print>,
+    ),
+    crate::encounter_run::FindRunFault,
+>;
 
-/// A hash of a played fight's log, taken when its summary is read from disk.
-pub(crate) type LogRevision = u64;
+/// The open played fight's summary, keyed by the file and its print.
+pub(super) struct KeptFight {
+    id: Uuid,
+    found: Option<FoundRun>,
+    pub(super) result: Result<crate::encounter_run::FightSummary, FightFault>,
+    listing: design::memo::Revision,
+}
 
-/// The revision of `log`: its entries' words, in order.
-fn log_revision(log: &[String]) -> LogRevision {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    log.hash(&mut hasher);
-    hasher.finish()
+impl KeptFight {
+    pub(super) fn path(&self) -> Option<std::path::PathBuf> {
+        self.found
+            .as_ref()?
+            .as_ref()
+            .ok()
+            .map(|(path, _)| path.clone())
+    }
 }
 
 /// The removal action a deletion of this run follows: the book's live removal, when its event
@@ -2581,11 +2585,10 @@ impl Sessions {
         let Some(folder) = self.folder.clone() else {
             return;
         };
-        let notes = crate::sessions::list_notes(&folder);
-        let Some(file) = notes
-            .iter()
-            .find(|file| file.id == note && file.also.is_empty())
-        else {
+        if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
+            self.take_folder_read();
+        }
+        let Some(file) = self.folder_read.unique(note).cloned() else {
             self.reward_fault(
                 owner,
                 "Check the session folder. The note is missing or has more than one copy.".into(),
@@ -2597,11 +2600,9 @@ impl Sessions {
         let earlier = add
             .as_ref()
             .filter(|add| matches!(add.origin, RewardFrom::Plan))
-            .map_or_else(Vec::new, |_| {
-                crate::sessions::earlier_from(&folder, note, &notes)
-            });
+            .and_then(|add| self.folder_read.prior_xp(note, add.book));
         if let Some(draft) = self.draft.as_mut().filter(|_| self.selected == Some(note)) {
-            if draft.path != file.path && !draft.follow_rewards(file) {
+            if draft.path != file.path && !draft.follow_rewards(&file) {
                 self.reward_fault(
                     owner,
                     "The session note moved. Open it again before changing rewards.".into(),
@@ -2615,7 +2616,7 @@ impl Sessions {
             return;
         }
 
-        let mut draft = match self.rewards.open(file) {
+        let mut draft = match self.rewards.open(&file) {
             Ok(draft) => draft.in_campaign(self.campaign_root().as_deref()),
             Err(why) => {
                 self.reward_fault(owner, why, Severity::NeedsFixing);
@@ -2656,7 +2657,7 @@ impl Rewards {
         owner: &RewardsOwner,
         draft: &mut crate::sessions::Draft,
         add: Option<RewardAdd<'_>>,
-        earlier: Vec<Option<String>>,
+        earlier: Option<bool>,
         selected: bool,
     ) -> Option<usize> {
         let note = owner.note;
@@ -2714,12 +2715,11 @@ impl Rewards {
             }
             let with_xp = match origin {
                 RewardFrom::Fight(_, include) => Some(include),
-                RewardFrom::Plan => {
-                    let fights = played_fights(book);
-                    let notes =
-                        std::iter::once(Some(text)).chain(earlier.iter().map(Option::as_deref));
-                    crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id))
-                }
+                RewardFrom::Plan => crate::sessions::rewards_with_xp([Some(text)], &|id| {
+                    book.position(id)
+                        .is_some_and(|at| book.events()[at].run.is_some())
+                })
+                .or(earlier),
             };
             let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
             let written = crate::sessions::RewardsBlock {
@@ -4374,48 +4374,67 @@ impl Sessions {
     }
 
     /// The open played fight's summary, read again only for another run or another answer of
-    /// its run folder. Returns the run's file, when the folder found it.
-    pub(super) fn keep_fight(&mut self, run: Uuid, plan: &Plan<'_>) -> Option<std::path::PathBuf> {
-        // R41 (round 30 review F2): the run's file as the folder says now, with the folder's
-        // cause typed. The kept summary belongs to this run AND this answer: when the answer
-        // changes (the folder comes back, goes, or the file moves), the summary is read again.
-        let found = match (&plan.run_directory, &self.campaign) {
-            (Some(directory), Some(campaign)) => Some(crate::encounter_run::find_run_typed(
-                directory,
-                campaign.id,
-                run,
-            )),
-            _ => None,
-        };
-        let path = found
-            .as_ref()
-            .and_then(|found| found.as_ref().ok())
-            .cloned();
+    /// its run folder. Share its file and summary while both stay current.
+    pub(super) fn keep_fight(&mut self, run: Uuid, plan: &Plan<'_>) {
+        let listing = plan.saved_runs_revision;
         if self
             .fight
             .as_ref()
-            .is_none_or(|(id, kept, _, _)| *id != run || *kept != found)
+            .is_some_and(|kept| kept.id == run && kept.listing == listing)
         {
-            let result = match (&found, &self.campaign) {
-                (Some(Ok(path)), Some(campaign)) => {
-                    fight_summary(path, campaign.id).map_err(FightFault::Other)
-                }
-                (Some(Err(crate::encounter_run::FindRunFault::Folder(folder))), _) => {
-                    Err(FightFault::Folder(folder.clone()))
-                }
-                (Some(Err(crate::encounter_run::FindRunFault::File(words))), _) => {
-                    Err(FightFault::Other(words.clone()))
-                }
-                _ => Err(FightFault::Other(
-                    "The run folder is not available.".to_owned(),
-                )),
-            };
-            let revision = result
-                .as_ref()
-                .map_or(0, |summary| log_revision(&summary.log));
-            self.fight = Some((run, found, result, revision));
+            return;
         }
-        path
+        // R41 (round 30 review F2): the run's file as the folder says now, with the folder's
+        // cause typed. The kept summary belongs to this run AND this answer: when the answer
+        // changes (the folder comes back, goes, or the file moves), the summary is read again.
+        let found = plan.run_directory.as_deref().map(|directory| {
+            plan.saved_runs.resolve(directory, run).map(|path| {
+                let seen = plan.saved_runs.at(&path).and_then(|row| row.seen);
+                (path, seen)
+            })
+        });
+        if let Some(kept) = &mut self.fight
+            && kept.id == run
+            && kept.found == found
+            && kept.result.is_ok()
+        {
+            kept.listing = listing;
+            return;
+        }
+        let result = match (&found, &self.campaign) {
+            (Some(Ok((path, seen))), Some(campaign)) => {
+                let read = || {
+                    let bytes = splat_campaign::encounter_run::read_saved_bytes(path)?;
+                    if seen
+                        .is_some_and(|print| splat_campaign::file_batch::Print::of(&bytes) != print)
+                    {
+                        return Err(format!(
+                            "{} changed. Reload the saved runs.",
+                            path.display()
+                        ));
+                    }
+                    let saved =
+                        splat_campaign::encounter_run::reopen_file(path, &bytes, campaign.id)?;
+                    Ok(splat_campaign::encounter_run::saved_summary(&saved))
+                };
+                read().map_err(FightFault::Other)
+            }
+            (Some(Err(crate::encounter_run::FindRunFault::Folder(folder))), _) => {
+                Err(FightFault::Folder(folder.clone()))
+            }
+            (Some(Err(crate::encounter_run::FindRunFault::File(words))), _) => {
+                Err(FightFault::Other(words.clone()))
+            }
+            _ => Err(FightFault::Other(
+                "The run folder is not available.".to_owned(),
+            )),
+        };
+        self.fight = Some(KeptFight {
+            id: run,
+            found,
+            result,
+            listing,
+        });
     }
 }
 
