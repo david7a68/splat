@@ -148,6 +148,7 @@ pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize
     Needle::new(query).matches(text, within)
 }
 
+use crate::matching::FindOptions;
 /// The DM's find words, made ready (`matching::Needle`): the one finder of a find bar and a
 /// search's marked line.
 pub use crate::matching::Needle;
@@ -315,6 +316,7 @@ impl Current {
 #[derive(Clone, Debug, PartialEq)]
 struct Open {
     words: String,
+    options: FindOptions,
     /// The current match, counted over every document of the text in draw order.
     current: Current,
     /// The current match still has to come into view (the DM moved to it, or typed).
@@ -367,6 +369,7 @@ enum Move {
     Replacing(Origin),
     /// The replace row's words.
     With(String),
+    Options(FindOptions),
     /// A replace was made: what it did, and the match it leaves current (by its place: the
     /// first match at or after the replaced words).
     Replaced {
@@ -413,6 +416,7 @@ impl Bar {
                 held: None,
                 back: from,
                 with: None,
+                options: FindOptions::default(),
                 told: None,
             }),
             (Bar::Open(open), Move::Open(back @ (Origin::Outside(_) | Origin::Editor(_)))) => {
@@ -447,6 +451,10 @@ impl Bar {
                 ..open
             }),
             (Bar::Open(open), Move::Close) => Bar::Closed { words: open.words },
+            (Bar::Open(open), Move::Options(options)) => {
+                let words = open.words.clone();
+                Bar::Open(Open { options, ..open }).step(Move::Words(words))
+            }
             (Bar::Open(open), Move::Words(words)) => Bar::Open(Open {
                 words,
                 current: Current::Counted(Some(0)),
@@ -647,16 +655,23 @@ impl FindHandle {
         state.bar = bar.step(step);
         // The query follows the open bar's words: made again only when they change.
         let words = match &state.bar {
-            Bar::Open(open) if !open.words.is_empty() => Some(open.words.as_str()),
+            Bar::Open(open) if !open.words.is_empty() => Some((open.words.as_str(), open.options)),
             _ => None,
         };
         let same = match (&state.query, words) {
-            (Some(query), Some(words)) => query.words() == words,
+            (Some(query), Some((words, options))) => {
+                query.words() == words && query.options() == options
+            }
             (None, None) => true,
             _ => false,
         };
         if !same {
-            state.query = words.map(|words| Rc::new(Revised::new(Needle::new(words))));
+            state.query = words.map(|(words, options)| {
+                Rc::new(Revised::new(Needle::with_options(words, options)))
+            });
+            state.shown.clear();
+            state.starts.clear();
+            state.total = 0;
             state.source = None;
         }
     }
@@ -721,10 +736,6 @@ impl FindHandle {
     /// Keep the query but do not move focus back to the previous reader.
     pub fn leave(&self) {
         self.step(Move::Close);
-        let mut state = self.0.borrow_mut();
-        state.shown.clear();
-        state.starts.clear();
-        state.total = 0;
     }
 
     /// The host's handler of the find action (`.on_action(handle.on_find())`): the keyboard is in
@@ -1317,7 +1328,35 @@ impl RenderOnce for FindBar {
                     .hint("Replace every editable match (Ctrl+Alt+Enter)")
                     .on_click(move |_, window, cx| all.replace_all(window, cx)),
             ];
-            if self.stacked {
+            let option = |name, label, checked, options| {
+                let handle = handle.clone();
+                super::Checkbox::new(child(name), label, checked).on_click(move |_, window, _| {
+                    handle.step(Move::Options(options));
+                    window.refresh();
+                })
+            };
+            let opts = open.options;
+            let options = super::wrapping_row()
+                .gap(S)
+                .child(option(
+                    "case",
+                    "Match case",
+                    opts.match_case,
+                    FindOptions {
+                        match_case: !opts.match_case,
+                        ..opts
+                    },
+                ))
+                .child(option(
+                    "whole",
+                    "Whole words",
+                    opts.whole_words,
+                    FindOptions {
+                        whole_words: !opts.whole_words,
+                        ..opts
+                    },
+                ));
+            let fields = if self.stacked {
                 super::v_flex()
                     .gap(XS)
                     .child(field.w_full())
@@ -1326,10 +1365,14 @@ impl RenderOnce for FindBar {
                 super::h_flex()
                     .gap(XS)
                     .w_full()
-                    .pb(S)
                     .child(field.flex_1().min_w_0())
                     .children(buttons)
-            }
+            };
+            super::v_flex()
+                .gap(XS)
+                .child(fields)
+                .child(options)
+                .when(!self.stacked, |row| row.pb(S))
         });
         let more = handle.clone();
         let expand = (open.with.is_none() && editable).then(|| {
@@ -1362,7 +1405,10 @@ impl RenderOnce for FindBar {
             .on_action(move |_: &ReplaceAll, window, cx| on_all.replace_all(window, cx))
             .flex()
             .flex_col()
-            .w_full();
+            .w_full()
+            .when(self.editable, |bar| {
+                bar.max_w(crate::gui::theme::LIST_MEASURE)
+            });
         if self.stacked {
             return bar
                 .gap(XS)
@@ -1609,6 +1655,15 @@ mod tests {
         assert_eq!(words(text, &matches(text, 0..text.len(), "aa")), ["aa"]);
         assert_eq!(matches(text, 0..text.len(), "aa")[0].start, 24);
         assert!(matches(text, 0..text.len(), "").is_empty());
+        let whole = Needle::with_options(
+            "a-a",
+            FindOptions {
+                whole_words: true,
+                match_case: false,
+            },
+        );
+        assert_eq!(whole.matches("xa-A-a", 0..6), [3..6]);
+        assert!(whole.matches("xa-A-a", 1..4).is_empty());
         // Only inside the given part of the text.
         assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);
     }

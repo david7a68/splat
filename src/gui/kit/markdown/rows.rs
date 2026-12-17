@@ -47,14 +47,12 @@ pub(super) struct Stops {
 
 impl Stops {
     fn of(block: &Block) -> Self {
+        let active = |link: &super::parse::Link| {
+            !matches!(link.target, crate::markdown_view::LinkTarget::Missing(_))
+        };
         match block {
             Block::Paragraph(paragraph) => Self {
-                links: paragraph
-                    .links
-                    .iter()
-                    .any(|super::parse::Link { target, .. }| {
-                        !matches!(target, crate::markdown_view::LinkTarget::Missing(_))
-                    }),
+                links: paragraph.links.iter().any(active),
                 tasks: paragraph.task.is_some() && paragraph.task_source.is_some(),
                 folds: paragraph.fold.is_some(),
                 ..Self::default()
@@ -68,6 +66,7 @@ impl Stops {
                 ..Self::default()
             },
             Block::Table(table) => Self {
+                links: table.links.values().flatten().any(active),
                 controls: matches!(table.roll(), Some(Ok(_))),
                 ..Self::default()
             },

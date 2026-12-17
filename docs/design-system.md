@@ -273,6 +273,7 @@ Read the part's doc comment and its callers. See
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
 | Show HP | [`hp::current_type`](../src/gui/kit/hp.rs) measures and draws lost HP with more weight | Current and maximum HP |
+| Inspect a map or picture | [`markdown::image_preview(id, path, name, size)`](../src/gui/kit/markdown/viewer.rs) opens the same viewer as a Markdown figure | A stable id, local file, label and thumbnail size |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` for the row number until the first arrow key in Lookup |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Choose Reference for a sheet, Preview for a card or Combat for an expanded action. The reader owns navigation and Find |
@@ -397,7 +398,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestion_field(caption, names, exact)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. Use `search_tool` for an action beside Clear and `search_edit` for a checked replacement of the search words. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A filled editor uses the surrounding surface. A press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code in Hack with a fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
-| Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f).previews(Previews).on_embed(f).on_destination(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | Edit [formatted words in place](#notes-and-templates). A filled note sits directly on the page and shows its frame on focus. The caller's draft (`NoteBody`) owns the Markdown, revision and typing history. Each editor follows its `NoteSnapshot` by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `NoteRead` gives the Markdown and selection at one revision. Keep a `Place` to track a position across events. Every editor takes `NoteLinks` from `gui::links::note_links` for the [link picker](#links-in-a-note). `previews` supplies read-only content for whole blocks at one revision. `on_embed` opens the note named by `From` and `on_destination` follows a link from its own file. `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment. Up and Down skip it. A press opens it whole. Draw it as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
+| Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f).previews(Previews).on_embed(f).on_destination(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | Edit [formatted words in place](#notes-and-templates). The editor owns Ctrl+K, interrupted Create names and the Replace options. A filled note sits directly on the page and shows its frame on focus. The caller's draft (`NoteBody`) owns the Markdown, revision and typing history. Each editor follows its `NoteSnapshot` by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `NoteRead` gives the Markdown and selection at one revision. Keep a `Place` to track a position across events. Every editor takes `NoteLinks` from `gui::links::note_links` for the [link picker](#links-in-a-note). `previews` supplies read-only content for whole blocks at one revision. `on_embed` opens the note named by `From` and `on_destination` follows a link from its own file. `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment. Up and Down skip it. A press opens it whole. Draw it as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the note's Markdown, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it: a plan row after an add, a check's result after a roll. It is an ask that the scroll takes (`scroll::takes_asks`). See [Motion and scrolling](#motion-and-scrolling) |
@@ -442,7 +443,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
-| Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
+| Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document, including links in table cells. Use `markdown::image_preview` for a standalone thumbnail. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons. Use `tooltip::anchored(id, words)` to keep the hint clear of its control. Use `anchored_named(id, words, name)` to check its bounds in tests. The caller decides when to show it. |
 | Target | `kit::named_target(element, role, label)`, `kit::target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers. |
@@ -1288,8 +1289,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   ends as soon as the entry could join, for example after Undo. Escape leaves no new message.
   The key paths for the same acts are the link picker (`[[`) and the Add search.
 - An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
-  A click on the image closes it. A known size (from the file's header) sizes the modal before the image
-  loads, fitted to the window and never grown.
+  Fit (0) shows the whole image at up to its original size. Use 100% (1) to read small details,
+  the wheel or + and − to zoom, and a drag or the arrow keys to pan. Close or Escape returns
+  the keyboard to the picture. The viewer reads the dimensions before the image loads.
 
 - Find (`kit::find`, Ctrl+F) acts where the keyboard is. A text view draws its `FindBar`
   above the scroll area. Each session editor puts it at the foot of its own pane.
@@ -1326,6 +1328,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 - Find and replace (Ctrl+H, `find::FindReplace`, taken by `FindHandle::on_replace` on the host): the find bar
   opens, and while a document drawn can replace its words (`Markdown::replace`) a
   second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
+  Offer **Match case** and **Whole words** in Replace. Start both off. Whole words excludes a
+  letter or digit immediately before or after a match. Use these choices for marks, the count,
+  Replace and Replace all. Limit the editor’s bar to LIST_MEASURE at the text edge.
   Tab goes from `Find` to `Replace with`. Shift+Tab goes straight back. Keep all buttons in the Tab order.
   In the left editor below `PANEL_MIN_WIDTH`, give each field its own line. Put the replacement
   buttons below the fields, then the count and navigation buttons.
@@ -1763,8 +1768,7 @@ figures (local art in place; an embedded image is found as Obsidian finds it, `w
 that shows nothing says why in its place: `(Image not found: x.png)`, two images of the name, or, for an
 image in the vault's attachment folder outside the campaign, `(Image outside the campaign: x.png. Move it
 into the campaign folder to show it here.)`; a press, or Enter with the keyboard on it, opens one full size over a
-rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
-image, `Close` or Escape closes it) and links.
+rail-coloured backdrop, at its own size or shrunk to fit, with zoom, pan and `Close` (`Esc`)) and links.
 
 A callout (`> [!kind] Title`, parsed by `note_editor::callout`) has a quote bar and a title line.
 Show the kind in muted words, then the title in strong prose (`Warning · Bridge out`). Omit the
@@ -5201,9 +5205,10 @@ An empty note says `Nothing written yet. Type [[ to link a note, or / for comman
 Small muted words: the one quiet line that names the marks that link.
 
 In an ordinary Markdown table, click a cell to edit its source in place. Keep the heading
-and body type, row rules and the other cells. Underline links in resting editable cells and give them
-the same accent colour as links in prose. Tab and Shift+Tab follow reading order.
-Up, Down and Enter move by row in the same column. Enter stays in the last row. Escape
+and body type, row rules and the other cells. Give links in both editable and read-only cells the
+same underline and accent colour as prose links. In a reader or preview, click or Tab and Enter
+to follow one. Drag to select across the pinned column and other cells. In an editor, click to edit. Tab and Shift+Tab follow reading order.
+Up, Down and Enter move by row in the same column. Enter stays in the last row and points to Ctrl+Alt+Down to add a row. Escape
 then Tab leaves the note. Keep the source spacing and escape a literal bar as `\|`.
 Allow Bold and Italic on selected words within one open cell. Keep the column separators,
 link destinations and other cells intact. Draw the styles when the cell closes.
@@ -5216,7 +5221,8 @@ Hover over the table for one strip on the right to add a column and one below to
 Keep them visible while editing a cell. Hover over a heading for a button inside it to insert
 a column to its right. The first column has a button to insert a row below. The first heading has
 both. Each target takes at least `MIN_TARGET`. Right-click or Shift+F10 opens the cell menu.
-Ctrl+Alt and an arrow insert in that direction. Keep the header first. Put the caret in the new
+In a cell with a spelling suggestion, show the first suggestion, then clipboard and table actions.
+Ctrl+Alt and an arrow insert in that direction. Explain blocked shortcuts with the menu’s reason. Keep the header first. Put the caret in the new
 heading or the first cell of the new row. The menu also offers **Delete row** and **Delete column**.
 Keep the header and at least one column. Undo takes back each change in one step.
 For a paste with line breaks, say `A cell holds one line.` and offer **Paste as one line**
@@ -5711,7 +5717,7 @@ Timeline work.
   `Undo add “X”`, which takes back the embed and removes the file only while it holds exactly the bytes
   Splat wrote (`file_batch::BytesPrint`: a byte-order mark or a line ending added is a change).
   When a text edit or Ctrl+Z removes or changes the embed, end Undo add and say where
-  the image file remains. An image
+  the image file remains. Offer **Show files** to open that folder. Keep both the copy and Redo. An image
   file the scan already reads is embedded as it is, with no copy and no line (Ctrl+Z takes it back); one
   whose path holds a mark that cuts a link is refused with the reason. A write that fails, or a place
   with no embed (code, a comment, the front matter), puts nothing in, and a warning line under the editor
@@ -5750,12 +5756,16 @@ Timeline work.
   `Create NPC`, `Create location`, `Create organization`, `Create event` and `Create storyline`.
   Use the same five definitions in World’s **New** and **Give this note a type**.
   Each Create command asks for a name. Enter creates the entry and replaces the command with its
-  link. Escape keeps the typed command. Undo restores it and removes the unchanged file.
+  link. Escape keeps the typed command. Keep each unfinished name with its campaign, note,
+  entry type and, for Make storyline, its original task. Resume it on the same command after
+  Escape, an outside press or a restart. **Discard name** clears the field. Recovery never creates
+  a file. Changing a name clears only its validation error. Undo restores the command and removes
+  the unchanged file.
   The list also offers `Generate NPC` (a card
   with `Save NPC`, `Reroll all` and `Discard`) and `Image from a file…`. Enter on the name or Ctrl+S in a card control saves
   the NPC and links it at the command. The image command opens the system file chooser. The chosen images replace the
   command in one edit. Cancel leaves the command as typed. The command list uses compact rows
-  (`MIN_TARGET`, 24 px) with up to eight rows visible. Scroll to further commands.
+  (`MIN_TARGET`, 24 px) with room for nine commands. Keep the best-match count with its note search.
   The letters typed after the `/` narrow the list (`/generate n` too). Up from the first match selects
   the last. Down from the last selects the first. With only the `/` and no selection, Enter ends the line.
   `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.
@@ -5769,7 +5779,9 @@ Timeline work.
   If there are suggestions but none of their names contain the selected words, leave them unselected.
   Wait for a choice or a change to the search before Enter can accept one.
   Over part of a link, the whole link is taken and keeps the words it shows. If the selection cannot
-  take a link, keep it and explain the limit in the editor. With no selection Ctrl+K opens Lookup.
+  take a link, keep it and explain the limit in the editor. With no selection Ctrl+K resumes an
+  unfinished double-bracket link or a Create command with a draft at the caret. Keep text after
+  the caret. Elsewhere it opens Lookup.
 - The picker holds the range typed, by both ends. Escape, a press outside, a new line, a caret moved away
   or a change the DM did not type (a sync, an outside edit, the app's own write) closes it and leaves the
   words as they are. A pick is an exact edit (`Exact::Pick`): when the draft's words changed since the

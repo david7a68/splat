@@ -44,7 +44,7 @@ pub mod world;
 pub struct States {
     /// The same keyboard owner for a form's hint and the key press.
     pub(crate) save: save::Focus,
-    pub(crate) slash_npcs: crate::gui::links::NpcDrafts,
+    pub(crate) editor_drafts: crate::gui::links::EditorDrafts,
     pub campaigns: campaigns::State,
     pub(crate) canvas: canvas::State,
     pub encounters: encounters::State,

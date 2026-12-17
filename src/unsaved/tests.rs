@@ -147,7 +147,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 rail: &["Unsaved NPC"],
             }
         }
-        SlashNpcs => {
+        EditorDrafts => {
             new_session_on_page(shell, "The crossing");
             shell.type_in("Note text", "Birch /gen");
             shell.press("enter");

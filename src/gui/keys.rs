@@ -307,7 +307,7 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
             "a note’s words have the keyboard",
             kit::note_editor::KEYS,
         )
-        .note("In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down."),
+        .note("In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
     );
     all
 }

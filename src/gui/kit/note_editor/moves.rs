@@ -636,7 +636,7 @@ pub(super) struct Frame {
 pub struct NoteState {
     note: Note,
     pub(super) search: crate::gui::kit::FindHandle,
-    style_error: Option<Stamped<(Selection, &'static str)>>,
+    input_hint: Option<Stamped<(Selection, &'static str)>>,
     /// The frame's own focus, so Tab reaches a note at rest.
     focus: FocusHandle,
     press: Entity<LinkPress>,
@@ -794,7 +794,7 @@ impl NoteState {
         Self {
             note: Note::new(input, placeholder, model),
             search: Default::default(),
-            style_error: None,
+            input_hint: None,
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
@@ -847,7 +847,7 @@ impl NoteState {
                 | Input::TextArea
         ) {
             self.inputs += 1;
-            self.style_error = None;
+            self.input_hint = None;
         }
         let leaves = matches!(input, Input::Leave);
         if matches!(
@@ -2252,13 +2252,17 @@ impl NoteState {
             return;
         }
         let mut stale = false;
+        let mut blocked = None;
         let edit = self.dm(window, cx, |model, _, _| {
             stale = model.read(&stamp).is_none();
             if stale {
                 return None;
             }
             match action {
-                TableAction::Insert(how) => model.insert_cell(cell, how),
+                TableAction::Insert(how) => model.insert_cell(cell, how).or_else(|| {
+                    blocked = how.blocked(cell, model.table_at(cell.table)?.rectangular());
+                    None
+                }),
                 TableAction::Delete(how) => model.delete_cell(cell, how),
                 TableAction::Source | TableAction::Fallback => {
                     if model.active_cell() != Some(cell) {
@@ -2269,6 +2273,9 @@ impl NoteState {
                 }
             }
         });
+        if let Some(reason) = blocked {
+            self.hint_at_caret(reason, cx);
+        }
         if stale {
             self.links_state.refused =
                 Some("The table changed. Choose the row or column again.".into());
@@ -2426,7 +2433,15 @@ impl NoteState {
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
             Key::Markdown(MarkdownKey::Enter) if self.note.read().active_cell().is_some() => {
-                self.dm(window, cx, |model, _, _| model.move_cell(CellMove::Enter))
+                let (took, stayed) = self.dm(window, cx, |model, _, _| {
+                    let before = model.active_cell();
+                    let took = model.move_cell(CellMove::Enter);
+                    (took, before == model.active_cell())
+                });
+                if took && stayed {
+                    self.hint_at_caret("Ctrl+Alt+Down adds a row.", cx);
+                }
+                took
             }
             Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
             Key::Tab(back) => {
@@ -2543,15 +2558,18 @@ impl NoteState {
         });
         if matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis) {
             let model = self.note.read();
-            if edit.is_none()
-                && before == model.pending_style()
-                && let Some(selection) = model.selection()
-            {
-                self.style_error = Some(model.stamp((selection, self.style_reason())));
+            if edit.is_none() && before == model.pending_style() {
+                self.hint_at_caret(self.style_reason(), cx);
             }
             cx.notify();
         }
         edit.map(|edit| self.note.edited(edit)).is_some()
+    }
+
+    fn hint_at_caret(&mut self, reason: &'static str, cx: &mut Context<Self>) {
+        let model = self.note.read();
+        self.input_hint = model.selection().map(|at| model.stamp((at, reason)));
+        cx.notify();
     }
 
     fn style_reason(&self) -> &'static str {
@@ -2574,11 +2592,11 @@ impl NoteState {
         }
     }
 
-    pub(super) fn style_hint(&self, cx: &App) -> Option<(&'static str, Point<Pixels>)> {
+    pub(super) fn caret_hint(&self, cx: &App) -> Option<(&'static str, Point<Pixels>)> {
         use crate::gui::theme::{S, XS};
         let model = self.note.read();
         let label = model.pending_style().or_else(|| {
-            let (at, why) = model.read(self.style_error.as_ref()?)?;
+            let (at, why) = model.read(self.input_hint.as_ref()?)?;
             (Some(*at) == model.selection()).then_some(*why)
         })?;
         let caret = self.caret_line(cx)?;

@@ -1,9 +1,7 @@
-//! A figure full size: the image over a rail-coloured backdrop that covers the window, at its own
-//! size or shrunk to fit, with `Close` (`Esc`) above it at the right and its name under it. A press
-//! on the image, `Close` or Escape closes it. Its size comes from the file's header, so the layer
-//! does not grow when the picture arrives. The document that drew the figure owns it
-//! (`Prepared::viewing`): the viewer goes when its reader goes.
+//! A modal viewer shared by Markdown figures and standalone thumbnails. Each opening owns
+//! its zoom, pan and keyboard. The viewer goes away with its source.
 use crate::gui::icons;
+use crate::gui::kit;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XXL, colors};
@@ -13,35 +11,40 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
     px, size,
 };
+use gpui::{MouseButton, Point, RenderOnce};
 use gpui_component::FocusTrapElement;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// The figure the DM opened, its name, and its size from the file's header.
 #[derive(Clone, Debug)]
-pub(super) struct Viewing {
+pub(super) struct Viewing<C = super::ControlId> {
     pub path: PathBuf,
     pub name: String,
     pub size: Option<Size<Pixels>>,
     /// The figure that opened it: the keyboard goes back to it when the viewer closes.
     pub opener: FocusHandle,
     /// That figure's identity in its document (`controls::Controls`).
-    pub control: super::ControlId,
+    pub control: C,
+    lens: Rc<Cell<Lens>>,
     /// The focus trap and Close belong to this opening of the picture.
     frame: FocusHandle,
     close: FocusHandle,
 }
 
-impl Viewing {
+impl<C> Viewing<C> {
     pub fn open(
         path: PathBuf,
         name: String,
         opener: FocusHandle,
-        control: super::ControlId,
+        control: C,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let size = image::image_dimensions(&path)
             .ok()
+            .filter(|&(w, h)| w > 0 && h > 0)
             .map(|(width, height)| size(px(width as f32), px(height as f32)));
         let close = cx.focus_handle().tab_stop(true);
         window.focus(&close, cx);
@@ -51,6 +54,7 @@ impl Viewing {
             size,
             opener,
             control,
+            lens: Rc::default(),
             frame: cx.focus_handle(),
             close,
         }
@@ -67,7 +71,7 @@ impl Viewing {
 fn room(viewport: Size<Pixels>) -> Size<Pixels> {
     size(
         (viewport.width - XXL * 2.0).max(px(1.0)),
-        (viewport.height - XXL * 2.0 - Density::Scan.control() - Type::Small.line_px() - S)
+        (viewport.height - XXL * 2.0 - Density::Scan.control() - Type::Small.line_px() - S * 2.)
             .max(px(1.0)),
     )
 }
@@ -80,13 +84,73 @@ pub(super) fn fitted(image: Size<Pixels>, room: Size<Pixels>) -> Size<Pixels> {
     size(image.width * scale, image.height * scale)
 }
 
+/// Pan is relative to the centre. Keep the image against the edges when the window
+/// grows. Fit follows a resize, an explicit zoom keeps the point in the middle.
+#[derive(Clone, Copy, Debug, Default)]
+struct Lens {
+    scale: Option<f32>,
+    pan: Point<Pixels>,
+    hand: Option<Point<Pixels>>,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Fit,
+    Actual,
+    Zoom(f32),
+    Pan(Point<Pixels>),
+}
+
+impl Lens {
+    fn position(self, image: Size<Pixels>, room: Size<Pixels>) -> (f32, Point<Pixels>) {
+        let fit = fitted(image, room).width / image.width;
+        let scale = self.scale.unwrap_or(fit).clamp(fit, 8.);
+        let limit = |extent: Pixels| (extent / 2.).max(px(0.));
+        let x = limit(image.width * scale - room.width);
+        let y = limit(image.height * scale - room.height);
+        (
+            scale,
+            point(self.pan.x.clamp(-x, x), self.pan.y.clamp(-y, y)),
+        )
+    }
+
+    fn apply(
+        lens: &Cell<Self>,
+        action: Action,
+        image: Size<Pixels>,
+        room: Size<Pixels>,
+        window: &mut Window,
+    ) {
+        let mut next = lens.get();
+        let (scale, pan) = next.position(image, room);
+        next.pan = pan;
+        match action {
+            Action::Fit => next = Self::default(),
+            Action::Pan(by) => next.pan += by,
+            zoom => {
+                next.scale = Some(if let Action::Zoom(by) = zoom {
+                    scale * by
+                } else {
+                    1.
+                });
+                let zoomed = next.position(image, room).0;
+                next.scale = Some(zoomed);
+                next.pan = pan * (zoomed / scale);
+            }
+        }
+        next.pan = next.position(image, room).1;
+        lens.set(next);
+        window.refresh();
+    }
+}
+
 /// The harness's name for the open viewer's image.
 pub(crate) const FULL_SIZE: &str = "Full-size image";
 
 /// The viewer of `viewing`, drawn over the whole window. Close returns focus to its figure.
 pub(super) fn viewer(
     id: ElementId,
-    viewing: &Viewing,
+    viewing: &Viewing<impl Sized>,
     close: super::super::OnAct,
     window: &mut Window,
     cx: &mut App,
@@ -95,50 +159,155 @@ pub(super) fn viewer(
     let viewport = window.viewport_size();
     // A layer above the page: the root's Escape and Ctrl+S see it as they see a dialog.
     super::super::dialog::open_layer(window, cx, close.clone());
-    let shown = viewing
-        .size
-        .filter(|size| size.width > px(0.0) && size.height > px(0.0))
-        .map(|size| fitted(size, room(viewport)));
+    let room = room(viewport);
     let child =
         |name: &'static str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into());
-    let on_close = close.clone();
-    let picture = img(viewing.path.clone()).object_fit(ObjectFit::Contain);
-    let picture = match shown {
-        Some(shown) => picture.w(shown.width).h(shown.height),
-        None => {
-            let room = room(viewport);
-            picture.max_w(room.width).max_h(room.height)
-        }
-    };
-    let image = super::super::target(
-        div()
-            .id(child("image"))
-            .self_center()
-            .cursor_pointer()
-            .on_click(move |_, window, cx| on_close(window, cx))
-            .child(picture),
-        FULL_SIZE,
-    );
-    let frame = v_flex()
-        .gap(S)
-        // As wide as the image, the Close line or the name, whichever is widest, and never wider
-        // than the room; the name wraps there.
-        .max_w(room(viewport).width)
+    let mut controls = flex_row().gap(S);
+    let mut frame = v_flex().gap(S).w(room.width);
+    let mut pane = div()
+        .id(child("pane"))
+        .relative()
+        .w(room.width)
+        .h(room.height)
+        .overflow_hidden();
+    if let Some(image) = viewing.size {
+        let lens = &viewing.lens;
+        let (scale, offset) = lens.get().position(image, room);
+        let shown = size(image.width * scale, image.height * scale);
+        let picture = kit::target(
+            div()
+                .absolute()
+                .left((room.width - shown.width) / 2. + offset.x)
+                .top((room.height - shown.height) / 2. + offset.y)
+                .w(shown.width)
+                .h(shown.height)
+                .child(
+                    img(viewing.path.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(|| {
+                            kit::secondary_text("Cannot read image.").into_any_element()
+                        }),
+                ),
+            FULL_SIZE,
+        );
+        let change = |action| {
+            let lens = lens.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, _: &mut App| {
+                Lens::apply(&lens, action, image, room, window);
+            }
+        };
+        controls = controls
+            .child(kit::button::flush_line([
+                kit::Button::quiet(child("fit"), "Fit")
+                    .key("0")
+                    .selected(lens.get().scale.is_none())
+                    .on_click(change(Action::Fit)),
+                kit::Button::quiet(child("actual"), "100%")
+                    .key("1")
+                    .on_click(change(Action::Actual)),
+                kit::Button::quiet(child("out"), "Zoom out")
+                    .key("−")
+                    .on_click(change(Action::Zoom(0.8))),
+                kit::Button::quiet(child("in"), "Zoom in")
+                    .key("+")
+                    .on_click(change(Action::Zoom(1.25))),
+            ]))
+            .child(kit::secondary_text(format!("{:.0}%", scale * 100.)));
+        let keys = lens.clone();
+        frame = frame.on_key_down(move |event, window, cx| {
+            let key = &event.keystroke;
+            if key.modifiers.alt || key.modifiers.control || key.modifiers.platform {
+                return;
+            }
+            let action = match key.key.as_str() {
+                "0" => Action::Fit,
+                "1" => Action::Actual,
+                "-" => Action::Zoom(0.8),
+                "+" | "=" => Action::Zoom(1.25),
+                "left" => Action::Pan(point(XXL * 2., px(0.))),
+                "right" => Action::Pan(point(-XXL * 2., px(0.))),
+                "up" => Action::Pan(point(px(0.), XXL * 2.)),
+                "down" => Action::Pan(point(px(0.), -XXL * 2.)),
+                _ => return,
+            };
+            Lens::apply(&keys, action, image, room, window);
+            cx.stop_propagation();
+        });
+        let wheel = lens.clone();
+        let down = lens.clone();
+        let drag = lens.clone();
+        let up = lens.clone();
+        pane = pane
+            .cursor_grab()
+            .child(picture)
+            .on_scroll(move |event, window, cx| {
+                let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
+                Lens::apply(
+                    &wheel,
+                    Action::Zoom((dy / 100.).clamp(-1., 1.).exp()),
+                    image,
+                    room,
+                    window,
+                );
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                down.set(Lens {
+                    hand: Some(event.position),
+                    ..down.get()
+                });
+                cx.stop_propagation();
+            })
+            .on_mouse_move(move |event, window, _| {
+                let mut next = drag.get();
+                if let Some(from) = next.hand
+                    && event.pressed_button == Some(MouseButton::Left)
+                {
+                    next.hand = Some(event.position);
+                    drag.set(next);
+                    Lens::apply(
+                        &drag,
+                        Action::Pan(event.position - from),
+                        image,
+                        room,
+                        window,
+                    );
+                }
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, _| {
+                up.set(Lens {
+                    hand: None,
+                    ..up.get()
+                })
+            });
+    } else {
+        pane = pane.child(kit::secondary_text("Cannot read image."));
+    }
+    let frame = frame
         .child(
-            flex_row().justify_end().child(
-                super::super::Button::quiet(child("close"), "Close")
+            flex_row().justify_between().child(controls).child(
+                kit::Button::quiet(child("close"), "Close")
                     .focus_handle(&viewing.close)
                     .icon(icons::CLOSE)
                     .key("Esc")
                     .on_click(move |_, window, cx| close(window, cx)),
             ),
         )
-        .child(image)
-        .child(super::super::text(
-            Type::Small,
-            c.text,
-            viewing.name.clone(),
-        ))
+        .child(pane)
+        .child(
+            flex_row()
+                .gap(S)
+                .justify_between()
+                .child(
+                    kit::text(Type::Small, c.text, viewing.name.clone())
+                        .min_w_0()
+                        .truncate(),
+                )
+                .child(
+                    kit::secondary_text("Wheel to zoom · Drag or use arrows to pan").flex_none(),
+                ),
+        )
         .id(child("frame"))
         .track_focus(&viewing.frame)
         .focus_trap(child("trap"), &viewing.frame);
@@ -164,6 +333,71 @@ pub(super) fn viewer(
         ),
     )
     .with_priority(2)
+}
+
+/// A standalone image with the same viewer as a figure in Markdown.
+pub fn image_preview(id: ElementId, path: PathBuf, name: String, size: Pixels) -> impl IntoElement {
+    Preview {
+        id,
+        path,
+        name,
+        size,
+    }
+}
+
+#[derive(IntoElement)]
+struct Preview {
+    id: ElementId,
+    path: PathBuf,
+    name: String,
+    size: Pixels,
+}
+
+impl RenderOnce for Preview {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            path,
+            name,
+            size,
+        } = self;
+        let focus = kit::focus::own_stop(&id, window, cx);
+        let kept = window.use_keyed_state(id.clone(), cx, |_, _| None::<Viewing<()>>);
+        let mut preview = div()
+            .id(id.clone())
+            .relative()
+            .size(size)
+            .max_w_full()
+            .cursor_pointer()
+            .role(gpui::Role::Button)
+            .aria_label(gpui::SharedString::from(format!("{name}, open full size")))
+            .child(
+                img(path.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(|| kit::secondary_text("Cannot read image.").into_any_element()),
+            );
+        if let Some(open) = kept.read(cx).clone() {
+            if open.path == path && open.has_focus(window, cx) {
+                let back = kept.clone();
+                let opener = focus.clone();
+                let close: kit::OnAct = Rc::new(move |window, cx| {
+                    back.update(cx, |state, _| *state = None);
+                    window.focus(&opener, cx);
+                    window.refresh();
+                });
+                preview = preview.child(viewer(id, &open, close, window, cx));
+            } else {
+                kept.update(cx, |state, _| *state = None);
+            }
+        }
+        let preview = kit::focus::tab_stop(preview, &focus, kit::focus::Ring::Border, window, cx);
+        kit::target(preview, name.clone()).on_click(move |_, window, cx| {
+            let open = Viewing::open(path.clone(), name.clone(), focus.clone(), (), window, cx);
+            kept.update(cx, |state, _| *state = Some(open));
+            window.refresh();
+        })
+    }
 }
 
 #[cfg(test)]

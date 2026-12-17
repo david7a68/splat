@@ -6952,6 +6952,67 @@ pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui:
     })
 }
 
+#[test]
+fn interrupted_entry_names() {
+    let mut shell = Shell::new("entry-names", Seed::Campaign);
+    new_session_on_page(&mut shell, "The bridge");
+    set_note(&mut shell, "- [ ] Meet at the bridge. ^crossing\n\n");
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("/loc");
+    shell.press("enter");
+    shell.type_text("The Three Crows");
+    shell.press("escape");
+    shell.choose_menu("Left panel view", "Outline");
+    let story = |shell: &mut Shell| {
+        shell.update(|root, window, cx| page_note_handle(root).set_caret(9, window, cx));
+        shell.settle();
+        shell.click("Make storyline…");
+    };
+    story(&mut shell);
+    shell.type_text("The missing toll");
+    shell.update_app(|app| app.sessions.flush());
+    shell.advance_clock(std::time::Duration::from_secs(3));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
+    shell.click("Session");
+    if !shell.has_target("Make storyline…") {
+        shell.choose_menu("Left panel view", "Outline");
+    }
+    story(&mut shell);
+    let dir = shell.campaign().path;
+    let resumed = shell.has_text(|s| s.contains("The missing toll"));
+    shell.click("Discard name");
+    shell.press("escape");
+    shell.click("Note text");
+    shell.press("ctrl-end ctrl-k");
+    let location = dir.join("Locations/The Three Crows.md");
+    assert!(
+        resumed
+            && shell.has_text(|s| s.contains("The Three Crows"))
+            && !location.exists()
+            && !dir.join("Storylines/The missing toll.md").exists(),
+        "both names resume independently without creating either file"
+    );
+    std::fs::create_dir_all(location.parent().unwrap()).unwrap();
+    std::fs::write(&location, "Outside").unwrap();
+    shell.press("enter");
+    let refused = shell.has_text(|s| s.contains("already exists"));
+    shell.replace_in("Location name", "Four crows");
+    assert!(
+        refused && !shell.has_text(|s| s.contains("already exists")),
+        "changing the refused name clears the collision"
+    );
+    shell.press("enter");
+    story(&mut shell);
+    assert!(
+        dir.join("Locations/Four crows.md").exists()
+            && !shell.has_text(|s| s.contains("The missing toll")),
+        "Discard ends the interrupted task title"
+    );
+}
+
 /// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it
 /// under the marks; the words typed after them find notes from Lookup's index; Enter writes the
 /// link, which the Reader reads back to the chosen note, and the note goes on. Two notes of one
@@ -9470,6 +9531,8 @@ fn two_editors_share_one_draft() {
         "Replace with",
         "Replace",
         "Replace all",
+        "Match case",
+        "Whole words",
         "Previous match",
         "Next match",
         "Close find",
@@ -10288,6 +10351,32 @@ fn the_note_editor_on_the_page() {
         &mut shell,
         &format!("“{second}” changed or moved since Splat saved it, so it stays.")
     ));
+    // Text Undo removes both embeds. The copies must stay available to Redo.
+    let images = tempfile::tempdir().unwrap();
+    let paths = ["Ford.webp", "Gate.webp"].map(|name| images.path().join(name));
+    for path in &paths {
+        std::fs::write(path, first_bytes).unwrap();
+    }
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.update(move |_, _, cx| {
+        cx.write_to_clipboard(
+            gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths.into())).into(),
+        )
+    });
+    shell.press("ctrl-v");
+    let pasted = note_words(&mut shell);
+    shell.press("ctrl-z");
+    shell.expect_unclipped("Show files");
+    let check = || {
+        for name in ["Ford.webp", "Gate.webp"] {
+            assert_eq!(std::fs::read(folder.join(name)).unwrap(), first_bytes);
+        }
+    };
+    check();
+    shell.press("ctrl-shift-z");
+    assert_eq!(note_words(&mut shell), pasted);
+    check();
 }
 
 /// The drawn width of a Reader line's first words, in its faces: Prose, and the icon font for a
@@ -10395,6 +10484,14 @@ fn editor_find_and_cell_menu_layout() {
             shell.expect_unclipped("Section: What happened");
             shell.expect_unclipped("Replace with");
             shell.expect_unclipped("Replace all");
+            shell.expect_unclipped("Match case");
+            shell.expect_unclipped("Whole words");
+            let width = shell.expect_unclipped("Close find").right()
+                - shell.expect_unclipped("Find").left();
+            assert!(
+                width <= crate::gui::theme::LIST_MEASURE,
+                "Find controls too far apart: {width:?}"
+            );
             let visible = shell
                 .visible_words()
                 .filter(|text| text.starts_with("Lantern line"))
@@ -10430,11 +10527,20 @@ fn editor_find_and_cell_menu_layout() {
             shell.click_at(cell.center());
             shell.press("shift-f10");
             shell.expect_unclipped("bridge");
+            shell.expect_unclipped("Cut");
+            shell.expect_unclipped("Paste");
             shell.capture(&format!("editor-find-and-fold__cell-menu__{dims}"));
             shell.press("end");
             shell.expect_unclipped("Edit table as source");
             shell.expect_unclipped("Paste");
             shell.expect_unclipped("Select all");
+            shell.press("escape");
+            set_note(shell, "At dusk.\n\n");
+            shell.click("Note text");
+            shell.press("ctrl-end");
+            shell.type_text("/");
+            assert!(shell.shows_text("3 × 3 · Set size with /4x3"));
+            shell.capture(&format!("editor-find-and-fold__commands__{dims}"));
             visible
         },
     );
@@ -10808,6 +10914,23 @@ fn find_in_the_note() {
             1,
         )
     };
+    let mixed = "Ash ash flash Ashford. [[Ash]] [Ash](Ash)";
+    set_note(&mut shell, mixed);
+    caret_at(&mut shell, 0);
+    shell.press("ctrl-h ctrl-a");
+    shell.type_text("Ash");
+    shell.replace_in("Replace with", "Rowan");
+    shell.click("Match case");
+    assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
+    shell.click("Whole words");
+    assert!(painted(&mut shell, "1 of 3"), "{:?}", shell.texts());
+    shell.click("Replace all");
+    assert_eq!(
+        note_words(&mut shell),
+        "Rowan ash flash Ashford. [[Ash]] [Rowan](Ash)"
+    );
+    shell.press("escape ctrl-z");
+    assert_eq!(note_words(&mut shell), mixed);
     let dawn = host("dawn");
     set_note(&mut shell, &dawn);
     caret_at(&mut shell, dawn.find("dawn").unwrap() + 1);
@@ -11301,6 +11424,8 @@ fn find_in_the_note() {
         "Replace with",
         "Replace",
         "Replace all",
+        "Match case",
+        "Whole words",
         "Previous match",
         "Next match",
         "Close find",
