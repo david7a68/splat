@@ -342,8 +342,7 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
 /// A scene of the plan: a task line that links no fight and no group.
 pub(super) struct Scene {
     pub(super) task: TaskLine,
-    /// The one entry that its words link, when they link exactly one.
-    pub(super) entry: Option<SceneEntry>,
+    pub(super) targets: SceneTargets,
     /// Its words link a name and no entry has it (X14): it says `Not found`.
     pub(super) not_found: bool,
     /// Its entry had a second line when it was last found, so `Not found` takes that line; else
@@ -351,13 +350,17 @@ pub(super) struct Scene {
     pub(super) second_line: bool,
 }
 
-pub(super) struct SceneEntry {
-    /// Its kind, status and place, for a World entry.
+#[derive(Default)]
+pub(super) struct SceneTargets {
     pub(super) detail: Option<String>,
-    /// The fight that its `Start fight` starts, for an NPC or a creature.
-    pub(super) start: Option<crate::world::StartFight>,
-    /// The entry's ID, when it is a campaign World entry whose Log takes a line (F6).
-    pub(super) log: Option<(Uuid, String)>,
+    pub(super) fights: Vec<crate::world::StartFight>,
+    pub(super) logs: Vec<(Uuid, String)>,
+}
+
+pub struct LogLine {
+    pub id: Uuid,
+    pub name: String,
+    pub words: String,
 }
 
 /// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
@@ -428,25 +431,31 @@ impl crate::sessions::PlanEntry {
     }
 }
 
-/// The one entry that a scene's words link, when they link exactly one.
-fn scene_entry(index: &ContentIndex, words: &str) -> Option<SceneEntry> {
-    let mut found = Vec::new();
+/// Each linked entry can supply facts, a fight, a Log, or any combination.
+fn scene_targets(index: &ContentIndex, words: &str) -> SceneTargets {
+    let mut seen = std::collections::HashSet::new();
+    let mut facts = Vec::new();
+    let mut targets = SceneTargets::default();
     for name in each_linked_name(words) {
-        if let crate::world::Go::Item(at, _) = index.resolve_link(&name, None)
-            && !found.contains(&at)
-        {
-            found.push(at);
+        let crate::world::Go::Item(at, _) = index.resolve_link(&name, None) else { continue };
+        if !seen.insert(at) {
+            continue;
+        }
+        let item = &index.items[at];
+        if is_world(index, at) {
+            facts.push((&item.entry.name, world_detail(index, at)));
+        }
+        targets.fights.extend(crate::world::start_fight(item, index));
+        if crate::world::takes_log(item, index) {
+            targets.logs.push((item.entry.id, item.entry.name.clone()));
         }
     }
-    let [at] = found[..] else {
-        return None;
+    targets.detail = match facts.len() {
+        0 => None,
+        1 if seen.len() == 1 => facts.pop().map(|(_, detail)| detail),
+        _ => Some(facts.into_iter().map(|(name, detail)| format!("{name} · {detail}")).collect::<Vec<_>>().join("  /  ")),
     };
-    let item = &index.items[at];
-    Some(SceneEntry {
-        detail: is_world(index, at).then(|| world_detail(index, at)),
-        start: crate::world::start_fight(item, index),
-        log: crate::world::takes_log(item, index).then(|| (item.entry.id, item.entry.name.clone())),
-    })
+    targets
 }
 
 /// Whether a scene's words link a name and every one of them is missing from the campaign: its
@@ -482,6 +491,7 @@ enum ModelLine {
 /// fights each other line plans. The one owner of that rule; Read uses it too.
 pub(super) struct PlanModel {
     lines: Vec<ModelLine>,
+    pub(super) changes: Arc<[LogLine]>,
 }
 
 impl PlanModel {
@@ -528,11 +538,11 @@ impl PlanModel {
                 if !entry.is_fight_line(targets)
                     && let PlanLine::Task(task) = entry.line
                 {
-                    let entry = index.and_then(|index| scene_entry(index, &task.words));
+                    let targets = index.map(|index| scene_targets(index, &task.words)).unwrap_or_default();
                     let not_found = index.is_some_and(|index| links_no_entry(index, &task.words));
                     ModelLine::Scene(Scene {
                         task,
-                        entry,
+                        targets,
                         not_found,
                         second_line: false,
                     })
@@ -541,56 +551,21 @@ impl PlanModel {
                 }
             })
             .collect();
-        Self { lines }
+        Self { lines, changes: Arc::default() }
     }
 
     /// What each linked name's entry looked like when it was found: whether it had a second
     /// line. A scene whose entry is gone keeps the row it had: `Not found` on that second line,
     /// else at the end of its words' line. `seen` is the plan's, kept from one build to the next.
-    /// Mark each scene whose entry's Log already holds a line of this session (the note at
-    /// `note`): its row says `Logged` once `Add to Log` acted. Read from the campaign's index, so
-    /// a Log line written by hand counts too, and one removed stops counting.
-    /// Each scene's entry whose Log holds a line that links this session's note: its facts
-    /// say so (`LOGGED`).
-    fn mark_logged(&mut self, index: Option<&ContentIndex>, note: Option<&std::path::Path>) {
-        let (Some(index), Some(note)) = (index, note) else {
-            return;
-        };
-        let logged: std::collections::HashSet<Uuid> = index
-            .world_changes(note)
-            .into_iter()
-            .map(|(source, _)| index.items[source].entry.id)
-            .collect();
-        for line in &mut self.lines {
-            if let ModelLine::Scene(Scene {
-                entry: Some(entry), ..
-            }) = line
-            {
-                // A fact of the entry, not of one scene: a Log line does not say which scene
-                // it came from, so every row of the entry says it, and Add to Log stays.
-                if entry
-                    .log
-                    .as_ref()
-                    .is_some_and(|(id, _)| logged.contains(id))
-                {
-                    entry.detail = Some(match entry.detail.take() {
-                        Some(facts) if !facts.trim().is_empty() => format!("{facts} · {LOGGED}"),
-                        _ => LOGGED.to_owned(),
-                    });
-                }
-            }
-        }
-    }
-
     fn place_not_found(&mut self, seen: &mut std::collections::HashMap<String, bool>) {
         for line in &mut self.lines {
             let ModelLine::Scene(scene) = line else {
                 continue;
             };
             let names = each_linked_name(&scene.task.words);
-            if let Some(entry) = &scene.entry {
+            if !scene.not_found {
                 for name in &names {
-                    seen.insert(fold(name), entry.detail.is_some());
+                    seen.insert(fold(name), scene.targets.detail.is_some());
                 }
             }
             scene.second_line = scene.not_found
@@ -976,9 +951,6 @@ impl PlayedPlan {
     }
 }
 
-/// The words a scene's entry facts end with once its Log holds a line of this session.
-pub(super) const LOGGED: &str = "Logged this session";
-
 impl PlanModelCache {
     /// The plan model of `note`, built again only when what it reads changes: the session,
     /// the note's words (their revision), the campaign's content (the index's generation), or
@@ -1013,7 +985,28 @@ impl PlanModelCache {
                 ),
             };
             model.place_not_found(&mut self.seen);
-            model.mark_logged(index, note.path);
+            // Read each source line once, including entries that have no scene.
+            if let (Some(index), Some(path)) = (index, note.path) {
+                let mut logged = std::collections::HashSet::new();
+                model.changes = index.world_changes(path).into_iter().map(|(source, line)| {
+                    let entry = &index.items[source].entry;
+                    logged.insert(entry.id);
+                    LogLine { id: entry.id, name: entry.name.clone(), words: line.words() }
+                }).collect();
+                for line in &mut model.lines {
+                    if let ModelLine::Scene(scene) = line {
+                        for (id, name) in &scene.targets.logs {
+                            if logged.contains(id) {
+                                let detail = scene.targets.detail.get_or_insert_with(String::new);
+                                if !detail.is_empty() {
+                                    detail.push_str(" · ");
+                                }
+                                detail.push_str(&format!("{name} · Logged this session"));
+                            }
+                        }
+                    }
+                }
+            }
             self.model = Some(Arc::new(model));
             self.key = Some(key);
         }
@@ -1423,6 +1416,7 @@ pub(super) struct Scenes {
     pub(super) refused_fight: Option<String>,
     /// After an Add, show the last item of this revision of the note.
     pub(super) reveal_added: Option<u64>,
+    pub(super) show_changes: bool,
     pub(super) fault: Option<Fault>,
     /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
     /// or a new field.
@@ -4778,7 +4772,7 @@ mod tests {
         let ctx = crate::state_context::StateContext::new();
         let mut press =
             |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
-        press(&mut page, PlanAct::SceneTick(scene));
+        press(&mut page, PlanAct::OnScene(scene, crate::sessions::page::gpui_facade::SceneCommand::Tick));
         assert_eq!(
             words(&page),
             replacement,

@@ -458,7 +458,7 @@ fn notes_view(
             )
             .into_any_element()
         } else {
-            list::render(root, width, cx)
+            list::render(root, width, false, cx)
         };
         // Deleting the last note or the last search match keeps Undo in view.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
@@ -495,7 +495,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, left.width(width, cx) - theme::S, cx);
+        let list = list::render(root, left.width(width, cx) - theme::S, false, cx);
         let body = kit::flex_row()
             .size_full()
             .gap(theme::L)

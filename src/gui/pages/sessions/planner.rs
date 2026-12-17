@@ -344,6 +344,11 @@ pub(super) fn jump_to_heading(
     let Some(editor) = super::note::handle(root, view) else {
         return;
     };
+    if view != super::NoteView::Panel && let Some(id) = root.app.sessions.gv_selected() {
+        let state = &mut root.pages.sessions.planner;
+        state.chosen = Some(state.outline(id, &s).scene(at));
+        state.error = None;
+    }
     root.app.sessions.gv_cancel_note_jump();
     editor.follow(&s, window, cx);
     let heading = &headings.as_slice()[at];
@@ -366,9 +371,6 @@ fn choose(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let state = &mut root.pages.sessions.planner;
-    state.chosen = Some(model.scene(at));
-    state.error = None;
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }

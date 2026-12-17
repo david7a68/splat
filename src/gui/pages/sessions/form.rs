@@ -109,7 +109,8 @@ pub(super) fn metadata(
             .gap(S)
             .child(controls(cx).w(L * 9.).max_w_full().child(date));
         if sessions.gv_date_only() {
-            row = row.child(fields(root, cx));
+            // Move the date and both actions together when the toolbar is narrow.
+            row = row.flex_none().max_w_full().child(fields(root, cx));
         }
         return row.into_any_element();
     }

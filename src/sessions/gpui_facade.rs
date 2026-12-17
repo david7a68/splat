@@ -2064,9 +2064,10 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
         beside: bool,
+        events: usize,
     ) -> Option<NotePreviews> {
         let model = self.plan_model(index, plan);
-        self.note_previews(index, &model, plan, beside)
+        self.note_previews(index, &model, plan, beside, events)
     }
 
     /// An embed's `From` link to a note: that note opens in Lookup, by its id.
@@ -2283,10 +2284,8 @@ pub struct SceneRow {
     pub words: String,
     pub detail: Option<String>,
     pub not_found: bool,
-    /// `Start fight` with its NPC or creature, while no run is open.
-    pub start: Option<String>,
-    /// A done scene's `Add to Log`.
-    pub log: bool,
+    pub fights: Vec<String>,
+    pub logs: Vec<String>,
 }
 
 impl FightRow {
@@ -2493,6 +2492,8 @@ impl PlanRead {
 pub struct PlanView {
     pub read: PlanRead,
     pub rows: Vec<PlanRow>,
+    pub changes: Arc<[super::plan::LogLine]>,
+    pub show_changes: bool,
     /// The Timeline file cannot be read: adds wait for its repair.
     pub add_blocked: Option<&'static str>,
     /// Why no fight can start, why no group can be assembled.
@@ -2550,6 +2551,14 @@ pub enum FightBlockView {
     },
 }
 
+#[derive(Clone, Debug)]
+pub enum SceneCommand {
+    Tick,
+    Remove,
+    Start(usize),
+    Log(usize),
+}
+
 /// What the DM did in the plan.
 #[derive(Clone, Debug)]
 pub enum PlanAct {
@@ -2576,15 +2585,10 @@ pub enum PlanAct {
     RemoveGroup(PlanPosition, String),
     EditGroup(String),
     AddToFight(Uuid),
-    SceneTick(PlanPosition),
-    SceneRemove(PlanPosition),
-    SceneStart(PlanPosition),
-    SceneLog(PlanPosition),
+    OnScene(PlanPosition, SceneCommand),
+    ShowChanges(bool),
     AddRewards(String, Uuid),
     BackToRun,
-    /// A scene's link, by where its whole target goes (`ContentIndex::note_link`): the place
-    /// its card shows.
-    OpenLink(crate::lookup::card::Destination),
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
@@ -2741,7 +2745,7 @@ impl Sessions {
                         continue;
                     }
                     let scene = projection.model.scene(line);
-                    let entry = scene.entry.as_ref();
+                    let targets = &scene.targets;
                     moves.push(movable.contains(&scene.task.at).then(|| {
                         (
                             super::Mover::Item {
@@ -2760,13 +2764,10 @@ impl Sessions {
                         line,
                         done: scene.task.done,
                         words: scene.task.words.clone(),
-                        detail: entry.and_then(|entry| entry.detail.clone()),
+                        detail: targets.detail.clone(),
                         not_found: scene.not_found,
-                        start: entry
-                            .and_then(|entry| entry.start.as_ref())
-                            .filter(|_| plan.open_run.is_none())
-                            .map(|fight| fight.name.clone()),
-                        log: scene.task.done && entry.and_then(|e| e.log.as_ref()).is_some(),
+                        fights: targets.fights.iter().filter(|_| plan.open_run.is_none()).map(|fight| fight.name.clone()).collect(),
+                        logs: targets.logs.iter().filter(|_| scene.task.done).map(|(_, name)| name.clone()).collect(),
                     }));
                     continue;
                 }
@@ -2818,6 +2819,8 @@ impl Sessions {
         debug_assert_eq!(moves.len(), rows.len(), "one order for each row");
         PlanView {
             read: PlanRead(projection.revision),
+            changes: Arc::clone(&projection.model.changes),
+            show_changes: self.scenes.show_changes,
             orders: super::plan_order::orders(session, &moves),
             rows,
             add_blocked: book
@@ -3329,15 +3332,6 @@ impl Sessions {
                 .matches(&projection)
                 .then_some((projection, row.position))
         };
-        let scene_of = |this: &mut Self, book: &Book, row: PlanPosition| {
-            let (projection, line) = resolve(this, book, row)?;
-            let scene = projection.model.scene_at(line)?;
-            Some((
-                scene.task.clone(),
-                scene.entry.as_ref().and_then(|e| e.start.clone()),
-                scene.entry.as_ref().and_then(|e| e.log.clone()),
-            ))
-        };
         match act {
             PlanAct::Add(kind) => {
                 if book.unreadable().is_some() {
@@ -3433,34 +3427,28 @@ impl Sessions {
                 self.group_session = self.selected;
             }
             PlanAct::AddToFight(id) => self.wants_arrivals = Some(id),
-            PlanAct::SceneTick(line) => {
-                if let Some((task, _, _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::Tick(task), session);
-                }
-            }
-            PlanAct::SceneRemove(line) => {
-                if let Some((task, _, _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::Remove(task), session);
-                }
-            }
-            PlanAct::SceneStart(line) => {
-                if let Some((_, Some(fight), _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::StartFight(fight), session);
-                }
-            }
-            PlanAct::SceneLog(line) => {
-                if let Some((task, _, Some((id, name)))) = scene_of(self, book, line) {
-                    self.scene_act(
-                        SceneAct::AddToLog(id, name, super::plan::words_outside_links(&task.words)),
-                        session,
-                    );
-                }
+            PlanAct::ShowChanges(show) => self.scenes.show_changes = show,
+            PlanAct::OnScene(row, command) => {
+                let Some((projection, line)) = resolve(self, book, row) else { return };
+                let Some(scene) = projection.model.scene_at(line) else { return };
+                let act = match command {
+                    SceneCommand::Tick => SceneAct::Tick(scene.task.clone()),
+                    SceneCommand::Remove => SceneAct::Remove(scene.task.clone()),
+                    SceneCommand::Start(at) => {
+                        let Some(fight) = scene.targets.fights.get(at) else { return };
+                        SceneAct::StartFight(fight.clone())
+                    }
+                    SceneCommand::Log(at) => {
+                        let Some((id, name)) = scene.targets.logs.get(at) else { return };
+                        SceneAct::AddToLog(*id, name.clone(), super::plan::words_outside_links(&scene.task.words))
+                    }
+                };
+                self.scene_act(act, session);
             }
             PlanAct::AddRewards(event, run) => {
                 self.do_rewards_act((RewardsAct::Add(event, run), None), book, plan);
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
-            PlanAct::OpenLink(to) => self.gv_open_destination(&to),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::RestRuling(id, restores) => {

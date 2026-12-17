@@ -68,6 +68,7 @@ pub(super) fn render(
     let (panel, open) = root.app.sessions.gv_left_panel();
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
+    let temporary_list = shown && panel == Panel::List && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
     // At a narrow width, two full-width views are easier to read than two
@@ -123,7 +124,10 @@ pub(super) fn render(
         .unwrap_or_default();
         kit::FoldHeading::new("draft-events", "Plan", expanded)
             .child(kit::text::group_label("Plan", count))
-            .on_toggle(cx.listener(|root, _, _, cx| {
+            .on_toggle(cx.listener(move |root, _, _, cx| {
+                if temporary_list && !expanded {
+                    root.app.sessions.gv_hide_panel();
+                }
                 root.app.sessions.toggle_agenda();
                 cx.notify();
             }))
@@ -175,7 +179,7 @@ pub(super) fn render(
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Canvas => crate::gui::pages::canvas::render(root, content_width, window, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
-            Panel::List => super::list::render(root, content_width, cx),
+            Panel::List => super::list::render(root, content_width, temporary_list, cx),
         };
         if stacked {
             upper = Some(div().flex_1().min_h_0().child(content));

@@ -51,7 +51,7 @@ kit::key_table::actions! {
             "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
              In a note, link the selected words",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On Session, go to What happened",
+            "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>

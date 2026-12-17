@@ -3081,8 +3081,7 @@ the reminder still matches and keeps its block ID on the Log entry.
 Under **Open threads**, a story without a task offers to add a link to the session in play.
 
 When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
-the cursor. The DM gives the story a title. The task's words move to the story and a link
-takes their place. The task keeps its checkbox and any block ID that links to the task.
+the cursor. The DM gives the story a title. The story starts with the task’s words. Append a link to the story after those words. Keep the original links, checkbox and any block ID.
 
 ### Connections
 
@@ -6041,7 +6040,7 @@ fight with <name>`), blocked as the editor's is. After any moves, **Edit scene**
 the draft without the checkbox. **Remove from plan** comes last. Its footer result
 offers `Undo remove <words>`. Changing sessions keeps this Undo with its note. Plan counts all rows, including completed scenes.
 The plan preview hides
-scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 scenes, in the plan`).
+scenes along with link-only plan lines and counts them with the session’s Timeline events (`1 fight, 2 scenes and 1 event, in the plan`).
 In a mixed plan, scenes fold first to keep the next fight and its primary action in view.
 A plan with only scenes scrolls to the first unfinished scene on opening and never folds them. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. Opening details or a Log leaves the scenes in place.
@@ -6377,7 +6376,7 @@ recording alerts at its top, and a choice that gains keyboard focus comes whole 
 
 ### Notes panel
 
-Ctrl+J opens the current session's note. On Session it focuses the page editor. Elsewhere it
+Ctrl+J opens the current session’s note. On Session, the Notes hint names that session and gives Alt+Left for a return to a different draft. Escape keeps an open form before a jump. Elsewhere it
 toggles the Notes panel, with the same title, date and save words. The panel shows the note
 from `## What happened` onwards. The editor fills the space between the panel’s gutters at every
 splitter position. **Source** and Ctrl+E switch all blocks in that window.

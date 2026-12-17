@@ -542,7 +542,7 @@ fn read_draws_obsidian_constructs() {
         let parts = shell.update(|root, _, _| {
             let index = root.app.lookup.index();
             super::with_plan(root, |sessions, _, _, plan| {
-                sessions.gv_note_previews(index.as_deref(), plan, false)
+                sessions.gv_note_previews(index.as_deref(), plan, false, 0)
             })
             .flatten()
             .expect("the note previews")
@@ -1026,6 +1026,7 @@ fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
     expect_fights(&mut shell);
+    assert!(shell.has_text(|words| words.contains("2 scenes and 1 event, in the plan")));
     shell.capture("plain-evening__01-session-tonight__1200x800");
     shell.click("Plan");
     shell.click("Road to the ford");
@@ -1274,22 +1275,10 @@ fn plan_scenes_and_their_fold() {
                     ),
                 ),
             );
-            // The plan's own links, by their ids, in the note's order: the stairs, then the oath.
-            // (The note drawn beside the plan links the same words.)
-            let mut links: Vec<(usize, String)> = crate::gui::kit::probe::names()
-                .into_iter()
-                .filter_map(|name| {
-                    let line = name
-                        .strip_prefix("id:plan-scene-link-")?
-                        .split('-')
-                        .next()?;
-                    Some((line.parse().ok()?, name))
-                })
-                .collect();
-            links.sort();
-            let links: Vec<String> = links.into_iter().map(|(_, name)| name).collect();
-            assert_eq!(links.len(), 2, "the two scene links are drawn: {links:?}");
-            shell.click(&links[0]);
+            // The formatted note hides these plan lines while Plan is open.
+            shell.expect_unclipped("stairs");
+            shell.expect_unclipped("the oath");
+            shell.click("stairs");
             let shown = shell.read(|root| {
                 let crate::lookup::panel_view::Showing::Entry(at) = root.app.lookup.showing()
                 else {
@@ -1318,7 +1307,7 @@ fn plan_scenes_and_their_fold() {
                 Some(event.clone()),
                 "the event is not shown before its link is pressed"
             );
-            shell.click(&links[1]);
+            shell.click("the oath");
             assert_eq!(
                 shell.read(|root| (root.app.page, root.app.timeline_page.selected.clone())),
                 (crate::Page::Timeline, Some(event)),
@@ -8947,6 +8936,24 @@ fn log_from_play() {
     );
     shell.expect_bounds(&short, "Add to Log stays on the row for another line");
     shell.capture("log-from-play__03-scene-logged__1200x800");
+    shell.click("World changes");
+    assert_eq!(shell.texts().iter().filter(|(words, _)| words.contains(TYPED)).count(), 1);
+    shell.click("World changes");
+    set_note(&mut shell, &format!("## Plan for tonight\n\n- [x] [[{VARRA}]] [[Ashfall Keep]]: {WORDS}\n"));
+    let scene = format!("{VARRA} Ashfall Keep: {WORDS}");
+    shell.click(&format!("More actions for {scene}"));
+    shell.expect_unclipped(&format!("Start fight with {VARRA}"));
+    shell.press("escape");
+    shell.click(&format!("Add to Log: {scene}"));
+    shell.click(Query::menu("Ashfall Keep"));
+    shell.expect_unclipped("Log line for Ashfall Keep");
+    shell.press("enter");
+    shell.click("Close Lookup");
+    set_note(&mut shell, &format!("## Plan for tonight\n\n- [x] [[{VARRA}]]\n"));
+    shell.click("World changes");
+    shell.capture("log-from-play__04-world-changes__1200x800");
+    assert!(shell.has_text(|words| words.contains(WORDS)));
+
 }
 
 /// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
@@ -11952,7 +11959,8 @@ fn planner_and_play_keep_different_places() {
             );
         }
         set_note(&mut shell, initial);
-        shell.click("Crossing");
+        shell.click("Tower");
+        shell.choose_menu("Sections", "Crossing");
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("Note text");
         shell.press("ctrl-end");
@@ -12028,7 +12036,8 @@ fn planner_and_play_keep_different_places() {
             initial,
             "outline move is a text step"
         );
-        shell.click("Crossing");
+        shell.click("Tower");
+        shell.choose_menu("Sections", "Crossing");
         shell.expect_bounds(
             "New section",
             "adding a heading differs from adding a plan scene",
@@ -12039,7 +12048,8 @@ fn planner_and_play_keep_different_places() {
             "scene follows selected subtree"
         );
         shell.press("ctrl-z");
-        shell.click("Crossing");
+        shell.click("Tower");
+        shell.choose_menu("Sections", "Crossing");
         shell.click("Play session");
         assert_eq!(shell.page(), Page::Screen);
         shell.capture(&format!("planner__02-play__{dims}"));
@@ -12272,7 +12282,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
     use crate::gui::pages::lookup::tests::world_entry;
     for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
         let mut shell = Shell::sized("story-prep", Seed::Campaign, width as f32, height as f32);
-        world_entry(&mut shell, "Places/Court.md", "Court", "location", "");
+        let court = world_entry(&mut shell, "Places/Court.md", "Court", "location", "");
         let story = world_entry(
             &mut shell,
             "Storylines/The seal.md",
@@ -12302,8 +12312,8 @@ fn storylines_from_a_session_task_and_at_the_table() {
         let now = note_words(&mut shell);
         assert_eq!(
             now,
-            original.replace("Return the lantern to [[Court]].", "[[A lantern]]"),
-            "only the task words become a link"
+            original.replace("  ^lamp-1", " [[A lantern]]  ^lamp-1"),
+            "the task keeps its words, destination and block ID"
         );
         let file =
             std::fs::read_to_string(shell.campaign().path.join("Storylines/A lantern.md")).unwrap();
@@ -12324,6 +12334,8 @@ fn storylines_from_a_session_task_and_at_the_table() {
         });
         shell.click("Garden");
         shell.click("Play session");
+        let threads = shell.update_app(|app| app.sessions.open_threads(&app.lookup.index().unwrap()).unwrap());
+        assert_eq!(threads.on(court)[0].words, "Return the lantern to Court. A lantern  ^lamp-1");
         shell.expect_bounds(
             "tile Current section",
             "the starter grid includes the reader",
@@ -12625,6 +12637,7 @@ fn notebook_layout() {
             shell.press("ctrl-j");
             assert!(shell.lookup_open());
             shell.expect_unclipped("Session title");
+            assert!(shell.has_text(|words| words.contains("Press Escape to keep the draft")));
             shell.click("Cancel");
             shell.click("Edit date");
             capture(shell, "date");
@@ -12733,6 +12746,10 @@ fn notebook_layout() {
                     let add = shell.expect_unclipped("Add a scene");
                     for action in ["Add a fight", "Add a group", "Rest", "More to add"] {
                         assert_eq!(add.center().y, shell.expect_unclipped(action).center().y);
+                    }
+                    if size.width <= px(1200.) {
+                        assert!(shell.expect_unclipped("Note text").size.width > writing.size.width);
+                        shell.press("ctrl-\\");
                     }
                     shell.expect_unclipped("Search the sessions");
                     shell.expect_unclipped("Note text");

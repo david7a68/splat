@@ -1176,6 +1176,7 @@ struct ReadKey {
     embeds: EmbedKey,
     fights: design::memo::Revision,
     beside: bool,
+    events: usize,
     playing: bool,
 }
 
@@ -1224,6 +1225,7 @@ impl Sessions {
         model: &super::plan::PlanModel,
         plan: &Plan<'_>,
         beside: bool,
+        events: usize,
     ) -> Option<NotePreviews> {
         let revision = self.draft.as_ref()?.body.revision();
         let embed_key = (
@@ -1236,6 +1238,7 @@ impl Sessions {
             embeds: embed_key,
             fights: plan.fights_revision,
             beside,
+            events,
             playing: self.selected.is_some() && self.explicit_play() == self.selected,
         };
         #[cfg(any(test, feature = "test-support"))]
@@ -1270,7 +1273,7 @@ impl Sessions {
             });
         }
         let compact =
-            super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), beside)
+            super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), events, beside)
                 .filter(|(range, _)| range.start >= start);
         // Keep every prompt in place during prep. In play, still leave a place
         // to write if the only words are in the plan beside the note.
@@ -1607,7 +1610,7 @@ mod tests {
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
             with_plan(&[], |plan| {
                 let previews = page
-                    .gv_note_previews(Some(index), plan, true)
+                    .gv_note_previews(Some(index), plan, true, 0)
                     .expect("the note previews");
                 let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
                 for preview in previews.iter().rev() {
@@ -1671,7 +1674,7 @@ mod tests {
         // Previews are in source order and cover only their own Markdown,
         // even after a long hidden comment with the same words as the note.
         let previews = with_plan(&[], |plan| {
-            page.gv_note_previews(Some(&index), plan, true)
+            page.gv_note_previews(Some(&index), plan, true, 0)
                 .expect("the note previews")
         });
         let body = page.draft.as_ref().expect("the draft").body.as_str();

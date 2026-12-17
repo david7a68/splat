@@ -1890,6 +1890,7 @@ pub(super) fn compact_plan_for_reading(
         &super::headings(body),
         &plan::targets(fights, groups),
         scenes,
+        0,
         beside,
     ) {
         text.replace_range(range, summary.as_deref().unwrap_or_default());
@@ -1904,6 +1905,7 @@ fn compact_plan(
     headings: &super::Headings,
     targets: &plan::Targets,
     scenes: &[&str],
+    events: usize,
     beside: bool,
 ) -> Option<(std::ops::Range<usize>, Option<String>)> {
     let found = headings.section(body, super::PLAN)?;
@@ -1963,6 +1965,7 @@ fn compact_plan(
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
         (scenes.len(), "scene", "scenes"),
+        (events, "event", "events"),
     ]
     .into_iter()
     .filter(|(count, _, _)| *count > 0)
@@ -5574,6 +5577,27 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    /// The shortcut and the rail button always name the same destination.
+    pub fn notes_hint(&mut self) -> String {
+        if self.form.is_some() {
+            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+        }
+        let Some(id) = self.current() else {
+            return if self.resume_offer().is_some() {
+                "Resume or dismiss the interrupted session before taking notes."
+            } else {
+                "Choose a session to play before taking notes."
+            }.into();
+        };
+        let back = if self.selected.is_some() && self.selected != Some(id) {
+            " Alt+Left goes back."
+        } else {
+            ""
+        };
+        let name = self.gv_note_of(id).map_or_else(|| "the current session".to_owned(), Note::label);
+        format!("Go to What happened in {name} (Ctrl+J).{back}")
+    }
+
     /// Open or close the note beside the current page. A pending Resume
     /// offer alone never sends the keyboard into the open prep draft.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
@@ -5581,6 +5605,10 @@ impl Sessions {
         self.gv_cancel_note_jump();
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
+            let hint = self.notes_hint();
+            if let Some(form) = &mut self.form {
+                form.error.get_or_insert(hint);
+            }
             return;
         }
         let open = on_this_page || !self.notes_open;
@@ -5589,6 +5617,10 @@ impl Sessions {
         }
         if open {
             let Some(current) = self.current() else {
+                if on_this_page {
+                    let hint = self.notes_hint();
+                    self.say(Tone::Info, hint, self.selected);
+                }
                 return;
             };
             if self.selected != Some(current) {
