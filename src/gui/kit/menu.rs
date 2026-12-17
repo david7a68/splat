@@ -47,12 +47,12 @@ use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone)]
 enum PopupMode {
     #[default]
-    Menu,
-    /// A menu over text can combine editing, spelling and table commands.
-    ScrollingMenu,
+    Popover,
+    /// The enabled choices, in keyboard order. A menu may have none.
+    Menu(Rc<[MenuRow]>),
     /// The arrows scroll the panel. Tab reaches its actions.
     Reading,
 }
@@ -78,8 +78,6 @@ pub(super) struct OpenPopup {
     /// The open layer's frame: it takes the keyboard as the layer opens when no item or field of
     /// its content took it, and holds Tab inside (`frame`).
     frame_focus: Option<FocusHandle>,
-    /// The open menu's enabled items, as the menu last drew them (`watch_keys`).
-    rows: Option<(ElementId, Rc<[MenuRow]>)>,
     /// The open layer's scroll, so the row with the keyboard can be brought into view.
     scroll: ScrollHandle,
     /// The row with the keyboard is to be brought into view as it is next placed: as the layer
@@ -126,7 +124,7 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
         popup.open = None;
-        popup.rows = None;
+        popup.mode = PopupMode::Popover;
         window.refresh();
     }
     popup.drawn = false;
@@ -304,9 +302,8 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     popup.undo = None;
     popup.opener = opener;
     popup.focus_in = true;
-    popup.mode = PopupMode::Menu;
     popup.frame_focus = Some(frame_focus.clone());
-    popup.rows = None;
+    popup.mode = PopupMode::Popover;
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
     popup.fresh = true;
@@ -342,7 +339,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let closed = popup.open.take().is_some();
     let opener = popup.opener.take();
     popup.focus_in = false;
-    popup.rows = None;
+    popup.mode = PopupMode::Popover;
     if closed {
         if let Some(opener) = opener.filter(|_| window.last_input_was_keyboard()) {
             window.focus(&opener, cx);
@@ -403,11 +400,10 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
 
 /// The open menu's answer to `keystroke`, or the open popover's; true when it took the key.
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(rows) =
-        state_ref(window, cx).and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
-    else {
+    let Some(PopupMode::Menu(rows)) = state_ref(window, cx).map(|popup| &popup.mode) else {
         return popover_key(keystroke, window, cx);
     };
+    let rows = rows.clone();
     let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
         return false;
     };
@@ -437,6 +433,22 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
             }
         }
         key @ ("enter" | "space") if !mods.shift => {
+            // Wheel scrolling can hide the focused choice. Show it before acting.
+            let popup = state(window, cx);
+            let scroll = &popup.scroll;
+            let offset = scroll.offset().y;
+            let reveal = super::reveal::offset_for(
+                rows[at].bounds.get(),
+                scroll.bounds(),
+                offset,
+                scroll.max_offset().y,
+                super::reveal::Align::Least,
+            );
+            if (reveal - offset).abs() > HAIRLINE_WIDTH {
+                popup.reveal = true;
+                window.refresh();
+                return true;
+            }
             let button = if key == "enter" {
                 KeyboardButton::Enter
             } else {
@@ -480,7 +492,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
             Some((
                 popup.frame_focus.clone()?,
                 popup.scroll.clone(),
-                popup.mode == PopupMode::Reading,
+                matches!(popup.mode, PopupMode::Reading),
             ))
         })
     else {
@@ -607,7 +619,7 @@ fn frame(
     id: ElementId,
     content: AnyElement,
     scroll: ScrollHandle,
-    scrollbar: bool,
+    mode: PopupMode,
     focus: Option<FocusHandle>,
     widest: Pixels,
     tallest: Pixels,
@@ -635,12 +647,18 @@ fn frame(
         .child(asks.0)
         // GPUI adds scroll padding to the bounds of every child, including
         // the marker that fills the frame. Only the content needs the inset.
-        .child(div().p(XS).child(content))
+        .child(
+            div()
+                .p(XS)
+                .when(matches!(mode, PopupMode::Menu(_)), |body| {
+                    body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
+                })
+                .child(content),
+        )
         .child(asks.1)
-        // Reading panels add a second XS inset. The bar fits inside the two
-        // insets. Keep it and the outside press marker still as the text moves.
-        .when(scrollbar, |frame| {
-            div().id("reading-frame").relative().child(frame).child(
+        // Reading panels already supply the extra inset. Keep the bar still as the text moves.
+        .when(!matches!(mode, PopupMode::Popover), |frame| {
+            div().id("scroll-frame").relative().child(frame).child(
                 div()
                     .absolute()
                     .inset_0()
@@ -696,7 +714,7 @@ fn open_capped(
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
-    let scrollbar = popup.mode != PopupMode::Menu && popup.open.as_ref() == Some(id);
+    let mode = popup.mode.clone();
     let focus = popup
         .frame_focus
         .clone()
@@ -717,7 +735,7 @@ fn open_capped(
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
         let tallest = height_limit.map_or(tallest, |limit| limit.min(tallest));
-        frame(layer, content, scroll, scrollbar, focus, widest, tallest)
+        frame(layer, content, scroll, mode, focus, widest, tallest)
     })
 }
 
@@ -824,15 +842,8 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let over_line = self.trigger.is_some() || self.height_limit.is_some();
-        if over_line && is_open(&self.id, window, cx) {
-            state(window, cx).mode = PopupMode::ScrollingMenu;
-        }
         let height_limit = self.height_limit.map(|limit| self.whole_rows(limit));
         let column = v_flex()
-            .when(over_line, |column| {
-                column.pr(crate::gui::theme::SCROLL_BAR_WIDTH)
-            })
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
         let trigger = self
@@ -1243,13 +1254,11 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     }
     if open {
         let popup = state(window, cx);
-        let lost = popup.rows.as_ref().is_some_and(|(at, before)| {
-            at == menu
-                && before
-                    .iter()
-                    .any(|row| row.focus.is_focused(window) && !keys.contains(&row.key))
-        });
-        if lost {
+        if let PopupMode::Menu(before) = &popup.mode
+            && before
+                .iter()
+                .any(|row| row.focus.is_focused(window) && !keys.contains(&row.key))
+        {
             // The choice with the keyboard went: no key may act on the one in its place.
             close_layer(window, cx);
             crate::gui::kit::refresh_next_frame(window);
@@ -1257,7 +1266,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
             let first = target
                 .and_then(|target| rows.iter().find(|row| row.key == target))
                 .map(|row| row.focus.clone());
-            popup.rows = Some((menu.clone(), rows.into()));
+            popup.mode = PopupMode::Menu(rows.into());
             if let Some(first) = first {
                 give_keyboard(&first, window, cx);
             }

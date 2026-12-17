@@ -2509,7 +2509,17 @@ fn inline_world_fields_layout() {
                 shell.expect_unclipped(Query::menu("Edit text fields"));
                 shell.expect_unclipped(Query::menu("Occupation"));
                 shell.expect_unclipped(Query::menu("Disposition toward party"));
-                shell.capture(&format!("{scenario}__add-field__{w}x{h}"));
+                let picture = shell.capture_pixels(&format!("{scenario}__add-field__{w}x{h}"));
+                let scroll = shell
+                    .read_window(crate::gui::kit::menu::layer_scroll)
+                    .unwrap();
+                shell.expect_layer_thumb(&picture, &scroll);
+                shell.press("end");
+                let last = shell.expect_unclipped(Query::menu("Relationships"));
+                assert!(
+                    last.right() <= scroll.bounds().right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+                    "the last choice stays clear of the menu scroll bar"
+                );
                 shell.click(Query::menu("Visibility"));
                 for choice in crate::world::VISIBILITY {
                     shell.expect_unclipped(Query::menu(choice));
@@ -3483,14 +3493,18 @@ fn world_text_is_written_where_it_is_read() {
         outside,
         "X1: an edit the DM did not see is kept"
     );
-    // The comparison is a list that scrolls to its first change over the next frames, so which
-    // of its rows are drawn now is a matter of frames: the view's bytes are the fact.
+    // Check the saved snapshot and the words in the comparison separately.
     assert!(
         shell.has_target("Hide comparison")
             && shell
                 .read_app(move |app| app.world_page.reader.texts().disk(campaign, iselle))
                 .is_some_and(|disk| disk.contains("Another outside line.")),
         "X1: the view shows the new bytes"
+    );
+    shell.asked_frames();
+    assert!(
+        shell.has_text(|line| line.contains("Another outside line.")),
+        "X1: the comparison shows the latest outside edit before confirmation"
     );
     shell.click("Overwrite with my draft");
     let overwritten = std::fs::read_to_string(&path).unwrap();
@@ -8521,6 +8535,27 @@ fn window_history_layout() {
                 Some(note_id(shell, "Beacon district · Pier 47")),
                 "Page Up returns to the first visit before Enter"
             );
+            // Moving the wheel leaves the keyboard on its visit. Show it again
+            // before letting a key take the DM away from the current note.
+            for (key, pier) in [("enter", 46), ("space", 45)] {
+                shell.right_click("id:nav-back");
+                let choice = format!("Beacon district · Pier {pier}");
+                let target = shell.expect_unclipped(&choice);
+                let menu = shell
+                    .read_window(crate::gui::kit::menu::layer_scroll)
+                    .unwrap();
+                shell.scroll(
+                    target.center(),
+                    gpui::ScrollDelta::Pixels(gpui::point(px(0.), -target.size.height * 5.)),
+                    gpui::Modifiers::default(),
+                );
+                shell.settle();
+                assert!(target.bottom() + menu.offset().y < menu.bounds().top());
+                shell.press(key);
+                shell.expect_unclipped(&choice);
+                shell.press(key);
+                assert_eq!(shell.selected_world_note(), Some(note_id(shell, &choice)));
+            }
             History {
                 visits,
                 settings: settings.size.width,

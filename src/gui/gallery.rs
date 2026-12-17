@@ -452,6 +452,22 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .on_click(cx.listener(press("Remove"))),
             ),
     );
+    // A long drop-down demonstrates the scroll lane and the focused choice after a wheel turn.
+    let kinds = [
+        ("Creature", "A monster or ally"),
+        ("Spell", "A magical effect"),
+        ("Item", "Equipment or treasure"),
+        ("Condition", "An effect on a creature"),
+        ("Action", "A move during a turn"),
+        ("Feat", "A special talent"),
+        ("Background", "Life before adventuring"),
+        ("Class", "A character’s calling"),
+        ("Species", "A character’s ancestry"),
+        ("NPC", "Someone in the world"),
+        ("Location", "A place to visit"),
+        ("Organization", "A group in the world"),
+        ("Storyline", "A thread to follow"),
+    ];
     let fields = row()
         .items_start()
         .child(
@@ -491,25 +507,12 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 "Kind",
                 None,
                 None,
-                kit::Dropdown::new(
-                    "g-kind",
-                    "Kind",
-                    ["Creature", "Spell", "Item"],
-                    gallery.kind,
-                )
-                .placeholder("Choose a kind")
-                .compact_choices(
-                    px(220.),
-                    [
-                        "A monster or ally",
-                        "A magical effect",
-                        "Equipment or treasure",
-                    ]
-                    .map(String::from),
-                )
-                .on_select(kit::on_edit(cx, |root, kind: &&str| {
-                    root.gallery_mut().kind = Some(*kind);
-                })),
+                kit::Dropdown::new("g-kind", "Kind", kinds.map(|(kind, _)| kind), gallery.kind)
+                    .placeholder("Choose a kind")
+                    .compact_choices(px(220.), kinds.map(|(_, detail)| detail.to_owned()))
+                    .on_select(kit::on_edit(cx, |root, kind: &&str| {
+                        root.gallery_mut().kind = Some(*kind);
+                    })),
             )),
         );
     let fights = div().w(px(240.0)).child(kit::field(

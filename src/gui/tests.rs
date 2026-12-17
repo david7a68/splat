@@ -773,23 +773,7 @@ fn keyboard_help_layout() {
                 page.top() < common.top(),
                 "the page leads the shortcut table"
             );
-            // The panel opens at the top. Look for the thumb inside its right edge.
-            let scale = picture.width() as f32 / f32::from(shell.size().width);
-            let bounds = scroll.bounds();
-            let x = bounds.right()
-                - super::theme::HAIRLINE_WIDTH
-                - super::theme::SCROLL_BAR_WIDTH / 2.0;
-            let y = bounds.top() + super::theme::L;
-            let ink =
-                picture.get_pixel((f32::from(x) * scale) as u32, (f32::from(y) * scale) as u32);
-            let color = gpui::Rgba::from(super::theme::colors().field_border);
-            let rgb = [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as i32);
-            let thumb = (0..3).all(|i| (i32::from(ink[i]) - rgb[i]).abs() <= 8);
-            assert_eq!(
-                thumb,
-                scroll.max_offset().y > px(0.),
-                "thumb at {x:?}, {y:?} painted {ink:?}"
-            );
+            shell.expect_layer_thumb(picture, &scroll);
             let measured = (panel.size.width, scroll.max_offset().y);
             if check_keys(shell) {
                 the_keys_panel_scrolls_by_key(shell, &scroll);
