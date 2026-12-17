@@ -727,6 +727,28 @@ fn encounter_lookup_layout() {
     );
 }
 
+/// Leave two matching titles, pick the older by keyboard and revisit the newer.
+pub(super) fn history_pair<T: PartialEq + std::fmt::Debug>(
+    shell: &mut Shell,
+    title: &str,
+    [(older, first), (newer, second)]: [(&str, T); 2],
+    current: impl Fn(&mut Shell) -> T,
+) {
+    let page = shell.page().name();
+    shell.show_page(Page::Settings);
+    shell.screen_reader();
+    shell.right_click("id:nav-back");
+    shell.capture_layout(&format!("history-{}", page.to_lowercase()));
+    for detail in [newer, older] {
+        assert!(shell.shows_text(detail), "{page} shows {detail}");
+        shell.accessible("MenuItem", &format!("{title} · {page}. {detail}"));
+    }
+    shell.press("home down enter");
+    assert_eq!(current(shell), first, "{page} opens {older}");
+    shell.click("id:nav-forward");
+    assert_eq!(current(shell), second, "{page} keeps {newer} on Forward");
+}
+
 #[test]
 fn keyboard_help_layout() {
     let mut setup = Shell::small("setup-keys", Seed::Empty);
@@ -734,6 +756,10 @@ fn keyboard_help_layout() {
     assert!(
         setup.shows_text("On every page") && !setup.shows_text("In a roster or group"),
         "setup offers the keys that work before a campaign opens"
+    );
+    assert!(
+        setup.shows_text("Open or add a campaign to take notes"),
+        "first campaign help"
     );
     let check_keys = |shell: &mut Shell| {
         let window = shell.size();
@@ -956,6 +982,10 @@ fn the_global_keys_open_and_close_panels() {
     let keys_open = |shell: &mut Shell| shell.read_window(super::keys::open);
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    assert!(
+        shell.has_text(|line| line.starts_with("Open or close Notes.")),
+        "campaign Notes help"
+    );
     // Common shortcuts are visible before scrolling past the editor reference.
     assert!(
         shell

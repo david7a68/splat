@@ -164,11 +164,47 @@ pub(crate) fn mistype_number(shell: &mut Shell) {
 #[test]
 fn no_note_in_play_routes_to_the_rules() {
     let mut empty = Shell::new("trackers-no-campaign", Seed::Empty);
+    let home = empty.page();
+    empty.type_in("Campaign name", "Salt");
+    empty.press("ctrl-t");
+    empty.capture_layout("trackers-campaign-setup");
+    empty.click("Go to campaign setup");
+    assert_eq!(empty.page(), home, "reuse the visible form");
+    empty.press("end");
+    empty.type_text(" Road");
+    assert_eq!(
+        empty.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "Salt Road"
+    );
+    empty.click("Library");
     empty.press("ctrl-t");
     empty.expect_unclipped("id:trackers-campaign");
     empty.click("id:trackers-campaign");
     assert_eq!(empty.page(), crate::Page::Settings);
     empty.expect_bounds("Campaign name", "Trackers reaches the add form");
+    assert_eq!(
+        empty.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "Salt Road"
+    );
+    let mut closed = Shell::small("trackers-closed", Seed::Campaign);
+    closed.update_app(|app| app.campaigns.choose(None));
+    closed.press("f1");
+    assert!(
+        closed.shows_text("Open or add a campaign to take notes"),
+        "closed campaign help"
+    );
+    closed.press("escape ctrl-t");
+    closed.capture_layout("trackers-closed");
+    let button = closed.bounds("id:trackers-campaign").unwrap();
+    assert!(
+        crate::gui::kit::probe::find_all("Open a campaign").contains(&button),
+        "shared picker label"
+    );
+    closed.click("id:trackers-campaign");
+    assert!(
+        closed.has_target("Add campaign"),
+        "Trackers opened the campaign picker"
+    );
     let mut shell = Shell::new("trackers-empty", Seed::Campaign);
     crate::gui::pages::encounters::tests::ready(&mut shell);
     // The rail's Trackers shows it, and hides it again, as Ctrl+T does.

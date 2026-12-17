@@ -566,23 +566,26 @@ pub(crate) fn render_body(
     };
     let body = if root.app.campaigns.active_id().is_none() {
         let add = root.app.campaigns.all().is_empty();
-        let button = kit::Button::secondary(
-            "trackers-campaign",
-            if add {
-                "Add campaign"
-            } else {
-                "Choose a campaign"
-            },
-        )
-        .on_click(cx.listener(move |root, _, window, cx| {
-            if add {
-                root.app.campaigns.focus_add();
-                root.app.settings_tab = crate::SettingsTab::Account;
-                root.show_page(crate::Page::Settings, cx);
-            } else {
-                kit::menu::open_popup("active-campaign", window, cx);
-            }
-        }));
+        let label = if add {
+            "Go to campaign setup"
+        } else {
+            root.app.campaigns.switcher_label()
+        };
+        let button = kit::Button::secondary("trackers-campaign", label.to_owned()).on_click(
+            cx.listener(move |root, _, window, cx| {
+                if !add {
+                    kit::menu::open_popup("active-campaign", window, cx);
+                } else {
+                    root.app.lookup.close();
+                    if root.app.content_page().is_none() {
+                        root.app.campaigns.focus_add();
+                        cx.notify();
+                    } else {
+                        root.add_campaign_in_settings(cx);
+                    }
+                }
+            }),
+        );
         div()
             .pt(S)
             .child(kit::empty_state(

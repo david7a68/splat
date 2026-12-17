@@ -1040,6 +1040,12 @@ impl SplatRoot {
         (page, true)
     }
 
+    fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
+        self.app.campaigns.focus_add();
+        self.app.settings_tab = crate::SettingsTab::Account;
+        self.show_page(Page::Settings, cx);
+    }
+
     /// A page that needs a campaign, with none open: the page's purpose line, what a campaign is
     /// (no campaign yet, as at the first launch) or that none is open. Add and Open both
     /// keep the current page. The Library works without a campaign.
@@ -1063,8 +1069,11 @@ impl SplatRoot {
                 .child(kit::empty::steps(std::iter::once(library).chain(connect)))
                 .into_any_element()
         } else {
-            let first = kit::Button::primary("no-campaign-action", "Open a campaign")
-                .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
+            let first = kit::Button::primary(
+                "no-campaign-action",
+                self.app.campaigns.switcher_label().to_owned(),
+            )
+            .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
             kit::empty::steps([first, library]).into_any_element()
         };
         let (title, then) = if no_campaigns {

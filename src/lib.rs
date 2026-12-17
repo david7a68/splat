@@ -1114,9 +1114,13 @@ impl Splat {
     }
 
     fn toggle_notes(&mut self) {
-        self.notes_gave_way = false;
+        let waiting = std::mem::take(&mut self.notes_gave_way);
         if self.page != Page::Sessions {
             self.lookup.close();
+            if waiting {
+                self.sessions.notes_come_back();
+                return;
+            }
         }
         self.sessions.toggle_notes(self.page == Page::Sessions);
     }

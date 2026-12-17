@@ -208,13 +208,10 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         }
     }
     // The last item, with or without campaigns: it opens the add form.
-    dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
-        |root, _, _, cx| {
-            root.app.campaigns.focus_add();
-            root.app.settings_tab = SettingsTab::Account;
-            root.show_page(Page::Settings, cx);
-        },
-    )));
+    dropdown = dropdown.command(
+        kit::MenuItem::new("Add campaign")
+            .on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx))),
+    );
     div()
         .h(px(SELECTOR_HEIGHT))
         .flex_none()
@@ -575,7 +572,7 @@ fn lower_group(
             )
             .waiting(waiting)
             .hint(if app.campaigns.active_id().is_none() {
-                "Open or add a campaign to take notes (Ctrl+J)".to_owned()
+                format!("{} (Ctrl+J)", super::keys::NOTES_SETUP)
             } else if app.page == Page::Sessions {
                 app.sessions.notes_hint()
             } else if waiting {

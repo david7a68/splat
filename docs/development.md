@@ -384,13 +384,14 @@ window to clear the samples. You can leave Splat running.
   Creature until its row and hint disappear. Press Enter to see both again, then Space to choose it.
   Hover over Globe of Invulnerability or focus it with Tab. The card shows Read spell above its casting facts.
   Open Globe of Invulnerability to read the reference in place. Focus it again and check that the card stays closed.
-  Pause on Prestidigitation to read its spell card. Use the wheel or, with the link
-  focused, Page Down and Page Up to scroll a long card.
+  Press Strength or Dagger for a sample roll. Press Prestidigitation or either line of
+  the Fireball link to read the spell. Old Ford shows how to repair a missing link.
+  Use the wheel or, with the link focused, Page Down and Page Up to scroll a long card.
 - **List and editor** lets you search, choose a session with the arrows and Enter,
   edit its Markdown and move the splitter. Type `the` to try place suggestions.
   Press Escape to dismiss them or select a place with Down and Enter. Remove the
   chip to clear the filter. The filter button uses the open session’s place.
-  At desktop width a live preview appears.
+  At desktop width a live preview appears. Follow **a clue** to jump to **Next time**.
 - **Sample settings** lets you edit, save with Ctrl+S and discard. In Players, press Escape
   to restore the saved count without changing the other fields. Resize the
   window to see the groups stack while the save row stays in view. Choose **Go to About**

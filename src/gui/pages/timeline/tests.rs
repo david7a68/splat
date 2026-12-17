@@ -2426,6 +2426,15 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     shell.press("enter");
     shell.expect_bounds(search, "Enter on its trigger opened it");
     shell.press("escape");
+    for at in [3, 40] {
+        shell.update_app(|app| app.timeline_page.reveal(&ids[at], &app.timeline));
+    }
+    crate::gui::tests::history_pair(
+        &mut shell,
+        "Watch change",
+        [("Event 4", ids[3].clone()), ("Event 41", ids[40].clone())],
+        |shell| selected(shell).unwrap(),
+    );
     // The cost of a letter typed in the open event's notes, an open, a redraw, an arrow and a
     // search of a common letter does not grow with the events: 5,000, then 10,000. The list is
     // made once for each change of the book's events, and an edit of the open event's form

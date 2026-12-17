@@ -7499,6 +7499,20 @@ fn notes_panel_beside_another_page() {
         selected, wanted,
         "the selection is kept: the write did not touch it"
     );
+    // Explicit returns from either panel must resume that same selection too.
+    for (panel, key) in [("Lookup", false), ("Trackers", true)] {
+        shell.click(panel);
+        if key {
+            shell.press("ctrl-j");
+        } else {
+            shell.click("Notes (waiting)");
+        }
+        assert_eq!(
+            shell.inspect(|cx| handle.read(cx).selection),
+            wanted,
+            "return from {panel}"
+        );
+    }
     shell.type_text("gong");
     shell.press("ctrl-s");
     let path = session_file(&mut shell);

@@ -5885,7 +5885,7 @@ impl Lookup {
                 .as_ref()
                 .and_then(|i| i.campaign.as_ref())
                 .map(|c| c.id);
-            self.passage = self.visits.jump(campaign, id);
+            self.passage = self.visits.jump(campaign, id, std::convert::identity);
             self.check_passage();
         }
     }

@@ -67,13 +67,21 @@ enum Page {
     Settings,
 }
 
+struct Reference {
+    name: gpui::SharedString,
+    spell: crate::library::reader::SpellDisplay,
+    reveal: std::cell::Cell<bool>,
+}
+
 /// What the gallery's parts edit.
 #[derive(Default)]
 pub(crate) struct Gallery {
     page: Page,
     layouts: layouts::Samples,
     removals: Removals,
-    receipt: Option<&'static str>,
+    receipt: Option<gpui::SharedString>,
+    controls_scroll: gpui::ScrollHandle,
+    reference: Option<Reference>,
     campaign: usize,
     spell_open: bool,
     map: Option<tempfile::TempDir>,
@@ -235,8 +243,23 @@ fn press<V: Host>(
 }
 
 impl Gallery {
+    fn read_spell(&mut self, to: &crate::lookup::card::Destination, cx: &gpui::App) {
+        if let Some(crate::lookup::card::Card::Object(facts)) =
+            kit::markdown::link_index_of(cx).and_then(|index| index.card(to))
+            && let Some(spell) = facts.spell
+        {
+            let name = gpui::SharedString::from(facts.name);
+            self.receipt = Some(name.clone());
+            self.reference = Some(Reference {
+                name,
+                spell,
+                reveal: std::cell::Cell::new(true),
+            });
+        }
+    }
+
     fn record(&mut self, word: &'static str) {
-        self.receipt = Some(word);
+        self.receipt = Some(word.into());
         // The harness records stable event names.
         #[cfg(test)]
         self.pressed.push(match word {
@@ -319,7 +342,7 @@ fn undo_pane<V: Host>(
             format!("Edit {name}"),
         )
         .on_click(kit::clicked(cx, move |root| {
-            root.gallery_mut().receipt = Some(name)
+            root.gallery_mut().receipt = Some(name.into())
         }))]))
         .messages(lines);
     div()
@@ -366,7 +389,7 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             if !kit::layer::raised_drawn(window, cx) {
                 let gallery = root.gallery_mut();
                 match gallery.page {
-                    Page::Controls => gallery.receipt = Some("Save"),
+                    Page::Controls => gallery.receipt = Some("Save".into()),
                     Page::Settings => gallery.layouts.save(),
                     Page::Editor => {}
                 }
@@ -424,7 +447,8 @@ pub(crate) fn ford() -> Option<tempfile::TempDir> {
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let c = colors();
     let row = || wrapping_row().gap(theme::S);
-    let show = |label: &'static str| move |root: &mut V| root.gallery_mut().receipt = Some(label);
+    let show =
+        |label: &'static str| move |root: &mut V| root.gallery_mut().receipt = Some(label.into());
     let buttons = kit::button::inline_line([
         kit::Button::primary("g-primary", "Start fight")
             .on_click(cx.listener(press("Start fight"))),
@@ -838,6 +862,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         5,
         "Dagger",
     );
+    let prestidigitation =
+        kit::markdown::link_index_of(cx).map(|index| index.bold_name("Prestidigitation"));
     let lists = div()
         .w(px(200.0))
         .flex_none()
@@ -898,12 +924,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         )
         .child(kit::roll_link::button(
             kit::Button::secondary("g-attack", "Dagger +5").hint(crate::rolls::hint(&dagger)),
-            crate::rolls::Ask::action(
-                None,
-                &crate::rolls::RollSource::text("Scout"),
-                dagger,
-                None,
-            ),
+            crate::rolls::Ask {
+                intent: crate::rolls::Intent::Number,
+                ..crate::rolls::Ask::action(
+                    None,
+                    &crate::rolls::RollSource::text("Scout"),
+                    dagger,
+                    None,
+                )
+            },
             false,
         ))
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
@@ -930,20 +959,41 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::Link::object(
                 "g-spell-card",
                 "Prestidigitation",
-                kit::markdown::link_index_of(cx).map(|index| index.bold_name("Prestidigitation")),
+                prestidigitation.clone(),
             )
-            .on_click(kit::clicked(cx, show("Prestidigitation"))),
+            .on_click(cx.listener(move |root, _, _, cx| {
+                if let Some(to) = &prestidigitation {
+                    root.gallery_mut().read_spell(to, cx);
+                    cx.notify();
+                }
+            })),
         )
+        .children(gallery.reference.as_ref().map(|reference| {
+            kit::action_tile::spell_reader(
+                reference.name.clone(),
+                kit::action_tile::spell_heading(reference.name.clone(), "Spell"),
+                kit::spell::compact(
+                    "g-reference-text",
+                    &reference.spell,
+                    kit::spell::Mode::Reference,
+                ),
+            )
+            .max_h(theme::XL * 8.)
+            .children(reference.reveal.replace(false).then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+        }))
         .child(kit::secondary_text(
             "Tab to preview the spell. Press the name to read. Page Down scrolls the card. Escape closes it.",
         ));
     let repair = cx.weak_entity();
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
-    ).read_note().on_missing_link(move |_, _, cx| {
+        "## Ash Exposure\n\nA creature **without** a mask makes a *DC 12* save in ash from [the spell\nFireball](splat-note:Fireball).\n\n- On failure gain one level of exhaustion\n- It lasts `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | Exhaustion gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
+    ).read_note().jump_in(&gallery.controls_scroll).on_note(cx.listener(|root, to, _, cx| {
+        root.gallery_mut().read_spell(to, cx);
+        cx.notify();
+    })).on_missing_link(move |_, _, cx| {
         let _ = repair.update(cx, |root, cx| {
-            root.gallery_mut().receipt = Some("Create a note or choose an existing one");
+            root.gallery_mut().receipt = Some("Create a note or choose an existing one".into());
             cx.notify();
         });
     })).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
@@ -999,7 +1049,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     kit::Button::destructive("g-discard", "Close and lose changes").on_click(
                         kit::clicked(cx, |root| {
                             root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Discard");
+                            root.gallery_mut().receipt = Some("Discard".into());
                         }),
                     ),
                 )
@@ -1009,7 +1059,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                         cx,
                         |root| {
                             root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Save and close");
+                            root.gallery_mut().receipt = Some("Save and close".into());
                         },
                     )),
                 )
@@ -1017,7 +1067,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .present(window, cx),
         );
     }
-    let feedback = gallery.receipt.map_or_else(
+    let feedback = gallery.receipt.as_ref().map_or_else(
         || "Try an action to see its name here.".to_owned(),
         |label| format!("Last action · {label}"),
     );
@@ -1030,7 +1080,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             div()
                 .flex_1()
                 .min_h_0()
-                .child(kit::scroll_column("g-scroll", page)),
+                .child(kit::scroll::scroll_column_with(
+                    "g-scroll",
+                    &gallery.controls_scroll,
+                    page,
+                )),
         )
         .child(kit::secondary_text(feedback).pt(theme::S))
         .into_any_element()

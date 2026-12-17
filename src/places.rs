@@ -331,10 +331,15 @@ impl Place {
         }
     }
 
-    /// World already uses the index's folder-qualified name. Library entries may
-    /// have the same name in different packages, or in two folders of one package.
+    /// The detail under matching titles in the history menu.
     pub(crate) fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
+            Item::World(at) => at.passage_detail(app.lookup.index()?.as_ref()),
+            Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
+            Item::Event(id) => app
+                .timeline
+                .position(id)
+                .map(|at| format!("Event {}", at + 1)),
             Item::Library(at) => app.library.place_source(at),
             _ => None,
         }

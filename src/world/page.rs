@@ -633,8 +633,17 @@ pub struct WorldPage {
     /// Show in list is a visit, even though the same note stays open.
     list_visit: u64,
     /// A deliberate jump gets a separate caret and scroll position, even within one note.
-    passage: u64,
-    visits: crate::world::passage::Visits,
+    passage: PassageVisit,
+    visits: crate::world::passage::Visits<PassageVisit>,
+}
+
+/// Keep the original destination after the reader consumes its jump.
+type PassageVisit = Option<Arc<Jump>>;
+
+#[derive(Debug, PartialEq)]
+struct Jump {
+    id: u64,
+    target: crate::world::Passage,
 }
 
 /// One visit in the window's history. Changing the filter updates this visit in place.
@@ -642,7 +651,7 @@ pub struct WorldPage {
 pub struct Place {
     pub note: Option<Uuid>,
     list_visit: u64,
-    passage: u64,
+    passage: PassageVisit,
     view: View,
     layout: Layout,
     search: String,
@@ -662,6 +671,30 @@ impl Place {
             View::Problems => Some(PROBLEMS_TITLE.into()),
             View::Reader => Some(index.shown_name(index.position(self.note?)?)),
         }
+    }
+
+    pub fn passage_detail(&self, index: &ContentIndex) -> Option<String> {
+        use crate::world::Passage;
+        if self.view != View::Reader {
+            return None;
+        }
+        Some(match &self.passage.as_ref()?.target {
+            Passage::Heading(words) => words.clone(),
+            Passage::Section { index, words } => format!("Section {} · {words}", index + 1),
+            Passage::Excerpt(source, term) => {
+                let lines = &index.items[index.position(self.note?)?].lines;
+                let mut detail = format!("Line {}", source.number + 1);
+                if let Ok(at) =
+                    lines.binary_search_by_key(&source.number, |line| line.source.number)
+                    && lines[at].source == *source
+                {
+                    let words =
+                        lines[at].snippet(term.as_slice(), crate::matching::MATCH_LINE_WIDTH);
+                    detail.push_str(&format!(" · {words}"));
+                }
+                detail
+            }
+        })
     }
 
     pub fn is(&self, other: &Self) -> bool {
@@ -919,7 +952,7 @@ impl WorldPage {
             lists: Default::default(),
             reveal: None,
             list_visit: 0,
-            passage: 0,
+            passage: None,
             visits: Default::default(),
         }
     }
@@ -1959,7 +1992,7 @@ impl WorldPage {
         (self.selected.is_some() || self.view != View::Reader).then(|| Place {
             note: self.selected,
             list_visit: self.list_visit,
-            passage: self.passage,
+            passage: self.passage.clone(),
             view: self.view(),
             layout: self.layout(),
             search: self.search.clone(),
@@ -2003,9 +2036,10 @@ impl WorldPage {
             self.selected = None;
         }
         self.connection_start = place.connection_start;
-        self.passage = place.passage;
+        self.passage = place.passage.clone();
         if let Some(id) = place.note {
-            self.visits.restore(self.campaign, id, place.passage);
+            self.visits
+                .restore(self.campaign, id, place.passage.clone());
         }
         self.reader.show_passage(None, None);
         if place.view != View::Reader {
@@ -3034,13 +3068,18 @@ impl WorldPage {
 
     fn visit(&mut self, id: Uuid) {
         self.open_note(id);
-        if self.reader.requested_passage().is_some() {
-            self.passage = self.visits.jump(self.campaign, id);
+        if let Some(target) = self.reader.requested_passage() {
+            self.passage = self.visits.jump(self.campaign, id, |id| {
+                Some(Arc::new(Jump {
+                    id,
+                    target: target.clone(),
+                }))
+            });
         }
     }
 
     pub fn passage(&self) -> u64 {
-        self.passage
+        self.passage.as_ref().map_or(0, |jump| jump.id)
     }
 
     /// The footer of the open pane, as plain lines: the reader's for the note at `item`, the

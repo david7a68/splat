@@ -5842,6 +5842,11 @@ impl Encounters {
         Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name)
     }
 
+    pub fn encounter_source(&self, id: Uuid) -> Option<&str> {
+        let row = self.snapshot.as_ref()?.templates.first_with_id(id)?;
+        Some(design::layout::picker_folder(&row.path, &row.name).unwrap_or(&row.path))
+    }
+
     /// Whether the campaign still has the encounter `id`, by the templates' id index. While
     /// the campaign is read nothing is known to be gone.
     pub fn has_encounter(&self, id: Uuid) -> bool {

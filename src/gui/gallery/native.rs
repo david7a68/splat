@@ -81,6 +81,13 @@ impl Browser {
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         gui::begin_kit_frame(&self.cards, window, cx);
+        let context = &cx.global::<kit::markdown::Host>().0;
+        if let Some(ask) = crate::rolls::take_ask(context, None)
+            && let Some(crate::rolls::RailPreview::Number(roll)) =
+                crate::rolls::preview(context, &ask)
+        {
+            self.samples.receipt = Some(roll.detail.into());
+        }
         kit::focus::note_focus(window, cx);
         kit::find::begin_frame(window, cx);
         kit::undo_key::begin_frame(self.view(), window, cx);

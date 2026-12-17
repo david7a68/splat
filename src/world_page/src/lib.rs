@@ -3,7 +3,7 @@ extern crate self as splat;
 use splat_content::content;
 
 use splat_content_ui::{
-    content_workspace, design, library, lookup, npc_generator, persistence, world,
+    content_workspace, design, library, lookup, matching, npc_generator, persistence, world,
 };
 
 #[cfg(test)]

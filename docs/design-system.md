@@ -193,8 +193,10 @@ Pin the live microphone status below the page links, above the notices that scro
 Keep Lookup, Trackers, Notes, Settings and the account line at the bottom of the rail.
 Use the account’s second line for progress so that Connected stays on one line.
 Keep Ctrl+K, Ctrl+T and Ctrl+J visible in all states. Mark the open panel with the selected
-fill and an accent bar. A muted bar and pencil identify waiting Notes under Lookup or Trackers. On Session,
-the Notes hint identifies the current session or explains what to do first. A pointer press on a page moves focus into it.
+fill and an accent bar. A muted bar and pencil identify waiting Notes under Lookup or Trackers.
+Ctrl+J and the rail resume the selection in waiting Notes. Before a campaign opens, the rail
+and F1 explain that Ctrl+J leads to campaign setup. Trackers points to the visible form first.
+On Session, the Notes hint identifies the current session or explains what to do first. A pointer press on a page moves focus into it.
 Enter or Space on a page item keeps focus in the rail. Ctrl+Alt+1 through Ctrl+Alt+8 follow
 the page order. Ctrl+, opens Settings and moves the keyboard to the page, as these shortcuts do.
 
@@ -1480,7 +1482,8 @@ Dim an unavailable arrow in place and explain why on hover and focus. Use this s
 for icon buttons and button hints throughout the app.
 Right-click an arrow or press Shift+F10 or the Menu key on it to see visits in that direction,
 nearest first. Group adjacent visits under their page. Each row keeps the page name for
-screen readers. Include the folder or package for matching titles. Let the menu extend past the rail.
+screen readers. For matching titles, show and read the folder, package, event number or
+passage within the note. Let the menu extend past the rail.
 Limit the menu to half the window height and scroll to older visits.
 Escape closes the menu without moving.
 A jump keeps skipped visits available in the other direction. A new visit clears Forward.

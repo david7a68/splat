@@ -7900,6 +7900,36 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
             offset < px(-500.),
             "Lookup {lookup}: passage in view {offset:?}"
         );
+        if !lookup {
+            for heading in ["Quay", "Ford"] {
+                shell.choose_menu("Sections", heading);
+            }
+            crate::gui::tests::history_pair(
+                &mut shell,
+                "Road",
+                [
+                    ("Section 1 · Quay", body.find("Quay").unwrap()),
+                    ("Section 2 · Ford", body.find("Ford").unwrap()),
+                ],
+                |shell| {
+                    shell.update(|root, window, cx| {
+                        root.pages
+                            .world
+                            .jump
+                            .editor(campaign, id, window, cx)
+                            .caret(cx)
+                    })
+                },
+            );
+            shell.right_click("id:nav-back");
+            assert!(
+                shell.has_text(
+                    |line| line.starts_with("Line ") && line.contains("A vesperbell rings.")
+                ),
+                "show the original excerpt"
+            );
+            shell.press("escape");
+        }
         let stale = shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
             let item = &index.items[index.position(id).unwrap()];

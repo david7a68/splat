@@ -3407,6 +3407,14 @@ fn an_encounters_own_groups() {
         (write("North"), write("South"))
     });
     ready(&mut shell);
+    open_encounter(&mut shell, "North/Watch Post");
+    open_encounter(&mut shell, "South/Watch Post");
+    crate::gui::tests::history_pair(
+        &mut shell,
+        "Watch Post",
+        [("Encounters/North", north), ("Encounters/South", south)],
+        |shell| shell.read_app(|app| app.encounters.open_encounter().unwrap()),
+    );
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     // Gap 11: the party's rows read the sheets the harness shares (`HP 58/62`).

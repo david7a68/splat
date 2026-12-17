@@ -43,6 +43,7 @@ pub(super) struct Samples {
     list: kit::KeyList,
     preview_find: kit::FindHandle,
     preview_scroll: gpui::ScrollHandle,
+    preview_jump: kit::markdown::PaneJump<usize>,
     preview_match: Option<kit::markdown::Excerpt>,
     selected: usize,
     saved: Settings,
@@ -77,6 +78,7 @@ impl Default for Samples {
             list: kit::KeyList::default(),
             preview_find: kit::FindHandle::default(),
             preview_scroll: gpui::ScrollHandle::new(),
+            preview_jump: Default::default(),
             preview_match: None,
             selected: 0,
             draft: saved.clone(),
@@ -185,7 +187,8 @@ pub(super) fn editor<V: Host>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let samples = &root.gallery().layouts;
+    let samples = &mut root.gallery_mut().layouts;
+    samples.preview_jump.shown(Some(&samples.selected));
     let count = samples.matches.len();
     let keys = kit::Keys::new(
         count,
@@ -294,6 +297,7 @@ pub(super) fn editor<V: Host>(
     );
     if wide {
         let find = samples.preview_find.clone();
+        let document = crate::world::note_id(&note.title);
         let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
             .header(
                 kit::h_flex()
@@ -309,11 +313,28 @@ pub(super) fn editor<V: Host>(
             .child(
                 kit::markdown(("g-read", index), note.words.clone())
                     .read_note()
-                    .document(crate::lookup::NoteFile::new(
-                        crate::world::note_id(&note.title),
-                        &note.title,
-                    ))
+                    .document(crate::lookup::NoteFile::new(document, &note.title))
+                    .on_note(cx.listener(move |root, to, _, cx| {
+                        if let crate::lookup::card::Destination::Object {
+                            id,
+                            heading: Some(heading),
+                            ..
+                        } = to
+                            && *id == document
+                        {
+                            let samples = &mut root.gallery_mut().layouts;
+                            samples.preview_match = None;
+                            samples.preview_jump.ask(
+                                index,
+                                document,
+                                Some(heading.clone()),
+                                &samples.preview_scroll,
+                            );
+                            cx.notify();
+                        }
+                    }))
                     .jump_in(&samples.preview_scroll)
+                    .lands(samples.preview_jump.landing())
                     .excerpt(samples.preview_match.as_ref())
                     .find(&samples.preview_find),
             );

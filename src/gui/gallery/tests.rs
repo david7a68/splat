@@ -8,6 +8,9 @@ fn gallery_layouts() {
     let views = harness::layouts("gallery-controls", Seed::Campaign, |shell| {
         shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
         let controls = controls(shell);
+        shell.click("Prestidigitation");
+        shell.expect_unclipped("Spell reader heading");
+        shell.capture_layout("gallery-reference");
         let settings = settings(shell);
         let editor = editor(shell);
         (controls, settings, editor)
@@ -109,4 +112,134 @@ fn editor(shell: &mut Shell) -> (gpui::Size<gpui::Pixels>, usize, bool) {
         shell.capture(&format!("gallery-editor__find__{width}x{height}"));
     }
     (editor.size, rows, preview)
+}
+
+/// Use the stand-alone host with its own link index and roll requests.
+#[test]
+fn standalone_samples() {
+    use crate::gui::kit;
+    use gpui::{AppContext, IntoElement, point, px};
+
+    let tab_to = |shell: &mut Shell, name: &str| {
+        for _ in 0..90 {
+            shell.press("tab");
+            if shell.has_target(&format!("Focus: {name}"))
+                || kit::probe::focused().is_some_and(|(at, _)| {
+                    shell.bounds(name).is_some_and(|b| b.contains(&at.center()))
+                })
+            {
+                return;
+            }
+        }
+        panic!("Tab did not reach {name}");
+    };
+    for keyboard in [false, true] {
+        let mut shell = Shell::sized("gallery-samples", Seed::Empty, 1920., 1080.);
+        let browser =
+            shell.update(|_, window, cx| cx.new(|cx| super::native::Browser::new(window, cx)));
+        shell.show_preview(std::rc::Rc::new(move |_, _, _| {
+            browser.clone().into_any_element()
+        }));
+        for (name, result) in [
+            ("Strength +3", "Last action · Scout: Strength"),
+            ("Dagger +5", "Last action · Scout, Dagger:"),
+        ] {
+            shell.click("Edit details");
+            if keyboard {
+                tab_to(&mut shell, name);
+                shell.press("enter");
+            } else {
+                shell.click(name);
+            }
+            assert!(
+                shell.has_text(|words| words.starts_with(result) && words.contains(" = ")),
+                "{name} keyboard {keyboard}: {:?}",
+                shell
+                    .texts()
+                    .into_iter()
+                    .find(|(s, _)| s.starts_with("Last action"))
+            );
+        }
+        if keyboard {
+            tab_to(&mut shell, "Prestidigitation");
+            shell.press("enter");
+        } else {
+            shell.click("Prestidigitation");
+        }
+        assert!(
+            shell.shows_text("Last action · Prestidigitation"),
+            "spell keyboard {keyboard}"
+        );
+        assert!(
+            shell.has_target("Spell reader heading"),
+            "opened spell keyboard {keyboard}"
+        );
+        let split = "the spell\nFireball";
+        if keyboard {
+            tab_to(&mut shell, split);
+            shell.press("enter tab");
+            assert!(
+                shell.has_target("Focus: Old Ford"),
+                "one stop for the two lines"
+            );
+        } else {
+            shell.click(split);
+            assert!(shell.shows_text("Last action · Fireball"), "first line");
+            shell.click("Edit details");
+            let first = shell.bounds(split).unwrap();
+            let left = shell
+                .text_bounds(|words| words == "Ash Exposure")
+                .unwrap()
+                .left();
+            shell.click_at(point(
+                left + px(6.),
+                first.center().y + Type::Prose.line_px(),
+            ));
+        }
+        assert!(
+            shell.shows_text("Last action · Fireball"),
+            "split spell keyboard {keyboard}"
+        );
+        if keyboard {
+            shell.press("enter");
+        } else {
+            shell.click("Old Ford");
+        }
+        assert!(
+            shell.has_text(|words| words.contains("Create a note or choose an existing one")),
+            "missing link"
+        );
+
+        shell.click("List and editor");
+        let words = format!(
+            "See [[#Next time|a clue]].\n\n{}\n\n## Next time\n\nBring the key.",
+            "Across the river. ".repeat(400)
+        );
+        shell.click("Session notes");
+        shell.press("ctrl-a");
+        shell.insert_text(&words);
+        if keyboard {
+            tab_to(&mut shell, "a clue");
+            shell.press("enter");
+        } else {
+            shell.click("a clue");
+        }
+        shell.settle();
+        shell.capture_layout(if keyboard {
+            "gallery-jump-enter"
+        } else {
+            "gallery-jump-click"
+        });
+        assert!(
+            shell.shows_text("Bring the key."),
+            "preview jumped by keyboard {keyboard}"
+        );
+        assert!(
+            shell.has_target("Find sessions at Quiet Harbor"),
+            "same sample"
+        );
+        shell.click("Session notes");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text(), Some(words), "source edit kept");
+    }
 }

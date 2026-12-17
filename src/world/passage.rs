@@ -88,24 +88,33 @@ impl Passage {
 /// A pane reopens a note at its most recent visit. Only an explicit jump
 /// creates a new visit. Back and Forward restore the one they recorded.
 #[derive(Default)]
-pub struct Visits {
+pub struct Visits<V = u64> {
     next: u64,
-    last: std::collections::HashMap<(Option<uuid::Uuid>, uuid::Uuid), u64>,
+    last: std::collections::HashMap<(Option<uuid::Uuid>, uuid::Uuid), V>,
 }
 
-impl Visits {
-    pub fn resume(&self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> u64 {
-        self.last.get(&(campaign, note)).copied().unwrap_or(0)
+impl<V: Clone + Default + PartialEq> Visits<V> {
+    pub fn resume(&self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> V {
+        self.last
+            .get(&(campaign, note))
+            .cloned()
+            .unwrap_or_default()
     }
 
-    pub fn jump(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid) -> u64 {
+    pub fn jump(
+        &mut self,
+        campaign: Option<uuid::Uuid>,
+        note: uuid::Uuid,
+        visit: impl FnOnce(u64) -> V,
+    ) -> V {
         self.next += 1;
-        self.restore(campaign, note, self.next);
-        self.next
+        let visit = visit(self.next);
+        self.restore(campaign, note, visit.clone());
+        visit
     }
 
-    pub fn restore(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid, visit: u64) {
-        if visit == 0 {
+    pub fn restore(&mut self, campaign: Option<uuid::Uuid>, note: uuid::Uuid, visit: V) {
+        if visit == V::default() {
             self.last.remove(&(campaign, note));
         } else {
             self.last.insert((campaign, note), visit);

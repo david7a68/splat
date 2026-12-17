@@ -246,13 +246,22 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
     sections
 }
 
-/// Every section of the Keys panel on `page`: the page's own keys first, where a short window
-/// shows them without a scroll, then the app's.
-pub(crate) fn sections(page: impl Into<Option<Page>>) -> Vec<Section> {
-    let page = page.into();
+pub(super) const NOTES_SETUP: &str = "Open or add a campaign to take notes";
+
+#[cfg(test)]
+pub(crate) fn sections(page: Page) -> Vec<Section> {
+    panel_sections(Some(page), true)
+}
+
+/// Show the page's own keys first, then those of the app.
+fn panel_sections(page: Option<Page>, campaign_open: bool) -> Vec<Section> {
     let mut all = page.map(page_sections).unwrap_or_default();
+    let mut common = APP_KEYS.to_vec();
+    if !campaign_open && let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
+        row.words = NOTES_SETUP;
+    }
     all.push(
-        Section::new("On every page", APP_KEYS)
+        Section::new("On every page", &common)
             .orders(ORDERED)
             .note("With focus in Lookup, Alt+Left and Alt+Right follow Lookup’s own history."),
     );
@@ -487,7 +496,10 @@ pub(crate) fn layer(
 /// Read down the first column and then the second. Keep each group together.
 fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let mut keys = sections(root.app.content_page());
+    let mut keys = panel_sections(
+        root.app.content_page(),
+        root.app.campaigns.active_id().is_some(),
+    );
     if root.keys_for_note {
         // The menu has focus now. Put the shortcuts for the editor it came from first.
         if let Some(at) = keys
