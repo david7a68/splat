@@ -730,7 +730,9 @@ impl List {
             .or_else(|| state.invalid_counts.get(&at))
             .cloned()
             .unwrap_or_else(|| count.to_string());
-        let invalid = valid_count(&shown_count, max).is_none();
+        let warning = valid_count(&shown_count, max)
+            .is_none()
+            .then(|| gpui::SharedString::from(format!("Enter 1–{max}. Esc keeps {count}.")));
         let target = self.clone();
         let change = move |root: &mut SplatRoot, words: &str| {
             target.change(root, |lines, s| {
@@ -785,11 +787,11 @@ impl List {
                 icon,
                 format!("{action} {label}"),
             )
-            .blocked(if invalid {
-                Some("Correct the quantity first.")
-            } else {
-                next.is_none().then_some("Quantity limit reached.")
-            })
+            .blocked(
+                warning
+                    .clone()
+                    .or_else(|| next.is_none().then(|| "Quantity limit reached.".into())),
+            )
             .on_click(kit::clicked(cx, move |root| {
                 if let Some(n) = next {
                     change(root, &n.to_string());
@@ -822,13 +824,9 @@ impl List {
         let mut menu = Vec::new();
         match (parsed, catalog) {
             (Loot::Roll { key, .. }, _) if !editing => {
-                let blocked = if invalid {
-                    Some("Correct the roll count first.")
-                } else if !state.tables.idle() {
-                    Some("Finish or clear the pending roll first.")
-                } else {
-                    None
-                };
+                let blocked = warning.clone().or_else(|| {
+                    (!state.tables.idle()).then(|| "Finish or clear the pending roll first.".into())
+                });
                 let table = catalog.and_then(|c| c.table(&key));
                 below = catalog.and_then(|_| match table {
                     Some(t) => t.fault(),
@@ -843,7 +841,7 @@ impl List {
                             .icon(icons::DICE)
                             .icon_after(icons::DOWN)
                             .name(format!("Table for {row_name}"))
-                            .blocked(blocked)
+                            .blocked(blocked.clone())
                             .on_click(kit::clicked(cx, self.open_roll(at, false))),
                     ),
                 );
@@ -966,7 +964,7 @@ impl List {
         };
         kit::v_flex()
             .child(row)
-            .children(invalid.then(|| reason(format!("Enter 1–{max}. Esc keeps {count}."))))
+            .children(warning.map(reason))
             .children(below.map(reason))
     }
 }

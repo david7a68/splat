@@ -1100,7 +1100,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     // after scrolling down to the other examples.
     v_flex()
         .size_full()
+        .relative()
+        .child(kit::layer::scroll_room_start(px(0.)))
         .child(buttons.flex_none().pb(L))
+        .child(kit::layer::room_end())
         .child(
             div()
                 .flex_1()
