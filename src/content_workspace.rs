@@ -2498,6 +2498,8 @@ pub struct CampaignDocument {
     pub selections: Vec<PackageSelection>,
     // A choice made by name cannot gain an id that another task already has.
     keep_by_name: BTreeMap<Uuid, String>,
+    // Keep these tasks on disk, out of the choices that can enable a module or enter a draft.
+    unresolved: Vec<PackageSelection>,
 }
 
 /// A whole-package choice includes future notes without a campaign write. Check the
@@ -2709,6 +2711,7 @@ impl CampaignDocument {
             text,
             selections,
             keep_by_name: BTreeMap::new(),
+            unresolved: Vec::new(),
         })
     }
 
@@ -2769,6 +2772,7 @@ impl CampaignDocument {
             text,
             selections,
             keep_by_name: BTreeMap::new(),
+            unresolved: Vec::new(),
         })
     }
     /// Every entry includes future notes only when the package itself was selected.
@@ -2826,8 +2830,10 @@ impl CampaignDocument {
                 }
             }
         }
-        self.selections
-            .retain(|s| s.package.id.is_some() || s.package.key.is_some());
+        self.unresolved = self
+            .selections
+            .extract_if(.., |s| s.package.id.is_none() && s.package.key.is_none())
+            .collect();
     }
 
     /// The file's words with `selections` as its package choices, as `save` writes them. Nothing
@@ -2840,8 +2846,11 @@ impl CampaignDocument {
         &self,
         selections: &[PackageSelection],
     ) -> Result<(String, Vec<usize>), String> {
-        let packages = selections
+        // Match the original named tasks before a newly chosen namesake can claim one.
+        let packages = self
+            .unresolved
             .iter()
+            .chain(selections)
             .map(|choice| {
                 let Some(name) = choice.package.id.and_then(|id| self.keep_by_name.get(&id)) else {
                     return serde_yaml_ng::to_value(choice);
@@ -2857,10 +2866,21 @@ impl CampaignDocument {
         let (text, order) = content::list_formats::patch_packages(&self.text, packages)?;
         let mut entries = content::read_directory(&self.campaign.path)?.0;
         entries.extend(content::builtin::entries().iter().cloned());
-        Ok((
-            content::list_formats::write_references(&text, &entries)?,
-            order,
-        ))
+        let names = self
+            .unresolved
+            .iter()
+            .filter_map(|s| s.package.link.as_deref())
+            .collect();
+        let text = content::list_formats::write_resolved_except(
+            &text,
+            &content::formats::Readable::new(&entries),
+            &names,
+        )?;
+        let order = order
+            .into_iter()
+            .filter_map(|i| i.checked_sub(self.unresolved.len()))
+            .collect();
+        Ok((text, order))
     }
 
     /// The one write of the package choices (Save selections and Remove). A write that drops a
@@ -2874,8 +2894,10 @@ impl CampaignDocument {
 
     /// `save`, with what the guarded writer did: the exact bytes it replaced and wrote.
     pub fn save_wrote(&mut self) -> Result<Wrote, String> {
-        let narrows = selections_in(&self.path, &self.text)
-            .map_or(true, |old| narrows(&old, &self.selections));
+        let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
+            old.retain(|s| !self.unresolved.contains(s));
+            narrows(&old, &self.selections)
+        });
         // The files as they are now: an outside edit since the page loaded counts.
         if narrows
             && let Some(path) = content::read_folder(&self.campaign.path)?.may_require_anything()
@@ -4735,6 +4757,45 @@ mod tests {
             load().selections,
             doc.selections,
             "the saved choices agree with the order on reload"
+        );
+
+        // An unresolved task belongs to the file, even when a namesake is chosen by id.
+        let other = folders.path().join("other");
+        write_package(&other, "other", "Guide", "dnd2024:package");
+        let [first, book_module] = modules;
+        let registered = [
+            book_module,
+            first,
+            crate::library::local_module(&other).unwrap(),
+        ];
+        let text = format!(
+            "{head}## Packages\n\n- [x] Guide\n  - Only:   [[Goblin]]\n- [x] Book ^{book}\n"
+        );
+        let cleared = text.replace("[x] Book", "[ ] Book");
+        for (case, folders) in [("absent", &registered[..1]), ("ambiguous", &registered[..])] {
+            fs::write(&path, &text).unwrap();
+            let reopen = || CampaignDocument::load_with_modules(&campaign, folders).unwrap();
+            let mut doc = reopen();
+            doc.selections.retain(|s| s.package.id != Some(book));
+            doc.save().unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                cleared,
+                "{case} Guide stays unchanged"
+            );
+            assert!(
+                reopen().selections.is_empty(),
+                "{case} Guide selects no module"
+            );
+        }
+        let mut doc = CampaignDocument::load_with_modules(&campaign, &registered).unwrap();
+        doc.selections
+            .push(PackageSelection::all(Some("Guide".into()), guide));
+        doc.save().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{cleared}- [x] Guide ^{guide}\n"),
+            "choosing one Guide adds its own task"
         );
     }
     #[test]

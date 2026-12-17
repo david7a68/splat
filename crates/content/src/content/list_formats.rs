@@ -1701,6 +1701,15 @@ pub fn write_references<'a>(
 
 /// Save with a load's existing index, shared across the notes in a batch.
 pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
+    write_resolved_except(text, entries, &Default::default())
+}
+
+/// Leave the Only lines of unresolved name-only tasks exactly as the DM wrote them.
+pub fn write_resolved_except(
+    text: &str,
+    entries: &formats::Readable,
+    unresolved: &std::collections::BTreeSet<&str>,
+) -> Result<String, String> {
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
@@ -1755,9 +1764,11 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     }
     // Only: cells use the same catalogue labels as roster cells.
     if entry.kind == "campaign" {
-        let disabled: std::collections::BTreeSet<_> = package_tasks(text)
+        let preserved: std::collections::BTreeSet<_> = package_tasks(text)
             .into_iter()
-            .filter(|task| !task.enabled)
+            .filter(|task| {
+                !task.enabled || (task.id.is_empty() && unresolved.contains(task.name.as_str()))
+            })
             .flat_map(|task| task.lines.into_iter().skip(1).map(|line| line.start))
             .collect();
         for cell in package_section_lines(text) {
@@ -1766,7 +1777,7 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
             };
             let start = cell.range.start + cell.value.len() - only.len();
             let refs = only_references(only.trim())?;
-            if disabled.contains(&cell.range.start) {
+            if preserved.contains(&cell.range.start) {
                 continue;
             }
             let mut shown = Vec::new();
