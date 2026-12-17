@@ -2702,7 +2702,7 @@ impl WorldPage {
         &mut self,
         active: Option<&Campaign>,
         lookup: &mut crate::lookup::Lookup,
-        other_draft: impl FnOnce(&crate::world::creation::Target) -> bool,
+        mut other_draft: impl FnMut(&crate::world::creation::Target) -> bool,
     ) -> Option<Uuid> {
         use crate::world::creation::SavedCard;
         let index = lookup.index();
@@ -2771,11 +2771,22 @@ impl WorldPage {
             }
             return None;
         }
+        // A discard still owns its Undo. Check the slot at commit, even if
+        // a different reader pressed Undo before the new card was rolled.
+        let lookup_busy = lookup.generated().is_some() || lookup.discarded_name().is_some();
         let undone = self.creations.poll(
             active,
-            [&self.reader, &lookup.reader],
+            [&mut self.reader, &mut lookup.reader],
             index.as_deref(),
             blocked,
+            |card| {
+                let host = match card {
+                    SavedCard::World(_) if !matches!(self.held, HeldNpc::None) => "World",
+                    SavedCard::Lookup(_) if lookup_busy => "Lookup",
+                    _ => return Ok(()),
+                };
+                Err(format!("{host} has another NPC. Save it first. If you discarded it, undo the discard before saving."))
+            },
         );
         let (id, card) = undone?;
         let open = self.selected == Some(id);
@@ -2785,7 +2796,7 @@ impl WorldPage {
         }
         let lookup_card = match card {
             Some(SavedCard::Lookup(card)) => Some(card),
-            Some(SavedCard::World(card)) if matches!(self.held, HeldNpc::None) => {
+            Some(SavedCard::World(card)) => {
                 self.hold_card(card);
                 if !open || self.new.is_some() || self.repair.is_some() || self.view != View::Reader
                 {

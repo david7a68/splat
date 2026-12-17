@@ -3060,7 +3060,18 @@ impl Change {
     /// wrote, and never while the note holds unsaved words, so an Undo never takes back words
     /// typed after it.
     pub fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
-        owned(self, campaign)?.undo(texts)
+        let owned = owned(self, campaign)?;
+        if !self.created.is_empty() {
+            let index = ContentIndex::load(&[], Some(campaign))?;
+            let mut checked = self.check_links(campaign, &index)?;
+            for target in &checked.target {
+                if texts.protects(target, campaign.id) {
+                    return Err(target.draft_refusal());
+                }
+            }
+            checked.unchanged(&campaign.path)?;
+        }
+        owned.undo(texts)
     }
 
     /// The change, with the notes its act made for its value (`NewNote::make`).
@@ -4425,6 +4436,7 @@ pub fn title_line_rows(room: f32, line: f32, title: f32, widths: &[f32]) -> Opti
 pub enum FooterAct {
     /// The note's creation, shared by World and Lookup.
     UndoCreation(Uuid),
+    UndoLinks,
     UndoNewForm,
     UndoNameDraft,
     UndoAnswerDraft,
@@ -5488,7 +5500,9 @@ impl Reader {
                     }
                 }
             }
-            ReaderResult::Change(_, change) => {
+            ReaderResult::Change(owner, change) if !change.created.is_empty() => {
+                self.written_files
+                    .add(Changed::note(change.campaign, &owner.path));
                 for note in &change.created {
                     self.written_files
                         .add(Changed::note(change.campaign, &note.path));
@@ -5725,8 +5739,9 @@ impl Reader {
             }
             messages.kept(shown.outcome(frame, |result| match result {
                 ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
+                    let act = if change.created.is_empty() { FooterAct::Undo } else { FooterAct::UndoLinks };
                     Said::new(said(&change.word))
-                        .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
+                        .undo(change.undo_step(&item.entry.name).pressed_as(act))
                         .into()
                 }
                 ReaderResult::Identity(_, change) => Said::new(said(change.message()))

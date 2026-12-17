@@ -1174,7 +1174,7 @@ fn nothing_found_offers_new_entries() {
     });
     shell.click(&undo);
     assert!(!path.exists());
-    world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
+    let moor = world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
     shell.reload_index(None);
     shell.click(crate::lookup::SEARCH_NAME);
     shell.replace_in(crate::lookup::SEARCH_NAME, "goblin");
@@ -1182,12 +1182,82 @@ fn nothing_found_offers_new_entries() {
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
     shell.replace_in("NPC name", "Moor Warden");
+    shell.replace_in("NPC want", "A boat of my own");
     shell.press("ctrl-s");
-    assert!(campaign.path.join("NPCs/Moor Warden.md").exists());
+    shell.settle();
+    let warden = campaign.path.join("NPCs/Moor Warden.md");
+    assert!(warden.exists(), "Save writes the warden");
+    let written = std::fs::read_to_string(&warden).unwrap();
     assert!(
-        std::fs::read_to_string(campaign.path.join("NPCs/Moor Warden.md"))
-            .unwrap()
-            .contains("Places/Moor")
+        written.contains("Places/Moor"),
+        "Save writes the warden’s place"
+    );
+    let id = shell.read_app(|app| app.lookup.current_id().unwrap());
+    let undo =
+        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Moor Warden")
+            .label();
+    // Start a second card after the press but before the window takes the answer.
+    shell.update(|root, _, cx| {
+        let index = root.app.lookup.index().unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let press = root
+            .app
+            .world_page
+            .footer_plain(
+                &crate::design::outcome::PaneFrame::new(),
+                Some((item, None)),
+                &index,
+                &campaign,
+                |_, _| (),
+            )
+            .into_iter()
+            .filter_map(|line| line.press_undo())
+            .find(|press| press.id == crate::world::FooterAct::UndoCreation(id))
+            .unwrap();
+        root.undo_creation(id, press.ticket, cx);
+        root.app.lookup.generate();
+        root.app.lookup.set_generated_name("Boatman");
+    });
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&warden).ok(),
+        Some(written.clone()),
+        "a card started during the check needs its slot"
+    );
+    shell.update_app(|app| {
+        app.lookup.discard_generated();
+        app.lookup.open_id(id);
+    });
+    shell.click(&undo);
+    assert_eq!(
+        std::fs::read_to_string(&warden).ok(),
+        Some(written),
+        "Lookup needs room to restore the warden"
+    );
+    shell.update_app(|app| app.lookup.undo_discard_generated());
+    assert_eq!(
+        shell
+            .read_app(|app| app.lookup.generated_name().map(str::to_owned))
+            .as_deref(),
+        Some("Boatman"),
+        "the later discard still has its Undo"
+    );
+    shell.click("id:lookup-save-npc");
+    shell.update_app(|app| app.lookup.open_id(id));
+    shell.click(&undo);
+    assert!(!warden.exists(), "saving Boatman frees the slot for Undo");
+    assert_eq!(
+        shell.read_app(|app| app.lookup.generated().unwrap().attributes[2].clone()),
+        "A boat of my own",
+        "Undo restores the warden’s Want"
+    );
+    assert_eq!(
+        shell.read_app(|app| app
+            .lookup
+            .generated_place()
+            .and_then(|p| p.id(app.lookup.index()?.as_ref()))),
+        Some(moor),
+        "Undo restores the warden’s place"
     );
 }
 

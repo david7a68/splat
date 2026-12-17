@@ -2217,8 +2217,15 @@ fn world_held_npc_row_discard_and_undo() {
     shell.replace_in("NPC name", "A newer card");
     let newer = held(&mut shell);
     look_up(&mut shell, "Wren Hallow");
+    let wren_id = shell.read_app(|app| app.lookup.current_id().unwrap());
+    let wren = shell.campaign().path.join("People/Wren Hallow.md");
+    let written = std::fs::read(&wren).unwrap();
     shell.click(&undo);
-    assert!(!shell.campaign().path.join("People/Wren Hallow.md").exists());
+    assert_eq!(
+        std::fs::read(&wren).ok(),
+        Some(written),
+        "World needs room to restore Wren"
+    );
     assert_eq!(held(&mut shell), newer);
     shell.click_through(&["Clear", "Generate NPC"]);
     let lookup = shell.read_app(|app| app.lookup.generated_name().unwrap().to_owned());
@@ -2230,6 +2237,11 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click_through(&["Close Lookup", "Unsaved NPC", "A newer card · World"]);
     assert_eq!(shell.page(), crate::Page::World);
     shell.expect_unclipped("Save NPC");
+    shell.click("Save NPC");
+    shell.update_app(|app| app.world_page.press_note(wren_id));
+    shell.click(&undo);
+    assert!(!wren.exists(), "saving the newer card frees World’s slot");
+    assert_eq!(held(&mut shell), saved, "retry restores Wren’s edited card");
 }
 
 /// A new note opens in the body. A status edit leaves the Log alone, and a disk edit under a
@@ -2736,13 +2748,36 @@ fn inline_world_fields_layout() {
                 let npc = shell.campaign().path.join("NPCs/Nerava.md");
                 assert!(npc.exists());
                 let guild = shell.campaign().path.join("Organizations/Bridge Watch.md");
-                assert!(
-                    std::fs::read_to_string(guild)
-                        .unwrap()
-                        .contains("[[Nerava]]")
-                );
-                shell.click(&undo_words(crate::design::outcome::Verb::Change, "Leader"));
-                assert!(!npc.exists());
+                let linked = std::fs::read_to_string(&guild).unwrap();
+                assert!(linked.contains("[[Nerava]]"));
+                let undo = undo_words(crate::design::outcome::Verb::Change, "Leader");
+                if shell.size() == default_size() {
+                    let root = shell.campaign().path;
+                    let saved = std::fs::read_to_string(&npc).unwrap();
+                    let mut blocked = |by: &str| {
+                        shell.click(&undo);
+                        assert_eq!(
+                            std::fs::read_to_string(&npc).as_deref().ok(),
+                            Some(saved.as_str()),
+                            "{by} needs Nerava, lookup={lookup}"
+                        );
+                        assert_eq!(
+                            std::fs::read_to_string(&guild).unwrap(),
+                            linked,
+                            "{by} blocks the whole Undo, lookup={lookup}"
+                        );
+                    };
+                    let mut board = crate::canvas::Board::create(&root, "Watch").unwrap();
+                    let card = board.add("NPCs/Nerava.md", None, 20, 40, 240, 280).unwrap();
+                    blocked("Watch.canvas");
+                    board.remove_card(&card).unwrap();
+                    let other = root.join("Duty.md");
+                    std::fs::write(&other, "Ask [[Nerava]].").unwrap();
+                    blocked("Duty.md");
+                    std::fs::write(other, "No captain yet.").unwrap();
+                }
+                shell.click(&undo);
+                assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
                 (home.size.width, rows, days, work)
             },
         );

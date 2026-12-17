@@ -1,7 +1,7 @@
 //! New and Save NPC have one result per note in this window. Both readers show it.
 //! The background reader checks links. The window still owns the ticket,
 //! the drafts and the decision to remove the file when the check comes back.
-use super::{FooterAct, MadeNote, Reader, ReaderFault, Stamp};
+use super::{Change, FooterAct, MadeNote, Reader, ReaderFault, ReaderResult, Stamp};
 use crate::{
     design::{
         Results,
@@ -17,7 +17,7 @@ use splat_content::content::{
     uses::{self, UseTarget},
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -106,11 +106,13 @@ pub struct Creations {
 struct Checking {
     owner: Owner,
     ticket: Ticket,
-    answer: mpsc::Receiver<Result<Checked, String>>,
+    // A relationship receipt belongs to one reader. Creation receipts are shared.
+    reader: Option<u64>,
+    answer: mpsc::Receiver<Result<Checked<Vec<Target>>, String>>,
 }
 
-pub(super) struct Checked {
-    pub(super) target: Target,
+pub(super) struct Checked<T = Target> {
+    pub(super) target: T,
     sessions: Option<PathBuf>,
     seen: HashMap<PathBuf, Stamp>,
     boards: Option<Vec<(String, Stamp)>>,
@@ -175,7 +177,7 @@ pub struct Target {
     pub id: Uuid,
     pub path: String,
     targets: Vec<UseTarget>,
-    locations: std::collections::HashSet<String>,
+    locations: HashSet<String>,
 }
 
 impl Target {
@@ -195,6 +197,13 @@ impl Target {
             path: entry.path.clone(),
             targets: UseTarget::of_entry(entry),
         }
+    }
+
+    pub(super) fn draft_refusal(&self) -> String {
+        format!(
+            "{} stays because you have unsaved changes. Save or discard them first.",
+            self.path
+        )
     }
 
     pub fn at_place(&self, words: &str) -> bool {
@@ -240,12 +249,13 @@ impl Target {
         &self,
         root: &Path,
         campaign: &Path,
+        folder: &content::Folder,
+        retiring: &HashSet<&str>,
         links: &mut BTreeSet<String>,
     ) -> Result<(), String> {
         let own_folder = root == campaign;
         let label = |path: &str| super::indexed_path(campaign, &root.join(path));
-        let folder = content::read_folder(root)?;
-        let other = |path: &str| !own_folder || path != self.path;
+        let other = |path: &str| !own_folder || !retiring.contains(path);
         if own_folder
             && folder
                 .note(&self.path)
@@ -362,54 +372,158 @@ impl Target {
         }
         Ok(())
     }
+}
 
-    pub(super) fn check(
-        self,
+impl AsRef<[Target]> for Target {
+    fn as_ref(&self) -> &[Target] {
+        std::slice::from_ref(self)
+    }
+}
+
+impl<T: AsRef<[Target]>> Checked<T> {
+    /// Delete, Undo create and Undo relationship all read the folders and
+    /// take their stamps once, even when a field edit made several notes.
+    pub(super) fn removing(
+        target: T,
         campaign: &Campaign,
         fresh: Option<&ContentIndex>,
         original: Option<Arc<super::batch::FileAct>>,
-    ) -> Result<Checked, Refusal> {
+        change: Option<&Change>,
+    ) -> Result<Self, Refusal> {
         let root = &campaign.path;
         let folder = crate::session_notes::folder(campaign)
             .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
         let sessions = (!folder.starts_with(root)).then(|| folder.clone());
         let seen = seen(root, sessions.as_deref(), fresh)?;
-        let mut links = BTreeSet::new();
-        self.check_folder(root, root, &mut links)?;
-        if let Some(folder) = &sessions {
-            self.check_folder(folder, root, &mut links)?;
-        }
-        if self.check_place(&folder, None).is_err() {
-            links.insert(super::indexed_path(
-                root,
-                &folder.join(super::timeline::FILE),
-            ));
-        }
-        if let Some(first) = links.first() {
-            let reason = if links.len() == 1 {
-                linked_by(first)
-            } else {
-                format!(
-                    "{} files link to {}. Remove those links first, starting with {first}.",
-                    links.len(),
-                    self.path
-                )
-            };
-            return Err(Refusal {
-                reason,
-                links: Some(links.into_iter().collect::<Vec<_>>().join("\n").into()),
-                offset: 0,
-            });
-        }
+        let notes = content::read_folder(root)?;
+        let outside = sessions.as_deref().map(content::read_folder).transpose()?;
         let boards = crate::canvas::stamps(root)?;
-        let placement = crate::canvas::check_removal(root, &self.path, self.id, &boards, original)?;
-        Ok(Checked {
-            target: self,
+        let targets = target.as_ref();
+        let mut retiring: HashSet<_> = targets.iter().map(|t| t.path.as_str()).collect();
+        if let Some(change) = change {
+            // Undo replaces the exact after-image. Check the restored bytes
+            // for links that would survive, even elsewhere in that same note.
+            if targets
+                .iter()
+                .any(|t| t.source(&change.path, change.before()))
+            {
+                return Err(linked_by(&change.path).into());
+            }
+            retiring.insert(change.path.as_str());
+        }
+        let mut placement = None;
+        for t in targets {
+            let mut links = BTreeSet::new();
+            t.check_folder(root, root, &notes, &retiring, &mut links)?;
+            if let Some((folder, outside)) = sessions.as_deref().zip(outside.as_deref()) {
+                t.check_folder(folder, root, outside, &retiring, &mut links)?;
+            }
+            if t.check_place(&folder, None).is_err() {
+                links.insert(super::indexed_path(
+                    root,
+                    &folder.join(super::timeline::FILE),
+                ));
+            }
+            if let Some(first) = links.first() {
+                let reason = if links.len() == 1 {
+                    linked_by(first)
+                } else {
+                    format!(
+                        "{} files link to {}. Remove those links first, starting with {first}.",
+                        links.len(),
+                        t.path
+                    )
+                };
+                return Err(Refusal {
+                    reason,
+                    links: Some(links.into_iter().collect::<Vec<_>>().join("\n").into()),
+                    offset: 0,
+                });
+            }
+            placement =
+                crate::canvas::check_removal(root, &t.path, t.id, &boards, original.clone())?;
+        }
+        Ok(Self {
+            target,
             sessions,
             seen,
             boards: Some(boards),
             placement,
         })
+    }
+}
+
+impl Change {
+    pub(super) fn check_links(
+        &self,
+        campaign: &Campaign,
+        index: &ContentIndex,
+    ) -> Result<Checked<Vec<Target>>, String> {
+        let targets = self
+            .created
+            .iter()
+            .map(|made| {
+                let at = index
+                    .at_file(made.id, &made.path)
+                    .filter(|&at| index.items[at].is_campaign_file())
+                    .ok_or_else(|| made.changed(campaign).unwrap_or_else(|| CHANGED.into()))?;
+                Ok(Target::of(&index.items[at].entry, index))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Checked::removing(targets, campaign, Some(index), None, Some(self))
+            .map_err(|error| error.reason)
+    }
+}
+
+impl Checked<Vec<Target>> {
+    pub(super) fn drafts(
+        self,
+        campaign: Uuid,
+        readers: [&Reader; 2],
+        index: Option<&ContentIndex>,
+        mut other: impl FnMut(&Target) -> bool,
+    ) -> Result<Self, String> {
+        for target in &self.target {
+            if protected(target, campaign, readers, index, &mut other) {
+                return Err(target.draft_refusal());
+            }
+        }
+        Ok(self)
+    }
+}
+
+impl Reader {
+    pub(super) fn undo_links(
+        &mut self,
+        ticket: Ticket,
+        campaign: &Campaign,
+        note: Uuid,
+        checked: Result<Checked<Vec<Target>>, String>,
+    ) -> Option<super::Go> {
+        let texts = &self.held.texts;
+        let result = self.held.results.undo_by(ticket, |result| {
+            let ReaderResult::Change(_, change) = result else {
+                return Err(CHANGED.into());
+            };
+            checked?.unchanged(&campaign.path)?;
+            super::owned(change, campaign)?.undo(texts)
+        });
+        match result {
+            Ok((result, ())) => {
+                self.record_files(&result);
+                if self.showing == Some(note) {
+                    self.error = None;
+                }
+                Some(super::Go::Reload(note))
+            }
+            Err(results::ByTicket::Failed(why)) => {
+                if self.showing == Some(note) {
+                    self.error = Some(why);
+                }
+                None
+            }
+            Err(results::ByTicket::Gone) => None,
+        }
     }
 }
 
@@ -431,7 +545,7 @@ impl From<String> for Refusal {
 
 const CHANGED: &str = "A file changed during the check. Try again.";
 
-impl Checked {
+impl<T> Checked<T> {
     /// Only at the commit of an explicit removal or restore. The file being
     /// written is guarded by exact bytes. A note or board can acquire a
     /// reference even after the worker answers. Check both sets of stamps.
@@ -605,11 +719,45 @@ impl Creations {
         self.checking = Some(Checking {
             owner,
             ticket,
+            reader: None,
             answer: ctx.background(move || {
                 super::made_unchanged(&campaign.path, &made)?;
-                target
-                    .check(&campaign, None, placement)
+                Checked::removing(vec![target], &campaign, None, placement, None)
                     .map_err(|error| error.reason)
+            }),
+        });
+    }
+
+    pub fn press_links(
+        &mut self,
+        reader: &Reader,
+        ticket: Ticket,
+        index: Arc<ContentIndex>,
+        ctx: &StateContext,
+    ) {
+        if self.checking.is_some() {
+            return;
+        }
+        let Some(shown) = reader.held.results.get_by(&ticket) else {
+            return;
+        };
+        let ReaderResult::Change(source, change) = shown.value() else {
+            return;
+        };
+        let Some(campaign) = index.campaign.clone().filter(|c| c.id == source.campaign) else {
+            return;
+        };
+        let change = change.clone();
+        self.checking = Some(Checking {
+            owner: Owner {
+                campaign: campaign.id,
+                note: source.id,
+            },
+            reader: Some(reader.held.number),
+            ticket,
+            answer: ctx.background(move || {
+                let fresh = index.checked()?;
+                change.check_links(&campaign, &fresh)
             }),
         });
     }
@@ -619,9 +767,10 @@ impl Creations {
     pub fn poll(
         &mut self,
         active: Option<&Campaign>,
-        readers: [&Reader; 2],
+        readers: [&mut Reader; 2],
         index: Option<&ContentIndex>,
-        other_draft: impl FnOnce(&Target) -> bool,
+        other_draft: impl FnMut(&Target) -> bool,
+        restore: impl FnOnce(&SavedCard) -> Result<(), String>,
     ) -> Option<(Uuid, Option<SavedCard>)> {
         let checking = self.checking.as_ref()?;
         let checked = match checking.answer.try_recv() {
@@ -631,23 +780,37 @@ impl Creations {
             }
             Ok(result) => result,
         };
-        let Checking { owner, ticket, .. } = self.checking.take()?;
+        let Checking {
+            owner,
+            ticket,
+            reader,
+            ..
+        } = self.checking.take()?;
+        let checked = checked.and_then(|checked| {
+            checked.drafts(
+                owner.campaign,
+                [&*readers[0], &*readers[1]],
+                index,
+                other_draft,
+            )
+        });
+        if let Some(number) = reader {
+            let active = active.filter(|c| c.id == owner.campaign)?;
+            let reader = readers.into_iter().find(|r| r.held.number == number)?;
+            reader.undo_links(ticket, active, owner.note, checked);
+            return None;
+        }
         let slot = self.by_note.get_mut(&owner)?;
         match slot.result.undo_by(ticket, |creation| {
             let mut checked = checked?;
-            let target = &checked.target;
             let campaign = active
                 .filter(|campaign| creation.belongs_to(campaign))
                 .ok_or_else(|| super::made_changed(&creation.made))?;
             if !creation.unchanged()? {
                 return Err(super::made_changed(&creation.made));
             }
-            // Both readers share the note bodies. Their forms and Log lines are separate.
-            if protected(target, owner.campaign, readers, index, other_draft) {
-                return Err(format!(
-                    "“{}” stays because you have unsaved changes. Save or discard them first.",
-                    creation.made.name
-                ));
+            if let Some(card) = &creation.card {
+                restore(card)?;
             }
             checked.unchanged(&creation.root)?;
             super::unmake_checked(
@@ -755,9 +918,10 @@ mod tests {
         fn finish(&mut self) -> Option<Uuid> {
             let result = self.creations.poll(
                 Some(&self.campaign),
-                [&self.world, &self.lookup],
+                [&mut self.world, &mut self.lookup],
                 Some(&self.index),
                 |_| false,
+                |_| Ok(()),
             );
             assert!(!self.creations.checking());
             result.map(|(id, _)| id)

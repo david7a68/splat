@@ -54,6 +54,10 @@ pub(super) fn pressed(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    if press.id == FooterAct::UndoLinks {
+        root.undo_links(Host::World, press.ticket, cx);
+        return;
+    }
     if let FooterAct::UndoCreation(id) = press.id {
         root.undo_creation(id, press.ticket, cx);
         return;
@@ -119,6 +123,23 @@ pub(super) fn pressed(
 }
 
 impl SplatRoot {
+    pub(crate) fn undo_links(
+        &mut self,
+        host: Host,
+        ticket: Option<crate::design::results::Ticket>,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(ticket), Some(index)) = (ticket, self.app.lookup.index()) {
+            let page = &mut self.app.world_page;
+            let reader = match host {
+                Host::World => &page.reader,
+                Host::Lookup => &self.app.lookup.reader,
+            };
+            page.creations.press_links(reader, ticket, index, &self.ctx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn undo_creation(
         &mut self,
         id: uuid::Uuid,

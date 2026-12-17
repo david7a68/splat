@@ -207,6 +207,10 @@ fn footer_press(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    if press.id == FooterAct::UndoLinks {
+        root.undo_links(Host::Lookup, press.ticket, cx);
+        return;
+    }
     if let FooterAct::UndoCreation(id) = press.id {
         root.undo_creation(id, press.ticket, cx);
         return;

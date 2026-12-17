@@ -748,8 +748,7 @@ impl Lookup {
         if open {
             self.current = None;
         }
-        if let Some(card) = card.filter(|_| !self.held.is_held() && self.discarded_name().is_none())
-        {
+        if let Some(card) = card {
             self.held.hold(card);
             self.generated_shown = open;
         }

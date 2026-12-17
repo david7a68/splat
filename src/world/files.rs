@@ -262,7 +262,10 @@ impl Plan {
                     .read_as_seen(&note.path)?
                     .filter(|text| crate::lookup::text_hash(text) == note.seen)
                     .ok_or_else(|| note.changed())?;
-                Self::Delete(text, target.check(campaign, Some(&fresh), None)?)
+                Self::Delete(
+                    text,
+                    Checked::removing(target, campaign, Some(&fresh), None, None)?,
+                )
             }
             Action::Restore(..) => unreachable!(),
         };

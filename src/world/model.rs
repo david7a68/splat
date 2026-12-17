@@ -1731,18 +1731,20 @@ impl Reader {
                     }
                     _ => {}
                 }
-                // Inspect every target before reverting the source or deleting
-                // any file. Keep the same ticket available after a refusal.
-                if let ReaderResult::Change(_, change) = shown.value()
+                if let ReaderResult::Change(owner, change) = shown.value()
+                    && !change.created.is_empty()
                     && change.campaign == campaign.id
-                    && let Some(made) = change.created.iter().find(|made| {
-                        self.protects_note(campaign.id, made.id)
-                            || other
-                                .is_some_and(|reader| reader.protects_note(campaign.id, made.id))
-                    })
                 {
-                    self.error = Some(made.draft_refusal());
-                    return None;
+                    let checked = ContentIndex::load(&[], Some(campaign)).and_then(|index| {
+                        change.check_links(campaign, &index)?.drafts(
+                            campaign.id,
+                            [self, other.unwrap_or(self)],
+                            Some(&index),
+                            |_| false,
+                        )
+                    });
+                    let go = self.undo_links(ticket, campaign, owner.id, checked)?;
+                    return self.settle(go);
                 }
                 if let ReaderResult::FileRename(owner, _) = shown.value() {
                     let Go::Reload(id) = self.undo_result(ticket, Some(owner.id), campaign)? else {
@@ -2165,12 +2167,36 @@ mod tests {
         lookup.discard_inline(campaign.id, made.id, InlineField::Occupation, "Captain");
         let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
         lookup.open_item(unrelated);
+        lookup.open_log(campaign.id, member, "Mara", "Ask [[Nerava]]");
+        assert!(
+            press(&mut reader, &lookup).is_none(),
+            "a pending Log link needs Nerava"
+        );
+        lookup.discard_log(campaign.id, member, "Ask [[Nerava]]");
         lookup.press_change("occupation", unrelated);
         lookup.set_field_text(campaign.id, InlineField::Occupation, "Scout");
         assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
         assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
         assert!(!created.exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+        // A link already present in the bytes Undo would restore still needs
+        // the new file, even if the Leader field is the only new link.
+        fs::write(&path, format!("{before}Ask [[Nerava]].\n")).unwrap();
+        reader.press_change("leader", item);
+        reader
+            .pick_and_change(
+                PickAct::Create("Nerava".into(), None),
+                item,
+                &index,
+                &campaign,
+            )
+            .unwrap();
+        assert!(
+            press(&mut reader, &lookup).is_none(),
+            "the Guild’s older link needs Nerava"
+        );
+        fs::write(&path, &before).unwrap();
 
         reader.press_change("in", item);
         reader.preview_field_creation(campaign.id, item, "in", "Beacon Hall", Some(guild));
