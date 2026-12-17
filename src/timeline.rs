@@ -1532,15 +1532,19 @@ impl Book {
         let (claim, left) =
             drafts.claim::<Left>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
         // An older draft is laid over the file's events, so it waits for a file that reads.
+        let mut resumed = false;
         if let Some(left) = left {
             if self.unreadable().is_some() {
                 self.draft = Some(left);
             } else {
                 self.resume(left);
+                // Its words stay drafted until they are written, or the DM edits them.
+                (self.drafted, resumed) = (Some(self.revision()), true);
             }
         }
         let now = Some(self.revision());
-        if self.draft.is_some() || (self.drafted == now && claim.is_open(drafts)) {
+        let drafted = self.drafted == now && (resumed || claim.is_open(drafts));
+        if self.draft.is_some() || (self.unsaved() && drafted) {
             claim.unchanged(drafts);
         } else if self.unsaved() && (self.not_saved() || self.gone()) {
             self.story.spell(&self.events, &self.session_links);
@@ -2567,6 +2571,14 @@ mod tests {
         assert_eq!(
             book.events[0].notes, notes,
             "the refused words come back whole"
+        );
+        drafts.restart();
+        let mut book = self::book(dir.path());
+        book.recover(&mut drafts);
+        let restored = &book.events[0].notes;
+        assert_eq!(
+            restored, notes,
+            "until they are written, a restart finds them"
         );
         book.save();
         assert_eq!(fs::read(&path).unwrap(), saved);
