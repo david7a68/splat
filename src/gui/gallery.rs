@@ -1014,7 +1014,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         gallery.receipt = Some(kit::field::roll_label(&gallery.roll, "Roll").into());
         gallery.roll.clear();
     };
-    let entity = cx.weak_entity();
+    // The button and Enter share an action. Both request a frame.
     let roll = row()
         .child(
             kit::Button::quiet("g-roll", kit::field::roll_label(&gallery.roll, "Roll"))
@@ -1025,12 +1025,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     root.gallery_mut().roll = words.to_owned()
                 }))
-                .on_enter(move |_, cx| {
-                    let _ = entity.update(cx, |root, cx| {
-                        submit(root);
-                        cx.notify();
-                    });
-                }),
+                .on_enter(kit::on_act(cx, submit)),
         );
     let mut page = v_flex()
         .gap(L)

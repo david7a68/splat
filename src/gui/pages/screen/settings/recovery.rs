@@ -88,12 +88,11 @@ impl Form {
 }
 
 impl State {
-    pub(crate) fn draft_fields(
+    fn draft_locations(
         &self,
         campaign: uuid::Uuid,
         screen: &crate::screen::DmScreen,
-    ) -> impl Iterator<Item = (String, crate::unsaved::CloseWork)> {
-        use crate::unsaved::CloseWork;
+    ) -> impl Iterator<Item = (&Field, String, Option<&'static str>)> {
         use std::collections::HashMap;
         let loaded = self
             .loaded
@@ -176,7 +175,18 @@ impl State {
                         }
                     }
                 };
-                let label = format!("DM screen · {name} · {label}");
+                (field, format!("DM screen · {name} · {label}"), unavailable)
+            })
+    }
+
+    pub(crate) fn draft_fields(
+        &self,
+        campaign: uuid::Uuid,
+        screen: &crate::screen::DmScreen,
+    ) -> impl Iterator<Item = (String, crate::unsaved::CloseWork)> {
+        use crate::unsaved::CloseWork;
+        self.draft_locations(campaign, screen)
+            .map(move |(field, label, unavailable)| {
                 let requested = field.clone();
                 let title = label.clone();
                 let work = CloseWork::local(
@@ -388,35 +398,31 @@ fn review(
             .join("\n"),
     };
     let field = field.clone();
-    let id = format!(
-        "{}:{field:?}",
-        splat_content::recovery::key::SCREEN_SETTINGS
-    );
-    root.review_draft(id.clone(), label, reason.to_owned(), words, move |root| {
-        // Resolve the same field against the latest layout before retiring it.
-        if !root
-            .pages
-            .screen
-            .draft_fields(campaign, &root.app.screen)
-            .any(|(_, work)| matches!(work.local_choice(), Some((key, Some(_))) if key == id))
+    let id = crate::gui::DraftId::Screen(format!("{field:?}"));
+    root.review_draft(id, label, reason.to_owned(), words, move |root| {
+        // Only an edit that still has no editor can be discarded here.
+        let screen = &mut root.pages.screen;
+        if !screen
+            .draft_locations(campaign, &root.app.screen)
+            .any(|(key, _, reason)| key == &field && reason.is_some())
         {
             return None;
         }
-        let loaded = root.pages.screen.loaded.as_mut()?;
-        if loaded.edits.get(&field) != Some(&edit) {
+        let edits = &mut screen.loaded.as_mut()?.edits;
+        if edits.get(&field) != Some(&edit) {
             return None;
         }
-        let removed = loaded.edits.remove(&field)?;
+        let removed = edits.remove(&field)?;
         let restore = field.clone();
         let owner = field.clone();
         Some(crate::gui::DiscardedDraft::new(
-            move |root| {
-                root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+            move |_, pages| {
+                pages.screen.loaded.as_ref().is_some_and(|loaded| {
                     loaded.campaign == Some(campaign) && !loaded.edits.contains_key(&owner)
                 })
             },
-            move |root| {
-                let Some(loaded) = root.pages.screen.loaded.as_mut() else {
+            move |_, pages| {
+                let Some(loaded) = pages.screen.loaded.as_mut() else {
                     return false;
                 };
                 loaded.edits.insert(restore.clone(), removed.clone());

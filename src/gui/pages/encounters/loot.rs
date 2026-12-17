@@ -597,7 +597,7 @@ pub(super) fn list(
         .filter(|undo| undo.after == *lines)
         .map(|undo| {
             let target = list.clone();
-            let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
+            let press = kit::on_act(cx, move |root| {
                 target.change(root, |lines, state| {
                     if let Some(undo) = state.undo.take()
                         && undo.after == *lines
@@ -612,7 +612,6 @@ pub(super) fn list(
                         *lines = undo.before;
                     }
                 });
-                cx.notify();
             });
             kit::Message::new(kit::Tone::Success, undo.message.clone())
                 .small()
@@ -623,7 +622,7 @@ pub(super) fn list(
                         .name(undo.action)
                         .hint(undo.action)
                         .density(Density::Read),
-                    move |window, cx| press(&(), window, cx),
+                    press,
                 ))
                 .into_any_element()
         });

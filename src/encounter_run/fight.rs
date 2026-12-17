@@ -561,6 +561,7 @@ impl Fight {
         Ok(Staged {
             next,
             named: (undo_label, target),
+            cast: None,
             recharged,
             began,
             follow_turn,

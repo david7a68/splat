@@ -84,16 +84,12 @@ pub(super) fn sync_party(run: &Run, cx: &mut Context<SplatRoot>) -> Option<kit::
 
 /// A modal owns Escape even in Outcome. Leaving this step preserves the words.
 fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let end = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-        if let Some(run) = root.app.encounters.run_mut()
-            && run.ending()
-            && run.state().phase == crate::encounter_run::Phase::Running
-        {
+    let end = |run: &mut Run| {
+        if run.ending() && run.state().phase == crate::encounter_run::Phase::Running {
             let outcome = run.outcome.trim().to_owned();
             run.dismiss_dialog();
             run.run_command(Command::End(outcome));
         }
-        cx.notify();
     };
     let keep = Run::back_to_fight;
     kit::Dialog::new("run-end-dialog", "End fight?")
@@ -111,30 +107,16 @@ fn end_step(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> AnyEleme
                         words.clone_into(&mut run.outcome);
                     }
                 }))
-                .on_enter(super::plain(cx, move |root, _, cx| end(root, cx)))
-                .on_escape(super::plain(cx, move |root, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        keep(run);
-                    }
-                    cx.notify();
-                })),
+                .on_enter(super::on_run_plain(cx, end))
+                .on_escape(super::on_run_plain(cx, keep)),
             ),
         )
-        .on_escape(super::plain(cx, move |root, _, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                keep(run);
-            }
-            cx.notify();
-        }))
+        .on_escape(super::on_run_plain(cx, keep))
         .action(
             kit::Button::secondary("run-keep-playing", crate::encounters::BACK_TO_FIGHT)
                 .on_click(on_run(cx, keep)),
         )
-        .action(
-            kit::Button::primary("run-end-confirm", "End fight").on_click(
-                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| end(root, cx)),
-            ),
-        )
+        .action(kit::Button::primary("run-end-confirm", "End fight").on_click(on_run(cx, end)))
         .present(window, cx)
 }
 
@@ -271,10 +253,7 @@ pub(super) fn close_dialog(
         );
     }
     let mut dialog = kit::Dialog::new("run-close-dialog", title)
-        .on_escape(super::plain(cx, move |root, _, cx| {
-            keep(root);
-            cx.notify();
-        }))
+        .on_escape(kit::on_act(cx, keep))
         .children(words.into_iter().map(kit::body_text));
     if any_recovery {
         dialog = dialog.child(kit::gap(theme::S)).child(recovery);

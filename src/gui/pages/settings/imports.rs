@@ -1,7 +1,7 @@
 //! A remote import belongs to this computer and the remote ID, even while offline.
 use crate::{
     Page, SettingsTab, Splat,
-    gui::{DiscardedDraft, SplatRoot},
+    gui::{DiscardedDraft, DraftId, SplatRoot},
     unsaved::CloseWork,
 };
 
@@ -19,7 +19,7 @@ impl Splat {
                 .recovery
                 .global
                 .as_ref()
-                .is_some_and(|file| file.failure().is_some() && file.drafts.changed())
+                .is_some_and(crate::recovery::File::at_risk)
         {
             return Vec::new();
         }
@@ -81,7 +81,7 @@ fn review(root: &mut SplatRoot, id: String, label: String) {
         "This campaign is missing from the list. Connect and refresh D&D Beyond to resume the import."
     };
     root.review_draft(
-        format!("global:campaign-import:{id}"),
+        DraftId::Import(id.clone()),
         label,
         reason.into(),
         words,
@@ -92,8 +92,8 @@ fn review(root: &mut SplatRoot, id: String, label: String) {
             let draft = root.app.campaigns.discard_import(&id, seen)?;
             let (live, restore) = (id.clone(), id.clone());
             Some(DiscardedDraft::new(
-                move |root| root.app.campaigns.import_discarded(&live, seen),
-                move |root| root.app.campaigns.undo_import_discard(&restore, &draft),
+                move |app, _| app.campaigns.import_discarded(&live, seen),
+                move |app, _| app.campaigns.undo_import_discard(&restore, &draft),
             ))
         },
     );

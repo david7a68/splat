@@ -101,9 +101,8 @@ pub(super) struct TargetSave {
     share: Share,
 }
 
-/// A save as it stood when its damage step applied: the armed save with its damage rolled,
-/// each creature's save, the dock's targets and halves, and Amount. The page keys it by step id
-/// to resume the cast on Undo. It never enters a fight snapshot.
+/// The armed action and its targets, kept for Undo or a sync review.
+/// It never enters a fight snapshot.
 #[derive(Clone, Debug)]
 pub struct Cast {
     armed: Armed,
@@ -1999,40 +1998,48 @@ impl Run {
             .collect()
     }
 
-    /// The armed action a new concentration ends: a step that has the caster concentrate on
-    /// `spell` (`Command::Concentrate`) while another concentration spell of theirs is armed.
-    /// The step keeps it as it stood (its targets and Amount too) and retires it
-    /// (`end_cast`); Undo arms it again (`resume_cast`).
-    pub(super) fn retired_cast(&self, command: &Command) -> Option<Cast> {
-        let Command::Concentrate(caster, spell) = command else {
-            return None;
-        };
-        let armed = self
-            .armed()
-            .cloned()
-            .filter(|armed| armed.actor == *caster)?;
-        (armed.concentration.is_some() && rolls::link_label(&armed.link) != spell)
-            .then(|| self.cast_of(armed))
+    fn cast_of(&self, armed: &Armed) -> Cast {
+        Cast {
+            armed: armed.clone(),
+            saves: self.dock.saves.clone(),
+            selected: self.page.selected(),
+            also: self.page.also().clone(),
+            halved: self.page.halved().clone(),
+            amount: self.dock.amount.clone(),
+            amount_source: self.dock.amount_source,
+            badges: self.dock.badges.clone(),
+        }
     }
 
-    /// The save as it stands, when `results` are its damage step's results. `None` for any
-    /// other step.
-    pub(super) fn finished_cast(&self, results: &[(usize, String)]) -> Option<Cast> {
-        if results.is_empty() {
-            return None;
+    /// Keep the action for Undo when a save deals its damage or the caster
+    /// replaces an armed concentration spell with another spell.
+    pub(super) fn cast_for_step(
+        &self,
+        command: &Command,
+        results: &[(usize, String)],
+    ) -> Option<Cast> {
+        let armed = self.armed()?;
+        let applied = !results.is_empty() && matches!(armed.link, RollLink::SaveDc { .. });
+        let replaced = matches!(command, Command::Concentrate(caster, spell)
+            if *caster == armed.actor
+                && armed.concentration.is_some()
+                && rolls::link_label(&armed.link) != spell);
+        (applied || replaced).then(|| self.cast_of(armed))
+    }
+
+    /// Both Apply and Redo give the new step ownership of the action it ends.
+    pub(super) fn finish_cast(&mut self, step: u64, cast: Option<Cast>) {
+        if let Some(cast) = cast {
+            self.casts.insert(step, cast);
+            self.end_cast();
         }
-        let armed = self
-            .armed()
-            .cloned()
-            .filter(|armed| matches!(armed.link, RollLink::SaveDc { .. }))?;
-        Some(self.cast_of(armed))
     }
 
     pub(super) fn interrupt_cast(&mut self) {
         let (Some(armed), Some(turn)) = (self.armed(), self.current()) else {
             return;
         };
-        let cast = self.cast_of(armed.clone());
+        let cast = self.cast_of(armed);
         let owners = [turn, armed.actor, cast.selected]
             .into_iter()
             .chain(cast.also.iter().copied())
@@ -2046,31 +2053,29 @@ impl Run {
         });
     }
 
-    pub fn interrupted_action(&self) -> Option<String> {
+    fn resumable_cast(&self) -> Option<&Cast> {
         let pending = self.interrupted.as_ref()?;
-        if self.state().phase != Phase::Running
-            || self.state().round != pending.round
-            || self.current() != Some(pending.turn)
-            || self.armed().is_some()
-            || !self.amount().is_empty()
-            || !self.page.also().is_empty()
-            || pending.owners.iter().any(|(row, key)| {
-                self.fight
-                    .rows()
-                    .get(*row)
-                    .is_none_or(|p| !p.present || p.key != *key)
-            })
-        {
-            return None;
-        }
-        Some(format!(
-            "Resume {}",
-            rolls::link_label(&pending.cast.armed.link)
-        ))
+        let same_turn = self.state().phase == Phase::Running
+            && self.state().round == pending.round
+            && self.current() == Some(pending.turn);
+        let idle =
+            self.armed().is_none() && self.amount().is_empty() && self.page.also().is_empty();
+        let present = |(row, key): &(usize, String)| {
+            self.fight
+                .rows()
+                .get(*row)
+                .is_some_and(|p| p.present && p.key == *key)
+        };
+        (same_turn && idle && pending.owners.iter().all(present)).then_some(&pending.cast)
+    }
+
+    pub fn interrupted_action(&self) -> Option<String> {
+        let armed = &self.resumable_cast()?.armed;
+        Some(format!("Resume {}", rolls::link_label(&armed.link)))
     }
 
     pub fn resume_action(&mut self) {
-        if self.interrupted_action().is_some()
+        if self.resumable_cast().is_some()
             && let Some(pending) = self.interrupted.take()
         {
             self.resume_cast(pending.cast);
@@ -2080,28 +2085,9 @@ impl Run {
         }
     }
 
-    /// The armed action as it stands now, for a step to keep.
-    fn cast_of(&self, armed: Armed) -> Cast {
-        Cast {
-            armed,
-            saves: self.dock.saves.clone(),
-            selected: self.page.selected(),
-            also: self.page.also().clone(),
-            halved: self.page.halved().clone(),
-            amount: self.dock.amount.clone(),
-            amount_source: self.dock.amount_source,
-            badges: self.dock.badges.clone(),
-        }
-    }
-
-    /// A save's damage is applied, so the save is finished. Its tile disarms, each row shows
-    /// its AC again beside its result, and the panel and the dock go back to the caster, as
-    /// before the save was armed.
-    ///
-    /// It is `resume_cast`'s inverse, and the one end of a save's step however it was reached
-    /// (the step itself, or its Redo): what the save filled in (its damage in Amount, its
-    /// targets and half marks) is spent with it.
-    pub(super) fn end_cast(&mut self) {
+    /// Disarm, clear Amount and the targets, and return to the caster.
+    /// Each row keeps its result.
+    fn end_cast(&mut self) {
         let Some(actor) = self.armed().map(|a| a.actor) else {
             return;
         };
@@ -2112,9 +2098,7 @@ impl Run {
         }
     }
 
-    /// Undo of a save's damage step: the save is armed again as it stood, with its saves, its
-    /// targets, its damage in Amount, and each target's result from it. What a later action
-    /// left on the rows, and a roll it kept for a reroll, go.
+    /// Undo and Resume restore the same action, replacing any later badges and reroll.
     pub(super) fn resume_cast(&mut self, cast: Cast) {
         let rows = self.fight.rows().len();
         if cast.armed.actor >= rows || cast.selected >= rows {

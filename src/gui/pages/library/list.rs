@@ -326,7 +326,7 @@ pub(super) fn entries_column(
             root.app.library.set_search(words);
         },
     )
-    .on_enter(super::act(cx, |root, _, cx| {
+    .on_enter(kit::on_window_act(cx, |root, _, cx| {
         // When no row has the keyboard, Enter accepts the list's preview.
         if let Some(entry) = super::reading(root) {
             root.app.library.use_reader();

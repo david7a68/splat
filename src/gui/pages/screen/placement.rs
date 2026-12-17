@@ -838,7 +838,6 @@ pub(crate) fn dialog(
         root.pages.screen.placement = None;
         return None;
     }
-    let entity = cx.entity().downgrade();
     let mut grids = kit::MenuButton::new(
         "pin-grids",
         kit::Button::quiet("pin-grid", p.grid.label().to_owned())
@@ -940,9 +939,7 @@ pub(crate) fn dialog(
                 .blocked(selection.err().map(str::to_string))
                 .on_click(cx.listener(|root, _, window, cx| confirm(root, window, cx))),
             )
-            .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| close(root, window, cx));
-            })
+            .on_escape(kit::on_window_act(cx, close))
             .present(window, cx),
     )
 }

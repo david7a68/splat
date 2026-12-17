@@ -62,7 +62,7 @@ pub(crate) fn preview_dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let (source, words) = root.pages.sessions.recording_preview.clone()?;
-    let entity = cx.entity().downgrade();
+    let close = |root: &mut SplatRoot| root.pages.sessions.recording_preview = None;
     Some(
         kit::Dialog::new("processing-preview", source)
             .wide(READER_MEASURE)
@@ -71,16 +71,10 @@ pub(crate) fn preview_dialog(
             ))
             .child(kit::body_text(words))
             .action(
-                kit::Button::secondary("close-processing-preview", "Close preview").on_click(
-                    kit::clicked(cx, |root| root.pages.sessions.recording_preview = None),
-                ),
+                kit::Button::secondary("close-processing-preview", "Close preview")
+                    .on_click(kit::clicked(cx, close)),
             )
-            .on_escape(move |_, cx| {
-                let _ = entity.update(cx, |root, cx| {
-                    root.pages.sessions.recording_preview = None;
-                    cx.notify();
-                });
-            })
+            .on_escape(kit::on_act(cx, close))
             .present(window, cx),
     )
 }
@@ -883,7 +877,9 @@ pub(super) fn delete_dialog(
             "Delete for good",
         )
     };
-    let entity = cx.entity().downgrade();
+    let keep = |root: &mut SplatRoot| {
+        root.app.sessions.gv_keep_recording();
+    };
     Some(
         kit::Dialog::new("delete-recording", format!("Delete recording · {title}?"))
             .child(kit::body_text(words))
@@ -896,18 +892,10 @@ pub(super) fn delete_dialog(
                 ),
             )
             .action(
-                kit::Button::secondary("delete-recording-keep", "Keep the recording").on_click(
-                    kit::clicked(cx, |root| {
-                        root.app.sessions.gv_keep_recording();
-                    }),
-                ),
+                kit::Button::secondary("delete-recording-keep", "Keep the recording")
+                    .on_click(kit::clicked(cx, keep)),
             )
-            .on_escape(move |_, cx| {
-                let _ = entity.update(cx, |root, cx| {
-                    root.app.sessions.gv_keep_recording();
-                    cx.notify();
-                });
-            })
+            .on_escape(kit::on_act(cx, keep))
             .present(window, cx),
     )
 }

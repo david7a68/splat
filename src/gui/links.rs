@@ -42,7 +42,7 @@ enum Card {
     Held(NpcCard),
     Discarded(Uuid, Rc<Generated>),
 }
-type NameKey = (Host, WorldType, String);
+pub(super) type NameKey = (Host, WorldType, String);
 
 #[derive(Clone, Default)]
 struct Drafts {
@@ -232,7 +232,7 @@ impl SplatRoot {
             (card.id, card.draft.borrow().current().clone())
         };
         let words = format!("{}\n\n{}", npc.name, npc.details());
-        self.review_draft(format!("npc:{host:?}"), label,
+        self.review_draft(super::DraftId::Npc(host.clone()), label,
             "Restore the original note to edit this character.".into(), words, move |root| {
                 if host.available(&mut root.app) { return None; }
                 if !matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
@@ -243,8 +243,8 @@ impl SplatRoot {
                 let cards = local.cards.clone();
                 let drafts = local.clone();
                 Some(super::DiscardedDraft::new(
-                    move |_| matches!(cards.borrow().get(&owner), Some(Card::Discarded(now, _)) if *now == id),
-                    move |_| drafts.npc_action(&target, NpcAction::UndoDiscard(id)).is_some(),
+                    move |_, _| matches!(cards.borrow().get(&owner), Some(Card::Discarded(now, _)) if *now == id),
+                    move |_, _| drafts.npc_action(&target, NpcAction::UndoDiscard(id)).is_some(),
                 ))
             });
     }
@@ -276,7 +276,7 @@ pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context
                 return;
             }
             root.review_draft(
-                format!("entry-name:{key:?}"),
+                super::DraftId::EntryName(key.clone()),
                 label,
                 "Splat could not find where to put this link. You can copy the name.".into(),
                 name.words.clone(),
@@ -299,8 +299,8 @@ pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context
                     let entries = local.names.clone();
                     let undo = entries.clone();
                     Some(super::DiscardedDraft::new(
-                        move |_| !entries.borrow().contains_key(&owner),
-                        move |_| {
+                        move |_, _| !entries.borrow().contains_key(&owner),
+                        move |_, _| {
                             undo.borrow_mut()
                                 .insert(restore.clone(), removed.clone())
                                 .is_none()

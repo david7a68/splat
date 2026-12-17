@@ -1,6 +1,6 @@
 //! The selected card and the views that run beside the roster. Setup keeps
 //! its tabs. Live play has pinned controls around a scrolling document.
-use super::{on_command, on_run};
+use super::{on_command, on_run, on_run_plain};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::ad_hoc::ArrivalFocus;
 use crate::encounter_run::{
@@ -11,8 +11,8 @@ use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, Ask, Mode};
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
@@ -1300,14 +1300,8 @@ fn conditions(
         .unwrap_or_default();
     let add = {
         let key = key.clone();
-        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.submit_effect(&key, false);
-            }
-            cx.notify();
-        }
+        move |run: &mut Run| run.submit_effect(&key, false)
     };
-    let add_click = add.clone();
     let typing = key.clone();
     let escaping = key.clone();
     column = column
@@ -1332,15 +1326,12 @@ fn conditions(
                                     .edit(words);
                             }
                         }))
-                        .on_enter(super::plain(cx, move |root, _, cx| add(root, cx)))
+                        .on_enter(on_run_plain(cx, add.clone()))
                         // Escape clears the participant's draft, as in the dock's field.
-                        .on_escape(super::plain(cx, move |root, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                run.effect_fields.remove(&escaping);
-                                run.page.focus = (run.state().phase == Phase::Running)
-                                    .then_some(FocusTarget::Amount);
-                            }
-                            cx.notify();
+                        .on_escape(on_run_plain(cx, move |run| {
+                            run.effect_fields.remove(&escaping);
+                            run.page.focus = (run.state().phase == Phase::Running)
+                                .then_some(FocusTarget::Amount);
                         })),
                     ),
                 )
@@ -1348,9 +1339,7 @@ fn conditions(
                     kit::Button::secondary("run-other-effect-add", "Add")
                         .density(Density::Read)
                         .blocked(draft.trim().is_empty().then_some("Type an effect first."))
-                        .on_click(cx.listener(
-                            move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add_click(root, cx),
-                        )),
+                        .on_click(on_run(cx, add)),
                 ),
         )
         .children(
@@ -1526,12 +1515,7 @@ fn record(
         } else {
             None
         };
-        let set = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.submit_correct_total(index);
-            }
-            cx.notify();
-        };
+        let set = move |run: &mut Run| run.submit_correct_total(index);
         column = column
             .child(
                 kit::wrapping_row()
@@ -1560,16 +1544,14 @@ fn record(
                                         run.edit_correct_total(index, words);
                                     }
                                 }))
-                                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
+                                .on_enter(on_run_plain(cx, set)),
                             ),
                     )
                     .child(
                         kit::Button::secondary("run-set-initiative", "Set initiative")
                             .density(Density::Read)
                             .blocked(reason)
-                            .on_click(cx.listener(
-                                move |root: &mut SplatRoot, _: &ClickEvent, _, cx| set(root, cx),
-                            )),
+                            .on_click(on_run(cx, set)),
                     ),
             )
             .child(if invalid {
@@ -1585,7 +1567,7 @@ fn record(
     let empty = note_text.trim().is_empty();
     let note_key = p.key.clone();
     let add_key = p.key.clone();
-    let enter_key = p.key.clone();
+    let add_note = move |run: &mut Run| submit_note(run, index, &add_key);
     column = column
         .child(kit::group_heading("DM notes", 0, false))
         .child(
@@ -1605,19 +1587,14 @@ fn record(
                                 run.note_fields.insert(note_key.clone(), words.to_owned());
                             }
                         }))
-                        .on_enter(super::plain(cx, move |root, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                submit_note(run, index, &enter_key);
-                            }
-                            cx.notify();
-                        })),
+                        .on_enter(on_run_plain(cx, add_note.clone())),
                     ),
                 )
                 .child(
                     kit::Button::secondary("run-add-note", "Add note")
                         .density(Density::Read)
                         .blocked(empty.then_some("Type a note first."))
-                        .on_click(on_run(cx, move |run| submit_note(run, index, &add_key))),
+                        .on_click(on_run(cx, add_note)),
                 ),
         );
     if !p.notes.is_empty() {
@@ -1665,14 +1642,8 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
     let typed = run.heal_fields.get(&key).cloned().unwrap_or_default();
     let heal = {
         let key = key.clone();
-        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.heal_in_setup(&key);
-            }
-            cx.notify();
-        }
+        move |run: &mut Run| run.heal_in_setup(&key)
     };
-    let heal_click = heal.clone();
     let typing = key.clone();
     let escaping = key;
     // The button and Enter act on one check (`setup_heal`).
@@ -1694,12 +1665,9 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
                         run.heal_fields.insert(typing.clone(), words.to_owned());
                     }
                 }))
-                .on_enter(super::plain(cx, move |root, _, cx| heal(root, cx)))
-                .on_escape(super::plain(cx, move |root, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.heal_fields.remove(&escaping);
-                    }
-                    cx.notify();
+                .on_enter(on_run_plain(cx, heal.clone()))
+                .on_escape(on_run_plain(cx, move |run| {
+                    run.heal_fields.remove(&escaping);
                 })),
             ),
         )
@@ -1711,11 +1679,7 @@ fn heal_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEl
             .name(format!("Heal {}", p.name))
             .density(Density::Read)
             .blocked(refused)
-            .on_click(
-                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    heal_click(root, cx)
-                }),
-            ),
+            .on_click(on_run(cx, heal)),
         )
 }
 
@@ -1729,14 +1693,8 @@ fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEle
     let unchanged = typed.as_deref().is_none_or(|words| words.trim() == p.tag);
     let set = {
         let key = key.clone();
-        move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.set_tag(&key);
-            }
-            cx.notify();
-        }
+        move |run: &mut Run| run.set_tag(&key)
     };
-    let set_click = set.clone();
     let typing = key.clone();
     let escaping = key;
     kit::h_flex()
@@ -1755,20 +1713,14 @@ fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEle
                 .placeholder("Red base")
                 .name(format!("Tag for {}", p.name))
                 .focus(run.page.wants_row(&p.key, RowFocus::Tag))
-                .on_change(
-                    cx.listener(move |root: &mut SplatRoot, words: &str, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.tag_fields.insert(typing.clone(), words.to_owned());
-                        }
-                        cx.notify();
-                    }),
-                )
-                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx)))
-                .on_escape(super::plain(cx, move |root, _, cx| {
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
                     if let Some(run) = root.app.encounters.run_mut() {
-                        run.tag_fields.remove(&escaping);
+                        run.tag_fields.insert(typing.clone(), words.to_owned());
                     }
-                    cx.notify();
+                }))
+                .on_enter(on_run_plain(cx, set.clone()))
+                .on_escape(on_run_plain(cx, move |run| {
+                    run.tag_fields.remove(&escaping);
                 })),
             ),
         )
@@ -1780,9 +1732,7 @@ fn tag_row(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoEle
             .name(format!("Set the tag for {}", p.name))
             .density(Density::Read)
             .blocked(unchanged.then_some("Type a new tag first."))
-            .on_click(
-                cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| set_click(root, cx)),
-            ),
+            .on_click(on_run(cx, set)),
         )
 }
 
@@ -2262,12 +2212,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     for join in joins {
         let id = join.member.entry.id;
         let name = join.member.entry.name.clone();
-        let add = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+        let add = move |root: &mut SplatRoot| {
             let carry = root.app.encounters.carry.clone();
             if let Some(run) = root.app.encounters.run_mut() {
                 run.member_joins(id, carry.as_ref());
             }
-            cx.notify();
         };
         let mut line = kit::h_flex().gap(theme::XS).child(
             kit::v_flex()
@@ -2298,7 +2247,6 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         let mut controls = kit::h_flex().gap(theme::XS);
         if missing {
             let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
-            let enter = add;
             controls = controls.child(kit::secondary_text("Initiative")).child(
                 div().key_context("RunField").w(px(72.0)).flex_none().child(
                     kit::TextField::new(
@@ -2317,13 +2265,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                             .remove(&id)
                             .is_some_and(|words| !words.is_empty())
                     }))
-                    .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
+                    .on_enter(kit::on_act(cx, add)),
                 ),
             );
         }
-        controls = controls.child(action.on_click(
-            cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
-        ));
+        controls = controls.child(action.on_click(kit::clicked(cx, add)));
         if absent && missing {
             column = column.child(line).child(controls);
             continue;
@@ -2516,12 +2462,7 @@ fn group_row(
     };
     let add_word = view::arrival_add_word(group);
     // Enter in the total is the keyboard's Add: it adds, or says why the group waits.
-    let on_enter = super::plain(cx, move |root, _, cx| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            run.add_group_from_panel(id);
-        }
-        cx.notify();
-    });
+    let add = move |run: &mut Run| run.add_group_from_panel(id);
     let controls = kit::h_flex()
         .gap(theme::XS)
         .w(block)
@@ -2556,7 +2497,7 @@ fn group_row(
                             .remove(&id)
                             .is_some_and(|words| !words.is_empty())
                     }))
-                    .on_enter(on_enter),
+                    .on_enter(on_run_plain(cx, add)),
                 )
                 .with_tooltip(blank.hint()),
         )
@@ -2569,7 +2510,7 @@ fn group_row(
             .name(format!("Add {name} to the initiative list"))
             .density(Density::Read)
             .blocked(blocked.clone())
-            .on_click(on_run(cx, move |run| run.add_group_from_panel(id))),
+            .on_click(on_run(cx, add)),
         );
     let mut row = kit::v_flex()
         .gap(px(2.0))
@@ -2748,12 +2689,7 @@ fn creature_form(
                     .on_escape(escape_arrival(cx, move |run| {
                         !std::mem::take(edit(&mut run.ad_hoc)).is_empty()
                     }))
-                    .on_enter(super::plain(cx, |root, _, cx| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.add_creature_from_form();
-                        }
-                        cx.notify();
-                    })),
+                    .on_enter(on_run_plain(cx, Run::add_creature_from_form)),
             ),
         )
     };
@@ -2829,7 +2765,7 @@ fn creature_form(
                 .name(format!("Add {} to the initiative list", add.name))
                 .density(Density::Read)
                 .blocked(add.blocked())
-                .on_click(on_run(cx, |run| run.add_creature_from_form())),
+                .on_click(on_run(cx, Run::add_creature_from_form)),
         )
         .when(form.has_overrides(), |column| {
             column.child(

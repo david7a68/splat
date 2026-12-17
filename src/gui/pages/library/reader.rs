@@ -609,7 +609,7 @@ fn save_row(
             &footer::reader_scope(),
             line.ticket_order(),
             button,
-            super::act(cx, move |root, _, cx| {
+            kit::on_window_act(cx, move |root, _, cx| {
                 if let Some(press) = line.press_undo() {
                     footer::press_line(root, press);
                     cx.notify();

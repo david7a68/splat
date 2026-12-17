@@ -1,6 +1,7 @@
 //! A read-only destination when a local draft has no editor. Only the
 //! supplying owner can retire the reviewed version or put it back.
-use super::{SplatRoot, kit};
+use super::{SplatRoot, kit, links, pages::States};
+use crate::Splat;
 use crate::design::{
     self,
     outcome::{KeptOutcome, Notice, PaneFrame, UndoStep, Verb, discarded_draft},
@@ -10,24 +11,38 @@ use std::rc::Rc;
 use uuid::Uuid;
 
 #[derive(Clone, Eq, PartialEq)]
-struct Owner(Option<Uuid>, String);
+pub(super) enum DraftId {
+    Import(String),
+    EntryName(links::NameKey),
+    Npc(links::Host),
+    Journey(String),
+    Thread(Uuid, Uuid),
+    Screen(String),
+    Library(String),
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct Owner(Option<Uuid>, DraftId);
 design::results::result_scope!(Owner, 0: Option<Uuid>);
 
 impl Owner {
     fn current(&self, active: Option<Uuid>) -> bool {
-        self.0 == active || self.1.starts_with("global:")
+        self.0 == active || matches!(self.1, DraftId::Import(_))
     }
 }
 
-pub(crate) struct DiscardedDraft {
-    live: Box<dyn Fn(&SplatRoot) -> bool>,
-    undo: Box<dyn Fn(&mut SplatRoot) -> bool>,
+type Live = dyn Fn(&Splat, &States) -> bool;
+type Restore = dyn Fn(&mut Splat, &mut States) -> bool;
+
+pub(super) struct DiscardedDraft {
+    live: Box<Live>,
+    undo: Box<Restore>,
 }
 
 impl DiscardedDraft {
     pub(crate) fn new(
-        live: impl Fn(&SplatRoot) -> bool + 'static,
-        undo: impl Fn(&mut SplatRoot) -> bool + 'static,
+        live: impl Fn(&Splat, &States) -> bool + 'static,
+        undo: impl Fn(&mut Splat, &mut States) -> bool + 'static,
     ) -> Self {
         Self {
             live: Box::new(live),
@@ -39,7 +54,7 @@ impl DiscardedDraft {
 struct ResultLine {
     owner: Owner,
     label: String,
-    action: Rc<DiscardedDraft>,
+    action: DiscardedDraft,
 }
 
 impl design::results::Kept for ResultLine {
@@ -77,27 +92,24 @@ pub(super) struct State {
 }
 
 impl SplatRoot {
-    pub(crate) fn review_draft(
+    pub(super) fn review_draft(
         &mut self,
-        id: String,
+        id: DraftId,
         label: String,
         reason: String,
         words: String,
         discard: impl Fn(&mut Self) -> Option<DiscardedDraft> + 'static,
     ) {
         // Imports live in the global draft file even with a campaign open.
-        let owner = Owner(
-            self.app
-                .campaigns
-                .active_id()
-                .filter(|_| !id.starts_with("global:")),
-            id,
-        );
+        let campaign = match id {
+            DraftId::Import(_) => None,
+            _ => self.app.campaigns.active_id(),
+        };
         self.draft_review.refusal = None;
         self.draft_review.view = View::Reading(
             Rc::new(Review {
                 opening: design::memo::Revised::new(()).revision(),
-                owner,
+                owner: Owner(campaign, id),
                 label,
                 reason,
                 words: words.into(),
@@ -119,7 +131,7 @@ impl SplatRoot {
                     .newest_first(&None)
                     .filter(move |line| active.is_some() && line.value().owner.current(*active)),
             )
-            .filter(|line| (line.value().action.live)(self))
+            .filter(|line| (line.value().action.live)(&self.app, &self.pages))
     }
 
     pub(super) fn has_discarded_drafts(&self) -> bool {
@@ -130,13 +142,10 @@ impl SplatRoot {
 
     /// A later edit ends the old Undo, even if that edit is then cleared.
     pub(super) fn expire_draft_results(&mut self) {
-        if self.draft_review.discarded.is_empty() {
-            return;
-        }
         let active = self.app.campaigns.active_id();
-        let mut results = std::mem::take(&mut self.draft_review.discarded);
-        results.end_unreachable(|line| !line.owner.current(active) || (line.action.live)(self));
-        self.draft_review.discarded = results;
+        self.draft_review.discarded.end_unreachable(|line| {
+            !line.owner.current(active) || (line.action.live)(&self.app, &self.pages)
+        });
     }
 
     pub(super) fn show_discarded_drafts(&mut self) {
@@ -155,7 +164,7 @@ impl SplatRoot {
             self.draft_review.discarded.record(ResultLine {
                 owner: seen.owner.clone(),
                 label: seen.label.clone(),
-                action: Rc::new(action),
+                action,
             });
             self.show_discarded_drafts();
             self.checkpoint();
@@ -167,15 +176,14 @@ impl SplatRoot {
     }
 
     fn restore_review(&mut self, ticket: design::results::Ticket) {
-        if let Some(line) = self.draft_review.discarded.get_by(&ticket)
-            && line.value().owner.current(self.app.campaigns.active_id())
-            && (line.value().action.live)(self)
-            && (line.value().action.clone().undo)(self)
-        {
-            let _ = self
-                .draft_review
-                .discarded
-                .undo_by(ticket, |_| Ok::<_, ()>(()));
+        let result = self.draft_review.discarded.undo_by(ticket, |line| {
+            (line.owner.current(self.app.campaigns.active_id())
+                && (line.action.live)(&self.app, &self.pages)
+                && (line.action.undo)(&mut self.app, &mut self.pages))
+            .then_some(())
+            .ok_or(())
+        });
+        if result.is_ok() {
             self.draft_review.view = View::Closed;
             self.checkpoint();
         } else {
@@ -189,7 +197,6 @@ impl SplatRoot {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let close = |root: &mut Self| root.draft_review.view = View::Closed;
-        let weak = cx.weak_entity();
         let dialog = kit::Dialog::new(
             "draft-review",
             match self.draft_review.view {
@@ -201,19 +208,14 @@ impl SplatRoot {
         .action(
             kit::Button::secondary("close-draft-review", "Close").on_click(kit::clicked(cx, close)),
         )
-        .on_escape(move |_, cx| {
-            let _ = weak.update(cx, |root, cx| {
-                close(root);
-                cx.notify();
-            });
-        })
+        .on_escape(kit::on_act(cx, close))
         .children(self.draft_review.refusal.map(kit::help));
         let dialog = match &self.draft_review.view {
             View::Closed => return None,
             View::Reading(review, receipt) => {
                 let seen = review.clone();
                 let opening = review.opening;
-                let copy = if review.owner.1.starts_with("entry-name:") {
+                let copy = if matches!(review.owner.1, DraftId::EntryName(_)) {
                     "Copy name"
                 } else {
                     "Copy draft"
