@@ -8881,8 +8881,7 @@ fn log_from_play() {
     const VARRA: &str = "Captain Varra Black";
     const WORDS: &str = "told the party who burned the ropes at the ford";
     const TYPED: &str = "Told the party who burned the ropes.";
-    let mut shell = Shell::new("log-from-play", Seed::Campaign);
-    let path = shell.update_app(|app| {
+    let subjects = |app: &mut crate::Splat| {
         let dir = app.campaigns.active_campaign().unwrap().path.clone();
         let keep = world_entry(
             &dir,
@@ -8900,7 +8899,9 @@ fn log_from_play() {
         );
         app.lookup.refresh();
         dir.join("NPCs/Captain Varra Black.md")
-    });
+    };
+    let mut shell = Shell::new("log-from-play", Seed::Campaign);
+    let path = shell.update_app(subjects);
     new_session_on_page(&mut shell, "The Crossing");
     shell.click("Plan");
     set_plan_text(
@@ -9003,6 +9004,25 @@ fn log_from_play() {
     shell.click("World changes");
     shell.capture("log-from-play__04-world-changes__1200x800");
     assert!(shell.has_text(|words| words.contains(WORDS)));
+
+    // A one-row plan lends the menu the draft below. A click alone would
+    // scroll a clipped item into view before pressing it.
+    let over_note = crate::gui::harness::layout(
+        "session-log-target",
+        Seed::Campaign,
+        |shell| {
+            shell.update_app(subjects);
+            new_session_on_page(shell, "The tide");
+            shell.click("Plan");
+            set_plan_text(shell, &format!("- [x] [[{VARRA}]] [[Ashfall Keep]]\n"));
+            shell.click(&format!("Add to Log: {VARRA} Ashfall Keep"));
+        },
+        |shell| {
+            let item = shell.expect_unclipped(Query::menu("Ashfall Keep"));
+            shell.expect_unclipped("Note text").intersects(&item)
+        },
+    );
+    assert!(over_note.minimum && over_note.compact && !over_note.desktop);
 }
 
 /// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
