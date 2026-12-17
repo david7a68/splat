@@ -469,7 +469,7 @@ fn row_starts(input: &gpui_component::input::TextareaState, text: &str) -> Vec<u
 /// The editor comparisons exercise two real controls at their usual positions.
 /// They use neither the rail nor a screenshot of the whole app.
 fn editor_shell(name: &str) -> Shell {
-    let mut shell = Shell::new(name, Seed::Campaign);
+    let mut shell = Shell::new(name, Seed::Empty);
     shell.update(|root, _, _| root.pages.reader.isolated = true);
     shell
 }
@@ -927,7 +927,7 @@ fn move_then_type(
 /// in either view, and the draft always receives Markdown.
 #[test]
 fn formatted_words_stay_in_place_while_editing() {
-    let mut shell = Shell::new("gpui-note-editor-seat", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-seat", Seed::Empty);
     let original = "See **Mara** and glow at [ford](gate.md).\n\nAfter.";
     let pair = show(&mut shell, original);
     let shown =
@@ -3436,7 +3436,7 @@ fn drawn(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
 #[test]
 fn moves_between_blocks_keep_the_row_before_the_next_frame() {
     use gpui_component::input::{MoveToEnd, MoveUp};
-    let mut shell = Shell::new("note-editor-quick-moves", Seed::Campaign);
+    let mut shell = Shell::new("note-editor-quick-moves", Seed::Empty);
     let short = "# Alder\nReeds bent across the whole ford.\n# Fir";
     // Issue 982: the same at the end of a long note, whose rows there are not placed before
     // the caret goes there.
@@ -3572,7 +3572,7 @@ fn empty_list_items_open_at_their_words(shell: &mut Shell) {
 #[test]
 fn a_hard_line_has_the_same_row_before_the_next_frame() {
     use gpui_component::input::{MoveDown, MoveHome, MoveLeft, MoveRight, MoveUp};
-    let mut shell = Shell::new("note-before-paint-hard-lines", Seed::Campaign);
+    let mut shell = Shell::new("note-before-paint-hard-lines", Seed::Empty);
     let words = "wood\nreed\nfern\nleaf";
     let pair = show(&mut shell, words);
     let mut errors = Vec::new();
@@ -3628,7 +3628,7 @@ fn a_hard_line_has_the_same_row_before_the_next_frame() {
 #[test]
 fn a_move_uses_a_hard_line_added_before_the_next_frame() {
     use gpui_component::input::MoveUp;
-    let mut shell = Shell::new("note-before-paint-new-lines", Seed::Campaign);
+    let mut shell = Shell::new("note-before-paint-new-lines", Seed::Empty);
     let old = "Alder.";
     let fresh = "reed\nreed\nreed\nreed";
     let pair = show(&mut shell, old);
@@ -6801,7 +6801,7 @@ fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
 fn gestures_in_the_open_block_agree_with_the_plain_editor() {
     let mut shell = Shell::with_size(
         "gpui-note-editor-gestures",
-        Seed::Campaign,
+        Seed::Empty,
         gpui::size(px(1200.0), px(1300.0)),
     );
     shell.update(|root, _, _| root.pages.reader.isolated = true);
@@ -6829,7 +6829,8 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
 /// screen. Every step agrees with the plain editor, and rule V checks every Up and Down.
 #[test]
 fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
-    let mut shell = editor_shell("gpui-note-editor-walk-long");
+    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    shell.update(|root, _, _| root.pages.reader.isolated = true);
     let long: String = (0..120)
         .map(|n| {
             format!(
@@ -7172,7 +7173,7 @@ fn walking_the_note_changes_no_byte() {
 /// Ctrl+Z does nothing.
 #[test]
 fn undo_goes_back_across_blocks() {
-    let mut shell = Shell::new("gpui-note-editor-undo", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-undo", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let a = NOTE.find("Tonight").unwrap() + 7;
     pair.reset_note_at(&mut shell, NOTE, a);
@@ -7645,7 +7646,7 @@ impl NoteHandle {
 /// text plain at its place, and then acts.
 #[test]
 fn a_composition_ends_where_it_is_before_a_move() {
-    let mut shell = Shell::new("gpui-note-editor-compose", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-compose", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let start = NOTE.find("Pay").unwrap() - 6;
     let end = NOTE.find("ferryman").unwrap() + "ferryman".len();
@@ -7899,7 +7900,7 @@ fn a_composition_ends_where_it_is_before_a_move() {
 /// bottom keeps the caret in view; a wheel scroll away stays until the selection changes.
 #[test]
 fn the_caret_comes_into_view() {
-    let mut shell = Shell::new("gpui-note-editor-view", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-view", Seed::Empty);
     // Issue 982: long enough that the row of line 50 is not placed before the caret goes there.
     let long: String = (0..400)
         .map(|n| format!("Line {n} of the long note.\n\n"))
@@ -8020,7 +8021,7 @@ fn the_caret_comes_into_view() {
 /// K8: a quiet frame splits nothing, prepares nothing and sets no words.
 #[test]
 fn a_quiet_frame_does_nothing() {
-    let mut shell = Shell::new("gpui-note-editor-quiet", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-quiet", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let at = NOTE.find("Feed").unwrap();
     pair.reset_note_at(&mut shell, NOTE, at);
@@ -8159,8 +8160,8 @@ fn a_quiet_frame_does_nothing() {
         });
     }
     // Issue 982: what a quiet frame and a typed key cost does not grow with the note. The cost
-    // fixture at about 100 KB and 300 KB (a link and a task in every scene: rows with Tab stops),
-    // the caret in the middle scene's heading.
+    // fixture at about 20 KB and 60 KB (a link and a task in every scene: rows with Tab stops),
+    // each many times the view's height, with the caret in the middle scene's heading.
     let cost = |shell: &mut Shell, count: usize| {
         let note = scenes(count);
         let pair = show(shell, &note);
@@ -8183,9 +8184,9 @@ fn a_quiet_frame_does_nothing() {
         let key = (after.0 - before.0, after.1 - before.1);
         (quiet, placed, key)
     };
-    let (small, large) = (cost(&mut shell, 1000), cost(&mut shell, 3000));
+    let (small, large) = (cost(&mut shell, 200), cost(&mut shell, 600));
     eprintln!(
-        "issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 100 KB {small:?}, 300 KB {large:?}"
+        "issue 982 bound, (quiet (layouts, rows measured), placed rows, key (layouts, rows measured)): 20 KB {small:?}, 60 KB {large:?}"
     );
     assert_eq!(
         (small.0.1, large.0.1),
@@ -8194,7 +8195,7 @@ fn a_quiet_frame_does_nothing() {
     );
     assert_eq!(
         small.0.0, large.0.0,
-        "a quiet frame lays out as many words at 100 KB as at 300 KB"
+        "a quiet frame lays out as many words at 20 KB as at 60 KB"
     );
     assert!(
         small.0.0 < 60,
@@ -8203,7 +8204,7 @@ fn a_quiet_frame_does_nothing() {
     );
     assert_eq!(
         small.1, large.1,
-        "a quiet frame places as many rows at 100 KB as at 300 KB"
+        "a quiet frame places as many rows at 20 KB as at 60 KB"
     );
     assert!(
         small.2.1 <= 2 && large.2.1 <= 2,
@@ -8213,7 +8214,7 @@ fn a_quiet_frame_does_nothing() {
     );
     assert_eq!(
         small.2.0, large.2.0,
-        "a typed key lays out as many words at 100 KB as at 300 KB"
+        "a typed key lays out as many words at 20 KB as at 60 KB"
     );
     assert!(
         small.2.0 < 400,
@@ -8302,7 +8303,7 @@ fn the_rows_heights_are_their_laid_out_heights() {
 #[test]
 fn scrolling_moves_no_row() {
     use crate::gui::kit::markdown::LAST_PLACED;
-    let mut shell = Shell::new("gpui-note-editor-scroll", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-scroll", Seed::Empty);
     let note = scenes(150);
     let pair = show(&mut shell, &note);
     pair.reset_note_at(&mut shell, &note, 0);
@@ -8371,7 +8372,7 @@ fn scrolling_moves_no_row() {
 /// caret's place after the crossing.
 #[test]
 fn the_keyboard_stays_through_a_crossing() {
-    let mut shell = Shell::new("gpui-note-editor-focus", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-focus", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let at = NOTE.find("Pay the ferryman").unwrap() + "Pay the ferryman".len();
     pair.reset_note_at(&mut shell, NOTE, at);
@@ -8443,7 +8444,7 @@ fn the_keyboard_stays_through_a_crossing() {
 /// K11: a heading's own type, a table in Mono and code in Mono on the prose lines.
 #[test]
 fn a_heading_seat_takes_the_heading_type() {
-    let mut shell = Shell::new("gpui-note-editor-type", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-type", Seed::Empty);
     let pair = show(&mut shell, NOTE);
     let section = "## Camp\nAt dusk.";
     pair.reset_note_at(&mut shell, section, 0);
@@ -8873,7 +8874,7 @@ fn opening_a_block_moves_nothing_else() {
 /// drawn block, every drawn block starts a segment, and they agree on which are blank runs.
 #[test]
 fn segments_and_reader_blocks_start_on_the_same_lines() {
-    let mut shell = Shell::new("gpui-note-editor-truth", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-truth", Seed::Empty);
     // The fixture's forms, a quote note's, the quote cases, and a note with managed blocks: one
     // segment and one drawn block each.
     let with_managed = format!(
@@ -8956,7 +8957,7 @@ fn scenes(count: usize) -> String {
 #[test]
 fn tab_from_the_open_block_reaches_the_links_beside_it() {
     use crate::gui::kit::markdown::{FOCUSED, LAST_PLACED};
-    let mut shell = Shell::new("gpui-note-editor-far-tab", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-far-tab", Seed::Empty);
     let note: String = (0..600)
         .map(|n| {
             if n % 180 == 20 {
@@ -9211,7 +9212,7 @@ fn tint_oracle(
 /// every prose row.
 #[test]
 fn a_selection_is_tinted_on_the_drawn_rows() {
-    let mut shell = Shell::new("gpui-note-editor-tint", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-tint", Seed::Empty);
     let _art = controls_art(&mut shell);
     let words = tint_note();
     let pair = show(&mut shell, &words);
@@ -9343,7 +9344,7 @@ fn a_selection_is_tinted_on_the_drawn_rows() {
 /// view (`markdown::rows_built`), not on the rows of the whole note.
 #[test]
 fn a_selection_tints_only_the_rows_built() {
-    let mut shell = Shell::new("gpui-note-editor-tint-cost", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-tint-cost", Seed::Empty);
     let words: String = (0..400)
         .map(|n| format!("Row {n} keeps the **road** in view.\n\n"))
         .collect();
@@ -9418,7 +9419,7 @@ fn a_selection_tint_captures() {
     ] {
         let mut shell = Shell::with_size(
             "gpui-note-editor-tint-captures",
-            Seed::Campaign,
+            Seed::Empty,
             gpui::size(px(window.0), px(window.1)),
         );
         let _art = controls_art(&mut shell);
@@ -10294,7 +10295,7 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
 
 #[test]
 fn an_editor_at_rest_watches_no_key() {
-    let mut shell = Shell::new("gpui-review-observer", Seed::Campaign);
+    let mut shell = Shell::new("gpui-review-observer", Seed::Empty);
     let words = "The gate.\n\nAt the ford.";
     let pair = show(&mut shell, words);
     pair.reset(&mut shell, Which::Plain, words, 0..0, false);
@@ -10346,7 +10347,7 @@ fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
         Batched,
         MouseInput::{Down, Up},
     };
-    let mut shell = Shell::new("gpui-review-hidden-press", Seed::Campaign);
+    let mut shell = Shell::new("gpui-review-hidden-press", Seed::Empty);
     let words = "At the ford.\n\nThe ferryman waits.";
     let pair = show(&mut shell, words);
     let at = drawn(&mut shell, "The ferryman waits.").center();
@@ -10587,7 +10588,7 @@ fn open_block_pointer_matches_the_text_area() {
 fn a_press_beside_a_note_at_rest() {
     let words = "At the ford.\n\nThe ferryman waits.";
     for name in ["left", "right", "above", "below"] {
-        let mut shell = Shell::new("gpui-review-rest-edges", Seed::Campaign);
+        let mut shell = Shell::new("gpui-review-rest-edges", Seed::Empty);
         let pair = show(&mut shell, words);
         let frame = shell.bounds("Note editor").unwrap();
         let first = drawn(&mut shell, "At the ford.");
@@ -10614,7 +10615,7 @@ fn a_press_beside_a_note_at_rest() {
 #[test]
 fn a_key_during_a_press_on_a_control_changes_no_word() {
     use crate::gui::harness::MouseInput::{Down, Up};
-    let mut shell = Shell::new("gpui-frozen-box-key", Seed::Campaign);
+    let mut shell = Shell::new("gpui-frozen-box-key", Seed::Empty);
     let pair = show(&mut shell, DRAG_NOTE);
     let mut failed = Vec::new();
     for key in ["escape", "ctrl-c", "ctrl-home", "ctrl-j", "right"] {
@@ -10635,7 +10636,7 @@ fn a_key_during_a_press_on_a_control_changes_no_word() {
 #[test]
 fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
     use crate::gui::harness::MouseInput::{Down, Up};
-    let mut shell = Shell::new("gpui-frozen-return-from-field", Seed::Campaign);
+    let mut shell = Shell::new("gpui-frozen-return-from-field", Seed::Empty);
     let words = "At the ford.\n\nThe ferryman waits.";
     let pair = show(&mut shell, words);
     let spot = drawn(&mut shell, "The ferryman waits.").center();
@@ -10682,7 +10683,7 @@ fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
 
 #[test]
 fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
-    let mut shell = Shell::new("gpui-review-word-cap", Seed::Campaign);
+    let mut shell = Shell::new("gpui-review-word-cap", Seed::Empty);
     let words = "a".repeat(275);
     let pair = show(&mut shell, &words);
     pair.match_plain_wrap(&mut shell);
@@ -10710,7 +10711,7 @@ fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
 fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = gpui::Modifiers::default();
-    let mut shell = Shell::new("gpui-note-editor-press-parts", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-press-parts", Seed::Empty);
     let words = "The gate is open.";
     let pair = show(&mut shell, words);
     let note = pair.note.clone();
@@ -10827,7 +10828,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
 fn a_double_press_reads_its_word_in_its_own_block() {
     let mut shell = Shell::with_size(
         "gpui-note-editor-block-end",
-        Seed::Campaign,
+        Seed::Empty,
         gpui::size(px(1200.), px(1300.)),
     );
     let words = "Open gate.\n\nNext room.";
@@ -10878,7 +10879,7 @@ fn a_double_press_is_the_platforms_count() {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let mut shell = Shell::with_size(
         "gpui-note-editor-click-count",
-        Seed::Campaign,
+        Seed::Empty,
         gpui::size(px(1200.), px(1300.)),
     );
     let words = "The ferryman waits.";
@@ -10935,7 +10936,7 @@ fn a_double_press_is_the_platforms_count() {
 /// links them. A key asks the source for the same rows at 5,000 notes and at 20,000.
 #[test]
 fn the_link_picker() {
-    let mut shell = Shell::new("gpui-note-editor-links", Seed::Campaign);
+    let mut shell = Shell::new("gpui-note-editor-links", Seed::Empty);
     let links = Rc::new(TestLinks::of(&[
         ("Bran", "NPCs/Bran.md"),
         ("Bran", "Places/Bran.md"),
@@ -11642,7 +11643,7 @@ fn the_link_picker() {
 
 #[test]
 fn table_cells_in_a_note() {
-    let mut shell = Shell::new("table-cells", Seed::Campaign);
+    let mut shell = Shell::new("table-cells", Seed::Empty);
     let pair = show(&mut shell, "Before\n\n\n\nAfter");
     let original = "Before\n\n\n\nAfter";
     pair.reset_note_at(&mut shell, original, 8);
@@ -11728,7 +11729,7 @@ fn table_cells_in_a_note_with_the_mouse() {
     for width in [960, 1200] {
         let mut shell = Shell::sized(
             &format!("table-mouse-{width}"),
-            Seed::Campaign,
+            Seed::Empty,
             width as f32,
             800.,
         );

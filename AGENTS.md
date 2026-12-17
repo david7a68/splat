@@ -139,8 +139,9 @@ Apply the rules below to the code and checks your trace reaches.
 - **Captures are not a gate.** `devenv shell -- gui-test` writes the GPUI pages' captures to
   `artifacts/screenshots/gpui/`, and no test compares them. Look at every capture your change can affect, at
   each size it is taken. An app control or text over a splitter or scroll bar is an app fault; fix the
-  clearance. Look at a new or wider menu at the narrowest size yourself. A test of a changed page takes its
-  captures at each size its page's tests use, each under a name used once, so no capture overwrites another.
+  clearance. Look at a new or wider menu at the narrowest size yourself. A layout test captures all six
+  sizes. A workflow test captures the size it runs at, and any other size where one of its steps looks or
+  acts differently. Use each capture name once, so no capture overwrites another.
   Use [the capture review tool](docs/development.md#review-captures-together) for labeled sheets,
   clipping reports and changed regions. Use `shell.expect_unclipped(name)` to check a whole control.
 - **A proof must be able to fail.** Break the code once and see each new check go red; say so in the PR. Do the

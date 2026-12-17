@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod capture;
+mod fixture;
 mod profile;
 mod renderer;
 
@@ -419,9 +420,7 @@ impl Shell {
         let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
         crate::hermetic::closed::clear_next_folder();
-        let home = tempfile::tempdir().expect("a test folder");
-        let world = World::build(&home.path().join(name), &character_cache(), name, seed)
-            .unwrap_or_else(|error| panic!("{name}: could not build its world: {error}"));
+        let (home, world) = fixture::open(name, seed);
         let app = world.app();
         let fixture = profile::micros(started);
         let mut shell = Self::over(app, home, window);
@@ -718,6 +717,7 @@ impl Shell {
     }
 
     /// Give a worker real time to run before advancing the UI clock to poll its result.
+    #[must_use = "false means that the wait ran out: use `wait_until`, or assert it"]
     pub(crate) fn poll_until(
         &mut self,
         attempts: usize,

@@ -1,7 +1,7 @@
 //! The DM screen in Play: both tiles while a fight is open, the empty state, two grids with the
 //! band's dots and preview, the keys of the tile contract, a narrow grid, an unreadable file,
 //! a change from outside, a kind that needs a newer Splat and the lenient load; the Lookup tile
-//! as the window's one Lookup (`screen__*` captures at 960×1080, 1920×1080 and 1920×2160).
+//! as the window's one Lookup (`screen__*` captures at 960×1080 and 1920×1080).
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
@@ -16,8 +16,11 @@ use crate::gui::theme::{MIN_TARGET, Type, XS};
 use gpui::{Bounds, Modifiers, Pixels, px, size};
 use std::fs;
 
-/// Half a 1080p screen, a whole one, and half a 4K screen.
-const SIZES: [(f32, f32); 3] = [(960.0, 1080.0), (1920.0, 1080.0), (1920.0, 2160.0)];
+/// The sizes for a workflow: half a 1080p screen, where rows wrap and controls fold, and a whole
+/// one. The `*_layout` tests compare the look at all six sizes.
+const SIZES: [(f32, f32); 2] = [(960.0, 1080.0), (1920.0, 1080.0)];
+/// A workflow adds this size when one of its steps acts differently in a tall window.
+const TALL_WINDOW: (f32, f32) = (1920.0, 2160.0);
 
 fn at(name: &str, (width, height): (f32, f32)) -> Shell {
     Shell::sized(name, Seed::Campaign, width, height)
@@ -468,9 +471,10 @@ fn fight_reminders_layout() {
 #[test]
 fn no_session_played_is_the_empty_state() {
     use crate::gui::theme::{HAIRLINE_WIDTH, L};
-    for window in SIZES
-        .into_iter()
-        .chain([(960., 640.), (1200., 800.), (3840., 2160.)])
+    for window in
+        SIZES
+            .into_iter()
+            .chain([TALL_WINDOW, (960., 640.), (1200., 800.), (3840., 2160.)])
     {
         let name = sized("screen-empty", window);
         let mut shell = at(&name, window);
@@ -494,7 +498,7 @@ fn no_session_played_is_the_empty_state() {
             L + HAIRLINE_WIDTH,
             "first steps keep their gap inside the empty pane"
         );
-        if !SIZES.contains(&window) {
+        if window != TALL_WINDOW && !SIZES.contains(&window) {
             continue;
         }
         if window == SIZES[0] {
@@ -615,7 +619,8 @@ fn no_session_played_is_the_empty_state() {
                 "no longer in play",
             );
         }
-        if window == SIZES[2] {
+        if window == TALL_WINDOW {
+            // The DM plays the session from a recording.
             shell.update_and_notify(|root| {
                 root.app.processing.simulate_keys();
                 root.app.processing.simulate_input("table.mic");
@@ -774,18 +779,20 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         let page = reader.offset().y;
         let end = -reader.max_offset().y;
         assert!(page < px(0.), "PageDown scrolls the focused reader");
-        // A taller grid can show the rest of this note in one more page.
         assert_eq!(
             page,
-            (Type::Body.line_px() - reader.bounds().size.height).max(end),
-            "PageDown keeps one line of context until the reader reaches the end"
+            Type::Body.line_px() - reader.bounds().size.height,
+            "PageDown keeps one line of context"
         );
-        shell.press("end");
-        assert_eq!(
-            reader.offset().y,
-            end,
-            "End reaches the last line of the current section"
-        );
+        // The last page down is a part of a page.
+        for keys in ["end", "pagedown", "up pagedown"] {
+            shell.press(keys);
+            assert_eq!(
+                reader.offset().y,
+                end,
+                "{keys} stops at the last line of the current section"
+            );
+        }
         shell.press("home down");
         let line = tab_state(&mut shell, "book", |tab| tab.body.offset().y);
         assert!(page < line && line < px(0.), "Down scrolls one line");
@@ -1890,6 +1897,55 @@ fn compact_grid_layout() {
     }
 }
 
+/// The dots of two grids, the preview of the one with the keyboard, and a tile with three tabs.
+/// A larger window gives the tile more room. The preview keeps its width and the grid's shape.
+#[test]
+fn grid_choice_layout() {
+    const SCREEN: &str = r#"{ "version": 2, "grids": [
+      { "id": "table", "name": "Table", "tiles": [
+        { "id": "book", "col": 0, "row": 0, "cols": 6, "rows": 4, "tabs": [
+          { "id": "party", "kind": "party" }, { "id": "fight", "kind": "run" },
+          { "id": "due", "kind": "due" }] }] },
+      { "id": "notes", "name": "Notes", "tiles": [
+        { "id": "log", "col": 0, "row": 0, "cols": 12, "rows": 4, "tabs": [
+          { "id": "log", "kind": "section", "heading": "What happened" }] }] } ] }"#;
+    let views = crate::gui::harness::layout(
+        "screen-grid-choice",
+        Seed::Campaign,
+        |shell| {
+            playing(shell);
+            write_screen(shell, SCREEN);
+            shell.update(|root, window, cx| {
+                let first = root.pages.screen.dots[0].clone();
+                window.focus(&first, cx);
+            });
+            shell.press("tab");
+        },
+        |shell| {
+            for tab in ["tab Party", "tab Fight", "tab Due"] {
+                shell.expect_unclipped(tab);
+            }
+            shell.expect_unclipped("Show grid “Table”");
+            let dot = shell.expect_unclipped("Show grid “Notes”");
+            let preview = shell.expect_unclipped("preview Notes");
+            assert!(
+                preview.bottom() <= dot.top(),
+                "above the dot: {preview:?} {dot:?}"
+            );
+            (tile_box(shell, "book").size, preview.size)
+        },
+    );
+    assert!(views.compact.0.width < views.desktop.0.width);
+    assert!(views.desktop.0.height < views.tall.0.height);
+    let preview = views.map(|(_, preview)| *preview);
+    assert_eq!(preview.minimum.width, preview.full_4k.width);
+    assert!(
+        preview.desktop.height < preview.tall.height
+            && preview.full_4k.height < preview.tall.height,
+        "a taller grid has a taller preview, a wider one a flatter: {preview:?}"
+    );
+}
+
 /// A file that does not parse stops only the DM screen: the page says so with the reason, its
 /// line and `Open the folder`; the rest of the campaign works; a repaired file is read when it
 /// lands.
@@ -1914,7 +1970,8 @@ fn an_unreadable_file_stops_only_the_page() {
                 ),
             "then the parser's words and the next step: {words}"
         );
-        assert!(shell.has_target("Open the folder"));
+        shell.expect_unclipped("Open the folder");
+        shell.expect_unclipped("Use the built-in screen for now");
         assert!(!shell.has_target("tile Party"));
         shell.capture(&format!("screen-unreadable__01-fault__{}", dims(window)));
         let path = shell.read_app(|app| app.screen.file().unwrap());
@@ -4032,7 +4089,7 @@ fn lookup_tile_spans_and_a_second_one() {
         SIZES[0],
         crate::gui::WINDOW_SIZE,
         SIZES[1],
-        SIZES[2],
+        TALL_WINDOW,
         (3840., 2160.),
     ] {
         let suffix = dims(window);
@@ -9789,7 +9846,8 @@ fn the_due_tile_is_the_trackers_due_list() {
 #[test]
 fn trackers_in_the_lookup_tile() {
     use crate::gui::pages::trackers::tests::expect_focus;
-    for window in SIZES {
+    // The actions fit a tall tile, so Trackers adds room below them to keep their place.
+    for window in SIZES.into_iter().chain([TALL_WINDOW]) {
         let suffix = dims(window);
         let mut shell = trackers_screen(&sized("screen-trackers-lookup", window), window);
         write_screen(

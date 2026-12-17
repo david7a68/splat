@@ -516,6 +516,9 @@ fn library_browse() {
 - `Shell::new(name, Seed)` builds the fixture of that seed (`fixtures::World`). Use
   `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
   size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
+- When a window closes, the test's next window with the same name and seed gets the files that
+  the first one started from, at the same paths. That is faster than a new build. Use the same
+  name for each size, and `Seed::Empty` for a control that reads no campaign.
 - Read state with `read(|root| …)`, `read_app(|app| …)` or `inspect(|cx| …)` for GPUI entities.
   These read the current frame without drawing or running tasks.
 - Use `update(|root, window, cx| …)` to change state during setup. Like `click`, `press` and

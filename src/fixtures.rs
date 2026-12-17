@@ -31,6 +31,7 @@ const QUIET_REMOTE_CAMPAIGN: &str = "7700002";
 
 pub const CAMPAIGN: &str = "The Emberfall Marches";
 pub const QUIET_CAMPAIGN: &str = "Quiet Harbor";
+const ACTIVE_FOLDER: &str = "emberfall";
 pub const UNLINKED_CAMPAIGN: &str = "Hollow Keep";
 pub const MODULE: &str = "Ashen Marches";
 pub const RUN: &str = "Bridge Ambush";
@@ -126,6 +127,14 @@ impl World {
         }
     }
 
+    /// Write what a `build` writes outside its `root`: the sheets in the shared character cache.
+    pub fn cache_sheets(cache: &Path, scenario: &str, seed: Seed) -> Result<(), String> {
+        if seed == Seed::Empty {
+            return Ok(());
+        }
+        Party::known()?.cache(campaign_id(scenario, ACTIVE_FOLDER), cache)
+    }
+
     pub fn app(&self) -> Splat {
         Splat {
             campaigns: Campaigns::open_at(self.settings.clone()),
@@ -133,6 +142,10 @@ impl World {
             ..Default::default()
         }
     }
+}
+
+fn campaign_id(scenario: &str, folder: &str) -> uuid::Uuid {
+    stable_id(&format!("visual:{scenario}:{folder}"))
 }
 
 fn seed_campaigns(
@@ -143,7 +156,13 @@ fn seed_campaigns(
     seed: Seed,
 ) -> Result<(), String> {
     let module = write_module(&root.join("modules").join("ashen-marches"))?;
-    let active = campaign(root, scenario, CAMPAIGN, "emberfall", Some(REMOTE_CAMPAIGN))?;
+    let active = campaign(
+        root,
+        scenario,
+        CAMPAIGN,
+        ACTIVE_FOLDER,
+        Some(REMOTE_CAMPAIGN),
+    )?;
     let quiet = campaign(
         root,
         scenario,
@@ -225,7 +244,7 @@ fn campaign(
     let path = root.join("campaigns").join(folder);
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let campaign = Campaign {
-        id: stable_id(&format!("visual:{scenario}:{folder}")),
+        id: campaign_id(scenario, folder),
         name: name.into(),
         path,
         dndbeyond_campaign_id: remote.map(str::to_owned),
@@ -1131,16 +1150,36 @@ impl Party {
             participants,
         })
     }
+
+    fn known() -> Result<&'static Self, String> {
+        static PARTY: OnceLock<Result<Party, String>> = OnceLock::new();
+        PARTY
+            .get_or_init(Self::build)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The sheets a player sees without a connection.
+    fn cache(&self, campaign: uuid::Uuid, cache: &Path) -> Result<(), String> {
+        let cache = Cache::at(cache.to_path_buf());
+        for (hero, record) in &self.sheets {
+            cache.save(campaign, record)?;
+            if let Some(url) = record.portrait_url() {
+                save_portrait(&cache, campaign, hero, url)?;
+            }
+        }
+        cache.save_roster(
+            campaign,
+            REMOTE_CAMPAIGN,
+            &HEROES.map(|hero| hero.id.to_string()),
+        )
+    }
 }
 
-/// The cached sheets a player sees without a connection, and their campaign copies.
+/// The cached sheets and their campaign copies.
 fn party(active: &Campaign, cache: &Path) -> Result<&'static Party, String> {
-    static PARTY: OnceLock<Result<Party, String>> = OnceLock::new();
-    let party = PARTY
-        .get_or_init(Party::build)
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let cache = Cache::at(cache.to_path_buf());
+    let party = Party::known()?;
+    party.cache(active.id, cache)?;
     // This computer has saved these sheets for a while, so its turn has settled. The test
     // clock does not move, so a new claim would never settle.
     let (device, name) = crate::hermetic::device();
@@ -1157,18 +1196,9 @@ fn party(active: &Campaign, cache: &Path) -> Result<&'static Party, String> {
     // CampaignDocument::load checked the owner. Pass it to the same writer so each
     // sheet need not scan the whole campaign to find its id again.
     let destinations = Destinations::new(active.id, Vec::new());
-    for (hero, record) in &party.sheets {
-        cache.save(active.id, record)?;
-        if let Some(url) = record.portrait_url() {
-            save_portrait(&cache, active.id, hero, url)?;
-        }
+    for (_, record) in &party.sheets {
         record.seed_campaign_copy(&active.path, &destinations)?;
     }
-    cache.save_roster(
-        active.id,
-        REMOTE_CAMPAIGN,
-        &HEROES.map(|hero| hero.id.to_string()),
-    )?;
     Ok(party)
 }
 

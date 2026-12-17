@@ -87,8 +87,10 @@ mod linux {
             self.0.as_mut().unwrap().render_scene_to_image(scene, size)
         }
 
-        fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
-            self.0.as_mut().unwrap().render_scene(scene, size)
+        /// No one sees a headless window. A capture renders its own scene, so a frame shown to
+        /// the display costs no GPU work.
+        fn render_scene(&mut self, _: &Scene, _: Size<DevicePixels>) -> Result<()> {
+            Ok(())
         }
 
         fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

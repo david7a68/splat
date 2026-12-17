@@ -1679,7 +1679,8 @@ pub(crate) fn repeated_presses(shell: &mut Shell, undo: impl Fn(&mut Shell)) {
         inside.dilate(border)
     };
     let action = target(shell);
-    for turn in 1..=20 {
+    // The third turn shows whether a second one leaves the action where the first did.
+    for turn in 1..=3 {
         shell.click_at(action.center());
         assert_eq!(shell.due_count(), 1, "press {turn}");
         assert_eq!(target(shell), action, "press {turn}");
