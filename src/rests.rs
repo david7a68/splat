@@ -11,7 +11,7 @@
 //!   copy of the sheet (`Party::take_read`).
 //! - **The result.** A party rest adds its Timeline event to the session being played (a long
 //!   rest with the full-HP ruling) and holds the Timeline's own add
-//!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo_added`), which
+//!   result (`Book::record_added`): its `Undo add` is the Timeline's (`Book::undo`), which
 //!   takes only that event off, while it is as the add left it. The result stays with what the
 //!   sheets answered, and takes the answers still to come. The sheets keep the rest, and the
 //!   words say so. The plan combines that event and the sheet replies on the same line.
@@ -213,7 +213,7 @@ struct Sheet {
 
 /// The Timeline event a party rest added, held by the Timeline's own add result
 /// (`Book::record_added`), as Trackers holds the event its `Add to Timeline` made: the Timeline
-/// decides when the add stands and what its Undo may remove (`Book::undo_added`, which checks
+/// decides when the add stands and what its Undo may remove (`Book::undo`, which checks
 /// the whole event and the file).
 struct Added {
     ticket: Ticket,

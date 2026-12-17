@@ -577,7 +577,7 @@ pub fn refusal(
 /// for that event (`timeline::Added`), held by its ticket: it shows while that result stands
 /// (`Timeline::added_by`), so it ends at the next act on the event, a change of the event in
 /// the file, or the end of the session, never by time. A press goes the Timeline's way
-/// (`Book::undo_added`, the Timeline's own press): a refusal stays on the result, and shows here too.
+/// (`Book::undo`, the Timeline's own press): a refusal stays on the result, and shows here too.
 #[derive(Debug)]
 pub struct Added {
     pub entry: String,

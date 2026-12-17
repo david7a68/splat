@@ -13424,7 +13424,7 @@ mod tests {
         drop(run);
         page.draft = None;
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
-        let mut book = crate::timeline::Book::default();
+        let book = crate::timeline::Book::default();
         let story = Story {
             events: book.run_events(),
             sessions: &Vec::new,
