@@ -108,7 +108,12 @@ pub(super) fn render(
             })
             .map_or(bottom, |(_, next_bottom, _)| *next_bottom);
         let offset = -f32::from(handle.offset().y);
-        let wanted = if top - 4.0 < offset {
+        let wanted = if let Some(pitch) = plan.stacked_pitch() {
+            // Fit whole participants from the top. Only automatic reveals
+            // align the list. The wheel still moves it by any distance.
+            let first = ((bottom - shown) / pitch).ceil().max(0.) * pitch;
+            ((offset / pitch).round() * pitch).max(first).min(top)
+        } else if top - 4.0 < offset {
             (top - 4.0).max(0.0)
         } else if bottom + 4.0 > offset + shown {
             bottom + 4.0 - shown
@@ -142,6 +147,16 @@ pub(super) fn render(
             cx,
         )
     });
+    // At the last row the spare fraction of a row belongs below it,
+    // so the scroll limit can still put a whole row at the top.
+    let rows = if let Some(pitch) = plan.stacked_pitch() {
+        div()
+            .pb(px(list_height.max(0.) % pitch))
+            .child(rows)
+            .into_any_element()
+    } else {
+        rows
+    };
     // Only a list the plan cannot fit has the line: one drawn for a list that fits takes its
     // own height from the rows and then keeps itself (the rows no longer fit beside it).
     let overflow_line = plan

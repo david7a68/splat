@@ -118,6 +118,15 @@ pub struct Cast {
     badges: BTreeMap<usize, Badge>,
 }
 
+/// Sync review must leave the dock idle. A cast is tied to this turn and
+/// these exact participants, even if an arrival later reuses a row number.
+pub(super) struct Interrupted {
+    cast: Cast,
+    round: u64,
+    turn: usize,
+    owners: Vec<(usize, String)>,
+}
+
 /// Where a row's roll words come from (`row_badge_source`).
 enum BadgeSource<'a> {
     Badge(&'a Badge),
@@ -379,7 +388,11 @@ impl Run {
     pub fn amount(&self) -> &str {
         &self.dock.amount
     }
-    pub fn take_amount(&mut self) -> String {
+    /// Only a prefix the DM typed can belong to a word in Notes.
+    pub fn take_note_prefix(&mut self) -> String {
+        if self.dock.amount_source != AmountSource::Typed {
+            return String::new();
+        }
         let mut amount = String::new();
         self.dock.step(Move::TakeAmount(&mut amount));
         amount
@@ -670,6 +683,7 @@ impl Run {
         mode: Mode,
         inspired: bool,
     ) {
+        self.interrupted = None;
         self.fight.clear_roll_results();
         if self.page.selected() != actor {
             self.select(actor);
@@ -2007,6 +2021,58 @@ impl Run {
         Some(self.cast_of(armed))
     }
 
+    pub(super) fn interrupt_cast(&mut self) {
+        let (Some(armed), Some(turn)) = (self.armed(), self.current()) else {
+            return;
+        };
+        let cast = self.cast_of(armed.clone());
+        let owners = [turn, armed.actor, cast.selected]
+            .into_iter()
+            .chain(cast.also.iter().copied())
+            .map(|row| (row, self.fight.rows()[row].key.clone()))
+            .collect();
+        self.interrupted = Some(Interrupted {
+            cast,
+            turn,
+            round: self.state().round,
+            owners,
+        });
+    }
+
+    pub fn interrupted_action(&self) -> Option<String> {
+        let pending = self.interrupted.as_ref()?;
+        if self.state().phase != Phase::Running
+            || self.state().round != pending.round
+            || self.current() != Some(pending.turn)
+            || self.armed().is_some()
+            || !self.amount().is_empty()
+            || !self.page.also().is_empty()
+            || pending.owners.iter().any(|(row, key)| {
+                self.fight
+                    .rows()
+                    .get(*row)
+                    .is_none_or(|p| !p.present || p.key != *key)
+            })
+        {
+            return None;
+        }
+        Some(format!(
+            "Resume {}",
+            rolls::link_label(&pending.cast.armed.link)
+        ))
+    }
+
+    pub fn resume_action(&mut self) {
+        if self.interrupted_action().is_some()
+            && let Some(pending) = self.interrupted.take()
+        {
+            self.resume_cast(pending.cast);
+            self.page.show(super::Panel::Reference);
+            self.page.scroll();
+            self.follow_with_keyboard();
+        }
+    }
+
     /// The armed action as it stands now, for a step to keep.
     fn cast_of(&self, armed: Armed) -> Cast {
         Cast {
@@ -2047,6 +2113,8 @@ impl Run {
         if cast.armed.actor >= rows || cast.selected >= rows {
             return;
         }
+        self.interrupted = None;
+        self.page.point_keyboard(None);
         self.dock.step(Move::Resume {
             armed: cast.armed,
             saves: cast.saves,

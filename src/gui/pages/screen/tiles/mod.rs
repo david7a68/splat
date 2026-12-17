@@ -232,7 +232,7 @@ pub(super) fn view(
     match kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Encounters => encounters::view(root, room, window, cx),
-        Kind::Run => run::view(root, room, cx),
+        Kind::Run => run::view(root, room, window, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
         Kind::Rolls => {

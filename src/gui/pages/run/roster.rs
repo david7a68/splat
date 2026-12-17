@@ -159,6 +159,8 @@ struct Part {
 #[derive(Clone, Debug, Default)]
 struct Line {
     parts: Vec<Part>,
+    /// A tall conditions column can wrap at a whole fact before folding anything.
+    wrap: Option<usize>,
     /// The line takes the small type at the mark's size to stay on one line.
     small: bool,
     /// The roll words take a line of their own under it.
@@ -186,6 +188,11 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// With states below the name, an automatic reveal must start at a name.
+    pub(super) fn stacked_pitch(&self) -> Option<f32> {
+        (self.overflow && !self.beside).then_some(self.height)
+    }
+
     /// Each row's top and bottom in the list, with its participant.
     pub(super) fn spans(&self, order: &[usize]) -> Vec<(f32, f32, usize)> {
         order
@@ -1005,6 +1012,21 @@ fn fit_line(
         if fits(&parts, role, size) {
             break;
         }
+        if two_lines && !stacked {
+            for (ty, at) in [(role, size), (Type::Small, px(scale.mark))] {
+                let end = (1..parts.len())
+                    .rev()
+                    .find(|&i| !parts[i].joined && fits(&parts[..i], ty, at));
+                if let Some(wrap) = end.filter(|&i| fits(&parts[i..], ty, at)) {
+                    return Line {
+                        parts,
+                        small: ty == Type::Small,
+                        wrap: Some(wrap),
+                        ..Line::default()
+                    };
+                }
+            }
+        }
         if shown > 0
             && matches!(
                 run.row_sync_word(index),
@@ -1170,6 +1192,7 @@ fn fit_line(
         parts,
         small,
         badge_below: stacked,
+        wrap: None,
     }
 }
 
@@ -1188,13 +1211,20 @@ fn second_line(
     } else {
         (Type::Body, px(scale.condition))
     };
-    let mut words = kit::flex_row()
-        .items_center()
-        .h(theme::MIN_TARGET)
-        .whitespace_nowrap()
-        .min_w_0();
+    let row = || {
+        kit::flex_row()
+            .items_center()
+            .h(theme::MIN_TARGET)
+            .whitespace_nowrap()
+            .min_w_0()
+    };
+    let mut words = row();
+    let mut lines = kit::v_flex();
     for (at, part) in line.parts.iter().enumerate() {
-        if at > 0 {
+        if line.wrap == Some(at) {
+            lines = lines.child(words);
+            words = row();
+        } else if at > 0 {
             words = words.child(
                 div()
                     .ty(ty)
@@ -1256,10 +1286,7 @@ fn second_line(
                         };
                         match act.clone() {
                             Act::Conditions | Act::More => run.conditions_for(index),
-                            Act::Changes => {
-                                run.select(index);
-                                run.page.show(crate::encounter_run::Panel::Reference);
-                            }
+                            Act::Changes => run.inspect_record(index, RowFocus::Changes),
                             Act::Initiative => {
                                 run.open_initiative(index);
                             }
@@ -1308,7 +1335,7 @@ fn second_line(
             words = words.child(kit::target(element, part.words.clone()));
         }
     }
-    words.into_any_element()
+    lines.child(words).into_any_element()
 }
 
 /// A rule is reading, not a change of target. Give Lookup the keyboard so
@@ -1756,7 +1783,7 @@ pub(super) fn row(
     let second_top = line_top + name_line;
     let state_top = if !plan.beside {
         second_top
-    } else if layout.badge_below {
+    } else if layout.badge_below || layout.wrap.is_some() {
         line_top - px(12.0)
     } else {
         line_top
@@ -2090,11 +2117,10 @@ fn row_menu(
             let (presence, hint) = view::presence_action(p.present);
             let present = p.present;
             let concentrating = p.concentrates();
-            let for_row = |act: fn(&mut Run, usize), cx: &mut Context<SplatRoot>| {
+            let inspect = |field, cx: &mut Context<SplatRoot>| {
                 on_run(cx, move |run| {
                     if let Some(index) = shown.resolve(run) {
-                        run.select(index);
-                        act(run, index);
+                        run.inspect_record(index, field);
                     }
                 })
             };
@@ -2109,22 +2135,8 @@ fn row_menu(
                             }
                         })),
                 )
-                .item(kit::MenuItem::new("Correct").on_click(for_row(
-                    |run, index| {
-                        run.page.show(crate::encounter_run::Panel::Record);
-                        run.page.request_close_lookup();
-                        run.focus_row(index, RowFocus::CorrectTotal);
-                    },
-                    cx,
-                )))
-                .item(kit::MenuItem::new("Tag").on_click(for_row(
-                    |run, index| {
-                        run.page.show(crate::encounter_run::Panel::Record);
-                        run.page.request_close_lookup();
-                        run.focus_row(index, RowFocus::Tag);
-                    },
-                    cx,
-                )))
+                .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal, cx)))
+                .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag, cx)))
                 .item(
                     kit::MenuItem::new(if concentrating {
                         "Clear concentration"

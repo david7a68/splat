@@ -915,9 +915,9 @@ impl Run {
         }
         self.clear_targets();
         if self.page.selected() != index {
-            self.page.select_row(index);
             self.page.scroll();
         }
+        self.page.select_row(index);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -926,7 +926,6 @@ impl Run {
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
         if self.page.lookup_open() {
-            self.dock.step(super::rolling::Move::ClearAmount);
             self.page.focus = Some(FocusTarget::Side);
         } else {
             self.page.focus = Some(FocusTarget::Amount);
@@ -1298,6 +1297,11 @@ impl Run {
                 .collect::<Vec<_>>()
                 .join(" · "),
         )
+    }
+
+    pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
+        self.page.inspect_record(row);
+        self.focus_row(row, field);
     }
 
     pub fn open_conditions_tab(&mut self) {

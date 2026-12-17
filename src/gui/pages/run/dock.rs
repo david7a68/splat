@@ -175,7 +175,7 @@ pub(super) fn render(
                 .on_click(on_run(cx, |run| {
                     if run.page.panel() == Panel::Record {
                         run.page.show(Panel::Reference);
-                        run.page.focus = Some(FocusTarget::Amount);
+                        run.follow_with_keyboard();
                     } else {
                         run.page.show(Panel::Record);
                         run.focus_row(run.page.selected(), RowFocus::CorrectTotal);
@@ -234,6 +234,16 @@ pub(super) fn amount_feedback(
                 .into_any_element(),
         );
     }
+    if let Some(action) = run.interrupted_action() {
+        return Some(
+            kit::Button::secondary("run-resume-action", action)
+                .density(Density::Read)
+                .full_width()
+                .fit()
+                .on_click(on_run(cx, Run::resume_action))
+                .into_any_element(),
+        );
+    }
     run.target_hint(panel)
         .map(|hint| kit::secondary_text(hint).into_any_element())
 }
@@ -256,7 +266,7 @@ fn amount_keys(
             .as_ref()
             .filter(|typed| typed.chars().any(|c| c.is_alphabetic()) && !keys.modifiers.control)
     {
-        run.for_note = Some(format!("{}{typed}", run.take_amount()));
+        run.for_note = Some(format!("{}{typed}", run.take_note_prefix()));
         run.page.focus = Some(FocusTarget::Side);
         cx.stop_propagation();
         cx.notify();

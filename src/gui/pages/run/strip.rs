@@ -10,23 +10,6 @@ use gpui::{
 use kit::WithTooltip as _;
 use theme::{Density, Type, colors};
 
-/// A short reminder (or its count) always keeps the whole list, including its owner.
-pub(crate) fn turn_reminder(
-    id: impl Into<gpui::ElementId>,
-    words: String,
-    full: String,
-) -> impl IntoElement {
-    let c = colors();
-    let line = kit::h_flex()
-        .id(id.into())
-        .gap(theme::XS)
-        .min_w_0()
-        .child(kit::icon(icons::PIN, Type::Strong, c.result.info))
-        .child(kit::text::one_line(Type::Strong, c.text, words))
-        .with_tooltip(full.clone());
-    kit::named_target(line, gpui::Role::Label, full)
-}
-
 /// The strip's Undo scope: the strip is its surface (`kit::undo_key`).
 fn strip_scope() -> kit::UndoScope {
     kit::UndoScope::new("run-strip")
@@ -127,8 +110,10 @@ pub(crate) fn render_strip(
                     .with_tooltip(NOBODY_PRESENT.to_owned()),
             );
         }
-        if reminders.is_none()
-            && let Some(next) = &strip.next
+        if let Some(next) = &strip.next
+            && (reminders.is_none()
+                || window.viewport_size().width >= gpui::px(crate::gui::WINDOW_SIZE.0)
+                || (strip.conflict.is_none() && strip.sync_error.is_none() && !strip.not_saved))
         {
             line = line.child(
                 div()
@@ -243,16 +228,13 @@ pub(crate) fn render_strip(
                 words,
             ));
         }
-        if let Some((_, count, full)) = reminders {
-            let words = if count == "1" {
-                "1 reminder".into()
-            } else {
-                format!("{count} reminders")
-            };
-            line = line.child(div().flex_none().child(turn_reminder(
+        if let Some(reminders) = reminders {
+            let room = (window.viewport_size().width - root.rail_width(window, cx)) / 6.;
+            line = line.child(div().flex_none().child(super::turn_reminder(
                 "run-strip-reminders",
-                words,
-                full,
+                reminders,
+                room,
+                window,
             )));
         }
         if run.newest_is_next_turn() {

@@ -1386,10 +1386,13 @@ fn details(
                 .into_any_element(),
             };
             let align = (reveal.as_ref() == Some(&open_key)).then_some(kit::reveal::Align::Least);
-            column = column.child(kit::reveal::revealed(
-                div().pl(ICON_SLOT).pb(S).child(detail),
-                align,
-            ));
+            // The gap to the next spell may stay below the viewport.
+            column = column.child(
+                div()
+                    .pl(ICON_SLOT)
+                    .pb(S)
+                    .child(kit::reveal::revealed(detail, align)),
+            );
         }
     }
     column.into_any_element()

@@ -1857,6 +1857,12 @@ fn run_conditions_layout() {
             );
         },
         |shell| {
+            if shell.size().width == px(1920.) {
+                assert!(
+                    shell.has_target("Wreathed in the cinders…"),
+                    "desktop keeps the second effect"
+                );
+            }
             let first = shell.expect_unclipped("Blinded");
             let second = shell.expect_unclipped("Charmed");
             assert!(first.right() <= second.left());
@@ -1871,7 +1877,22 @@ fn run_conditions_layout() {
             let id = shell
                 .read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
             let height = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size.height);
-            (shell.expect_unclipped(EDGE_TARGET).size.width, height)
+            let width = shell.expect_unclipped(EDGE_TARGET).size.width;
+            shell.click_through(&["id:run-dock-conditions", ATTACKER]);
+            shell.click_starting("Bite");
+            let size = shell.size();
+            shell.capture(&format!(
+                "run-conditions__aiming-with-effects__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.width == px(1920.) {
+                assert!(
+                    shell.has_target("Wreathed in the cinders…"),
+                    "aiming keeps the second effect"
+                );
+            }
+            (width, height)
         },
     );
     assert!(views.desktop.0 > views.compact.0 && views.full_4k.0 >= views.desktop.0);
@@ -2390,6 +2411,94 @@ fn run_overrides() {
             .any(|p| p.name == "Rival Captain")
     }));
     shell.capture("run-overrides__04-setup-with-a-changed-row__1200x800");
+
+    let mut shell = Shell::small("run-overrides", Seed::Groups);
+    open_saved(&mut shell, RUN_ARENA);
+    let captain = "Rival Captain";
+    let changes = kit::probe::unique_name(|name| {
+        name.ends_with("\u{a0}changes") || name.ends_with("\u{a0}more")
+    })
+    .expect("a narrow row folds the captain’s bonuses");
+    let hp = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            [HERO, PLAYER, captain].map(|name| {
+                let p = &run.state().participants[index_in(run, name)];
+                p.hp().unwrap() + p.temporary_hp
+            })
+        })
+    };
+    let [a, b, c] = hp(&mut shell);
+    shell.click(HERO);
+    shell.press("ctrl-down space ctrl-up h 9");
+    shell.click(&changes);
+    assert!(
+        shell.shows_text("Attack bonus: "),
+        "the captain’s changes are readable"
+    );
+    shell.capture("run-overrides__05-inspect__960x640");
+    shell.click("Close Correct");
+    for action in ["Correct", "Tag"] {
+        shell.right_click(captain);
+        shell.click(Query::menu(action));
+        shell.click("Close Correct");
+    }
+    shell.press("enter");
+    assert_eq!(
+        hp(&mut shell),
+        [a - 4, b - 9, c],
+        "inspection keeps the original split"
+    );
+    shell.click(captain);
+    shell.press("ctrl-2");
+    shell.click(HERO);
+    shell.click("Roll damage");
+    let pending = |shell: &mut Shell| {
+        shell.read_run(|run| (run.save_caster(), run.targets(), run.amount().to_owned()))
+    };
+    let before = pending(&mut shell);
+    shell.click(&changes);
+    shell.press("escape");
+    assert_eq!(
+        pending(&mut shell),
+        before,
+        "inspection keeps the armed save"
+    );
+
+    let views = crate::gui::harness::layout(
+        "run-interrupted",
+        Seed::Groups,
+        |shell| {
+            open_saved(shell, RUN_ARENA);
+            shell.click(captain);
+            shell.press("ctrl-2");
+            shell.click(PLAYER);
+            shell.click("Roll damage");
+            on_run(shell, |run| {
+                run.simulate_sync_conflict(HERO);
+                run.review_conflict(None);
+            });
+            if shell.size().width == px(960.) {
+                assert!(
+                    shell.has_target("Connect"),
+                    "a compact sync action fits beside the conflict"
+                );
+            }
+            shell.capture_layout("run-interrupted-review");
+            on_run(shell, |run| {
+                run.inspect_record(
+                    index_in(run, captain),
+                    crate::encounter_run::RowFocus::Changes,
+                );
+            });
+        },
+        |shell| shell.expect_unclipped("id:run-resume-action").size.width,
+    );
+    assert!(
+        views.compact > views.minimum
+            && views.desktop >= views.compact
+            && views.full_4k >= views.desktop,
+        "Resume uses the available card width"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2658,6 +2767,16 @@ fn run_lookup() {
     shell.expect_no_target("Dice", "the compact dock leaves room for targets");
     let caster = index(&mut shell, CASTER);
     shell.capture("run-lookup__02-reading-spell-beside-run__960x640");
+    let first = shell.expect_unclipped(TARGET);
+    assert_eq!(
+        first.top(),
+        shell.read(|root| root.pages.run.roster_scroll.bounds().top()),
+        "the first visible row starts with its name"
+    );
+    assert!(
+        shell.shows_text("2 above"),
+        "count both hidden participants above the selection"
+    );
     shell.click("+1 action");
     let item = shell.expect_unclipped("Cinder Dart +3");
     let edge = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
@@ -3309,6 +3428,34 @@ fn run_restart() {
         (Page::Sessions, Page::Sessions),
         "row and strip keep the original return page across a restart"
     );
+
+    // A session change while paused cannot move an unfinished effect to the active actor.
+    open_saved(&mut resumed, RUN);
+    resumed.click(CASTER);
+    resumed.type_in("Effect: words for this row", "Warded");
+    resumed.click("Pause fight");
+    resumed.show_page(Page::Sessions);
+    crate::gui::pages::sessions::tests::new_session(&mut resumed, "Harbor");
+    resumed.click("Play session");
+    open_saved(&mut resumed, RUN);
+    // The harness holds the clock still. Let the new editor claim the draft.
+    resumed.advance_clock(std::time::Duration::from_secs(2));
+    resumed.settle();
+    resumed.read_run(|run| {
+        let owner = &run.state().participants[index_in(run, CASTER)];
+        assert_eq!(
+            run.effect_fields
+                .get(&owner.key)
+                .map(|field| field.words.as_str()),
+            Some("Warded"),
+            "the pending effect returns to its author’s row after a session switch"
+        );
+        assert_eq!(
+            Some(run.key_row()),
+            run.current(),
+            "resume selects the saved turn"
+        );
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3850,8 +3997,26 @@ fn linked_spell_layout() {
             let log = shell.read_run(Run::log_len);
             shell.click_through(&["id:run-sheet-pages-Spells", "Ash Veil"]);
             assert_eq!(shell.read_run(Run::log_len), log, "reading does not roll");
+            if shell.size().height == px(640.) {
+                shell.expect_unclipped("id:run-sheet-pages-Spells");
+            }
         },
-        cantrip_layout,
+        |shell| {
+            let layout = cantrip_layout(shell);
+            if shell.size().height == px(640.) {
+                let tabs = "id:run-sheet-pages-Spells";
+                assert!(
+                    (0..8).any(|_| {
+                        shell.press("shift-tab");
+                        kit::probe::focused()
+                            .is_some_and(|(focus, _)| Some(focus) == shell.bounds(tabs))
+                    }),
+                    "Shift-Tab returns to Spells"
+                );
+                shell.expect_unclipped(tabs);
+            }
+            layout
+        },
     );
     assert!(
         views.narrow.height > views.desktop.height,

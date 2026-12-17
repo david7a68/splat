@@ -2023,7 +2023,7 @@ fn run_strip_on_another_page() {
     let reminders = shell.read_run(|run| run.turn_reminders().expect("Bless on this turn").2);
     shell.expect_unclipped(&reminders);
     shell.screen_reader();
-    shell.accessible("Label", &reminders);
+    shell.accessible("Button", &reminders);
     assert!(
         shell.has_text(|words| words.starts_with("Seraphina Thornwood-Ashgrave")),
         "the current name uses the room before the reminder"
@@ -2125,6 +2125,51 @@ fn run_strip_on_another_page() {
     shell.capture("run-long-names__04-reminder-and-conflict__960x1080");
     shell.click("id:run-strip-undo");
     shell.expect_no_target(&reminder, "Undo returns to the wolf");
+
+    // The wolves have the same actions. Check which one the shortcut actually arms.
+    shell.click("Back to fight");
+    for _ in 0..shell.read_run(|run| run.state().order.len()) {
+        if current_name(&mut shell).as_deref() == Some("Cinder Wolf 1") {
+            break;
+        }
+        shell.click("Next turn");
+    }
+    for undo in ["button", "ctrl-z"] {
+        shell.show_page(Page::Library);
+        shell.click("id:run-strip-next-turn");
+        if undo == "button" {
+            shell.click("Undo turn");
+        } else {
+            shell.press(undo);
+        }
+        shell.click("Back to fight");
+        shell.press("ctrl-1");
+        shell.read_run(|run| {
+            let turn = run.current().unwrap();
+            assert_eq!(
+                (run.key_row(), run.panel_row(), run.armed().map(|a| a.actor)),
+                (turn, turn, Some(turn)),
+                "the restored actor takes Ctrl+1 after {undo}"
+            );
+        });
+        shell.click("Stop");
+    }
+    shell.click_through(&["Next turn", "Ember Cultist", "id:run-undo"]);
+    assert!(
+        shell.has_target("Selected: Ember Cultist"),
+        "Undo keeps a deliberate selection"
+    );
+    shell.click("Next turn");
+    shell.type_text("7");
+    shell.click("id:run-undo");
+    assert_eq!(
+        shell.read_run(|run| (
+            run.state().participants[run.key_row()].name.clone(),
+            run.amount().to_owned()
+        )),
+        ("Cinder Wolf 2".to_owned(), "7".to_owned()),
+        "Undo leaves a prepared amount on its owner"
+    );
 }
 
 /// The ended view with loot to roll; Roll all rolls it.
@@ -2617,9 +2662,65 @@ fn run_sync_conflict() {
         );
     });
     shell.click(&use_iselle);
+    shell.click("Resume Ember Burst");
+    shell.click("Cinder Wolf 2");
+    for (name, half) in [("Cinder Wolf 1", true), ("Cinder Wolf 2", false)] {
+        if shell.read_run(|run| {
+            run.page
+                .halved()
+                .iter()
+                .any(|&i| run.state().participants[i].name == name)
+        }) != half
+        {
+            shell.click(&format!("Half damage for {name}"));
+        }
+    }
+    let pending = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            let rows = run
+                .targets()
+                .into_iter()
+                .map(|i| (i, run.takes_half(i), run.row_badge(i)))
+                .collect::<Vec<_>>();
+            let hp = run
+                .state()
+                .participants
+                .iter()
+                .map(|p| (p.hp(), p.temporary_hp))
+                .collect::<Vec<_>>();
+            (
+                run.log_len(),
+                run.save_caster(),
+                rows,
+                run.amount().to_owned(),
+                hp,
+            )
+        })
+    };
+    let before = pending(&mut shell);
+    shell.show_page(Page::Library);
+    shell.click("id:run-strip-conflict");
+    shell.press("enter");
+    shell.capture("run-sync-conflict__06b-interrupted__1200x800");
+    shell.click("Resume Ember Burst");
+    assert_eq!(
+        pending(&mut shell),
+        before,
+        "resume restores both rulings without rolling or dealing damage"
+    );
     shell.click("Review conflict for Brannoch Vale");
     let choice = conflict_choice(&mut shell, "Brannoch Vale", true);
     shell.click(&choice);
+
+    // The reviewed cast requires all its participants, even its second target.
+    shell.right_click("Cinder Wolf 2");
+    shell.click(Query::menu("Mark absent"));
+    assert!(
+        !shell.has_target("Resume Ember Burst"),
+        "an absent participant cannot receive the interrupted cast"
+    );
+    shell.click("id:run-undo");
+    shell.expect_unclipped("Resume Ember Burst");
 
     // 07: with a connection, Start combat sync turns sync on for the whole party, and every party row
     // says its state.
@@ -2674,6 +2775,10 @@ fn run_sync_conflict() {
     shell.capture("run-sync-conflict__08-undo-boundary-for-one-character__1200x800");
     // A new run action clears the notice.
     shell.click("Next turn");
+    assert!(
+        !shell.has_target("Resume Ember Burst"),
+        "the next turn ends the interrupted action"
+    );
     assert!(
         !shell.shows_text(&notice),
         "the next turn clears the notice"
@@ -3892,14 +3997,7 @@ fn run_effects_on_rows() {
     shell.insert_text(&committed.to_string());
     // Exhaustion moves one level a press, and a press at 6 says why it stops. Its Undo
     // arithmetic (one step a press) is the run's: `Run::step_exhaustion` and its model test.
-    shell.update_and_notify(|root| {
-        root.app
-            .encounters
-            .run_mut()
-            .unwrap()
-            .page
-            .show(Panel::Conditions);
-    });
+    shell.click_through(&["Close Correct", "Ember Cultist", "id:run-dock-conditions"]);
     let level = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -3977,6 +4075,30 @@ fn run_effects_on_rows() {
         run.undo();
     });
     assert_eq!(on(&mut shell), (false, None), "Undo takes the Cast back");
+
+    // A counter takes a use, never the pending damage beside Lookup.
+    add(&mut shell, "Luck 3 uses");
+    shell.click("Brannoch Vale");
+    toggle_target(&mut shell, "Sable Harrowgate");
+    shell.type_in("Half damage for Brannoch Vale", "9");
+    let ready = pending(&mut shell);
+    let [first, second, owner] = health(&mut shell);
+    shell.press("ctrl-k");
+    let search = shell.read_window(gpui::Window::focused);
+    shell.click("Spend one use of Luck of Ember Cultist");
+    assert_eq!(
+        shell.read_window(gpui::Window::focused),
+        search,
+        "the search regains focus"
+    );
+    shell.press("escape");
+    let kept = pending(&mut shell);
+    shell.press("enter");
+    assert_eq!(
+        (kept, health(&mut shell)),
+        (ready, [first - 4, second - 9, owner]),
+        "a counter leaves the split ready"
+    );
 }
 
 /// The keyboard comes back to the run when Lookup or Notes close: the run's letters work again
@@ -4130,4 +4252,45 @@ fn run_keys_after_lookup_and_notes() {
     shell.press("ctrl-shift-z");
     assert_eq!(note(&mut shell), written);
     assert!(shell.shows_text("Horn"), "Redo keeps the table formatted");
+
+    shell.press("escape escape");
+    shell.click("Ember Cultist");
+    shell.click_starting("Ember Burst");
+    shell.click("Cinder Wolf 1");
+    shell.click("Roll damage");
+    let handoff = |shell: &mut Shell, word: &str| {
+        let amount = shell.read_run(|run| run.amount().to_owned());
+        shell.press("ctrl-j");
+        shell.update_and_notify(|root| root.app.sessions.gv_note_set("## What happened\n\n"));
+        shell.press("ctrl-end");
+        shell.click("Amount");
+        shell.type_text(word);
+        assert_eq!(
+            (note(shell), shell.read_run(|run| run.amount().to_owned())),
+            (format!("## What happened\n\n{word}"), amount),
+            "the note gets only {word}"
+        );
+    };
+    handoff(&mut shell, "wolves");
+    shell.press("escape escape");
+    shell.click("Stop");
+    shell.click("Ember Cultist");
+    shell.click("5\u{a0}(1d6\u{a0}+\u{a0}2)");
+    shell.click("id:run-transfer");
+    let total = shell.read_run(|run| run.copyable_roll().unwrap());
+    shell.click(&format!("Put {total} in Amount for Cinder Wolf 2"));
+    handoff(&mut shell, "tracks");
+    let copied = shell.read_run(|run| run.amount().to_owned());
+    shell.click("Effect: words for this row");
+    shell.type_text("Warded");
+    shell.press("enter");
+    shell.type_text("now");
+    assert_eq!(
+        (
+            note(&mut shell),
+            shell.read_run(|run| run.amount().to_owned())
+        ),
+        ("## What happened\n\ntracks\n\nnow".to_owned(), copied),
+        "an effect returns to Notes without spending the result"
+    );
 }

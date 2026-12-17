@@ -388,6 +388,81 @@ fn play_shows_the_party_and_the_fight() {
     }
 }
 
+/// Both reminder buttons open the same list without leaving the table.
+#[test]
+fn fight_reminders_layout() {
+    let views = crate::gui::harness::layout(
+        "fight-reminders",
+        Seed::Campaign,
+        |shell| {
+            playing(shell);
+            write_screen(shell, NO_LOOKUP);
+            shell.update_app(|app| {
+                use crate::encounter_run::Command;
+                let run = app.encounters.run_mut().unwrap();
+                let turn = run.current().unwrap();
+                for words in [
+                    "Bless 10 rounds",
+                    "Wis save DC 15 (Hold Person) on its turn",
+                ] {
+                    run.run_command(Command::Condition(turn, words.into()));
+                }
+                let other = run.next_up().unwrap();
+                run.run_command(Command::Condition(
+                    other,
+                    "Frightened 10 rounds, end of Cinder Wolf 2’s turn".into(),
+                ));
+            });
+        },
+        |shell| {
+            let next = shell.has_text(|s| s == "Next: Iselle Marrowind");
+            if shell.size().height == px(640.) {
+                for id in ["id:run-strip-reminders", "id:screen-table-fight-reminders"] {
+                    let target = shell.expect_unclipped(id);
+                    for _ in 0..60 {
+                        shell.press("tab");
+                        if crate::gui::kit::probe::focused()
+                            .is_some_and(|(bounds, _)| bounds == target)
+                        {
+                            break;
+                        }
+                    }
+                    shell.press("enter");
+                    assert!(
+                        shell.read_window(crate::gui::kit::menu::any_open)
+                            && shell.has_text(|s| s.contains("Iselle Marrowind: Frightened")),
+                        "Enter on {id} shows the other owner"
+                    );
+                    assert!(
+                        crate::gui::kit::probe::layout::menu_bounds()
+                            .is_some_and(
+                                |bounds| bounds.size.width >= crate::gui::theme::PANEL_MIN_WIDTH
+                            ),
+                        "the reminder list has room for both owners at {id}"
+                    );
+                    shell.capture(&format!("fight-reminders__{}__960x640", &id[3..]));
+                    shell.press("escape");
+                    assert!(
+                        !shell.read_window(crate::gui::kit::menu::any_open),
+                        "Escape closes {id}"
+                    );
+                }
+                shell.click("id:screen-table-fight-reminders");
+                assert_eq!(
+                    shell.page(),
+                    Page::Screen,
+                    "a reminder click stays on the grid"
+                );
+            }
+            next
+        },
+    );
+    assert!(
+        views.desktop,
+        "the strip keeps the next participant beside reminders"
+    );
+}
+
 /// With no session being played the page is its empty state: it says when a session plays, and
 /// offers `Arrange` (which needs no session) and `New session`, which goes to Sessions.
 #[test]

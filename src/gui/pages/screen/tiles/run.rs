@@ -9,7 +9,12 @@ use gpui::{
 };
 
 /// The tile.
-pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot>) -> View {
+pub(super) fn view(
+    root: &mut SplatRoot,
+    room: &Room,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> View {
     let c = colors();
     let Some(run) = root.app.encounters.run() else {
         return View::body(Body::Empty {
@@ -37,19 +42,32 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
         column = column.child(kit::text::one_line(Type::Small, c.text, side));
     }
     if strip.running {
-        if let Some((words, _, full)) = run.turn_reminders() {
-            column = column.child(crate::gui::pages::run::turn_reminder(
-                ElementId::Name(
-                    format!(
-                        "screen-{}-{}-reminders",
-                        room.key.grid().0,
-                        room.key.tile().0
-                    )
-                    .into(),
-                ),
-                words,
-                full,
-            ));
+        if let Some(reminders) = run.turn_reminders() {
+            if room.arranging {
+                column = column.child(kit::text::one_line(Type::Strong, c.text, reminders.0));
+            } else {
+                column = column.child(
+                    gpui::div()
+                        .id("fight-reminder")
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        // The turn belongs to the window. A short tile cannot fit its list.
+                        .child(kit::layer::in_window(
+                            crate::gui::pages::run::turn_reminder(
+                                ElementId::Name(
+                                    format!(
+                                        "screen-{}-{}-reminders",
+                                        room.key.grid().0,
+                                        room.key.tile().0
+                                    )
+                                    .into(),
+                                ),
+                                reminders,
+                                room.content_width(),
+                                window,
+                            ),
+                        )),
+                );
+            }
         }
         use crate::design::{HpState, hp_state};
         for (state, label) in [(HpState::Zero, "At 0 HP"), (HpState::Bloodied, "Bloodied")] {

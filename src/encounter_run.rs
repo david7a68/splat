@@ -627,6 +627,7 @@ pub enum RowFocus {
     SetupTotal,
     InlineTotal,
     CorrectTotal,
+    Changes,
     Conditions,
     InlineEffect,
     OtherEffect,
@@ -678,6 +679,7 @@ pub struct Run {
     dock: rolling::Dock,
     // The page remembers an applied cast only while its step can be undone or redone.
     casts: BTreeMap<u64, rolling::Cast>,
+    interrupted: Option<rolling::Interrupted>,
     /// What the last read of each row's sheet says about their inspiration.
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -1382,6 +1384,7 @@ impl Run {
             inspiration: None,
             dock: rolling::Dock::default(),
             casts: BTreeMap::new(),
+            interrupted: None,
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
             draft_editor: Default::default(),
@@ -2492,8 +2495,9 @@ impl Run {
 
     /// The old turn's targets end even when a strip action or Redo moved the turn.
     fn follow_turn(&mut self) {
+        self.interrupted = None;
         if let Some(current) = self.current() {
-            self.page.select_row(current);
+            self.page.follow_turn(current);
         }
         self.page.scroll();
         self.clear_targets();
@@ -2626,7 +2630,20 @@ impl Run {
             .map(|step| format!("Redo: {}", step_name(&step.label)))
     }
     fn travelled(&mut self, to: Travel) {
+        let undo_turn = matches!(to, Travel::Undo) && self.newest_is_next_turn();
         if let Some(effect) = self.fight.travelled(to) {
+            // A new action or amount already belongs to the row that prepared it.
+            if undo_turn {
+                self.interrupted = None;
+                if self.page.follows_turn()
+                    && self.armed().is_none()
+                    && self.amount().is_empty()
+                    && self.keyboard_mark().is_none()
+                    && self.page.halved().is_empty()
+                {
+                    self.follow_turn();
+                }
+            }
             self.show_travel(effect);
             self.prune_casts();
         }
@@ -2856,6 +2873,7 @@ impl Run {
         if self.sync_word(index) != Some(state) {
             return None;
         }
+        self.interrupt_cast();
         // Ending an armed save returns to the caster. Select the player
         // whose conflict was requested after that move.
         self.disarm();

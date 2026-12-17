@@ -135,6 +135,7 @@ pub(super) fn render(
     let index = match panel {
         Panel::Reference => run.panel_row(),
         Panel::Conditions => run.key_row(),
+        Panel::Record => run.page.record_row(),
         _ => run.page.selected(),
     };
     let Some(p) = run.state().participants.get(index) else {
@@ -177,7 +178,9 @@ pub(super) fn render(
         if panel == Panel::Reference {
             top = top.child(action_status(run, actions, cx));
         }
-        if fight || panel == Panel::Record {
+        if panel == Panel::Record && index != run.page.selected() {
+            top = top.child(titled_heading(panel, format!("Correct {title}"), cx));
+        } else if fight || panel == Panel::Record {
             top = top.child(heading(panel, cx));
         } else if panel == Panel::Conditions && index != run.page.selected() {
             top = top.child(kit::text(
@@ -284,7 +287,14 @@ pub(super) fn render(
             ))
         }
         Panel::Record => body
-            .children(changes_block(p))
+            .children(changes_block(p).map(|block| {
+                kit::reveal::revealed(
+                    block,
+                    run.page
+                        .wants_row(&p.key, RowFocus::Changes)
+                        .then_some(kit::reveal::Align::Top),
+                )
+            }))
             .child(record(run, index, window, cx)),
         Panel::Log => body.child(log(&root.pages.run, run, cx)),
         Panel::Encounter => body.child(prep(
@@ -355,17 +365,27 @@ fn close(title: &str, cx: &mut Context<SplatRoot>) -> kit::IconButton {
         if run.page.panel() == Panel::Groups {
             run.close_arrivals();
         } else {
+            if run.page.panel() == Panel::Record {
+                run.follow_with_keyboard();
+            }
             run.page.show(Panel::Reference);
         }
     }))
 }
 
 pub(super) fn heading(panel: Panel, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let title = fight_title(panel);
+    titled_heading(panel, fight_title(panel).to_owned(), cx)
+}
+
+fn titled_heading(panel: Panel, title: String, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::h_flex()
-        .justify_between()
-        .child(kit::text(Type::Heading, colors().text, title))
-        .child(close(title, cx))
+        .gap(theme::S)
+        .child(
+            kit::text::one_line(Type::Heading, colors().text, title)
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(close(fight_title(panel), cx))
 }
 
 pub(super) fn fight_tabs(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
@@ -749,7 +769,7 @@ fn sheet(
                 }
             })),
         )
-        .child(kit::rule());
+        .when(page != 2, |column| column.child(kit::rule()));
     if page == 2 {
         column = column
             .child(crate::gui::pages::party::sheet::SpellHost::Run.field(root, record, false, cx));

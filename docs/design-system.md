@@ -1307,9 +1307,10 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   goes with it. The fit is chosen again only when the data or the metrics change.
 - On other pages, show the encounter and state in the run strip (M0274, M0275). Use the turn
   colour for the current name and the next colour for the next name. When the turn has reminders,
-  replace the next name with the reminder count just before `Next turn`. Keep actions and count
-  whole. Give the current name more room as the window grows. Give it priority over
-  the next name. Shorten it first by words and then by letters.
+  show them on a button that opens the full list, as in the live header and Fight tile.
+  The turn reminder list can extend beyond the tile so all owners can be read.
+  Use their count when they do not fit. Keep the next name when space permits and keep actions
+  whole. Give the current name more room as the window grows. Give it priority over the next name. Shorten it first by words and then by letters.
   Keep its first letter and copy mark. Hover and accessibility give the full text. Label the strip’s Undo action `Undo turn`. Open roll history below the strip.
 - The plan's Add strip keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu
   holds Day, Travel and Major event. Below 380 px of row space, omit the four leading
@@ -4568,7 +4569,8 @@ put states under the name when all rows fit at 52 px. Below 560 px, keep that la
 than ten participants even when it scrolls. Otherwise move states beside HP and let compact rows
 shrink to 28 px. From 560 px, a separate conditions column reserves 148 px for a duration and count.
 Only a name with its tag that needs the space can take up to 20 px of this. Keep the HP column intact.
-Keep the health icon when its word gives way. Fit the first condition and
+When the conditions column has two lines, use both before folding words. A roll result
+takes the second line when present. Keep the health icon when its word gives way. Fit the first condition and
 count the rest. Keep Absent visible even on a crowded row. Prefer an open conflict, a concentration
 save, missing initiative or a counter over secondary details. Give a condition or its clickable
 count space before routine sync text. Keep all conditions in the hover and accessible name.
@@ -4642,7 +4644,8 @@ side of its own keeps its word on live rows. Setup and live play share side, HP,
 The live row menu always offers Conditions, Correct, Tag, concentration and Mark absent or
 Mark present after any roll choices. The selected card names the participant’s side and offers
 Conditions and Correct directly. Keep either panel open as the selection or turn changes.
-Opening Correct leaves sync unchanged. Show Current HP once and name the linked D&D Beyond sheet
+Opening Correct, Tag or a row’s change count leaves the HP targets and Amount intact.
+Name the participant in Correct when the HP target is someone else. Opening Correct leaves sync unchanged. Show Current HP once and name the linked D&D Beyond sheet
 there. Align local and linked corrections and the initiative total with the HP values.
 Offer Clear only where HP may be unknown. Use Set for an unknown value. In Setup, keep
 a link with the conflict count above the scrolling list. Give each conflict one pair of choices.
@@ -4650,6 +4653,11 @@ Name the person and the values on each choice. `Sync party` and `Stop sync`
 apply to all linked participants in this fight. If the fight has sync on while disconnected,
 show `Sync on · Not connected` or `Sync offline` in a short space. Keep both `Connect D&D Beyond` and `Stop sync` available.
 The setup header, live header and strip open Correct for the participant with a sync error.
+During sync review, set an armed action aside. Resume restores its targets and rulings
+only on the same turn with the participants still present. It never rolls or applies damage.
+Undo turn follows the restored participant until the DM chooses another row.
+Returning focus to Lookup or Notes after a row action keeps pending damage. Only a prefix
+typed by the DM follows a word into Notes.
 Keep the encounter's starting choice for a test or flashback. An individual stop saved in a fight turns sync off for that whole fight on load.
 Only the run file decides whether sync resumes. Keep the stop action available after the
 fight while changes wait. A failed read, a read-only sheet or a conflict affects only its owner.
