@@ -98,6 +98,7 @@ pub mod menu;
 pub mod messages;
 pub mod nav;
 pub mod note_editor;
+pub(crate) mod note_outline;
 pub mod npc_card;
 pub mod outcome;
 mod pager;
@@ -125,6 +126,7 @@ pub mod tooltip;
 pub mod undo_key;
 pub mod value_block;
 pub mod virtual_list;
+pub mod world_type;
 
 pub use button::{Button, IconButton};
 pub use checkbox::{Checkbox, Switch};

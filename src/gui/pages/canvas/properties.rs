@@ -103,7 +103,9 @@ pub(super) fn result(
                 return;
             }
             act(root, &owner, |reader, item, _, campaign| {
-                reader.footer_press(press, Some(item.entry.id), campaign).0
+                reader
+                    .footer_press(press, Some(item.entry.id), campaign, None)
+                    .0
             });
             cx.notify();
         }),
@@ -130,7 +132,10 @@ pub(super) fn render(
         if !matches!(row.key, "in" | "home" | "part_of") {
             continue;
         }
-        let change = row.key == "in" && !super::connect_mode(root);
+        let place = row.key == "in";
+        let change = place
+            && !super::connect_mode(root)
+            && (active || !matches!(row.value, ValueShown::NotSet));
         let (words, key) = match row.value {
             ValueShown::Link(at, name) => (name, Some(index.items[at].entry.id)),
             ValueShown::Groups(groups) => (
@@ -147,7 +152,8 @@ pub(super) fn render(
                     .join(", "),
                 None,
             ),
-            ValueShown::NotSet if !change || !active => continue,
+            ValueShown::NotSet if !place => continue,
+            ValueShown::NotSet if !change => ("Not set".to_owned(), None),
             ValueShown::NotSet => ("Choose a place".to_owned(), None),
             ValueShown::NotRead => ("Not read".to_owned(), None),
             ValueShown::Missing(name) => {
@@ -172,6 +178,13 @@ pub(super) fn render(
             .clear("Clear value")
             .blocked(editing(root, id, &campaign).then(|| FINISH_FIELD_EDIT.as_str().to_owned()))
             .on_pick(move |root, pick, _, cx| {
+                if let kit::Pick::Row(to) = &pick
+                    && let Some(index) = root.app.lookup.index()
+                    && let Some(at) = index.position(*to)
+                    && index.items[at].entry.kind != "world"
+                {
+                    return kit::Answer::Refused(reader::NEEDS_TYPE.into());
+                }
                 let answer = act(root, &owner, |reader, item, index, campaign| {
                     let pick = match pick {
                         kit::Pick::Row(to) => PickAct::Match(index.position(to)?),
@@ -191,8 +204,14 @@ pub(super) fn render(
                 .with_tooltip(words)
                 .into_any_element()
         };
+        // Selecting a card or choosing an arrow target must not move the
+        // first line of the note when the Place picker appears or closes.
+        let mut field = kit::h_flex();
+        if place {
+            field = field.min_h(Density::Read.control());
+        }
         fields = fields.child(
-            kit::h_flex()
+            field
                 .gap(XS)
                 .child(kit::secondary_text(row.label).w(px(72.)).flex_none())
                 .child(div().min_w_0().flex_1().child(value)),

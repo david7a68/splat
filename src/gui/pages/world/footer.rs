@@ -113,6 +113,7 @@ pub(super) fn pressed(
         &index,
         &campaign,
         &mut crate::trackers::Reader(&mut app.trackers),
+        &app.lookup.reader,
     );
     root.reader_effect(Host::World, owner, effect, window, cx);
 }

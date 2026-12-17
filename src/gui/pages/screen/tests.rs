@@ -1190,6 +1190,7 @@ fn a_narrow_room_keeps_the_grid_and_reveals_focus() {
     assert!(revealed.x < px(0.0) && revealed.y < before.y);
     shell.press("escape");
     assert!(!side_panel(&mut shell));
+    assert!(tile_has_keyboard(&mut shell, "fight"));
     assert_eq!(
         handle.offset(),
         before,
@@ -6496,6 +6497,21 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         "a failed World tile keeps the words and Ctrl+S retries: {failed}"
     );
     let saved = fs::read_to_string(&ferry_file).unwrap();
+    shell.type_text("Before.");
+    let outside = format!("{saved}Outside.\n");
+    fs::write(&ferry_file, &outside).unwrap();
+    shell.press("ctrl-s");
+    shell.type_text("After.");
+    shell.press("ctrl-s");
+    assert!(
+        shell.has_target("Choose in Lookup")
+            && ferry(&mut shell).contains("Before.After.")
+            && fs::read_to_string(&ferry_file).unwrap() == outside,
+        "a conflict during typing leaves this section editing its local draft"
+    );
+    shell.press("alt-1");
+    fs::write(&ferry_file, &saved).unwrap();
+    texts.reload(campaign.id, ferryman).unwrap();
     shell.reload_index(Some(ferryman));
     for (outside, choice) in [
         (None, "Copy draft text"),

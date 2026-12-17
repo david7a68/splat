@@ -41,6 +41,9 @@ pub(super) struct Samples {
     query: String,
     matches: Vec<usize>,
     list: kit::KeyList,
+    preview_find: kit::FindHandle,
+    preview_scroll: gpui::ScrollHandle,
+    preview_match: Option<kit::markdown::Excerpt>,
     selected: usize,
     saved: Settings,
     draft: Settings,
@@ -55,7 +58,7 @@ impl Default for Samples {
                 place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
-                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow belongs to an old friend.\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
+                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
                 ).into(),
             }
         }).collect::<Vec<_>>();
@@ -71,6 +74,9 @@ impl Default for Samples {
             notes,
             query: String::new(),
             list: kit::KeyList::default(),
+            preview_find: kit::FindHandle::default(),
+            preview_scroll: gpui::ScrollHandle::new(),
+            preview_match: None,
             selected: 0,
             draft: saved.clone(),
             saved,
@@ -187,6 +193,16 @@ pub(super) fn editor<V: Host>(
             let samples = &mut root.gallery_mut().layouts;
             if let Some(&index) = samples.matches.get(at) {
                 samples.selected = index;
+                let note = &samples.notes[index];
+                let terms = crate::matching::search_terms(&samples.query, false);
+                samples.preview_match =
+                    crate::matching::first_found(&note.words, &terms).map(|range| {
+                        kit::markdown::Excerpt::new(
+                            crate::world::note_id(&note.title),
+                            range,
+                            &samples.preview_scroll,
+                        )
+                    });
                 cx.notify();
             }
         },
@@ -253,7 +269,9 @@ pub(super) fn editor<V: Host>(
         .markdown_source()
         .fill()
         .on_change(kit::on_edit(cx, move |root, words: &str| {
-            root.gallery_mut().layouts.notes[index].words = words.to_owned().into();
+            let samples = &mut root.gallery_mut().layouts;
+            samples.notes[index].words = words.to_owned().into();
+            samples.preview_match = None;
         }));
     let editor = kit::Pane::editor(
         "g-editor",
@@ -273,9 +291,30 @@ pub(super) fn editor<V: Host>(
             .child(editor),
     );
     if wide {
+        let find = samples.preview_find.clone();
         let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
-            .header(kit::heading(kit::Heading::Panel("Preview"), true))
-            .child(kit::markdown(("g-read", index), note.words.clone()).read_note());
+            .header(
+                kit::h_flex()
+                    .justify_between()
+                    .child(kit::heading(kit::Heading::Panel("Preview"), true))
+                    .child(
+                        kit::IconButton::new("g-find-preview", icons::SEARCH, "Find in preview")
+                            .on_click(move |_, window, cx| find.open(window, cx)),
+                    ),
+            )
+            .scroll(&samples.preview_scroll)
+            .find(&samples.preview_find, "Find in preview")
+            .child(
+                kit::markdown(("g-read", index), note.words.clone())
+                    .read_note()
+                    .document(crate::lookup::NoteFile::new(
+                        crate::world::note_id(&note.title),
+                        &note.title,
+                    ))
+                    .jump_in(&samples.preview_scroll)
+                    .excerpt(samples.preview_match.as_ref())
+                    .find(&samples.preview_find),
+            );
         detail = detail.child(div().w(FORM_WIDTH).h_full().child(reader));
     }
     kit::ListDetail::preview(

@@ -4,6 +4,8 @@
 //! See `docs/design/world-and-house-rules.md`.
 #[path = "world/attach.rs"]
 pub mod attach;
+#[path = "world/canvas.rs"]
+pub mod canvas;
 #[path = "world/checks.rs"]
 pub mod checks;
 #[path = "world/creation.rs"]
@@ -19,6 +21,9 @@ mod fields;
 pub mod file_fault;
 #[path = "world/files.rs"]
 pub mod files;
+#[path = "world/inline.rs"]
+mod inline;
+use inline::InlineDraft;
 #[path = "world/kept.rs"]
 mod kept;
 #[path = "world/lines.rs"]
@@ -27,6 +32,9 @@ pub mod lines;
 pub mod model;
 #[path = "world/owned.rs"]
 mod owned;
+#[path = "world/passage.rs"]
+pub mod passage;
+pub use passage::Passage;
 #[path = "world/properties.rs"]
 pub mod properties;
 #[path = "world/recovery.rs"]
@@ -1424,6 +1432,12 @@ impl WorldType {
             .find(|definition| definition.key == self.as_str())
     }
 
+    /// Only the built-in sections, with no words added or headings changed.
+    pub fn has_starter_sections(&self, body: &str) -> bool {
+        self.definition()
+            .is_some_and(|kind| body.trim() == kind.sections.trim())
+    }
+
     /// The type the DM typed: trimmed, in lower case, with single spaces between its words.
     pub fn from_words(words: &str) -> Self {
         let words = words
@@ -1475,6 +1489,33 @@ pub fn type_label(kind: &WorldType) -> String {
         "npc" => "NPC".to_owned(),
         "" => "World note".to_owned(),
         other => style::human_label(other),
+    }
+}
+
+/// The template available at the last load, before a note opens for editing.
+pub fn uses_template(index: &ContentIndex, kind: &WorldType) -> bool {
+    campaign_template(index, kind).is_some()
+}
+
+fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'a str> {
+    if kind.is_none() {
+        return None;
+    }
+    index
+        .world_lists()
+        .templates
+        .get(&type_label(kind).to_ascii_lowercase())
+        .map(String::as_str)
+}
+
+/// Preview the same template choice as `typed_text` without reading files on each key.
+/// Saving still reads the current template, including changes made outside Splat.
+pub fn template_hint(index: &ContentIndex, kind: &WorldType) -> Option<String> {
+    if let Some(name) = campaign_template(index, kind) {
+        Some(format!("Template · {name}"))
+    } else {
+        kind.definition()
+            .map(|_| format!("Built-in {} headings", type_label(kind)))
     }
 }
 
@@ -1709,8 +1750,7 @@ pub struct NoteFaults {
     /// Every World note in the list, for the header's note count.
     notes: usize,
     /// Each listed note's row in the World list, so one note's changed fault goes to its place
-    /// in `listed` (`changed`). Shared by the faults of later indexes: a change that moves a row
-    /// makes a new load.
+    /// in `listed` (`changed`). After an insertion only affected rows need a position.
     rows: std::sync::Arc<HashMap<usize, usize>>,
 }
 
@@ -1734,6 +1774,10 @@ impl NoteFaults {
     /// `index`, which holds the changed note.
     pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
         let Some(&row) = self.rows.get(&at) else {
+            if let Some(fault) = NoteFault::of(at, index) {
+                self.by_position.insert(at, fault);
+                self.order(index);
+            }
             return;
         };
         match NoteFault::of(at, index) {
@@ -1746,6 +1790,39 @@ impl NoteFaults {
                 self.by_position.remove(&at);
             }
         }
+    }
+
+    /// A create or move changes the list order, but only the touched notes
+    /// can gain or lose a fault. Keep all other records from the last read.
+    pub(crate) fn follow(
+        &mut self,
+        index: &ContentIndex,
+        pages: &std::collections::BTreeSet<usize>,
+    ) {
+        self.notes = index.world_pages().len();
+        for &at in pages {
+            if index.world_facets_of(at).is_none() {
+                continue;
+            }
+            if let Some(fault) = NoteFault::of(at, index) {
+                self.by_position.insert(at, fault);
+            } else {
+                self.by_position.remove(&at);
+            }
+        }
+        self.order(index);
+    }
+
+    fn order(&mut self, index: &ContentIndex) {
+        let order = index.fault_order(self.by_position.keys().copied());
+        self.listed = order.iter().copied().enumerate().collect();
+        self.rows = std::sync::Arc::new(
+            order
+                .into_iter()
+                .enumerate()
+                .map(|(row, at)| (at, row))
+                .collect(),
+        );
     }
 
     /// The fault of the note at `at` in the index.
@@ -1830,40 +1907,139 @@ pub fn common_folder<'a>(
     entries: impl Iterator<Item = (&'a str, WorldType)>,
     kind: &WorldType,
 ) -> Option<String> {
-    type_folders(entries.filter(|(_, other)| other == kind)).remove(kind)
+    type_folders(entries.filter(|(_, other)| other == kind)).preferred(kind)
 }
 
-/// Count once when the index loads. Typing in a form then reads one destination.
-pub(crate) fn type_folders<'a>(
-    entries: impl Iterator<Item = (&'a str, WorldType)>,
-) -> std::collections::BTreeMap<WorldType, String> {
-    let mut counts =
-        std::collections::BTreeMap::<_, std::collections::BTreeMap<&str, usize>>::new();
-    for (path, kind) in entries.filter(|(_, kind)| !kind.is_none()) {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        *counts.entry(kind).or_default().entry(folder).or_default() += 1;
-    }
-    counts
-        .into_iter()
-        .filter_map(|(kind, folders)| {
-            // Ties go to the first by name so a reload cannot change the proposed path.
+/// Keep the count and the preferred folder together. A create, rename or
+/// restore in another folder can change the destination of the next note.
+#[derive(Clone, Default)]
+pub(crate) struct TypeFolders(imbl::OrdMap<WorldType, Folders>);
+
+#[derive(Clone, Default)]
+struct Folders {
+    counts: imbl::HashMap<String, usize>,
+    // Highest count wins. A tie goes to the first folder by name.
+    order: imbl::OrdSet<(std::cmp::Reverse<usize>, String)>,
+}
+
+impl TypeFolders {
+    pub(crate) fn change(&mut self, path: &str, kind: WorldType, add: bool) {
+        if kind.is_none() {
+            return;
+        }
+        let folder = path
+            .rsplit_once('/')
+            .map_or("", |(folder, _)| folder)
+            .to_owned();
+        let folders = self.0.entry(kind.clone()).or_default();
+        let before = folders.counts.remove(&folder).unwrap_or(0);
+        if before > 0 {
             folders
-                .into_iter()
-                .max_by_key(|&(folder, count)| (count, std::cmp::Reverse(folder)))
-                .map(|(folder, _)| (kind, folder.to_owned()))
-        })
-        .collect()
+                .order
+                .remove(&(std::cmp::Reverse(before), folder.clone()));
+        }
+        let after = if add {
+            before + 1
+        } else {
+            before.saturating_sub(1)
+        };
+        if after > 0 {
+            folders.counts.insert(folder.clone(), after);
+            folders.order.insert((std::cmp::Reverse(after), folder));
+        } else if folders.counts.is_empty() {
+            self.0.remove(&kind);
+        }
+    }
+
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &WorldType> {
+        self.0.keys()
+    }
+
+    pub(crate) fn preferred(&self, kind: &WorldType) -> Option<String> {
+        self.0
+            .get(kind)?
+            .order
+            .iter()
+            .next()
+            .map(|(_, folder)| folder.clone())
+    }
 }
 
-/// The relative path of a new entry with this name in this folder. An empty folder is the
-/// campaign's root.
+pub(crate) fn type_folders<'a>(entries: impl Iterator<Item = (&'a str, WorldType)>) -> TypeFolders {
+    let mut folders = TypeFolders::default();
+    for (path, kind) in entries {
+        folders.change(path, kind, true);
+    }
+    folders
+}
+
+/// A link beginning with ./ or ../ names a file relative to its source. Translate it
+/// once, before asking the DM to create it. A leading ./ in the *form* means the
+/// campaign root. Keep an invalid path visible so the form can explain the refusal.
+pub fn repair_name(name: &str, from: Option<&crate::lookup::NoteFile>) -> String {
+    let name = name.trim();
+    let Some(link) = splat::content::links::RelativePath::wiki(name) else {
+        return name.strip_suffix(".md").unwrap_or(name).to_owned();
+    };
+    let folder = from
+        .and_then(|file| file.path().rsplit_once('/'))
+        .map_or("", |(folder, _)| folder);
+    if folder.starts_with('/') {
+        return format!("{folder}/{name}");
+    }
+    match link.placed(folder) {
+        Some(path) if path.contains('/') => path,
+        Some(path) => format!("./{path}"),
+        None => name.to_owned(),
+    }
+}
+
+/// An explicit path names a file, never a title with the slashes removed.
+/// Keep invalid components for the same check at preview and at save.
 fn path_in(folder: &str, name: &str) -> String {
-    let stem = sessions::file_safe(name.trim());
+    let name = name.trim();
+    if name.contains('/') {
+        let path = name.strip_prefix("./").unwrap_or(name);
+        return format!("{}.md", path.strip_suffix(".md").unwrap_or(path));
+    }
+    let stem = sessions::file_safe(name.strip_suffix(".md").unwrap_or(name));
     if folder.is_empty() {
         format!("{stem}.md")
     } else {
         format!("{folder}/{stem}.md")
     }
+}
+
+fn entry_title(name: &str) -> &str {
+    let stem = name.trim().rsplit('/').next().unwrap_or_default();
+    stem.strip_suffix(".md").unwrap_or(stem)
+}
+
+fn invalid_entry_path(
+    relative: &str,
+    campaign: &Campaign,
+    sessions_folder: &Path,
+) -> Option<String> {
+    let stem = relative.strip_suffix(".md").unwrap_or(relative);
+    // Existing folders can contain link punctuation (District #2). Whether a
+    // link needs to spell that folder is a separate check on the chosen link.
+    let leaf = stem.rsplit('/').next().unwrap_or_default();
+    if sessions::file_safe(leaf) != leaf
+        || stem.split('/').any(|part| {
+            part.trim().is_empty()
+                || part.starts_with('.')
+                || part.ends_with(['.', ' '])
+                || part.chars().any(char::is_control)
+                || part.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+        })
+    {
+        return Some(INVALID_ENTRY_PATH.to_owned());
+    }
+    let path = campaign.path.join(relative);
+    (timeline_at(&path, sessions_folder)
+        || relative.eq_ignore_ascii_case(splat_campaign::trackers::ledger::FILE)
+        || role_of(relative, None, path.strip_prefix(sessions_folder).ok()).is_none())
+    .then(|| format!("{relative} is reserved. Choose another name."))
 }
 
 /// Where a new entry of this kind and name will be written, from the campaign's notes as the
@@ -1898,32 +2074,6 @@ fn folder_for(campaign: &Campaign, kind: &WorldType) -> String {
     .unwrap_or_else(|| default_folder(kind))
 }
 
-/// The link to an entry just made by `create_entry` or `create_generated`, before the index
-/// reads it. Its bare name serves when that is the file's name and nothing else has it.
-pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
-    let name = name.trim();
-    let stem = sessions::file_safe(name);
-    let taken = index.is_some_and(|index| {
-        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_))
-    });
-    if stem == name && !taken {
-        format!("[[{name}]]")
-    } else {
-        let shown: String = name
-            .chars()
-            .filter(|c| !matches!(c, '|' | '[' | ']'))
-            .collect();
-        let folder = index
-            .and_then(|index| index.type_folder(kind))
-            .unwrap_or_else(|| default_folder(kind));
-        if folder.is_empty() {
-            format!("[[{stem}|{shown}]]")
-        } else {
-            format!("[[{folder}/{stem}|{shown}]]")
-        }
-    }
-}
-
 /// The title New writes before any sections.
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
@@ -1935,10 +2085,7 @@ fn is_unwritten(entry: &Entry) -> bool {
     let (title, sections) = body.split_once('\n').unwrap_or((body, ""));
     body.is_empty()
         || (title.strip_prefix("# ") == Some(entry.name.as_str())
-            && (sections.is_empty()
-                || world_type(entry)
-                    .definition()
-                    .is_some_and(|kind| sections.trim() == kind.sections.trim())))
+            && (sections.is_empty() || world_type(entry).has_starter_sections(sections)))
 }
 
 /// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
@@ -2063,22 +2210,32 @@ pub fn unmake(
 
 const EMPTY_ENTRY_NAME: &str = "Type a name first.";
 const TAKEN_ENTRY_NAME: &str = " already exists. Change the name, then try again.";
+const INVALID_ENTRY_PATH: &str =
+    "Use a visible file name in the campaign. Check each folder and the name before .md.";
 
 pub fn entry_name_error(why: &str) -> bool {
-    why == EMPTY_ENTRY_NAME || why.ends_with(TAKEN_ENTRY_NAME)
+    matches!(why, EMPTY_ENTRY_NAME | INVALID_ENTRY_PATH) || why.ends_with(TAKEN_ENTRY_NAME)
 }
 
 /// A known collision, shown while typing. The write still checks the file itself.
 pub fn entry_path_problem(index: &ContentIndex, relative: &str) -> Option<String> {
+    let campaign = index.campaign.as_ref()?;
+    let folder = index
+        .timeline_folder
+        .clone()
+        .unwrap_or_else(|| campaign.path.join(sessions::DEFAULT_FOLDER));
+    if let Some(problem) = invalid_entry_path(relative, campaign, &folder) {
+        return Some(problem);
+    }
     index
-        .campaign_file(index.campaign.as_ref()?.id, relative)
+        .campaign_file(campaign.id, relative)
         .map(|_| format!("{relative}{TAKEN_ENTRY_NAME}"))
 }
 
 /// A generated card promises a path only while the campaign index can verify it.
 /// Saving still checks the file on disk immediately before creating it.
 pub fn npc_destination(index: Option<&ContentIndex>, name: &str) -> Result<String, String> {
-    if sessions::file_safe(name.trim()).is_empty() {
+    if name.trim().is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
     let index = index.ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
@@ -2098,13 +2255,18 @@ pub fn planned_entry(
     kind: &WorldType,
 ) -> Result<String, String> {
     let name = name.trim();
-    if sessions::file_safe(name).is_empty() {
+    if name.is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
     let relative = match index {
         Some(index) => new_entry_path(Some(index), name, kind),
         None => path_in(&folder_for(campaign, kind), name),
     };
+    let folder =
+        sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
+    if let Some(problem) = invalid_entry_path(&relative, campaign, &folder) {
+        return Err(problem);
+    }
     if note_path(&campaign.path, &relative)?.exists() {
         return Err(format!("{relative}{TAKEN_ENTRY_NAME}"));
     }
@@ -2112,13 +2274,57 @@ pub fn planned_entry(
 }
 
 /// The proposed parent belongs to the creation form (or the held card), never to the selection.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SuggestedPlace {
     pub name: String,
     link: Value,
+    /// A link can resolve to a different note after a sync. Older drafts need a fresh choice.
+    #[serde(default)]
+    location: Option<Uuid>,
+    /// A place the DM picked keeps an otherwise untouched form as a draft.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 impl SuggestedPlace {
+    pub fn available(index: &ContentIndex) -> bool {
+        index.type_folder(&WorldType::LOCATION).is_some()
+    }
+
+    pub fn picked(index: &ContentIndex, id: Uuid) -> Option<Self> {
+        Self::at(index, index.position(id)?, true)
+    }
+
+    pub fn id(&self, index: &ContentIndex) -> Option<Uuid> {
+        Some(self.resolve(index)?.id)
+    }
+
+    fn resolve<'a>(&self, index: &'a ContentIndex) -> Option<&'a Entry> {
+        let item = &index.items[index.world_value_target(&self.link)?];
+        (item.entry.id == self.location?
+            && world_type(&item.entry) == WorldType::LOCATION
+            && edit::editable(item, index)
+            && !index.in_place_loop(item.entry.id))
+        .then_some(&item.entry)
+    }
+
+    /// An outside edit can reach the file before the index. Check the location and its
+    /// parent again, but let unrelated edits to the note's text stand.
+    fn checked_link(&self, campaign: &Campaign, index: &ContentIndex) -> Option<Value> {
+        if index.campaign.as_ref() != Some(campaign) {
+            return None;
+        }
+        let entry = self.resolve(index)?;
+        let text = file_fault::read_note(&campaign.path, &entry.path).ok()?;
+        let live = Entry::parse(&entry.path, &text).ok()?;
+        (live.id == entry.id
+            && live.kind == "world"
+            && world_type(&live) == WorldType::LOCATION
+            && live.key == entry.key
+            && world_field(&live, "in") == world_field(entry, "in"))
+        .then(|| self.link.clone())
+    }
+
     pub fn uses(&self, target: &creation::Target) -> bool {
         target.field(&self.link)
     }
@@ -2131,15 +2337,19 @@ impl SuggestedPlace {
         } else {
             index.place_of(id)?
         };
-        let item = &index.items[place];
-        if !edit::editable(item, index) || index.in_place_loop(item.entry.id) {
-            return None;
-        }
-        let link = stored_link(&item.entry);
-        (index.world_value_target(&link) == Some(place)).then(|| Self {
-            name: index.shown_name(place),
-            link,
-        })
+        Self::at(index, place, false)
+    }
+
+    fn at(index: &ContentIndex, at: usize, chosen: bool) -> Option<Self> {
+        let entry = &index.items[at].entry;
+        let place = Self {
+            name: index.shown_name(at),
+            link: stored_link(entry),
+            location: Some(entry.id),
+            chosen,
+        };
+        place.resolve(index)?;
+        Some(place)
     }
 }
 
@@ -2152,7 +2362,19 @@ pub fn create_placed(
     details: &str,
 ) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    let field = place.map(|place| ("in", place.link.clone()));
+    let field = if let Some(place) = place.filter(|_| !kind.is_none()) {
+        let link = index
+            .and_then(|index| place.checked_link(campaign, index))
+            .ok_or_else(|| {
+                format!(
+                    "Cannot verify “{}”. Choose a location again or clear the place.",
+                    place.name
+                )
+            })?;
+        Some(("in", link))
+    } else {
+        None
+    };
     create_at(campaign, relative, field, name, kind, details)
 }
 
@@ -2164,7 +2386,7 @@ fn create_at(
     kind: &WorldType,
     details: &str,
 ) -> Result<MadeNote, String> {
-    let name = name.trim();
+    let name = entry_title(name);
     let path = note_path(&campaign.path, &relative)?;
     let id = crate::hermetic::new_uuid();
     let mut text = if kind.is_none() {
@@ -2233,20 +2455,31 @@ pub const TYPE_HELP: &str = "A type adds the fields for that kind of note, such 
 pub const TYPE_STORAGE: &str = "Splat adds fields that start with splat_ (the type, name and an ID) to the front matter \
      at the top of the file.";
 
-/// Give a plain note an identity. Its body does not change.
-pub fn make_entry(
+/// Leave an existing entry's ID and all other properties in place. Only
+/// a plain note needs an identity and the new type's default fields.
+fn make_entry(
     texts: &texts::Texts,
     campaign: &Campaign,
     item: &Item,
     kind: &WorldType,
-) -> Result<Uuid, String> {
+) -> Result<(Uuid, Change), String> {
     let relative = &item.entry.path;
-    let id = crate::hermetic::new_uuid();
+    let id = if item.is_world_note() {
+        texts.guard_identity(campaign.id, item.entry.id)?;
+        crate::hermetic::new_uuid()
+    } else {
+        item.entry.id
+    };
     let name = &item.entry.name;
-    texts.guard_rename(campaign.id, item.entry.id)?;
-    // Save the plain note's draft under its path ID before giving it a permanent ID.
-    texts.write(campaign, relative, item.entry.id, |text| {
-        if let Some((front, _)) = sessions::split_note(text) {
+    let written = texts.write(campaign, relative, item.entry.id, |text| {
+        if !item.is_world_note() {
+            let current = Entry::parse(relative, text)?;
+            if current.kind != "world" || world_type(&current) != world_type(&item.entry) {
+                return Err("The note’s type changed. Choose the type again.".into());
+            }
+            return fields::patch(text, "type", kind.as_str().into());
+        }
+        let converted = if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
             let properties = properties::Properties::read(Some(front));
             if let Some(words) = properties.unread_words() {
@@ -2256,12 +2489,23 @@ pub fn make_entry(
                 .into_iter()
                 .map(|(key, value)| (key, Some(value)))
                 .collect::<Vec<_>>();
-            patch_fields(text, &changes)
+            patch_fields(text, &changes)?
         } else {
-            Ok(format!("{}\n{text}", frontmatter(id, name, kind)?))
+            format!("{}\n{text}", frontmatter(id, name, kind)?)
+        };
+        let checked = Entry::parse(relative, &converted)?;
+        if checked.id != id || world_type(&checked) != *kind || kind.is_none() {
+            return Err("Use a short type name, such as faction.".into());
         }
+        Ok(converted)
     })?;
-    Ok(id)
+    let change = written.change(
+        campaign.id,
+        relative,
+        format!("Changed the type of “{name}” to {}.", type_label(kind)),
+        ChangeKind::NoteType(item.entry.id),
+    )?;
+    Ok((id, change))
 }
 
 /// What a note keeps to point at an entry: its key, or a link Obsidian can follow too.
@@ -2326,6 +2570,7 @@ pub(crate) struct NewNote {
 struct PlannedNote<'a> {
     note: &'a NewNote,
     relative: String,
+    place: Option<Value>,
 }
 
 impl NewNote {
@@ -2341,6 +2586,7 @@ impl NewNote {
             PlannedNote {
                 note: self,
                 relative,
+                place: None,
             },
         ))
     }
@@ -2361,13 +2607,14 @@ impl PlannedNote<'_> {
         let made = create_at(
             campaign,
             self.relative,
-            None,
+            self.place.map(|place| ("in", place)),
             &self.note.name,
             &self.note.kind,
             "",
         )?;
         texts.file_written(&campaign.path.join(&made.relative), made.act.warning());
         Ok(Created {
+            id: made.id,
             path: made.relative,
             act: made.act,
         })
@@ -2378,11 +2625,19 @@ impl PlannedNote<'_> {
 /// still holds them.
 #[derive(Clone, Debug)]
 pub(crate) struct Created {
+    id: Uuid,
     path: String,
     act: batch::FileAct<Option<String>, String>,
 }
 
 impl Created {
+    fn draft_refusal(&self) -> String {
+        format!(
+            "{} has unsaved changes. Save or discard them before undoing this link.",
+            self.path
+        )
+    }
+
     /// A failed field write cannot leave a new file behind unless it changed
     /// or the folder refused the guarded removal.
     fn cancel(&self, texts: &texts::Texts, campaign: &Campaign, error: String) -> String {
@@ -2442,6 +2697,10 @@ fn set_world_field(
     )
 }
 
+fn logged_in_play(key: &str) -> bool {
+    matches!(key, "in" | "home" | "part_of" | "status")
+}
+
 /// What a Log line says about one changed value. A place and a group are links, so the line
 /// also shows on their pages.
 fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
@@ -2482,6 +2741,8 @@ fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Va
 /// the bytes after the change, `None` when they already held the value.
 struct ValueSet {
     before: Option<Value>,
+    /// A malformed Status is repairable, but never equivalent to an empty one.
+    unread: bool,
     after: Option<String>,
 }
 
@@ -2501,27 +2762,32 @@ fn set_value(
     stamp: Option<&str>,
 ) -> Result<ValueSet, String> {
     let entry = Entry::parse("World.md", text)?;
-    if let Some(field @ (InlineField::When | InlineField::Until)) = InlineField::of_key(key)
-        && let Some(reason) = field.unread(&entry)
+    let unread = details::unread_field(&entry, key);
+    if let Some(reason) = unread
+        && matches!(key, "when" | "until")
     {
         return Err(format!("{reason} Correct the date in Obsidian first."));
     }
     let before = world_field(&entry, key)
         .filter(|value| !empty_optional(value) && !is_empty_list(value))
         .cloned();
-    if holds_value(index, key, before.as_ref(), shown, &stored) {
+    // An omitted malformed value must reach the repair check in fields::patch,
+    // including when the DM is clearing a field.
+    if unread.is_none() && holds_value(index, key, before.as_ref(), shown, &stored) {
         return Ok(ValueSet {
             before,
+            unread: false,
             after: None,
         });
     }
     let mut after = fields::patch(text, key, stored)?;
-    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
+    if let Some(stamp) = stamp.filter(|_| logged_in_play(key)) {
         let words = log_words(index, key, before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok(ValueSet {
         before,
+        unread: unread.is_some(),
         after: Some(after),
     })
 }
@@ -2623,10 +2889,18 @@ pub fn make_npc_note(campaign: &Campaign, entry: &Entry) -> Result<MadeNote, Str
 
 /// An open value picker: its value's key, and whether its search is still to open (once).
 /// The search's words are the kit picker's own (`kit::Picker`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Picker {
     key: &'static str,
-    focus: bool,
+    stage: PickerStage,
+}
+
+#[derive(Clone, Default)]
+enum PickerStage {
+    #[default]
+    Opening,
+    Searching,
+    Creating(model::FieldCreation),
 }
 
 #[derive(Clone)]
@@ -2650,11 +2924,15 @@ pub(crate) enum ChangeKind {
     Place,
     Home,
     PartOf,
+    /// The NPC owns this change to Part of. Its guild also shows the receipt.
+    Member(Uuid),
     StatBlock,
     Inline(InlineField),
     Detail(&'static str),
     PartyStatus,
     Name,
+    /// The previous ID can be a plain note's path identity.
+    NoteType(Uuid),
     Identity(IdentityNoun),
     /// Everything the edit form saved at once.
     Edit,
@@ -2667,6 +2945,10 @@ pub(crate) enum ChangeKind {
 }
 
 impl ChangeKind {
+    fn also_shown_on(self, id: Uuid) -> bool {
+        matches!(self, Self::Member(origin) | Self::LogAndClear(Some(origin)) if origin == id)
+    }
+
     /// The kind for one `splat_world` key.
     fn of_key(key: &str) -> Self {
         match key {
@@ -2690,11 +2972,13 @@ impl ChangeKind {
             Self::Home => UndoStep::of(Verb::Change, "Home base"),
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
+            Self::Member(_) => UndoStep::of(Verb::Add, "member"),
             Self::Inline(field) => UndoStep::of(Verb::Change, field.name()),
             Self::Detail(label) => UndoStep::of(Verb::Change, label),
             Self::PartyStatus => UndoStep::of(Verb::Change, "Party status"),
             Self::StatBlock => UndoStep::of(Verb::Change, "Stat block"),
             Self::Name => UndoStep::of(Verb::Change, "Name"),
+            Self::NoteType(_) => UndoStep::of(Verb::Change, "Type"),
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
             Self::Edit => UndoStep::of(Verb::Change, note),
             Self::Log => UndoStep::of(Verb::Add, "Log line"),
@@ -2779,14 +3063,16 @@ impl Owned<'_, '_, Change> {
     /// `Change::undo`, in the change's own campaign.
     fn undo(&self, texts: &texts::Texts) -> Result<(), String> {
         let (change, campaign) = (self.object(), self.campaign());
-        if let ChangeKind::Identity(_) = change.kind
+        if (matches!(change.kind, ChangeKind::Identity(_))
+            || matches!(change.kind, ChangeKind::NoteType(previous) if previous == note_id(&change.path)))
             && let Some(id) = texts::file_id(&change.path, change.after())
         {
-            texts.guard_rename(campaign.id, id)?;
+            texts.guard_identity(campaign.id, id)?;
         }
         for made in &change.created {
-            if let Some(id) = texts::file_id(&made.path, &made.act.files()[0].after) {
-                texts.guard_rename(campaign.id, id)?;
+            texts.guard_identity(campaign.id, made.id)?;
+            if texts.protects_note(campaign.id, made.id, &made.path) {
+                return Err(made.draft_refusal());
             }
         }
         // A note the act made goes with it, only while it holds what Splat wrote: checked
@@ -2949,9 +3235,10 @@ fn path_and_stem(path: &str) -> (&str, &str) {
 }
 
 impl MovedLinks<'_> {
-    /// A named wiki link resolves independently of its source. A heading of the same
-    /// note has an empty name and stays in that note.
-    fn link(&self, name: &str) -> Option<String> {
+    /// Resolve from the source file before writing. A relative wiki link
+    /// keeps its folder spelling because a rename stays in the same folder.
+    fn link(&self, name: &str, from: Option<&crate::lookup::NoteFile>) -> Option<String> {
+        use splat::content::links::{RelativePath, same_name};
         let written = name.trim();
         let (bare, md) = match written.len().checked_sub(3) {
             Some(cut)
@@ -2961,13 +3248,18 @@ impl MovedLinks<'_> {
             }
             _ => (written, ""),
         };
-        let by_path =
-            self.old_path.contains('/') && splat::content::links::same_name(bare, self.old_path);
-        if bare.is_empty() || !(by_path || splat::content::links::same_name(bare, self.old_stem)) {
+        let by_path = self.old_path.contains('/') && same_name(bare, self.old_path);
+        let relative = RelativePath::wiki(written);
+        if bare.is_empty() || !(by_path || relative.is_some() || same_name(bare, self.old_stem)) {
             return None;
         }
-        if !matches!(self.index.resolve_link(written, None), Go::Item(at, _) if at == self.at) {
+        if !matches!(self.index.resolve_link(written, from), Go::Item(at, _) if at == self.at) {
             return None;
+        }
+        if let Some(relative) = relative {
+            let (prefix, stem) = relative.path.rsplit_once('/')?;
+            return same_name(stem, self.old_stem)
+                .then(|| format!("{prefix}/{}{md}", self.new_stem));
         }
         let new = if by_path || !self.bare {
             self.new_path
@@ -2998,8 +3290,10 @@ impl MovedLinks<'_> {
             if !before.contains("[[") {
                 return Ok(None);
             }
+            let source = indexed_path(&campaign.path, &file);
+            let from = crate::lookup::NoteFile::new(note_id(&source), &source);
             let after = timeline::formats::map_check_words(&before, |words| {
-                rename_links_with(words, |name| self.link(name)).0
+                rename_links_with(words, |name| self.link(name, Some(&from))).0
             })?;
             Ok(after.map(|after| (before, after)))
         });
@@ -3158,7 +3452,7 @@ impl FileRename {
             path: to.to_owned(),
             text: seen.clone(),
         });
-        let link = |_: &str, name: &str| links.link(name);
+        let link = |path: &str, name: &str| links.link(name, links.sources.get(path));
         let markdown = |path: &str, destination: &str| links.markdown(path, destination);
         let renames = Renames {
             link: &link,
@@ -3166,6 +3460,13 @@ impl FileRename {
         };
         let mut edits = LinkEdits::plan(linking, kept, renames);
         links.timeline(campaign, &mut edits);
+        canvas::plan(
+            &campaign.path,
+            from,
+            to,
+            index.items[at].entry.id,
+            &mut edits,
+        );
         Ok(RenamePlan {
             from: from.to_owned(),
             to: to.to_owned(),
@@ -3262,10 +3563,16 @@ impl FileRename {
         } else {
             format!("The file is now {file}.")
         };
-        match self.links.files() {
+        let boards = self.links.canvases();
+        match self.links.files() - boards {
             0 => {}
             1 => words.push_str(" Links in 1 note now name it."),
             notes => words.push_str(&format!(" Links in {notes} notes now name it.")),
+        }
+        match boards {
+            0 => {}
+            1 => words.push_str(" Updated 1 canvas."),
+            _ => words.push_str(&format!(" Updated {boards} canvases.")),
         }
         // Only one detail belongs on the result line. Copy the full list on demand.
         if let Some(first) = self.links.report.details().next() {
@@ -3825,28 +4132,19 @@ impl Held {
     }
 }
 
-/// One unsaved field per reader and note, including the value the DM started from.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct InlineDraft {
-    #[serde(default)]
-    field: InlineField,
-    start: String,
-    words: String,
-    name: String,
-}
-
 pub struct Reader {
+    /// Secondary files of a field change and files of a rename, in either direction.
+    written_files: crate::lookup::Changed,
     draft_editor: splat_content::recovery::Editor,
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
     /// Also show the latest reminder receipt on the note where the DM started.
-    linked_reminder: Option<(Uuid, NoteOwner)>,
+    linked_reminder: Option<NoteOwner>,
+    /// A shortcut to the last added member's own result, while it still applies.
+    linked_member: Option<NoteOwner>,
     focus_text: Option<Uuid>,
-    inline: Option<InlineDraft>,
-    /// Select the field's words on its first draw after Change.
-    inline_select: bool,
-    inline_drafts: HashMap<Uuid, InlineDraft>,
+    inline: inline::Fields,
     /// Pending field conflicts and recovered drafts, by note.
     edits: edit::EditForms,
     /// A field of the reader that owns Escape (Log, Status or Text) had
@@ -3874,8 +4172,8 @@ pub struct Reader {
     many_heading: Option<String>,
     /// The note whose place chooser is open.
     place_choices_open: Option<Uuid>,
-    heading_document: Option<Uuid>,
-    heading: Option<String>,
+    /// A link choice may have to wait for the new note's first frame.
+    passage: Option<(Option<Uuid>, Passage)>,
     /// What only the app can do, for it to take after this reader draws.
     pub join: Option<Join>,
     /// `Start fight` in the header, for the app to take after this reader draws.
@@ -4200,7 +4498,7 @@ impl Slot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Recovery {
     Log,
-    Inline,
+    Inline(InlineField),
     Discard,
     Reload,
     Overwrite,
@@ -4252,7 +4550,9 @@ impl design::results::Kept for ReaderResult {
             Self::Identity(..) => Slot::Identity,
             Self::Discarded(id, draft) => Slot::Discarded(draft.campaign, *id),
             Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
-            Self::InlineDiscarded((campaign, id), _) => recovery(Recovery::Inline, *campaign, *id),
+            Self::InlineDiscarded((campaign, id), draft) => {
+                recovery(Recovery::Inline(draft.field), *campaign, *id)
+            }
             Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
             Self::TextDiscarded(discarded) => {
@@ -4345,14 +4645,14 @@ impl Reader {
 
     fn new(texts: texts::Texts, renames: rename_file::Renames) -> Self {
         Self {
+            written_files: Default::default(),
             draft_editor: Default::default(),
             held: Held::new(texts, renames),
             showing: None,
             linked_reminder: None,
+            linked_member: None,
             focus_text: None,
-            inline: None,
-            inline_select: false,
-            inline_drafts: Default::default(),
+            inline: Default::default(),
             edits: Default::default(),
             form_focused: false,
             compact: false,
@@ -4368,8 +4668,7 @@ impl Reader {
             many: Default::default(),
             many_heading: None,
             place_choices_open: None,
-            heading_document: None,
-            heading: None,
+            passage: None,
             join: None,
             start_fight: None,
             add_to_fight: None,
@@ -4395,8 +4694,7 @@ impl Reader {
         }
     }
 
-    /// Tests check that each reader writes through the window's drafts.
-    #[cfg(any(test, feature = "test-support"))]
+    /// The window shares body drafts and guards on changes to note identity.
     pub fn texts(&self) -> &texts::Texts {
         &self.held.texts
     }
@@ -4657,19 +4955,22 @@ impl Reader {
 
     /// Show this heading the next time the item is drawn.
     pub fn show_heading(&mut self, heading: Option<String>) {
-        self.heading_document = None;
-        self.heading = heading;
+        self.show_passage(None, heading.map(Passage::Heading));
     }
 
-    pub(crate) fn heading_requested(&self) -> bool {
-        self.heading.is_some()
+    pub fn show_passage(&mut self, document: Option<Uuid>, target: Option<Passage>) {
+        self.passage = target.map(|target| (document, target));
+    }
+
+    pub fn requested_passage(&self) -> Option<&Passage> {
+        self.passage.as_ref().map(|(_, target)| target)
     }
 
     fn settle(&mut self, go: Go) -> Option<Nav> {
         match go {
             Go::Item(position, heading) => {
                 self.many.clear();
-                self.heading = heading;
+                self.show_heading(heading);
                 return Some(Nav::Item(position));
             }
             Go::Many(positions) => self.many = positions,
@@ -4689,13 +4990,12 @@ impl Reader {
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.kept = None;
-            self.keep_inline();
+            self.inline.leave(self.showing);
             self.showing = Some(item.entry.id);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
-            self.resume_inline(item.entry.id, Some(&item.entry));
-            self.inline_select = false;
+            self.resume_inline(&item.entry);
             // Only a form with changes is worth keeping. It opens again where it was left.
             self.edits.leave_note();
             self.picker = None;
@@ -4872,10 +5172,13 @@ impl Reader {
                         let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
                         // The inline field hides the note's value. Compare the very bytes
                         // being patched, even if the index has not seen an outside edit yet.
-                        if let Some(draft) = &self.inline
-                            && draft.field.key() == key
+                        if let Some(draft) = InlineField::of_key(key)
+                            .and_then(|field| self.inline.get(item.entry.id, field))
                             && set.after.is_some()
-                            && draft.field.words(set.before.as_ref()).trim() != draft.start.trim()
+                            && (set.unread
+                                || draft.was_unread
+                                || draft.field.words(set.before.as_ref()).trim()
+                                    != draft.start.trim())
                         {
                             conflict = Some(edit::EditDraft::inline_conflict(
                                 campaign,
@@ -4923,22 +5226,30 @@ impl Reader {
                 )
                 .map(Some)
         })();
+        // A timer can save a hidden field while the DM is using another note's
+        // picker. Keep its focus, notices and errors with their own operation.
+        if let Some(field) = InlineField::of_key(key)
+            && self.inline.get(item.entry.id, field).is_some()
+        {
+            match result {
+                Ok(Some(change)) => self.record_change(item, campaign, change),
+                Ok(None) => {
+                    if let Some(draft) = conflict {
+                        self.edits.insert(item.entry.id, draft);
+                    }
+                }
+                Err(reason) => {
+                    self.inline.failed(item.entry.id, field, reason);
+                    return None;
+                }
+            }
+            return Some(Go::Reload(item.entry.id));
+        }
         let result = match result {
             // Choosing what the file already holds changes nothing, and writes no Log line.
             Ok(None) => {
                 self.picker = None;
                 self.place_choices_open = None;
-                if let Some(draft) = conflict {
-                    self.edits.insert(item.entry.id, draft);
-                    self.error = None;
-                    return Some(Go::Reload(item.entry.id));
-                }
-                if self.inline_field().is_some_and(|field| field.key() == key) {
-                    // Another writer saved the same text. Finish without a second Log
-                    // entry or a new Undo, even if the index still shows the old value.
-                    self.error = None;
-                    return Some(Go::Reload(item.entry.id));
-                }
                 return None;
             }
             Ok(Some(change)) => Ok(change.with_created(made.into_iter().collect())),
@@ -5002,10 +5313,8 @@ impl Reader {
         })();
         let go = self.written(result, (item, campaign));
         if go.is_some() {
-            if let Some(from) = from
-                && let Some(story) = NoteOwner::of(item, campaign)
-            {
-                self.linked_reminder = Some((from, story));
+            if from.is_some() {
+                self.linked_reminder = NoteOwner::of(item, campaign);
             }
             self.held.log_fields.remove(&key);
         }
@@ -5073,7 +5382,47 @@ impl Reader {
     fn keep(&mut self, owner: Option<NoteOwner>, result: impl FnOnce(NoteOwner) -> ReaderResult) {
         debug_assert!(owner.is_some(), "World writes only the notes of a campaign");
         if let Some(owner) = owner {
-            self.held.results.record(result(owner));
+            let result = result(owner);
+            self.record_files(&result);
+            self.held.results.record(result);
+        }
+    }
+
+    fn record_files(&mut self, result: &ReaderResult) {
+        use crate::lookup::Changed;
+        match result {
+            ReaderResult::FileRename(_, rename) => {
+                for path in rename
+                    .links
+                    .paths()
+                    .chain([rename.from.as_str(), &rename.to])
+                {
+                    if splat::content::is_note_file(Path::new(path)) {
+                        self.written_files.add(Changed::note(rename.campaign, path));
+                    }
+                }
+            }
+            ReaderResult::Change(_, change) => {
+                for note in &change.created {
+                    self.written_files
+                        .add(Changed::note(change.campaign, &note.path));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn take_written_files(&mut self) -> crate::lookup::Changed {
+        std::mem::take(&mut self.written_files)
+    }
+
+    fn record_change(&mut self, item: &Item, campaign: &Campaign, change: Change) {
+        self.end_field_reload(item.entry.id);
+        self.keep(NoteOwner::of(item, campaign), |owner| {
+            ReaderResult::Change(owner, change)
+        });
+        if self.showing == Some(item.entry.id) {
+            self.kept = None;
         }
     }
 
@@ -5086,14 +5435,10 @@ impl Reader {
     ) -> Option<Go> {
         match result {
             Ok(change) => {
-                self.end_field_reload(item.entry.id);
                 self.error = None;
                 self.group_error = false;
                 self.group_error_unread_file = false;
-                self.keep(NoteOwner::of(item, campaign), |owner| {
-                    ReaderResult::Change(owner, change)
-                });
-                self.kept = None;
+                self.record_change(item, campaign, change);
                 Some(Go::Reload(item.entry.id))
             }
             Err(error) => {
@@ -5249,11 +5594,14 @@ impl Reader {
         // The open note's own results and the page's two, each a look-up by its owner
         // (`NoteOwner::of` the item on screen): the other notes' results wait for their notes,
         // and a package's entry has none.
-        let linked = self.linked_reminder.as_ref()
-            .filter(|(origin, owner)| *origin == id && owner.campaign == campaign.id)
-            .map(|(_, owner)| Slot::Note(owner.clone()))
-            .filter(|slot| matches!(self.result(slot.clone()),
-                Some(ReaderResult::Change(_, change)) if change.kind == ChangeKind::LogAndClear(Some(id))));
+        let linked = self.linked_reminder.as_ref().map(|owner| (owner, ChangeKind::LogAndClear(Some(id))))
+            .into_iter().chain(self.linked_member.as_ref().map(|owner| (owner, ChangeKind::Member(id))))
+            .filter(|(owner, _)| owner.campaign == campaign.id)
+            .filter_map(|(owner, expected)| {
+                let slot = Slot::Note(owner.clone());
+                matches!(self.result(slot.clone()), Some(ReaderResult::Change(_, change)) if change.kind == expected)
+                    .then_some(slot)
+            });
         let own = NoteOwner::of(item, campaign).map(Slot::Note);
         for slot in own
             .into_iter()
@@ -5318,22 +5666,20 @@ impl Reader {
         // their own note, a text let go whatever note is open, and an edit draft let go on its
         // own note or, when its note is gone, on any note; all in their own campaign. The ones
         // that show on any note have their own index (`kept::Kept::anywhere_in`).
-        let recoveries = [
-            Recovery::Log,
-            Recovery::Inline,
-            Recovery::Reload,
-            Recovery::Overwrite,
-        ]
-        .into_iter()
-        .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-        .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
+        let recoveries = [Recovery::Log, Recovery::Reload, Recovery::Overwrite]
+            .into_iter()
+            .chain(InlineField::ALL.iter().copied().map(Recovery::Inline))
+            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
+            .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
         for shown in recoveries {
             let shows = match shown.value() {
                 ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
                 ReaderResult::LogDiscarded(key, _) => {
                     !editing && !self.held.log_fields.contains_key(key)
                 }
-                ReaderResult::InlineDiscarded(_, _) => !editing && self.inline.is_none(),
+                ReaderResult::InlineDiscarded(_, draft) => {
+                    !editing && self.inline.get(id, draft.field).is_none()
+                }
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
                 ReaderResult::Discarded(..) => true, // selected by anywhere_in
                 _ => false,
@@ -5386,7 +5732,7 @@ impl Reader {
         let texts = self.held.texts.clone();
         // The linking files a rename's Undo left, named with why.
         let kept_links = std::cell::RefCell::new(None);
-        match self.held.results.undo_by(ticket, |result| match result {
+        let undone = self.held.results.undo_by(ticket, |result| match result {
             ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
                 change.undo(&texts, campaign)
             }
@@ -5414,15 +5760,18 @@ impl Reader {
             ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
-        }) {
+        });
+        if let Ok((result, ())) = &undone {
+            self.record_files(result);
+        }
+        match undone {
             Ok((ReaderResult::LogDiscarded(key, mut log), ())) => {
                 log.field.focus = true;
                 *self.held.log_fields.open(key) = *log;
                 None
             }
-            Ok((ReaderResult::InlineDiscarded(_, draft), ())) => {
-                self.inline = Some(draft);
-                self.inline_select = true;
+            Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
+                self.inline.restore(id, draft);
                 None
             }
             Ok((ReaderResult::Discarded(id, draft), ())) => {
@@ -5431,7 +5780,7 @@ impl Reader {
             }
             Ok((ReaderResult::Reloaded(_, id), ())) => {
                 self.error = None;
-                self.close_inline(id);
+                self.inline.leave(Some(id));
                 self.picker = None;
                 if let Some(mut draft) = self.edits.remove(&id) {
                     draft.undo_reload();
@@ -5453,6 +5802,19 @@ impl Reader {
                 // A finished Undo ends the reason an earlier action left.
                 self.error = None;
                 Some(Go::Reload(note_id(&change.path)))
+            }
+            Ok((
+                ReaderResult::Change(
+                    _,
+                    Change {
+                        kind: ChangeKind::NoteType(previous),
+                        ..
+                    },
+                ),
+                (),
+            )) => {
+                self.error = None;
+                Some(Go::Reload(previous))
             }
             Ok((ReaderResult::FileRename(owner, rename), ()))
                 if owner.id == note_id(&rename.to) =>
@@ -6943,6 +7305,59 @@ mod tests {
     }
 
     #[test]
+    fn a_parked_place_must_still_be_the_same_eligible_location_at_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = sample_campaign(dir.path());
+        let gate = create_entry(&campaign, "Gate", &WorldType::LOCATION).unwrap();
+        let path = dir.path().join("Locations/Gate.md");
+        let original = fs::read_to_string(&path).unwrap();
+        let load = || ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let index = load();
+        let picked = SuggestedPlace::picked(&index, gate).unwrap();
+        let mut draft = serde_yaml_ng::to_value(&picked).unwrap();
+        let parked: SuggestedPlace = serde_yaml_ng::from_value(draft.clone()).unwrap();
+        assert_eq!(parked.id(&index), Some(gate));
+        let save = |index: &ContentIndex, place: &SuggestedPlace| {
+            create_placed(
+                &campaign,
+                Some(index),
+                Some(place),
+                "Nerava",
+                &WorldType::NPC,
+                "",
+            )
+        };
+        draft.as_mapping_mut().unwrap().remove("location");
+        let legacy: SuggestedPlace = serde_yaml_ng::from_value(draft).unwrap();
+        assert!(save(&index, &legacy).is_err());
+        for changed in [
+            original.replace("splat_type: location", "splat_type: organization"),
+            original.replace(&gate.to_string(), &Uuid::new_v4().to_string()),
+            fields::patch(&original, "in", picked.link.clone()).unwrap(),
+        ] {
+            fs::write(&path, &changed).unwrap();
+            assert!(save(&index, &parked).is_err(), "before the index refresh");
+            let refreshed = load();
+            assert_eq!(parked.id(&refreshed), None);
+            assert!(
+                save(&refreshed, &parked).is_err(),
+                "after the index refresh"
+            );
+            assert!(!dir.path().join("NPCs/Nerava.md").exists());
+            assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        }
+        fs::write(&path, format!("{original}\nA guard arrives.\n")).unwrap();
+        let made = save(&index, &parked).unwrap();
+        let refreshed = load();
+        assert_eq!(
+            refreshed.place_of(made.id),
+            Some(refreshed.position(gate).unwrap())
+        );
+        let inherited = SuggestedPlace::of(&refreshed, made.id).unwrap();
+        assert_eq!(inherited.id(&refreshed), Some(gate));
+    }
+
+    #[test]
     fn plain_note_creation_uses_a_stable_path_identity_and_never_replaces_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let campaign = sample_campaign(dir.path());
@@ -6967,6 +7382,82 @@ mod tests {
             scan(dir.path(), &dir.path().join("Sessions")).notes.len(),
             1
         );
+        // A repair uses the path that was written, even from a note in a different
+        // folder. Only the file's stem is the new heading.
+        let from = crate::lookup::NoteFile::new(id, "Notes/Watch notes.md");
+        let name = repair_name("../Places/Old Ford.md", Some(&from));
+        assert_eq!(name, "Places/Old Ford");
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let destination = new_entry_path(Some(&index), &name, &WorldType::NONE);
+        assert_eq!(destination, "Places/Old Ford.md");
+        assert_eq!(entry_path_problem(&index, &destination), None);
+        let create =
+            |name| create_placed(&campaign, Some(&index), None, name, &WorldType::NONE, "");
+        for bad in [
+            ".hidden",
+            "???",
+            "/x",
+            "../../oops",
+            "Places/.secret/Ford",
+            "Places/",
+            "Sessions/Templates/Ford",
+            "Sessions/Recordings/Ford",
+            "Sessions/Timeline",
+            "./Trackers",
+        ] {
+            let path = new_entry_path(Some(&index), bad, &WorldType::NONE);
+            assert!(entry_path_problem(&index, &path).is_some(), "{bad}");
+            assert!(create(bad).is_err(), "{bad}");
+        }
+        let ford = create(&name).unwrap();
+        assert_eq!(ford.name, "Old Ford");
+        assert!(create(&name).is_err(), "a file arrived after preview");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(&destination)).unwrap(),
+            "# Old Ford\n"
+        );
+        let reloaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert!(entry_path_problem(&reloaded, &destination).is_some());
+        let page = reloaded.position(ford.id).unwrap();
+        assert!(
+            matches!(reloaded.resolve_link("Places/Old Ford", Some(&from)), Go::Item(at, None) if at == page)
+        );
+        assert!(
+            matches!(reloaded.resolve_link("../Places/Old Ford#^ford|crossing", Some(&from)),
+            Go::Item(at, Some(anchor)) if at == page && anchor == "^ford")
+        );
+        // Relative reservation follows the campaign setting, even when the folder
+        // moves after preview. A normal sibling of a session remains usable.
+        let storage = tempfile::tempdir().unwrap();
+        let moved_folder = sample_campaign(storage.path());
+        let set_folder = |folder: &str| {
+            fs::write(storage.path().join("Campaign.md"), splat::content::formats::fixture(
+                "Campaign.md",
+                &format!("splat_id: {}\nsplat_kind: campaign\nsplat_name: Sample\nsplat_namespace: sample\nsplat_session_storage:\n  directory: '{folder}'\n", moved_folder.id), "",
+            ).unwrap()).unwrap();
+            ContentIndex::load(&[], Some(&moved_folder)).unwrap()
+        };
+        fs::create_dir_all(storage.path().join("Play")).unwrap();
+        let play = set_folder("Play");
+        assert!(entry_path_problem(&play, "Play/Timeline.md").is_some());
+        assert!(entry_path_problem(&play, "Timeline.md").is_none());
+        let root = set_folder(".");
+        for reserved in ["Timeline.md", "Templates/Ford.md", "Recordings/Ford.md"] {
+            assert!(entry_path_problem(&root, reserved).is_some());
+            assert!(
+                create_placed(
+                    &moved_folder,
+                    Some(&play),
+                    None,
+                    &format!("./{reserved}"),
+                    &WorldType::NONE,
+                    ""
+                )
+                .is_err()
+            );
+            assert!(!storage.path().join(reserved).exists());
+        }
+        assert!(entry_path_problem(&root, "Old Ford.md").is_none());
         let created = create_made(&campaign, "Gate", &WorldType::NONE, "").unwrap();
         let other = tempfile::tempdir().unwrap();
         let moved = sample_campaign(other.path());
@@ -6974,6 +7465,7 @@ mod tests {
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
         fs::write(&copy, created.text()).unwrap();
         let file = Created {
+            id: created.id,
             path: created.relative,
             act: created.act,
         };
@@ -6990,6 +7482,11 @@ mod tests {
             "---\ntags: [npc]\n---\nMet {{date:D MMMM YYYY}} ({{title}}). {{mood}}\n\n## Wants\n",
         )
         .unwrap();
+        let templates_loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(
+            template_hint(&templates_loaded, &WorldType::NPC).as_deref(),
+            Some("Template · npc.md")
+        );
         let rook = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         let text = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
         let date = crate::note_template::Date::parse(&crate::hermetic::today()).unwrap();
@@ -7126,13 +7623,31 @@ mod tests {
                 .is_empty()
         );
         texts.edited(campaign.id, id, place, "Watch **the gate**.");
-        let typed = make_entry(&texts, &campaign, plain, &WorldType::LOCATION).unwrap();
+        let (typed, assigned) = make_entry(&texts, &campaign, plain, &WorldType::LOCATION).unwrap();
         let converted = fs::read_to_string(&path).unwrap();
         assert!(converted.ends_with("# Watch notes\nWatch **the gate**."));
         assert_eq!(splat::content::file_id(&converted).whole(), Some(typed));
         assert!(!texts.any_unsaved());
         assert!(make_entry(&texts, &campaign, plain, &WorldType::NPC).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), converted);
+        let typed_index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &typed_index.items[typed_index.position(typed).unwrap()];
+        texts.view(&campaign, item, place).unwrap();
+        let source = texts.answer_source(campaign.id, typed);
+        assert!(
+            assigned
+                .undo(&texts, &campaign)
+                .unwrap_err()
+                .contains("Questions")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), converted);
+        drop(source);
+        let _unrelated = texts.answer_source(campaign.id, Uuid::new_v4());
+        assigned.undo(&texts, &campaign).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# Watch notes\nWatch **the gate**."
+        );
 
         let old = "Long ago.md";
         fs::write(
@@ -7142,11 +7657,37 @@ mod tests {
         .unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let plain = &index.items[index.position(note_id(old)).unwrap()];
+        let original = fs::read(dir.path().join(old)).unwrap();
+        assert!(make_entry(&texts, &campaign, plain, &WorldType::from_words("?!")).is_err());
+        assert_eq!(fs::read(dir.path().join(old)).unwrap(), original);
         make_entry(&texts, &campaign, plain, &WorldType::EVENT).unwrap();
         let converted = fs::read_to_string(dir.path().join(old)).unwrap();
         let parsed = Entry::parse(old, &converted).unwrap();
         assert_eq!(when(&parsed), Some("42 years ago"));
         assert_eq!(world_field(&parsed, "until"), Some(&Value::Null));
+
+        let with_extra = converted.replace(
+            "splat_type: event",
+            "splat_type: event\ncustom: coast # Keep",
+        );
+        fs::write(dir.path().join(old), &with_extra).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(parsed.id).unwrap()];
+        let (same, changed) = make_entry(&texts, &campaign, item, &WorldType::NPC).unwrap();
+        assert_eq!(same, parsed.id);
+        assert_eq!(
+            changed.after(),
+            with_extra.replace("splat_type: event", "splat_type: npc")
+        );
+        assert!(
+            make_entry(&texts, &campaign, item, &WorldType::LOCATION).is_err(),
+            "the preview of an event cannot replace a newer type"
+        );
+        changed.undo(&texts, &campaign).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join(old)).unwrap(),
+            with_extra
+        );
 
         for (kind, name, preset, original) in [
             (WorldType::NPC, "Mara", "missing", "dead"),
@@ -7372,10 +7913,15 @@ mod tests {
         let to = "Notes/East Gate.md";
         let map =
             "[map](Notes/Gate%28East%29.md#Wall) [key](Notes%2FG%61te%28East%29%2Emd%23Lock)\n";
+        let source = "Routes/Ferry.md";
+        let ferry = "See [[../Notes/Gate(East)#^ford|crossing]] and ![[../Notes/Gate(East).md#Wall]]. Leave [[./Gate(East)#Door]].\n";
+        let nearby = "[[./Gate(East).md#Lock|key]]";
         let book = "Sessions/Timeline.md";
         let before = "---\ntimeline_version: 2\n---\n- Travel: **Road** ^road\n  - Session: [[Gate(East)]]\n  - Check at 24h: \"16 · [[Gate(East)#Wall|the door]]\"\n";
         note(root, from, "# East Gate\n");
         note(root, "Map.md", map);
+        note(root, source, ferry);
+        note(root, "Notes/Key.md", nearby);
         note(root, book, before);
         let texts = texts::Texts::new();
         let rename = FileRename::apply(
@@ -7396,7 +7942,14 @@ mod tests {
             ),
             "the decoded destinations and the check follow the file, the session stays"
         );
+        assert_eq!(
+            read(source),
+            ferry.replace("../Notes/Gate(East)", "../Notes/East Gate")
+        );
+        assert_eq!(read("Notes/Key.md"), "[[./East Gate.md#Lock|key]]");
         rename.undo(&texts, &campaign).unwrap();
+        assert_eq!(read(source), ferry);
+        assert_eq!(read("Notes/Key.md"), nearby);
         assert_eq!((read("Map.md"), read(book)), (map.into(), before.into()));
     }
 
@@ -7707,6 +8260,7 @@ mod tests {
             },
             Some(owner.id),
             &campaign,
+            None,
         );
         assert!(
             matches!(effect, Some(model::Effect::Copy(all)) if all.matches("Read only.").count() == 200)
@@ -8996,6 +9550,47 @@ mod tests {
             assert!(after.ends_with(&format!("## Log\n\n{line}\n")), "{after}");
             fs::write(&path, &before).unwrap();
         }
+
+        // A pause in one Status edit must not become a separate event in play.
+        fs::write(&path, &original).unwrap();
+        reader.played = Some("[[Session 1]]".into());
+        reader.day = Some(2);
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        reader.open_item(item);
+        reader.press_change("status", item);
+        let field = InlineField::Status;
+        reader.set_field_text(field, "captured by");
+        reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "pause in play"
+        );
+        assert_eq!(reader.field_words(field), Some("captured by"));
+        reader.set_field_text(field, "captured by the Iron Factors");
+        reader.save_field(field, item, &index, &campaign);
+        let changed = original.replace(
+            "splat_status: alive",
+            "splat_status: captured by the Iron Factors",
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "{changed}\n- [[Session 1]], Day 2: Status alive → captured by the Iron Factors.\n"
+            ),
+            "save the complete Status and one Log line"
+        );
+        reader
+            .last_change()
+            .unwrap()
+            .undo(reader.texts(), &campaign)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "undo the entire edit"
+        );
     }
 
     /// Layout PR 9b-R1c: a change's result reads its file on disk only when the index's load
@@ -9141,7 +9736,7 @@ mod tests {
         let other = &index.items[index.position(oren).unwrap()];
         lookup.open_item(other);
         lookup.press_change("status", other);
-        lookup.set_inline_text("on the road");
+        lookup.set_field_text(InlineField::Status, "on the road");
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -9149,7 +9744,7 @@ mod tests {
             Some(&index),
         );
         // Clear before the next checkpoint. The parked edit must replace the older words.
-        lookup.set_inline_text("on the run");
+        lookup.set_field_text(InlineField::Status, "on the run");
         lookup.clear();
         lookup.played = reader().played;
         let fire = &index.items[index.position(story.id).unwrap()];
@@ -9220,7 +9815,7 @@ mod tests {
             "a recorded outcome cannot return as a draft"
         );
         after.open_item(other);
-        assert_eq!(after.inline_words(), Some("on the run"));
+        assert_eq!(after.field_words(InlineField::Status), Some("on the run"));
         // A deliberate repeat starts from the new file and remains a draft.
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
         after.recover(
@@ -9251,7 +9846,7 @@ mod tests {
         // The newly loaded index already holds the outside status. Save must still
         // compare against the value the inline edit began with before restart.
         repeat.open_item(other);
-        let _ = repeat.save_inline(other, &index, &campaign);
+        let _ = repeat.save_field(InlineField::Status, other, &index, &campaign);
         assert_eq!(fs::read_to_string(&oren_path).unwrap(), outside);
         let conflict = repeat
             .draft_view(other, &index, &campaign)
@@ -9549,6 +10144,7 @@ mod tests {
             },
             None,
             &campaign,
+            None,
         );
         assert!(matches!(copied, Some(model::Effect::Copy(words)) if words == "Kept."));
         assert_eq!(notices(&mut lookup), 2, "Copy leaves both drafts in view");
@@ -9560,6 +10156,7 @@ mod tests {
             },
             None,
             &campaign,
+            None,
         );
         assert_eq!(notices(&mut lookup), 1);
         assert!(
@@ -9705,6 +10302,18 @@ mod tests {
                 )
             };
             let original = with(&format!("['{first}'] # keep this"));
+            if key == "aliases" {
+                for input in [&original, &with(&format!("'{first}' # keep this"))] {
+                    let renamed = fields::keep_alias(input, second).unwrap();
+                    assert!(renamed.contains("'The Fox'") && renamed.contains("# keep this"));
+                    assert_eq!(
+                        aliases(&Entry::parse("Zarel.md", &renamed).unwrap()),
+                        [first, second]
+                    );
+                    assert_eq!(fields::keep_alias(&renamed, first).unwrap(), renamed);
+                }
+                assert!(fields::keep_alias(&with("[17]"), second).is_err());
+            }
             let updated = fields::patch(
                 &original,
                 key,

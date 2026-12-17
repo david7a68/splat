@@ -35,6 +35,10 @@ use uuid::Uuid;
 /// How often a shown draft looks at its file for an edit made elsewhere.
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 
+/// Only edited notes take a place. Closing a reader must not make its saved
+/// history another live draft for timers, writes, recovery or read-only tiles.
+const RECENT_EDITS: usize = 32;
+
 /// What a write refused for, in the DM's words.
 pub const CHOOSE_FIRST: &str =
     "The note changed on disk. Choose between your text and the file first.";
@@ -102,14 +106,13 @@ pub enum Place {
     Lookup,
 }
 
-/// Where a text stands, for its editor (one value: the editor, the conflict view or the waiting
-/// notice draws from it).
+/// What the editor should show beside the words. A conflict pauses file writes only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextState {
     /// The words are saved, or wait for the timer.
     Writing,
     /// The file changed on disk under unsaved words: the DM chooses.
-    Conflict { disk: Arc<str> },
+    Conflict { disk: Arc<str>, seen_at: u64 },
     /// The file is gone from its place.
     Missing,
     /// The last save failed; the words wait in the draft. Its words.
@@ -125,12 +128,17 @@ pub struct TextView {
     /// The words (`snapshot.words`).
     pub words: Arc<str>,
     pub state: TextState,
+    /// A hint from opening the file or the last disk check. The writer always checks again.
+    pub read_only: Option<&'static str>,
+    /// Only a confirmed file write earns this receipt. A recovery copy is independent.
+    pub saved: bool,
     pub choice_warning: Option<String>,
 }
 
 /// One note's text draft.
 struct Text {
     draft: FileDraft<WorldFile>,
+    read_only: Option<crate::library::ReadOnly>,
     #[cfg(any(test, feature = "test-support"))]
     save_attempts: usize,
     campaign: Uuid,
@@ -181,6 +189,7 @@ impl Text {
     ) -> Self {
         draft.root = Some(campaign.path.clone());
         Self {
+            read_only: crate::library::ReadOnly::of(&campaign.path, &draft.path),
             draft,
             #[cfg(any(test, feature = "test-support"))]
             save_attempts: 0,
@@ -201,6 +210,15 @@ impl Text {
             words: snapshot.words.clone(),
             snapshot,
             state: self.state(),
+            read_only: self.read_only.map(|why| match why {
+                crate::library::ReadOnly::File => {
+                    "This file is read only. Changes stay in your local draft."
+                }
+                crate::library::ReadOnly::Folder => {
+                    "The campaign folder is read only. Changes stay in your local draft."
+                }
+            }),
+            saved: self.draft.state == DraftState::Saved,
             choice_warning: self.draft.choice_warning(),
         }
     }
@@ -214,8 +232,9 @@ impl Text {
 
     fn state(&self) -> TextState {
         match &self.draft.state {
-            DraftState::Conflict { words, .. } => TextState::Conflict {
+            DraftState::Conflict { words, seen_at, .. } => TextState::Conflict {
                 disk: words.clone(),
+                seen_at: *seen_at,
             },
             DraftState::Missing { .. } => TextState::Missing,
             _ => self
@@ -223,6 +242,10 @@ impl Text {
                 .problem()
                 .map_or(TextState::Writing, TextState::Failed),
         }
+    }
+
+    fn check_access(&mut self) {
+        self.read_only = crate::library::ReadOnly::of(&self.draft.file.root, &self.draft.path);
     }
 
     /// A draft whose file went: when its note is at its path again (the same path or a new
@@ -241,6 +264,7 @@ impl Text {
         if self.relative != item.entry.path {
             self.relative.clone_from(&item.entry.path);
             self.draft.path = campaign.path.join(&item.entry.path);
+            self.check_access();
         }
         if self.draft.file.name != item.entry.name && !self.draft.unsaved() {
             self.draft.file.name.clone_from(&item.entry.name);
@@ -256,6 +280,7 @@ impl Text {
                 self.save_attempts += 1;
             }
             if self.draft.save().published().is_some() {
+                self.read_only = None;
                 self.stale = true;
                 return true;
             }
@@ -330,8 +355,11 @@ struct Names {
 struct Store {
     draft_editor: splat_content::recovery::Editor,
     texts: Vec<Text>,
+    recent: std::collections::VecDeque<Text>,
     /// A pending rename follows the note's identity in both readers.
     names: std::collections::HashMap<Uuid, Names>,
+    /// More than one unfinished question can depend on the same note ID.
+    answer_sources: std::collections::HashMap<(Uuid, Uuid), usize>,
     /// The draw now going on (`Texts::begin_draw`): the facts "shown" and "has the keyboard"
     /// are of a draw, never of a pass of the frame logic.
     draw: u64,
@@ -345,10 +373,25 @@ struct Store {
 }
 
 impl Store {
+    fn take_recent(&mut self, campaign: Uuid, id: Uuid) -> Option<Text> {
+        let at = self
+            .recent
+            .iter()
+            .position(|text| text.campaign == campaign && text.id == id)?;
+        self.recent.remove(at)
+    }
+
     fn find(&mut self, campaign: Uuid, id: Uuid) -> Option<&mut Text> {
         self.texts
             .iter_mut()
             .find(|text| text.campaign == campaign && text.id == id)
+    }
+
+    /// Two copies can share an ID and a replacement can reuse a path.
+    /// Only the live draft of this specific file can take or block its Undo.
+    fn for_undo(&mut self, campaign: Uuid, id: Uuid, path: &Path) -> Option<&mut Text> {
+        self.find(campaign, id)
+            .filter(|text| text.draft.path == path)
     }
 }
 
@@ -419,6 +462,24 @@ pub struct Texts {
     store: Rc<RefCell<Store>>,
 }
 
+/// A live or parked answer holds its source ID in both readers. Dropping
+/// the last answer for that source releases it, including on campaign switch.
+pub struct AnswerSource {
+    texts: Texts,
+    key: (Uuid, Uuid),
+}
+
+impl Drop for AnswerSource {
+    fn drop(&mut self) {
+        let sources = &mut self.texts.store.borrow_mut().answer_sources;
+        let count = sources.get_mut(&self.key).expect("registered answer");
+        *count -= 1;
+        if *count == 0 {
+            sources.remove(&self.key);
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static STORES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -467,6 +528,7 @@ impl Texts {
                 !saved.contains_key(&text.id)
             });
             for (id, item) in saved {
+                store.take_recent(campaign.id, id);
                 let path = campaign.path.join(&item.relative);
                 let file = WorldFile {
                     root: campaign.path.clone(),
@@ -527,7 +589,18 @@ impl Texts {
         {
             Some(at) => &mut store.texts[at],
             None => {
+                let previous = store.take_recent(campaign.id, item.entry.id);
                 let mut text = Text::open(campaign, item)?;
+                // Reopen from disk as usual, even when the index still has the old
+                // bytes. The parked draft includes its original header boundary:
+                // a title typed into the body must stay in the body for Undo.
+                if let Some(saved) = previous
+                    && saved.draft.path == text.draft.path
+                    && saved.draft.file.name == text.draft.file.name
+                    && saved.draft.file_text() == text.draft.file_text()
+                {
+                    text.draft = saved.draft;
+                }
                 text.place = place;
                 store.texts.push(text);
                 store.texts.last_mut().expect("just pushed")
@@ -643,6 +716,14 @@ impl Texts {
             .borrow_mut()
             .find(campaign, id)
             .map(|text| text.draft.body.snapshot())
+    }
+
+    /// The Sections menu uses the draft's count, cached per revision.
+    pub fn word_count(&self, campaign: Uuid, id: Uuid) -> Option<usize> {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .map(|text| text.draft.body.word_count())
     }
 
     /// The draft's words of the note now, with their headings (`NoteBody::headings`: read
@@ -803,6 +884,7 @@ impl Texts {
             }
             if check {
                 if shown {
+                    text.check_access();
                     text.draft.follow_disk();
                 }
                 // A draft whose file went looks for it again, at its path.
@@ -814,13 +896,20 @@ impl Texts {
             }
         }
         store.writes += wrote;
-        // A draft shown in the last draw, or with words to keep, stays.
-        store.texts.retain(|text| {
-            text.drawn_in == draw
-                || text.writing_in == draw
-                || text.draft.unsaved()
-                || text.dropped.is_some()
-        });
+        let Store { texts, recent, .. } = &mut *store;
+        for text in texts.extract_if(.., |text| {
+            text.drawn_in != draw
+                && text.writing_in != draw
+                && !text.draft.unsaved()
+                && text.dropped.is_none()
+        }) {
+            if text.draft.state == DraftState::Saved && text.draft.body.steps() != (0, 0) {
+                if recent.len() == RECENT_EDITS {
+                    recent.pop_front();
+                }
+                recent.push_back(text);
+            }
+        }
         reload
     }
 
@@ -832,6 +921,33 @@ impl Texts {
             .texts
             .iter()
             .any(|text| text.draft.autosaves() || text.drawn_in == self.store.borrow().draw)
+    }
+
+    /// A refused Overwrite can replace the disk version. A reader comparing the old
+    /// version needs a fresh pair, without reopening a note that is no longer drawn.
+    pub fn comparison(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+    ) -> Option<(u64, crate::note_editor::history::Snapshot, Arc<str>)> {
+        let mut store = self.store.borrow_mut();
+        let text = store.find(campaign, id)?;
+        let DraftState::Conflict { seen_at, words, .. } = &text.draft.state else {
+            return None;
+        };
+        Some((*seen_at, text.draft.body.snapshot(), words.clone()))
+    }
+
+    /// A control drawn in either reader can act only on the draft and disk versions it showed.
+    pub fn same_conflict(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+        disk: u64,
+        draft: crate::note_editor::history::BodyRevision,
+    ) -> bool {
+        self.comparison(campaign, id)
+            .is_some_and(|(seen_at, snapshot, _)| seen_at == disk && snapshot.revision == draft)
     }
 
     /// `Overwrite with my draft`: the draft's words over the file's, the file's head kept. Its
@@ -925,6 +1041,33 @@ impl Texts {
         names.changed = true;
     }
 
+    pub fn answer_source(&self, campaign: Uuid, note: Uuid) -> AnswerSource {
+        let key = (campaign, note);
+        *self
+            .store
+            .borrow_mut()
+            .answer_sources
+            .entry(key)
+            .or_default() += 1;
+        AnswerSource {
+            texts: self.clone(),
+            key,
+        }
+    }
+
+    pub(super) fn guard_identity(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
+        self.guard_rename(campaign, note)?;
+        if self
+            .store
+            .borrow()
+            .answer_sources
+            .contains_key(&(campaign, note))
+        {
+            return Err("Finish or discard this note’s answers in Questions first.".into());
+        }
+        Ok(())
+    }
+
     /// Every path that can remove the note or give it another identity asks
     /// this store. Otherwise its F2 draft would lose the row that opens it.
     pub(super) fn guard_rename(&self, campaign: Uuid, note: Uuid) -> Result<(), String> {
@@ -955,15 +1098,24 @@ impl Texts {
         !dirty.is_empty() && paths.any(|path| dirty.contains(path))
     }
 
-    /// Do these shared drafts still need the newly made note?
-    pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
+    /// A creation receipt can be newer than the index. Check the identity and
+    /// path that the write actually used, in either reader of this campaign.
+    pub(super) fn protects_note(&self, campaign: Uuid, id: Uuid, path: &str) -> bool {
         self.store.borrow().texts.iter().any(|text| {
             text.campaign == campaign
+                && (text.id == id || text.relative == path)
                 && text.draft.unsaved()
-                && (text.id == target.id
-                    || text.relative == target.path
-                    || target.linked(&text.relative, text.draft.body.as_str()))
         })
+    }
+
+    /// Do these shared drafts still need the newly made note?
+    pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
+        self.protects_note(campaign, target.id, &target.path)
+            || self.store.borrow().texts.iter().any(|text| {
+                text.campaign == campaign
+                    && text.draft.unsaved()
+                    && target.linked(&text.relative, text.draft.body.as_str())
+            })
     }
 
     /// The drafts with words the file does not hold, in this campaign: their note, file and
@@ -1088,6 +1240,7 @@ impl Texts {
     pub fn restore(&self, discarded: Discarded) -> Result<(), (Discarded, String)> {
         let mut store = self.store.borrow_mut();
         let Discarded(mut text) = discarded;
+        store.take_recent(text.campaign, text.id);
         let open = store
             .texts
             .iter()
@@ -1112,6 +1265,7 @@ impl Texts {
 
     pub(super) fn file_written(&self, path: &Path, warning: Option<&str>) {
         let mut store = self.store.borrow_mut();
+        store.recent.retain(|text| text.draft.path != path);
         if let Some(words) = warning {
             store
                 .warnings
@@ -1214,10 +1368,21 @@ impl Texts {
         undo: &WriteUndo,
     ) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
-        // The draft of the note the write wrote (its id in the written bytes), never one found by
-        // the path: a draft whose note left the path is not this file's.
+        let path = campaign.path.join(relative);
         let note = file_id(relative, undo.written());
-        if let Some(text) = note.and_then(|note| store.find(campaign.id, note)) {
+        let restored = file_id(relative, undo.replaced());
+        if note != restored {
+            // Undo of assigning an ID restores a different owner. A FileDraft
+            // must never write bytes of another identity. Check both owners,
+            // then restore the file through the guarded file operation below.
+            for id in note.into_iter().chain(restored) {
+                if let Some(text) = store.for_undo(campaign.id, id, &path)
+                    && text.draft.has_unwritten_changes()
+                {
+                    return Err(crate::note_draft::UndoRefused::Unsaved.words().to_owned());
+                }
+            }
+        } else if let Some(text) = note.and_then(|note| store.for_undo(campaign.id, note, &path)) {
             if text.draft.state.is_conflict() {
                 return Err(CHOOSE_FIRST.to_owned());
             }
@@ -1234,7 +1399,7 @@ impl Texts {
                     .unwrap_or_else(|| CHOOSE_FIRST.to_owned()));
             }
             text.stale = true;
-            store.warnings.remove(&campaign.path.join(relative));
+            store.warnings.remove(&path);
             store.writes += 1;
             return Ok(());
         }
@@ -1243,7 +1408,7 @@ impl Texts {
         Restore::Entry(undo, &campaign.path, relative)
             .put_back(|error| error.note_words(relative))
             .map(|warning| {
-                self.file_written(&campaign.path.join(relative), warning.as_deref());
+                self.file_written(&path, warning.as_deref());
                 self.store.borrow_mut().writes += 1;
             })
     }
@@ -1301,11 +1466,13 @@ impl Texts {
 
     /// A file move Splat made (`FileRename`) of the note `note`: its draft follows it.
     pub fn moved(&self, campaign: &Campaign, note: Option<Uuid>, to: &str) {
-        if let Some(note) = note
-            && let Some(text) = self.store.borrow_mut().find(campaign.id, note)
-        {
+        let Some(note) = note else { return };
+        let mut store = self.store.borrow_mut();
+        store.take_recent(campaign.id, note);
+        if let Some(text) = store.find(campaign.id, note) {
             text.relative = to.to_owned();
             text.draft.path = campaign.path.join(to);
+            text.check_access();
             if !text.draft.unsaved() {
                 text.draft.follow_disk();
             }
@@ -1374,11 +1541,24 @@ mod tests {
         fs::create_dir(path.parent().unwrap()).unwrap();
         let words = "**Deep** water by [[North Tower|the tower]].\n";
         fs::write(&path, format!("\u{feff}{words}")).unwrap();
+        let tower = "Notes/North Tower.md";
+        let tower_id = crate::world::note_id(tower);
+        let tower_path = dir.path().join(tower);
+        fs::write(&tower_path, "The beacon.").unwrap();
         let id = crate::world::note_id(relative);
         let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(id).unwrap()];
         let texts = Texts::new();
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
         let view = texts.view(&campaign, item, Place::World).unwrap();
+        fs::set_permissions(&path, original).unwrap();
+        assert!(
+            view.read_only.is_some() && !view.saved,
+            "opening warns before typing"
+        );
         assert_eq!(
             &*view.words, words,
             "the editor starts with the raw Markdown"
@@ -1411,12 +1591,35 @@ mod tests {
         restored.recover(&mut drafts, &campaign);
         let view = restored.view(&campaign, item, Place::Lookup).unwrap();
         assert_eq!(&*view.words, "My draft.");
-        assert!(matches!(view.state, TextState::Conflict { disk } if &*disk == "From disk."));
+        let TextState::Conflict { disk, seen_at } = view.state else {
+            panic!("an outside edit needs a choice");
+        };
+        assert_eq!(&*disk, "From disk.");
+        let first = view.snapshot.revision;
+        assert!(restored.same_conflict(campaign.id, id, seen_at, first));
+        assert!(!restored.same_conflict(campaign.id, id, seen_at.wrapping_sub(1), first));
+        restored.edited(campaign.id, id, Place::World, "My draft. More.");
+        assert!(!restored.same_conflict(campaign.id, id, seen_at, first));
+        let other = &index.items[index.position(tower_id).unwrap()];
+        restored.view(&campaign, other, Place::Lookup).unwrap();
+        restored.edited(campaign.id, tower_id, Place::Lookup, "The beacon is out.");
+        restored.save_pending();
+        assert_eq!(
+            fs::read_to_string(&tower_path).unwrap(),
+            "The beacon is out."
+        );
+        restored.recover(&mut drafts, &campaign);
+        drafts.restart();
+        let restored = Texts::new();
+        restored.recover(&mut drafts, &campaign);
+        let current = restored.view(&campaign, item, Place::Lookup).unwrap();
+        assert!(matches!(current.state, TextState::Conflict { .. }));
+        assert_eq!(&*current.words, "My draft. More.");
         assert_eq!(fs::read_to_string(&path).unwrap(), outside);
         let change = restored.overwrite(&campaign, id).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            format!("{head}My draft.")
+            format!("{head}My draft. More.")
         );
         change.undo(&restored, &campaign).unwrap();
         assert_eq!(
@@ -1451,6 +1654,27 @@ mod tests {
             format!("{head}Leaving."),
             "a read-only tile does not delay the last editor's save"
         );
+        assert!(observing.snapshot(campaign.id, id).is_none());
+        // The same path and ID under another campaign cannot claim the history.
+        observing.view(&other, item, Place::World).unwrap();
+        assert!(!observing.step(other.id, id, Place::World, true));
+        observing.view(&campaign, item, Place::World).unwrap();
+        assert!(observing.step(campaign.id, id, Place::World, true));
+        assert_eq!(
+            observing.words(campaign.id, id).as_deref(),
+            Some("From disk.")
+        );
+        observing.begin_draw();
+        observing.poll(Instant::now());
+        observing.view(&campaign, item, Place::Lookup).unwrap();
+        assert!(observing.step(campaign.id, id, Place::Lookup, false));
+        observing.begin_draw();
+        observing.poll(Instant::now());
+        // Even a properties-only change ends a parked typing history.
+        fs::write(&path, format!("{}Leaving.", head.replace("coast", "town"))).unwrap();
+        let view = observing.view(&campaign, item, Place::World).unwrap();
+        assert_eq!(&*view.words, "Leaving.");
+        assert!(!observing.step(campaign.id, id, Place::World, true));
         fs::write(&path, &outside).unwrap();
 
         // A missing tile knows only its path. A replacement can leave two drafts there.

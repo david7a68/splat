@@ -43,6 +43,8 @@ pub struct Kept {
 /// What a rename of links wrote, for its result and its Undo.
 pub struct LinkEdits {
     written: Vec<Written>,
+    /// Kept with the file count so the footer never scans the affected files.
+    canvases: usize,
     pub report: LinkReport,
     /// Files it changed that left its Undo (`check`), with why.
     left: Vec<Kept>,
@@ -129,7 +131,7 @@ impl PlannedEdits {
         Some(self.changes.remove(at).after)
     }
 
-    /// One file with its own format (the Timeline) supplies its own edit. It shares the
+    /// A file with its own format (the Timeline or a canvas) supplies its edit. It shares the
     /// same guarded write, refusal and Undo as a note.
     pub(crate) fn include(
         &mut self,
@@ -160,6 +162,7 @@ impl PlannedEdits {
     pub fn write(self, check: impl FnOnce() -> Result<(), String>) -> Result<LinkEdits, String> {
         let mut edits = LinkEdits {
             written: Vec::new(),
+            canvases: 0,
             report: LinkReport {
                 kept: self.kept,
                 ..Default::default()
@@ -171,6 +174,7 @@ impl PlannedEdits {
             match write(&change.root, &change.path, &change.before, &change.after) {
                 Ok(undo) => {
                     edits.report.warn(&change.path, undo.act().warning());
+                    edits.canvases += usize::from(change.path.ends_with(".canvas"));
                     edits.written.push(Written {
                         root: change.root,
                         path: change.path,
@@ -421,6 +425,10 @@ impl LinkEdits {
         self.written.len()
     }
 
+    pub(crate) fn canvases(&self) -> usize {
+        self.canvases
+    }
+
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.written.iter().map(|file| file.path.as_str())
     }
@@ -446,6 +454,7 @@ impl LinkEdits {
                 && crate::library::note_path_changed(&file.root, &file.path);
             let holds = !invalid && !event.ends(file.undo.act());
             if !holds {
+                self.canvases -= usize::from(file.path.ends_with(".canvas"));
                 self.left.push(Kept {
                     path: file.path.clone(),
                     reason: LEFT_UNDO.to_owned(),

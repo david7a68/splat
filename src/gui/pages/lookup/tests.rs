@@ -1007,6 +1007,17 @@ fn nothing_found_offers_new_entries() {
             "a filtered search never offers to create a note named {query:?}"
         );
     }
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Twilight Guild");
+    shell.type_in("Place for new note", "Qorvax Pier");
+    shell.press("enter");
+    shell.choose_menu("Create by type", "Create organization");
+    let guild = shell
+        .campaign()
+        .path
+        .join("Organizations/Twilight Guild.md");
+    let created = std::fs::read_to_string(guild).unwrap();
+    assert!(created.contains("splat_type: organization"));
+    assert!(created.contains("Qorvax Pier"));
     // Even a long name leaves both actions on one line. Each keeps its full accessible name.
     let mut shell = Shell::with_size(
         "lookup-new",
@@ -1091,12 +1102,21 @@ fn nothing_found_offers_new_entries() {
     });
     shell.click(&undo);
     assert!(!path.exists());
+    world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
+    shell.reload_index(None);
     shell.click(crate::lookup::SEARCH_NAME);
     shell.replace_in(crate::lookup::SEARCH_NAME, "goblin");
     shell.click_through(&["Clear", "Generate NPC"]);
+    shell.type_in("Place for new note", "Moor");
+    shell.press("enter");
     shell.replace_in("NPC name", "Moor Warden");
     shell.press("ctrl-s");
     assert!(campaign.path.join("NPCs/Moor Warden.md").exists());
+    assert!(
+        std::fs::read_to_string(campaign.path.join("NPCs/Moor Warden.md"))
+            .unwrap()
+            .contains("Places/Moor")
+    );
 }
 
 /// A World entry of `kind` at `path` in the open campaign.

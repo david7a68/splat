@@ -53,6 +53,19 @@ impl UseTarget {
         targets
     }
 
+    /// A relative wiki link names only the file at the resolved path.
+    /// Its heading and display words do not name other notes.
+    fn in_folder(target: &str, folder: &str) -> Vec<Self> {
+        if let Some(link) = RelativePath::wiki(LinkText::of(target).name) {
+            return link
+                .placed(folder)
+                .into_iter()
+                .map(|path| Self::Name(super::links::fold(&path)))
+                .collect();
+        }
+        Self::of_link(target)
+    }
+
     /// Every target that opens `entry`: its id, its key, and its names (`links::names_of`).
     pub fn of_entry(entry: &Entry) -> Vec<Self> {
         let mut targets = vec![Self::Id(entry.id)];
@@ -78,12 +91,16 @@ pub fn world_references(world: &Value) -> impl Iterator<Item = &Value> {
 
 /// The readable text of a World reference. A stored id or key can accompany a link.
 pub fn world_targets(value: &Value) -> Vec<UseTarget> {
+    world_targets_in(value, "")
+}
+
+fn world_targets_in(value: &Value, folder: &str) -> Vec<UseTarget> {
     let mut targets = Vec::new();
     if let Some(raw) = value.as_str().or_else(|| value.get("link")?.as_str()) {
         let inside = raw
             .strip_prefix("[[")
             .and_then(|link| link.strip_suffix("]]"));
-        targets.extend(UseTarget::of_link(inside.unwrap_or(raw)));
+        targets.extend(UseTarget::in_folder(inside.unwrap_or(raw), folder));
     }
     if let Some(id) = value
         .get("id")
@@ -105,7 +122,7 @@ pub fn world_targets(value: &Value) -> Vec<UseTarget> {
 pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget> {
     let mut targets: Vec<UseTarget> = visible_links(text)
         .iter()
-        .flat_map(|target| UseTarget::of_link(target))
+        .flat_map(|target| UseTarget::in_folder(target, folder))
         .collect();
     let mut destinations = markdown_destinations(text);
     // The reader also accepts whitespace, balanced parentheses and
@@ -123,7 +140,7 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
     }
     for destination in destinations {
         if let Some(note) = destination.strip_prefix(NOTE_LINK) {
-            targets.extend(UseTarget::of_link(note));
+            targets.extend(UseTarget::in_folder(note, folder));
             continue;
         }
         let Some(link) = RelativePath::of(&destination) else {
@@ -146,13 +163,16 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         Some(Requirements::Unknown(_)) => targets.push(UseTarget::Anything),
         None => {}
     }
-    if let Some(world) = entry.and_then(|entry| entry.fields.get("splat_world")) {
-        targets.extend(world_references(world).flat_map(world_targets));
+    if let Some(entry) = entry
+        && let Some(world) = entry.fields.get("splat_world")
+    {
+        let folder = entry.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        targets.extend(world_references(world).flat_map(|value| world_targets_in(value, folder)));
         // A YAML value can spell a link with escapes, invisible to the raw text scan.
         if let Some(relationships) = world.get("relationships").and_then(Value::as_sequence) {
             for words in relationships.iter().filter_map(Value::as_str) {
                 for (_, inside) in link_spans(words, "[[") {
-                    targets.extend(UseTarget::of_link(inside));
+                    targets.extend(UseTarget::in_folder(inside, folder));
                 }
             }
         }
@@ -326,5 +346,17 @@ mod tests {
         assert!(targets.contains(&UseTarget::Name("ash wolf".into())));
         assert!(targets.contains(&UseTarget::Name("caves/den".into())));
         assert!(!targets.contains(&UseTarget::Name("hidden".into())));
+        let targets = of_file(
+            "[[../Places/Old Ford#^ford|crossing]] ![[./Guard.md]] [[../../Outside]]",
+            "Notes",
+            None,
+        );
+        assert_eq!(
+            targets,
+            [
+                UseTarget::Name("notes/guard".into()),
+                UseTarget::Name("places/old ford".into())
+            ]
+        );
     }
 }

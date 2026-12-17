@@ -59,7 +59,7 @@ impl Input {
 
     /// As for the Reader's matches, visit only the rows on screen. Each match's
     /// source range can include markup between its words.
-    pub(super) fn tint(
+    pub(in crate::gui::kit) fn tint(
         &self,
         found: &[Match],
         clip: Bounds<Pixels>,

@@ -20,8 +20,8 @@
 //!   another; the body's scroll place starts at the top for it.
 //! - **A wrong reference stops only this tile**: a note that is gone, a heading that is not
 //!   there (`Add the heading`, a text step of the note, only when the note's reading then finds
-//!   it), a section with no words yet (`Write here`), a World note that changed on disk under
-//!   unsaved words. A session conflict stops saving while its tiles keep the draft open.
+//!   it), a section with no words yet (`Write here`). A conflict stops saving while a tile
+//!   that has the keyboard keeps its draft open.
 //! - **Keys.** Enter on the tile acts on its state (`Add the heading`, `Write here`); Ctrl+J
 //!   gives the keyboard to the first section tile on this session's note (`take_keyboard`);
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
@@ -291,17 +291,23 @@ enum Source {
         headings: SharedHeadings,
         /// The note's name, for a tile on a note by its path.
         name: Option<String>,
-        failed: Option<String>,
+        notice: Option<Notice>,
     },
     /// Plain campaign notes can have a live draft, but only a reader edits it.
     Read {
         file: NoteFile,
         name: String,
         words: ReadWords,
-        failed: Option<String>,
+        notice: Option<Notice>,
     },
     /// No note to show: what is wrong, by name, with recovery actions.
     Stop(Stop),
+}
+
+enum Notice {
+    Failed(String),
+    ReadOnly(&'static str),
+    Conflict(NoteFile, String),
 }
 
 enum ReadWords {
@@ -390,6 +396,35 @@ enum Stop {
 /// one file. Each step reads a cache made once per change: the played session, the index's map
 /// of paths, the session notes' map of ids, the draft's headings.
 fn source(root: &mut SplatRoot, target: &Target) -> Source {
+    source_while_writing(root, target, None)
+}
+
+/// A conflict blocks starting a second editor. Preserve the active editor
+/// only while it still addresses the same campaign, note and heading.
+fn writing(
+    root: &SplatRoot,
+    key: &TabKey,
+    section: &Section,
+    window: &Window,
+    cx: &gpui::App,
+) -> Option<NoteDraft> {
+    let ((draft, heading), handle) = root
+        .pages
+        .screen
+        .tab_if(key)?
+        .kind
+        .section
+        .editor
+        .as_ref()?
+        .parts();
+    (heading == &section.heading && handle.focused(window, cx)).then_some(*draft)
+}
+
+fn source_while_writing(
+    root: &mut SplatRoot,
+    target: &Target,
+    writing: Option<NoteDraft>,
+) -> Source {
     match target {
         Target::ThisSession if root.pages.screen.mode.last().arranging() => {
             // Opening the live editor here would also change Prep's selection and end its Undo.
@@ -467,13 +502,21 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
                     file,
                     name,
                     words: ReadWords::Indexed { index, at },
-                    failed: None,
+                    notice: None,
                 };
             };
-            let failed = match view.state {
+            let draft = NoteDraft::World {
+                campaign: campaign.id,
+                id: file.id(),
+            };
+            let notice = match view.state {
+                TextState::Conflict { .. } if editable && writing == Some(draft) => {
+                    Some(Notice::Conflict(file.clone(), name.clone()))
+                }
                 TextState::Conflict { .. } => return Source::Stop(Stop::WorldConflict(file, name)),
                 TextState::Missing => return Source::Stop(Stop::NoFile(file.path().to_owned())),
-                TextState::Failed(reason) => Some(reason),
+                TextState::Failed(reason) => Some(Notice::Failed(reason)),
+                TextState::Writing if editable => view.read_only.map(Notice::ReadOnly),
                 TextState::Writing => None,
             };
             if !editable {
@@ -481,18 +524,15 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
                     file,
                     name,
                     words: ReadWords::Live(view.snapshot),
-                    failed,
+                    notice,
                 };
             }
             Source::Draft {
-                draft: NoteDraft::World {
-                    campaign: campaign.id,
-                    id: file.id(),
-                },
+                draft,
                 headings: view.snapshot.headings(),
                 snapshot: view.snapshot,
                 name: Some(name),
-                failed,
+                notice,
             }
         }
     }
@@ -518,7 +558,7 @@ fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> 
             snapshot,
             headings,
             name,
-            failed: None,
+            notice: None,
         },
         None => Source::Stop(Stop::NoNote),
     }
@@ -1004,15 +1044,16 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let mut current = source(root, &section.target);
+    let active = writing(root, &room.key, section, window, cx);
+    let mut current = source_while_writing(root, &section.target, active);
     // A composition still shows the preceding note until it lands.
     let held_elsewhere = root.pages.screen.composing.as_ref().is_some_and(|held| {
         held.key == room.key
             && !matches!(&current, Source::Draft { draft, .. } if *draft == held.draft)
     });
-    let failed = match &mut current {
+    let notice = match &mut current {
         _ if held_elsewhere => None,
-        Source::Draft { failed, .. } | Source::Read { failed, .. } => failed.take(),
+        Source::Draft { notice, .. } | Source::Read { notice, .. } => notice.take(),
         _ => None,
     };
     let state = body_state(root, current, &room.key, section, window, cx);
@@ -1166,7 +1207,7 @@ pub(super) fn view(
             heading,
         } => editing(root, room, (draft, snapshot, name, heading), window, cx),
     };
-    if populated && !room.arranging {
+    if populated && !room.arranging && !matches!(notice, Some(Notice::Conflict(..))) {
         let from = room.key.clone();
         let target = section.clone();
         let name = "Open note";
@@ -1238,18 +1279,36 @@ pub(super) fn view(
         );
     }
     if !room.arranging
-        && let Some(reason) = failed
+        && let Some(notice) = notice
     {
-        let retry = if populated && draft.is_some() {
-            "Retry with Ctrl+S in the note."
-        } else {
-            "Retry with Ctrl+S in World or Lookup."
+        let message = match notice {
+            Notice::Conflict(file, name) => {
+                view.warning = Some(format!("“{name}” changed on disk.").into());
+                let review = stopped(root, &room.key, Stop::WorldConflict(file, name), cx);
+                super::super::tile::body(review.body)
+            }
+            Notice::ReadOnly(words) => {
+                view.warning = Some(words.into());
+                kit::Message::new(kit::Tone::Warning, words)
+                    .small()
+                    .into_any_element()
+            }
+            Notice::Failed(reason) => {
+                let retry = if populated && draft.is_some() {
+                    "Retry with Ctrl+S in the note."
+                } else {
+                    "Retry with Ctrl+S in World or Lookup."
+                };
+                let words: SharedString = format!("{reason} {retry}").into();
+                view.warning = Some(words.clone());
+                kit::Message::new(kit::Tone::Error, words)
+                    .small()
+                    .into_any_element()
+            }
         };
-        let words: SharedString = format!("{reason} {retry}").into();
-        view.warning = Some(words.clone());
         view.body = Body::Content(
             kit::v_flex()
-                .child(kit::Message::new(kit::Tone::Error, words).small())
+                .child(message)
                 .child(super::super::tile::body(view.body))
                 .into_any_element(),
         );
@@ -1734,17 +1793,13 @@ pub(in crate::gui::pages::screen) fn save_key(
             continue;
         };
         let key = key.tab_key(tab);
-        let Source::Draft { draft, .. } = source(root, &section.target) else {
+        let Some(active) = writing(root, &key, section, window, cx) else {
             continue;
         };
-        let now = (draft, section.heading.clone());
-        let focused = root
-            .pages
-            .screen
-            .tab_if(&key)
-            .and_then(|state| state.kind.section.editor.as_ref()?.get(&now))
-            .is_some_and(|handle| handle.focused(window, cx));
-        if focused {
+        if let Source::Draft { draft, .. } =
+            source_while_writing(root, &section.target, Some(active))
+            && draft == active
+        {
             draft.save(root);
             return true;
         }

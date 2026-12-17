@@ -189,6 +189,22 @@ impl Places {
         None
     }
 
+    /// A measured list shifted its scroll position with a splice. Move the
+    /// cached row number by the same amount, so even a fold well above the
+    /// viewport needs no search. If the row vanished, keep the new top.
+    pub fn splice(&mut self, key: &PlaceKey, removed: std::ops::Range<usize>, inserted: usize) {
+        if self.shown.get(key.list) != Some(key) {
+            return;
+        }
+        if let Some((anchor, _)) = self.kept.get_mut(key) {
+            if removed.contains(&anchor.index) {
+                self.kept.remove(key);
+            } else if removed.end <= anchor.index {
+                anchor.index = anchor.index - removed.len() + inserted;
+            }
+        }
+    }
+
     /// The page built the list `key` again (a virtual list's rows spliced anew, which moves it
     /// to its top): its next `keep` brings back its kept place as a return does.
     pub fn rebuilt(&mut self, key: &PlaceKey) {
@@ -353,6 +369,38 @@ mod tests {
             "a quiet frame asked for {} rows",
             asked.get()
         );
+    }
+
+    #[test]
+    fn a_measured_branch_moves_the_anchor_without_searching() {
+        let mut places = Places::default();
+        let key = PlaceKey::new("tree", None);
+        let scroll = Rows::default();
+        let mut ids: Vec<_> = (0..20_000).collect();
+        keep(&mut places, &key, &scroll, &ids);
+        scroll.top.set(190_003.0);
+        keep(&mut places, &key, &scroll, &ids);
+        // GPUI moves the scroll anchor with each splice, including a removal
+        // that hides the top row itself.
+        for (removed, inserted, top) in [
+            (1..101, 0, 189_003.),
+            (1..1, 100, 190_003.),
+            (19_000..19_002, 0, 190_000.),
+        ] {
+            places.splice(&key, removed.clone(), inserted);
+            ids.splice(removed, 1..1 + inserted as u32);
+            scroll.top.set(top);
+            let before = keys_made();
+            keep(&mut places, &key, &scroll, &ids);
+            assert!(
+                (1..=2).contains(&(keys_made() - before)),
+                "only the anchor and the top row"
+            );
+            let anchor = places.place(&key).unwrap().anchor;
+            assert_eq!(anchor.index, (top / 10.) as usize);
+            assert_eq!(anchor.within, top % 10.);
+            assert_eq!(anchor.row, RowKey::of(&ids[anchor.index]));
+        }
     }
 
     #[test]

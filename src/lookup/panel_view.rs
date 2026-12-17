@@ -177,11 +177,12 @@ impl Lookup {
         let answer = match answer.try_recv() {
             Ok(hits) => hits,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                source
-                    .clone()
-                    .matches(self.query.trim().to_lowercase(), Vec::new(), false, "")
-            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => source.clone().matches(
+                self.query.trim().to_lowercase(),
+                Default::default(),
+                false,
+                "",
+            ),
         };
         self.keep_matches(answer);
     }
@@ -201,7 +202,7 @@ impl Lookup {
                     if self.written.get(at)?.place != *place {
                         return None;
                     }
-                    hits.iter().position(|hit| *hit == Hit::Written(at))
+                    hits.iter().position(|hit| hit == Hit::Written(at))
                 }
                 ResultAddress::Entry(file) => {
                     let index = self.index.as_ref()?;
@@ -209,7 +210,7 @@ impl Lookup {
                     if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
                         return None;
                     }
-                    hits.iter().position(|hit| match *hit {
+                    hits.iter().position(|hit| match hit {
                         Hit::Entry(pos) => {
                             pos == at
                                 && (file.heading.is_none() || index.target_of(at).1 == file.heading)
@@ -233,13 +234,13 @@ impl Lookup {
 
     /// Save the address only once, when the DM or a new search opens a row.
     pub(super) fn remember_result(&mut self, row: usize) {
-        let Some(hit) = self.hits().get(row) else {
+        let Some(hit) = self.query.matches().and_then(|found| found.hits.get(row)) else {
             return;
         };
         let Some(result) = (match hit {
             Hit::Written(at) => self
                 .written
-                .get(*at)
+                .get(at)
                 .map(|note| ResultAddress::Written(note.place.clone())),
             _ => self.result_file(row).map(ResultAddress::Entry),
         }) else {
@@ -254,13 +255,9 @@ impl Lookup {
         });
     }
 
-    fn hits(&self) -> &[Hit] {
-        self.query.matches().map_or(&[], |found| &found.hits)
-    }
-
     /// How many matches the words found.
     pub fn match_count(&self) -> usize {
-        self.hits().len()
+        self.query.matches().map_or(0, |found| found.hits.len())
     }
 
     /// The text search has not yet returned, even if the previous result list was closed.
@@ -276,11 +273,11 @@ impl Lookup {
     /// Even a sole entry can be dragged or copied from its row. A written result
     /// already on screen has no further action on its row.
     pub fn offers_results(&self) -> bool {
-        let only_open =
-            matches!(self.hits(), [Hit::Written(only)] if self.reading_written == Some(*only));
+        let only_open = self.match_count() == 1
+            && matches!(self.query.matches().and_then(|found| found.hits.get(0)), Some(Hit::Written(only)) if self.reading_written == Some(only));
         self.index.is_some()
             && !self.query.trim().is_empty()
-            && !self.hits().is_empty()
+            && self.match_count() != 0
             && !only_open
             && !self.results_open
             && (self.current.is_some() || self.reading_written.is_some())
@@ -302,7 +299,9 @@ impl Lookup {
 
     /// Enter in the field: the reader keeps the view.
     pub fn close_results(&mut self) {
-        if self.hits().is_empty() {
+        if self.match_count() == 0
+            || self.highlight.is_none() && self.query.matches().is_some_and(|found| found.ambiguous)
+        {
             return;
         }
         self.typed_shown = false;
@@ -324,7 +323,7 @@ impl Lookup {
         if self.index.is_none() {
             return 0;
         }
-        rows_shown(self.hits().len(), self.show_all)
+        rows_shown(self.match_count(), self.show_all)
     }
 
     /// One row of the list, by its place in it.
@@ -334,20 +333,8 @@ impl Lookup {
         }
         let found = self.query.matches()?;
         let index = &found.source.index;
-        let hit = *found.hits.get(row)?;
-        let line = found
-            .lines
-            .borrow_mut()
-            .entry(row)
-            .or_insert_with(|| match hit {
-                Hit::Entry(position) => index.match_line(position, &found.terms),
-                Hit::Heading(..) => None,
-                Hit::Written(at) => crate::matching::match_line(
-                    found.source.written[at].visible_words().lines(),
-                    &found.terms,
-                ),
-            })
-            .clone();
+        let hit = found.hits.get(row)?;
+        let line = found.excerpt(row).map(|(words, _)| words);
         let terms = found.terms.clone();
         Some(match hit {
             Hit::Entry(position) => {
@@ -357,8 +344,12 @@ impl Lookup {
                     detail: {
                         // The line under the title holds the words that matched, so the first line
                         // drops the page's summary rather than say its words twice.
-                        let detail = index.result_detail(position);
-                        let summary = index.items[position].summary();
+                        let item = &index.items[position];
+                        let mut detail = index.result_detail(position);
+                        if found.ambiguous && item.in_world() && !item.duplicate_identity {
+                            detail = format!("{} · {detail}", item.entry.path);
+                        }
+                        let summary = item.summary();
                         match line
                             .is_some()
                             .then(|| detail.strip_suffix(summary))
@@ -415,7 +406,7 @@ impl Lookup {
 
     /// `Show all N` is there: more matches than rows.
     pub fn more_results(&self) -> bool {
-        rows_shown(self.hits().len(), self.show_all) < self.hits().len()
+        rows_shown(self.match_count(), self.show_all) < self.match_count()
     }
 
     /// `Show all N`.
@@ -441,7 +432,7 @@ impl Lookup {
 
     /// Row `row`'s match, as the list's keys know it.
     pub fn result_id(&self, row: usize) -> Option<String> {
-        let hit = self.hits().get(row)?;
+        let hit = self.query.matches().and_then(|found| found.hits.get(row))?;
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
@@ -451,10 +442,10 @@ impl Lookup {
         let found = self.query.matches()?;
         let index = &found.source.index;
         match found.hits.get(row)? {
-            Hit::Entry(position) if row < self.result_count() => index.entry_file(*position),
+            Hit::Entry(position) if row < self.result_count() => index.entry_file(position),
             Hit::Heading(at, n) if row < self.result_count() => Some(crate::lookup::EntryFile {
-                heading: Some(index.items[*at].headings.get(*n)?.clone()),
-                ..index.entry_file(*at)?
+                heading: Some(index.items[at].headings.get(n)?.clone()),
+                ..index.entry_file(at)?
             }),
             _ => None,
         }
@@ -544,7 +535,15 @@ impl Lookup {
             && !self.held.is_held()
     }
 
-    /// `New NPC “…”` (`kind` `npc`) or `New location “…”` (`location`).
+    pub fn search_place(&self) -> Option<&world::SuggestedPlace> {
+        self.query.place.as_ref()
+    }
+
+    pub fn set_search_place(&mut self, place: Option<world::SuggestedPlace>) {
+        self.query.place = place;
+    }
+
+    /// The search words and place belong to this creation only.
     pub fn create_named(
         &mut self,
         kind: &world::WorldType,
@@ -553,17 +552,27 @@ impl Lookup {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
-        let made = world::create_placed(&campaign, self.index.as_deref(), None, &name, kind, "");
-        self.made(made.map(|made| creations.record(&campaign, made, None)));
+        let made = world::create_placed(
+            &campaign,
+            self.index.as_deref(),
+            self.search_place(),
+            &name,
+            kind,
+            "",
+        );
+        self.made(made.map(|made| {
+            let change = super::Changed::note(campaign.id, &made.relative);
+            (creations.record(&campaign, made, None), change)
+        }));
     }
 
-    fn made(&mut self, made: Result<Uuid, String>) {
+    fn made(&mut self, made: Result<(Uuid, super::Changed), String>) {
         match made {
-            Ok(id) => {
+            Ok((id, change)) => {
                 self.create_error = None;
                 self.query.clear();
                 self.results_open = false;
-                self.refresh();
+                self.files_written(change);
                 self.waiting_for = Some(super::WaitingFor::Id(id));
                 self.reader.focus_new_text(id);
             }
@@ -584,6 +593,7 @@ impl Lookup {
             Ok(npc) => {
                 let card = super::GeneratedCard {
                     campaign: campaign.id,
+                    place: None,
                     npc,
                     sources: tables.sources,
                     problems: tables.problems,
@@ -653,6 +663,16 @@ impl Lookup {
         }
     }
 
+    pub fn generated_place(&self) -> Option<&world::SuggestedPlace> {
+        self.held.card()?.place.as_deref()
+    }
+
+    pub fn set_generated_place(&mut self, place: Option<world::SuggestedPlace>) {
+        if self.generated_on_screen() {
+            self.held.set_place(place);
+        }
+    }
+
     /// `Save` on the card.
     pub fn save_generated(&mut self, creations: &mut world::creation::Creations) {
         let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
@@ -661,18 +681,20 @@ impl Lookup {
         let made = world::create_placed(
             &campaign,
             self.index.as_deref(),
-            None,
+            self.generated_place(),
             &npc.name,
             &world::WorldType::NPC,
             &npc.details(),
         );
         let result = made.map(|made| {
             let card = self.held.end(super::HeldEnd::Saved);
-            creations.record(
+            let change = super::Changed::note(campaign.id, &made.relative);
+            let id = creations.record(
                 &campaign,
                 made,
                 card.map(world::creation::SavedCard::Lookup),
-            )
+            );
+            (id, change)
         });
         self.made(result);
     }

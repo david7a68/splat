@@ -194,15 +194,6 @@ impl Rename {
         let to = renamed_path(&self.note.path, name)
             .filter(|_| !name.chars().any(char::is_control))
             .ok_or_else(|| "Choose a name that can be a new file name.".to_owned())?;
-        let sessions = index
-            .timeline_folder
-            .clone()
-            .unwrap_or_else(|| self.note.root.join(crate::session_notes::DEFAULT_FOLDER));
-        if super::timeline_at(&self.note.root.join(&to), &sessions)
-            || to.eq_ignore_ascii_case(splat_campaign::trackers::ledger::FILE)
-        {
-            return Err(format!("{to} is reserved. Choose another name."));
-        }
         if let Some(reason) = super::entry_path_problem(index, &to) {
             return Err(reason);
         }
@@ -210,8 +201,14 @@ impl Rename {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OldName {
+    Drop,
+    KeepAlias,
+}
+
 enum Action {
-    Rename(Rename),
+    Rename(Rename, OldName),
     Delete(Note),
     Restore(Note, Ticket, Target),
 }
@@ -219,7 +216,7 @@ enum Action {
 impl Action {
     fn note(&self) -> &Note {
         match self {
-            Self::Rename(form) => &form.note,
+            Self::Rename(form, _) => &form.note,
             Self::Delete(note) | Self::Restore(note, ..) => note,
         }
     }
@@ -247,14 +244,14 @@ impl Plan {
         let item = note.current(&fresh)?;
         let target = Target::of(&item.entry, &fresh);
         let plan = match action {
-            Action::Rename(form) => {
+            Action::Rename(form, old_name) => {
                 let to = form.path(&fresh)?;
                 let folder = fresh
                     .timeline_folder
                     .clone()
                     .unwrap_or_else(|| campaign.path.join(crate::session_notes::DEFAULT_FOLDER));
                 target.check_place(&folder, Some(&note.name))?;
-                let plan = FileRename::plan_name(campaign, item, &to, &fresh)?;
+                let plan = FileRename::plan_name(campaign, item, &to, &fresh, *old_name)?;
                 if crate::lookup::text_hash(plan.seen()) != note.seen {
                     return Err(note.changed().into());
                 }
@@ -299,7 +296,7 @@ pub struct Files {
 pub enum Change {
     Deleted(Uuid),
     Renamed { from: Uuid, to: Uuid },
-    Restored(Uuid),
+    Restored(Uuid, String),
 }
 
 impl Files {
@@ -376,11 +373,20 @@ impl Files {
     }
 
     pub fn submit(&mut self, index: Arc<ContentIndex>, ctx: &StateContext) {
+        self.submit_rename(index, ctx, OldName::Drop);
+    }
+
+    pub fn submit_rename(
+        &mut self,
+        index: Arc<ContentIndex>,
+        ctx: &StateContext,
+        old_name: OldName,
+    ) {
         if self.checking() || self.form().is_none_or(|form| form.path(&index).is_err()) {
             return;
         }
         if let State::Editing(form, _) = std::mem::take(&mut self.state) {
-            self.start(Action::Rename(form), index, ctx);
+            self.start(Action::Rename(form, old_name), index, ctx);
         }
     }
 
@@ -397,7 +403,7 @@ impl Files {
         self.state = State::Checking {
             note,
             rename: match &action {
-                Action::Rename(form) => Some(form.clone()),
+                Action::Rename(form, _) => Some(form.clone()),
                 _ => None,
             },
             answer: ctx.background(move || {
@@ -659,13 +665,13 @@ impl Files {
                     match result {
                         Ok((_, warning)) => {
                             world.held.texts.file_written(&path, warning.as_deref());
-                            Ok(Change::Restored(note.id))
+                            Ok(Change::Restored(note.id, note.path))
                         }
                         Err(results::ByTicket::Failed(reason)) => Err(reason),
                         Err(results::ByTicket::Gone) => Err(note.changed()),
                     }
                 }
-                (Action::Rename(form), Plan::Rename(plan, _)) => {
+                (Action::Rename(form, _), Plan::Rename(plan, _)) => {
                     let note = form.note;
                     if world
                         .held
@@ -703,7 +709,7 @@ impl Files {
             Ok(change) => {
                 self.state = State::Idle;
                 self.discarded.owner_changed(&note.owner());
-                if !matches!(change, Change::Restored(_))
+                if !matches!(change, Change::Restored(..))
                     && let Some(owner) = index
                         .and_then(|index| note.current(index).ok())
                         .and_then(|item| NoteOwner::of(item, campaign))
@@ -729,6 +735,7 @@ impl FileRename {
         item: &Item,
         to: &str,
         index: &ContentIndex,
+        old_name: OldName,
     ) -> Result<RenamePlan, String> {
         let mut plan = Self::plan_move(campaign, (&item.entry.path, to), index, true)?;
         let name = super::path_and_stem(to).1;
@@ -758,6 +765,9 @@ impl FileRename {
                     item.entry.path
                 ));
             }
+        }
+        if old_name == OldName::KeepAlias {
+            after = super::fields::keep_alias(&after, &item.entry.name)?;
         }
         plan.retitled = Some(after);
         Ok(plan)
@@ -961,10 +971,63 @@ mod tests {
         assert_eq!(fs::read_to_string(case.path()).unwrap(), "Different words");
         fs::remove_file(case.path()).unwrap();
         case.start_undo();
-        assert!(matches!(case.finish(), Some(Change::Restored(_))));
+        assert!(matches!(case.finish(), Some(Change::Restored(..))));
         assert_eq!(fs::read_to_string(case.path()).unwrap(), case.bytes);
         assert_eq!(fs::read_to_string(other).unwrap(), "B changed.");
         assert_eq!(fs::read_to_string(sibling).unwrap(), "A different note");
+    }
+
+    #[test]
+    fn rename_updates_only_matching_cards_and_guards_each_board_through_undo() {
+        let case = Case::new(&WorldType::NPC);
+        let folder = case.campaign.path.join("Canvases");
+        fs::create_dir(&folder).unwrap();
+        let from = &case.note.path;
+        let to = from.replace("Rok.md", "Rook.md");
+        let board = |file: &str| {
+            format!(
+                r#"{{"nodes":[
+                {{"type":"file","id":"a","x":10,"y":11,"width":220,"height":200,"file":"{file}","splatNoteId":"{}"}},
+                {{"type":"file","id":"b","x":30,"y":42,"width":260,"height":210,"file":"{file}"}},
+                {{"type":"file","id":"c","x":5,"y":77,"width":240,"height":230,"file":"{from}","splatNoteId":"00000000-0000-0000-0000-000000000099"}}
+              ],"edges":[{{"id":"q","fromNode":"a","toNode":"b","label":"{from}"}}],"extra":1.00}}"#,
+                case.note.id
+            )
+        };
+        let original = board(from);
+        let changed = board(&to);
+        let river = folder.join("River.canvas");
+        let quay = folder.join("Quay.canvas");
+        let pier = folder.join("Pier.canvas");
+        let other = folder.join("Other.canvas");
+        for path in [&river, &quay, &pier] {
+            fs::write(path, &original).unwrap();
+        }
+        fs::write(&other, "{}").unwrap();
+        let plan = FileRename::plan(&case.campaign, (from, &to), &case.index).unwrap();
+        fs::write(&pier, r#"{"nodes":[]}"#).unwrap();
+        let rename = FileRename::write(case.world.texts(), &case.campaign, plan).unwrap();
+        assert_eq!(fs::read_to_string(&river).unwrap(), changed);
+        assert_eq!(fs::read_to_string(&quay).unwrap(), changed);
+        assert_eq!(fs::read_to_string(&pier).unwrap(), r#"{"nodes":[]}"#);
+        assert!(rename.message().contains("Pier.canvas"));
+        fs::write(&other, r#"{"title":"Leave me alone"}"#).unwrap();
+        fs::write(&quay, r#"{"title":"From sync"}"#).unwrap();
+        let warning = rename
+            .undo(case.world.texts(), &case.campaign)
+            .unwrap()
+            .unwrap();
+        assert!(warning.contains("Quay.canvas"), "{warning}");
+        assert_eq!(fs::read_to_string(&river).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(&quay).unwrap(),
+            r#"{"title":"From sync"}"#
+        );
+        assert_eq!(
+            fs::read_to_string(&other).unwrap(),
+            r#"{"title":"Leave me alone"}"#
+        );
+        assert_eq!(fs::read_to_string(case.path()).unwrap(), case.bytes);
     }
 
     #[test]
@@ -1034,7 +1097,8 @@ mod tests {
             assert_eq!(fs::read_to_string(&link).unwrap(), before);
             fs::remove_file(&new).unwrap();
             case.files.rename(case.note.clone(), case.world.texts());
-            case.files.submit(case.index.clone(), &StateContext::new());
+            case.files
+                .submit_rename(case.index.clone(), &StateContext::new(), OldName::KeepAlias);
             splat_campaign::file_batch::fail_folder_sync(true);
             let Some(Change::Renamed { from, to }) = case.finish() else {
                 panic!("{:?}", case.files.error(case.campaign.id));
@@ -1052,6 +1116,10 @@ mod tests {
             let index = ContentIndex::load(&[], Some(&case.campaign)).unwrap();
             let item = &index.items[index.position(to).unwrap()];
             assert_eq!(item.entry.name, "Rook");
+            assert_eq!(
+                crate::world::aliases(&item.entry),
+                [case.note.name.as_str()]
+            );
             let owner = NoteOwner::of(item, &case.campaign).unwrap();
             let ticket = case
                 .world
@@ -1067,6 +1135,7 @@ mod tests {
                 },
                 Some(to),
                 &case.campaign,
+                None,
             );
             let written = match effect {
                 Some(crate::world::model::Effect::Copy(words)) => words,

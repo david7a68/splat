@@ -229,6 +229,8 @@ pub struct SplatRoot {
     state_retry: Option<StateRetry>,
     /// This window's Back and Forward (`places`), for the session of the app only.
     pub(crate) places: crate::places::Places,
+    /// Per-window keyboard destinations for page changes and the Lookup panel.
+    keyboard: places::Keyboard,
     /// This window's size and place now, and the other windows' as last saved.
     windows: std::collections::BTreeMap<String, crate::ui_state::WindowPlace>,
     /// The title this window shows (`window_title`), set only when it changes.
@@ -270,6 +272,7 @@ impl SplatRoot {
             copied_draft: None,
             state_retry: None,
             places: Default::default(),
+            keyboard: Default::default(),
             windows: saved.windows.clone(),
             title: String::new(),
             reported: None,
@@ -1196,6 +1199,7 @@ fn begin_kit_frame(cards: &kit::link_card::Owner, window: &mut Window, cx: &mut 
 fn window_surface() -> gpui::Div {
     let c = colors();
     div()
+        .capture_any_mouse_down(|_, window, cx| kit::pane_step::before_press(window, cx))
         .relative()
         .size_full()
         .bg(c.page)
@@ -1217,6 +1221,7 @@ impl Render for SplatRoot {
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         self.place_lookup(window, cx);
+        places::keyboard(self, window, cx);
         // The one observer of the window's focus: a key that moved it brings the control with
         // the keyboard into view in this frame (`kit::focus`).
         kit::focus::note_focus(window, cx);

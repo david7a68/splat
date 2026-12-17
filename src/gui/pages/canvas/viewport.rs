@@ -27,11 +27,16 @@ pub(super) struct State {
     gesture: kit::scroll::Gesture,
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<String>,
-    keyboard: Option<String>,
+    keyboard: Option<Focus>,
     grab: Point<Pixels>,
     motion: Motion,
     menu_at: Point<Pixels>,
     hand: Rc<Cell<Option<Point<Pixels>>>>,
+}
+
+enum Focus {
+    Add,
+    Card(String),
 }
 
 impl State {
@@ -64,13 +69,63 @@ impl State {
     }
 
     pub(super) fn resume(&mut self, id: &str) {
-        self.keyboard = Some(id.to_owned());
+        self.keyboard = Some(Focus::Card(id.to_owned()));
     }
 
     pub(super) fn return_to(&mut self, id: &str) {
         self.resume(id);
-        self.reveal = self.keyboard.clone();
+        self.reveal = Some(id.to_owned());
     }
+
+    pub(super) fn focus_add(&mut self) {
+        self.keyboard = Some(Focus::Add);
+    }
+
+    pub(super) fn take_add(&mut self) -> bool {
+        if matches!(self.keyboard, Some(Focus::Add)) {
+            self.keyboard = None;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Prefer a card in line with the source. Break equal distances by file
+/// order so the same press on the same layout always reaches the same card.
+pub(super) fn neighbour(
+    board: &crate::canvas::Board,
+    id: &str,
+    direction: Option<&str>,
+) -> Option<String> {
+    let source = board.card(id)?;
+    let centre = |card: &Card| {
+        (
+            i64::from(card.x) * 2 + i64::from(card.width.max(CARD_WIDTH)),
+            i64::from(card.y) * 2 + i64::from(card.height.max(CARD_HEIGHT)),
+        )
+    };
+    let (x, y) = centre(source);
+    board
+        .cards()
+        .iter()
+        .filter(|card| card.id != id)
+        .filter_map(|card| {
+            let (cx, cy) = centre(card);
+            let (dx, dy) = (cx - x, cy - y);
+            let (along, across) = match direction {
+                Some("left") => (-dx, dy.abs()),
+                Some("right") => (dx, dy.abs()),
+                Some("up") => (-dy, dx.abs()),
+                Some("down") => (dy, dx.abs()),
+                Some(_) => return None,
+                None => (dx.abs() + dy.abs(), 0),
+            };
+            (along > 0 || direction.is_none())
+                .then_some(((across > along, along + across, across), &card.id))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, id)| id.clone())
 }
 
 pub(super) fn reveal(root: &mut SplatRoot, id: &str) {
@@ -119,11 +174,27 @@ enum Motion {
     #[default]
     Idle,
     Moving(Drag),
+    /// Repeated arrow events move the preview. Releasing the arrow
+    /// commits the full distance as one move with one Undo.
+    Nudging {
+        drag: Drag,
+        title: gpui::FocusHandle,
+        key: String,
+        to: (i32, i32),
+    },
     /// The same hover continues across release. Wait for a fresh one before showing a hint.
     Dropped(String),
 }
 
 impl State {
+    pub(super) fn cancel_nudge(&mut self) -> bool {
+        if matches!(self.motion, Motion::Nudging { .. }) {
+            self.motion = Motion::Idle;
+            return true;
+        }
+        false
+    }
+
     fn destination(&self, window: &Window) -> (i32, i32) {
         let to = window.mouse_position()
             - self.scroll.bounds().origin
@@ -161,6 +232,8 @@ key_table::actions! {
         Remove [Chord::Plain("delete")] => "Remove the card from the canvas",
         Move [Chord::Arrows] => "Move the card",
         Far [Chord::ShiftArrows] => "Move the card five steps",
+        Neighbour [Chord::CtrlAltArrows] => "Go to the next card in that direction",
+        Arrow [Chord::Plain("a")] => "Draw an arrow to another card",
     }
 }
 
@@ -170,7 +243,7 @@ pub(crate) fn key_section() -> key_table::Section {
         "the card title has the keyboard",
         CARD_KEYS,
     )
-    .note("Press Enter to edit the note. Escape returns to its title. Drag empty space to pan.")
+    .note("Enter edits the note. Escape returns to its title or cancels a move. Drag empty space to pan.")
 }
 
 fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
@@ -188,15 +261,41 @@ fn header_key(
     id: &str,
     revision: Revision,
     event: &gpui::KeyDownEvent,
-    cx: &gpui::App,
+    window: &mut Window,
+    cx: &mut gpui::App,
 ) -> bool {
     let key = event.keystroke.key.as_str();
+    if key == "escape"
+        && !event.keystroke.modifiers.modified()
+        && root.pages.canvas.viewport().cancel_nudge()
+    {
+        return true;
+    }
     let Some(action) = card_key(event, cx) else {
         return false;
     };
     let step = (f32::from(theme::L) as i32)
         * match action {
             CardKey::Menu => return false,
+            CardKey::Neighbour => {
+                if !super::connect_mode(root)
+                    && !cx.has_active_drag()
+                    && let Some(id) =
+                        super::board(root).and_then(|board| neighbour(board, id, Some(key)))
+                {
+                    super::go_to(root, &id);
+                }
+                return true;
+            }
+            CardKey::Arrow => {
+                if !cx.has_active_drag()
+                    && !event.is_held
+                    && super::board(root).is_some_and(|board| board.cards().len() >= 2)
+                {
+                    super::controls::draw_arrow(root, id, true, window, cx);
+                }
+                return true;
+            }
             CardKey::Remove => {
                 if !super::connect_mode(root) && !cx.has_active_drag() && !event.is_held {
                     super::controls::remove(root, id, revision);
@@ -214,16 +313,62 @@ fn header_key(
         _ => return false,
     };
     if !super::connect_mode(root)
+        && !cx.has_active_drag()
+        && let Some(title) = window.focused(cx)
+        && super::board(root).is_some_and(|board| board.revision() == revision)
         && let Some(card) = super::board(root).and_then(|board| board.card(id))
     {
-        place(
-            root,
-            id,
-            card.x.saturating_add(dx),
-            card.y.saturating_add(dy),
-        );
+        let start = (card.x, card.y);
+        if super::selected(root) != Some(id)
+            || matches!(root.pages.canvas.mode, super::Mode::Search { .. })
+        {
+            super::go_to(root, id);
+        }
+        let state = root.pages.canvas.viewport();
+        let (x, y) = match &state.motion {
+            Motion::Nudging { drag, to, .. } if drag.revision == revision && drag.id == id => *to,
+            _ if event.is_held => return true,
+            _ => start,
+        };
+        state.motion = Motion::Nudging {
+            drag: Drag {
+                revision,
+                id: id.to_owned(),
+            },
+            title,
+            key: key.to_owned(),
+            to: (x.saturating_add(dx), y.saturating_add(dy)),
+        };
+        state.reveal = Some(id.to_owned());
     }
     true
+}
+
+fn key_release(
+    root: &mut SplatRoot,
+    event: &gpui::KeyUpEvent,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let state = root.pages.canvas.viewport();
+    let Motion::Nudging {
+        drag,
+        title,
+        key,
+        to,
+    } = &state.motion
+    else {
+        return;
+    };
+    if event.keystroke.key != *key || !title.is_focused(window) {
+        return;
+    }
+    let (drag, (x, y)) = (drag.clone(), *to);
+    state.motion = Motion::Idle;
+    if super::board(root).is_some_and(|board| board.revision() == drag.revision) {
+        place(root, &drag.id, x, y);
+    }
+    cx.notify();
 }
 
 fn header(
@@ -239,7 +384,7 @@ fn header(
     let target = ElementId::Name(format!("canvas-header-{id}").into());
     let focus = kit::focus::own_stop(&target, window, cx);
     let keyboard = &mut root.pages.canvas.viewport().keyboard;
-    if keyboard.as_ref() == Some(id) {
+    if matches!(keyboard.as_ref(), Some(Focus::Card(card)) if card == id) {
         *keyboard = None;
         window.focus(&focus, cx);
     }
@@ -263,6 +408,11 @@ fn header(
     } else {
         icons::DRAG
     };
+    let words = if connecting && super::selected(root) == Some(id) {
+        format!("Arrow from {title}")
+    } else {
+        title.to_owned()
+    };
     let handle = kit::h_flex()
         .id(target)
         .flex_1()
@@ -274,7 +424,7 @@ fn header(
         .hover(|style| style.bg(c.hover))
         .cursor_pointer()
         .child(kit::icon(grip, Type::Body, c.muted))
-        .child(kit::text::one_line(Type::Strong, c.text, title.to_owned()).min_w_0())
+        .child(kit::text::one_line(Type::Strong, c.text, words).min_w_0())
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |root, event: &gpui::MouseDownEvent, window, cx| {
@@ -284,28 +434,35 @@ fn header(
                     event.position - state.scroll.bounds().origin - state.scroll.offset() - at;
             }),
         )
-        .on_click(kit::on_edit(cx, move |root, event: &gpui::ClickEvent| {
-            if let gpui::ClickEvent::Keyboard(key) = event
-                && matches!(key.button, gpui::KeyboardButton::Enter)
-            {
-                if super::resolved(root, &click).is_some() {
-                    super::edit_card(root, &click);
+        .on_click(
+            cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+                if super::connect_mode(root) && super::selected(root) == Some(&click) {
+                    kit::picker::open("canvas-cards", window, cx);
+                } else if let gpui::ClickEvent::Keyboard(key) = event
+                    && matches!(key.button, gpui::KeyboardButton::Enter)
+                {
+                    if super::resolved(root, &click).is_some() {
+                        super::edit_card(root, &click);
+                    } else {
+                        super::reconnect(root, &click);
+                    }
                 } else {
-                    super::reconnect(root, &click);
+                    super::choose_card(root, &click);
                 }
-            } else {
-                super::choose_card(root, &click);
-            }
-        }))
-        .on_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-            if header_key(root, &key, revision, event, cx) {
-                cx.stop_propagation();
                 cx.notify();
-            }
-        }));
+            }),
+        )
+        .on_key_down(
+            cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                if header_key(root, &key, revision, event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        );
     let handle = match &root.pages.canvas.viewport().motion {
         _ if connecting => handle.with_tooltip(format!("Draw arrow to {title}")),
-        Motion::Moving(drag) if drag.id == *id => handle,
+        Motion::Moving(drag) | Motion::Nudging { drag, .. } if drag.id == *id => handle,
         Motion::Dropped(card) if card == id => {
             let dropped = id.clone();
             handle.on_hover(cx.listener(move |root, hovered: &bool, _, cx| {
@@ -317,7 +474,7 @@ fn header(
             }))
         }
         _ => handle.with_tooltip(format!(
-            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Enter edits. Right-click or Shift+F10 for more."
+            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter edits. Right-click or Shift+F10 for more."
         )),
     };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
@@ -631,8 +788,13 @@ fn render_card(
                 .occlude()
                 .cursor_pointer()
                 .hover(|style| style.border(theme::FOCUS_WIDTH).border_color(c.accent))
-                .on_click(kit::clicked(cx, move |root| {
-                    super::choose_card(root, &target)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    if super::selected(root) == Some(&target) {
+                        kit::picker::open("canvas-cards", window, cx);
+                    } else {
+                        super::choose_card(root, &target);
+                    }
+                    cx.notify();
                 })),
         );
     } else {
@@ -679,7 +841,12 @@ fn background(
                 if event.click_count() == 2
                     && matches!(
                         root.pages.canvas.mode,
-                        super::Mode::Browse | super::Mode::Editing(_)
+                        super::Mode::Browse
+                            | super::Mode::Editing(_)
+                            | super::Mode::Search {
+                                placement: super::Placement::Add(_),
+                                ..
+                            }
                     )
                     && super::board(root).is_some_and(|board| board.revision() == layout.revision)
                 {
@@ -733,7 +900,10 @@ pub(super) fn render(
         Motion::Moving(drag) if cx.has_active_drag() => {
             Some((drag.clone(), state.destination(window)))
         }
-        Motion::Moving(_) => {
+        Motion::Nudging {
+            drag, title, to, ..
+        } if title.is_focused(window) => Some((drag.clone(), *to)),
+        Motion::Moving(_) | Motion::Nudging { .. } => {
             state.motion = Motion::Idle;
             None
         }
@@ -825,6 +995,7 @@ pub(super) fn render(
     let measured = scroll.clone();
     let area = div()
         .id("canvas-area")
+        .capture_key_up(cx.listener(key_release))
         .w_full()
         .flex_1()
         .min_h_0()
@@ -887,6 +1058,17 @@ pub(super) fn render(
         };
         let picker = kit::target(picker, "Canvas note picker");
         area = area.child(kit::surface::raised(picker));
+    } else if let Some(form) = super::controls::arrow_form(root, cx) {
+        let (rect, _) = layout.picker(view, None);
+        let label = kit::menu::raised()
+            .absolute()
+            .right(S)
+            .bottom(S)
+            .w(rect.size.width)
+            .occlude()
+            .p(S)
+            .child(form);
+        area = area.child(kit::surface::raised(label));
     }
     kit::target(area, "Canvas area").into_any_element()
 }

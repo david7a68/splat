@@ -113,8 +113,12 @@ This reference describes how Splat behaves across pages. The
   Library toolbar or the Lookup search field. Escape brings back the controls
   and any search words. The bar marks matches in the words
   shown, including the block being edited, stat rows and action tiles.
-  It ignores case and says `3 of 12`.
+  It ignores case by default and shows the position, such as `3 of 12`.
+  In **Find options**, choose **Match case** or **Whole word** to narrow the
+  results. Both also apply to Replace and reset when you close Find.
   Enter and Shift+Enter bring the next and previous match into view.
+  In a note, Ctrl+Enter or **Find options → Edit match** puts the caret at
+  the start of the match so you can type there.
   Escape closes the bar and gives the keyboard back. After a press in a note
   or an entry, Ctrl+F finds in it. This also works after you click a Lookup result
   or press Enter in the search. Elsewhere,

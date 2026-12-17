@@ -7,6 +7,103 @@ use crate::history::Step;
 use crate::places::Place;
 use gpui::prelude::*;
 use gpui::{Context, Window, actions};
+use uuid::Uuid;
+
+/// The keyboard belongs to a visit to this note in this campaign, never to the note
+/// that happened to replace it. A reader can discard an old editor and rebuild it
+/// with its saved selection, so remember writing separately from other controls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Visit {
+    page: crate::Page,
+    campaign: Uuid,
+    note: Option<Uuid>,
+    world_view: Option<crate::world::page::View>,
+    passage: u64,
+}
+
+enum At {
+    WorldText,
+    Control(kit::pane_step::Origin),
+}
+
+#[derive(Default)]
+pub(super) struct Keyboard {
+    last: Option<Visit>,
+    recent: Vec<(Visit, At)>,
+    lookup: kit::pane_step::Detour<Option<Visit>>,
+}
+
+/// Before the side panel or a form takes focus. Ordinary changes of list selection
+/// keep focus in the list. Only a page change or a history step restores a visit.
+pub(super) fn keyboard(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    use crate::Page;
+    let page = root.app.page;
+    let here = root.app.campaigns.active_id().map(|campaign| Visit {
+        campaign,
+        page,
+        note: match page {
+            Page::World => root.app.world_page.selected(),
+            Page::Sessions => root.app.sessions.gv_selected(),
+            _ => None,
+        },
+        world_view: (page == Page::World).then(|| root.app.world_page.view()),
+        passage: if page == Page::World {
+            root.app.world_page.passage()
+        } else {
+            0
+        },
+    });
+    let keyboard = &mut root.keyboard;
+    keyboard.lookup.show(
+        here,
+        root.app.lookup.place() == crate::lookup::Place::Panel,
+        &root.focus,
+        window,
+        cx,
+    );
+    let last = std::mem::replace(&mut keyboard.last, here);
+    let Some(visit) = here.filter(|_| matches!(page, Page::World | Page::Sessions)) else {
+        return;
+    };
+    if last != here {
+        if root.focus.is_focused(window)
+            && let Some((_, target)) = keyboard.recent.iter().find(|(key, _)| *key == visit)
+        {
+            match target {
+                At::WorldText => root.pages.world.jump.resume_text = visit.note,
+                At::Control(origin) => origin.clone().resume(&root.focus, window, cx),
+            }
+        }
+        return;
+    }
+    if root.focus.is_focused(window) || !root.focus.contains_focused(window, cx) {
+        return;
+    }
+    let target = if page == Page::World && root.pages.world.jump.writing(window, cx).is_some() {
+        At::WorldText
+    } else if !window.last_input_was_keyboard() && !kit::field::typing(window) {
+        // A pointer can press a different row or a rail item before its click leaves
+        // this page. The next Back still belongs to the place that had the keyboard.
+        return;
+    } else if let Some(origin) = kit::pane_step::Origin::here(window, cx) {
+        At::Control(origin)
+    } else {
+        return;
+    };
+    // Bound this window's keyboard history with its Back and Forward trail.
+    let recent = &mut keyboard.recent;
+    if let Some((key, at)) = recent.last_mut()
+        && *key == visit
+    {
+        *at = target;
+    } else {
+        recent.retain(|(key, _)| *key != visit);
+        if recent.len() == crate::places::KEPT + 1 {
+            recent.remove(0);
+        }
+        recent.push((visit, target));
+    }
+}
 
 actions!(
     window_history,
@@ -61,6 +158,9 @@ fn navigate(
         return;
     }
     if root.places.go(step, choice, &mut root.app) {
+        if matches!(root.app.page, crate::Page::World | crate::Page::Sessions) {
+            window.focus(&root.focus, cx);
+        }
         if root.app.page == crate::Page::Party && root.places.on_sheet() {
             crate::gui::pages::party::show_selected(root);
             root.pages.party.members.reset();
@@ -71,6 +171,8 @@ fn navigate(
 
 /// After the root drew the page: the place the window shows now.
 pub(crate) fn observe(root: &mut SplatRoot) {
+    // A destination without an editable body must not take focus on a later visit.
+    root.pages.world.jump.resume_text = None;
     root.places.observe(&root.app);
 }
 

@@ -3290,6 +3290,17 @@ fn note_typing_saves_at_ctrl_s() {
     shell.click("Note text");
     shell.press("ctrl-end");
     let start = note_words(&mut shell);
+    shell.press("ctrl-k escape");
+    let note = note_handle(&mut shell);
+    assert!(
+        shell.update(|_, window, cx| note.focused(window, cx)),
+        "closing Lookup returns to this session's draft"
+    );
+    shell.press("ctrl-alt-4 ctrl-alt-3");
+    assert!(
+        shell.update(|_, window, cx| note.focused(window, cx)),
+        "page shortcuts return to this session's draft"
+    );
     shell.type_text("Wolves at the ford.");
     // One key after a step of the run is one Undo step, with the paragraph break the page adds
     // for it; a second Ctrl+Z takes back only what the DM typed.
@@ -7060,10 +7071,13 @@ fn link_picker_in_the_note() {
     // Two notes of one name: two rows, each with its folder; the link names the one chosen, and
     // the Reader reads it back to that note.
     shell.type_text(" [[bran");
-    let (folk, place) = (row("Bran · Folk"), row("Bran · Places"));
+    let (folk, place) = (
+        row("Bran · World note · Folk/Bran.md"),
+        row("Bran · World note · Places/Bran.md"),
+    );
     assert!(
-        folk.is_some(),
-        "two rows that say their folders: {:?}",
+        folk.is_some() && place.is_some(),
+        "two rows that say their type and path: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.click(&place.unwrap());
@@ -7737,6 +7751,114 @@ fn link_picker_in_the_note() {
     assert!(shell.has_text(|words| words.contains("unsaved name")));
 }
 
+/// The same typed name starts a plain note or a typed one. A prose hit
+/// cannot steal Enter, and the second search never changes the name.
+#[test]
+fn inline_world_types() {
+    let mut frames = Vec::new();
+    for (w, h) in [
+        SMALL,
+        (960.0, 1080.0),
+        (1200.0, 800.0),
+        (1920.0, 1080.0),
+        (1920.0, 2160.0),
+        (3840.0, 2160.0),
+    ] {
+        let mut shell = Shell::with_size("session-link-type", Seed::Campaign, size(px(w), px(h)));
+        let dir = shell.campaign().path;
+        world_entry(&dir, "Locations/Gate.md", "Gate", "location", "");
+        world_entry(&dir, "Groups/Ferrymen.md", "Ferrymen", "faction", "");
+        std::fs::write(
+            dir.join("Quay.md"),
+            "---\naliases: [Tide Landing]\n---\n# Quay\n\nNerava owes me a ferry.\n",
+        )
+        .unwrap();
+        shell.reload_index(None);
+        new_session_on_page(&mut shell, "A ferry at dusk");
+        shell.press("ctrl-j");
+        shell.type_text("Ask [[Nerava");
+        shell.expect_unclipped("Create by type…");
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|row| row.starts_with("Quay · ")),
+            "the prose hit remains available"
+        );
+        shell.capture(&format!("session-inline-link__01-prose__{w}x{h}"));
+        shell.press("down enter");
+        shell.expect_unclipped("Find a type");
+        shell.expect_unclipped("Place for new note");
+        shell.expect_unclipped("Link picker");
+        frames.push(shell.expect_unclipped("Note text"));
+        shell.capture(&format!("session-inline-link__02-types__{w}x{h}"));
+        if w != 1200. {
+            continue;
+        }
+        shell.click("Place for new note");
+        shell.type_text("Gate");
+        shell.press("enter");
+        shell.click("Find a type");
+        shell.type_text("npc");
+        shell.press("enter");
+        shell.type_text(" to wait.");
+        assert!(note_words(&mut shell).contains("Ask [[Nerava]] to wait."));
+        let file = dir.join("NPCs/Nerava.md");
+        let contents = std::fs::read_to_string(&file).unwrap();
+        assert!(contents.contains("splat_type: npc"));
+        assert!(
+            contents
+                .lines()
+                .any(|line| line.starts_with("splat_in:") && line.contains("Gate")),
+            "{contents}"
+        );
+        shell.click("Undo add “Nerava”");
+        assert!(!file.exists() && note_words(&mut shell).contains("Ask [[Nerava to wait."));
+
+        set_note(&mut shell, "Meet at ");
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("[[Tide Landing");
+        shell.press("enter");
+        assert_eq!(note_words(&mut shell), "Meet at [[Quay|Tide Landing]]");
+        shell.press("ctrl-enter");
+        assert!(shell.lookup_open(), "Ctrl+Enter follows the fresh link");
+        shell.click("Close Lookup");
+        assert!(!shell.lookup_open());
+        shell.press("left right ctrl-enter");
+        assert!(!shell.lookup_open(), "moving the caret ends the shortcut");
+
+        set_note(&mut shell, "Ask ");
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.type_text("[[Nerava");
+        shell.press("enter");
+        assert_eq!(note_words(&mut shell), "Ask [[Nerava]]");
+        assert!(
+            dir.join("Notes/Nerava.md").is_file(),
+            "Enter creates instead of linking Quay"
+        );
+
+        shell.type_text(" about them");
+        shell.press("shift-left shift-left shift-left shift-left ctrl-k");
+        shell.replace_in("Find a note", "River Guard");
+        shell.click("Create by type…");
+        shell.type_text("faction");
+        shell.press("enter");
+        assert_eq!(
+            note_words(&mut shell),
+            "Ask [[Nerava]] about [[River Guard|them]]"
+        );
+        assert!(
+            std::fs::read_to_string(dir.join("Groups/River Guard.md"))
+                .unwrap()
+                .contains("splat_type: faction")
+        );
+    }
+    assert!(frames[1].size.height > frames[0].size.height);
+    assert!(frames[3].size.height > frames[2].size.height);
+    assert!(frames[5].size.height > frames[3].size.height);
+}
+
 /// The event `id` as the Timeline holds it.
 fn event_of(root: &crate::gui::SplatRoot, id: &str) -> crate::timeline::Event {
     root.app
@@ -8034,6 +8156,16 @@ fn travel_checks_in_the_plan() {
         shell.lookup_open(),
         "Ctrl+Enter in the link's source follows it"
     );
+    shell.type_text("x");
+    let mut edited = words.to_owned();
+    edited.insert(at, 'x');
+    assert_eq!(
+        note_words(&mut shell),
+        edited,
+        "the next word stays in the draft"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), words);
     close(&mut shell);
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| {
@@ -9182,6 +9314,9 @@ fn discarded_npc_layout() {
             shell.press("enter");
             shell.expect_unclipped("Organization name");
             shell.type_text("The watch");
+            let choice = shell.target_starting("Create organization “The watch”");
+            let bounds = shell.expect_unclipped(&choice);
+            assert!(bounds.size.height >= crate::gui::theme::Density::Glance.row());
             shell.capture(&format!("session-commands__name__{label}"));
             shell.press("escape");
             assert!(note_words(shell).ends_with("/org"));
@@ -10392,7 +10527,14 @@ fn editor_find_and_cell_menu_layout() {
                 .count();
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
-            shell.press("escape");
+            shell.type_text("Lantern");
+            shell.expect_unclipped("Find options");
+            shell.click("Find options");
+            for option in ["Match case", "Whole word", "Edit match"] {
+                shell.expect_unclipped(option);
+            }
+            shell.capture(&format!("editor-find-and-fold__options__{dims}"));
+            shell.press("escape escape");
             shell.click("Note text");
             shell.press("ctrl-home ctrl-shift-[");
             let active = shell.expect_unclipped("Section: What happened");
@@ -10656,6 +10798,15 @@ fn find_in_the_note() {
         painted(&mut shell, last),
         "the match scrolls into view as its fold opens"
     );
+    shell.press("ctrl-enter");
+    shell.expect_no_target("Find", "editing the match closes Find");
+    assert_eq!(caret(&mut shell), decked.find(last).unwrap());
+    shell.type_text("New ");
+    assert_eq!(
+        note_words(&mut shell),
+        decked.replace(last, &format!("New {last}"))
+    );
+    shell.press("ctrl-z ctrl-f");
     // The bar keeps its words for the next open: `lantern` again.
     shell.press("ctrl-a");
     shell.type_text("lantern");
@@ -11079,6 +11230,32 @@ fn find_in_the_note() {
     assert!(painted(&mut shell, "No matches"), "{:?}", shell.texts());
     shell.press("escape");
     shell.expect_no_target("Find", "Escape closes the bar in Read");
+    // Both flags apply to the displayed match count and the edits in one Undo.
+    let names = "Ash hid in the ash by the washhouse.\n\nAshford.";
+    set_note(&mut shell, names);
+    caret_at(&mut shell, names.len());
+    shell.in_window(|window, cx| note.focus(window, cx));
+    shell.press("ctrl-h ctrl-a");
+    shell.type_text("Ash");
+    assert!(painted(&mut shell, "1 of 4"));
+    shell.choose_menu("Find options", "Whole word");
+    assert!(painted(&mut shell, "1 of 2"));
+    shell.choose_menu("Find options", "Match case");
+    assert!(painted(&mut shell, "1 of 1"));
+    shell.replace_in("Replace with", "Fen");
+    shell.press("ctrl-alt-enter");
+    assert_eq!(note_words(&mut shell), names.replacen("Ash", "Fen", 1));
+    shell.press("escape ctrl-z");
+    assert_eq!(note_words(&mut shell), names);
+    shell.press("ctrl-f ctrl-a");
+    shell.type_text("Ash");
+    assert!(
+        painted(&mut shell, "1 of 4"),
+        "reopen with the default options"
+    );
+    shell.press("shift-enter");
+    shell.choose_menu("Find options", "Edit match");
+    assert_eq!(caret(&mut shell), names.find("Ashford").unwrap());
     for between in [" then ", "\n\n"] {
         let gates = format!("Gate{between}Gate");
         set_note(&mut shell, &gates);
@@ -11086,6 +11263,8 @@ fn find_in_the_note() {
         shell.in_window(|window, cx| note.focus(window, cx));
         shell.press("shift-left shift-left shift-left shift-left ctrl-h");
         assert!(painted(&mut shell, "2 of 2"), "{:?}", shell.texts());
+        shell.choose_menu("Find options", "Whole word");
+        assert!(painted(&mut shell, "2 of 2"), "keep the selected Gate");
         shell.replace_in("Replace with", "Tower");
         shell.press("enter");
         assert_eq!(note_words(&mut shell), format!("Gate{between}Tower"));
@@ -11276,7 +11455,13 @@ fn find_in_the_note() {
         );
     };
     shell.press("ctrl-f");
-    for name in ["Replace", "Previous match", "Next match", "Close find"] {
+    for name in [
+        "Replace",
+        "Find options",
+        "Previous match",
+        "Next match",
+        "Close find",
+    ] {
         shell.press("tab");
         keyboard_on(&mut shell, name);
     }
@@ -11292,6 +11477,7 @@ fn find_in_the_note() {
         "Replace with",
         "Replace",
         "Replace all",
+        "Find options",
         "Previous match",
         "Next match",
         "Close find",
@@ -11850,7 +12036,11 @@ fn planner_and_play_keep_different_places() {
         set_note(&mut shell, initial);
         shell.choose_menu("Left panel view", "Outline");
         shell.click("Crossing");
-        shell.expect_bounds("Rowan", "the outline lists the visible link");
+        // The missing link also has a repair action in the note.
+        shell.expect_bounds(
+            Query::under("outline-scroll", "Rowan"),
+            "the outline lists the visible link",
+        );
         shell.expect_no_target("Spy", "the outline omits links inside comments");
         // The outline and the note can show the same label. Only count the heading
         // inside the note when checking which prompts are visible.

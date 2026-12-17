@@ -30,7 +30,7 @@ pub(super) fn render(
         return without_campaign(root, position, cx);
     };
     let id = item.entry.id;
-    // Lookup's reader is the compact one: no file line, no `Give this note a type`.
+    // Lookup and World share the note controls. Each reader owns its view.
     let app = &mut root.app;
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
@@ -220,7 +220,12 @@ fn footer_press(
         return;
     };
     let owner = (campaign.id, press.id.clone(), press.ticket_order());
-    let (nav, effect) = root.app.lookup.reader.footer_press(press, open, &campaign);
+    let (nav, effect) = root.app.lookup.reader.footer_press(
+        press,
+        open,
+        &campaign,
+        Some(&root.app.world_page.reader),
+    );
     if let Some(nav) = nav {
         root.app.lookup.follow_nav(nav);
     }

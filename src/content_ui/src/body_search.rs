@@ -152,7 +152,15 @@ struct Store {
     vocab: fts::Vocabulary,
 }
 
-type Positions = Vec<(i64, usize)>;
+/// Each document carries the ASCII letters and digits in its visible prose.
+/// Lookup can index single keys without parsing the books again on each load.
+type Positions = Vec<(i64, usize, u64)>;
+
+pub(crate) fn letters(text: &str) -> u64 {
+    text.bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .fold(0, |bits, c| bits | (1 << (c.to_ascii_uppercase() - b'0')))
+}
 
 impl Store {
     fn open(path: Option<&Path>, docs: &[(usize, &Entry)]) -> Result<(Self, Positions)> {
@@ -194,8 +202,13 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;",
         )?;
         db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE)",
+            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE, letters INTEGER)",
         )?;
+        // Backfill the disposable cache from visible prose as each old document
+        // is attached. Its FTS rows remain valid, including in another snapshot.
+        if db.prepare("SELECT letters FROM docs LIMIT 0").is_err() {
+            db.execute_batch("ALTER TABLE docs ADD COLUMN letters INTEGER")?;
+        }
         db.execute_batch(fts::SCHEMA)?;
         let mut store = Self {
             db,
@@ -210,33 +223,44 @@ impl Store {
         let tx = self.db.transaction()?;
         let mut positions = Positions::with_capacity(docs.len());
         let mut added = BTreeSet::new();
-        let mut lookup = tx.prepare("SELECT id FROM docs WHERE digest=?")?;
-        let mut insert = tx.prepare("INSERT INTO docs(digest) VALUES(?)")?;
+        let mut lookup = tx.prepare("SELECT id, letters FROM docs WHERE digest=?")?;
+        let mut insert = tx.prepare("INSERT INTO docs(digest,letters) VALUES(?,?)")?;
         for &(at, entry) in docs {
             let key = digest(entry);
             let existing = lookup
-                .query_row([key.as_slice()], |row| row.get(0))
+                .query_row([key.as_slice()], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Option<u64>>(1)?))
+                })
                 .optional()?;
-            let id = if let Some(id) = existing {
-                id
+            let (id, mask) = if let Some((id, cached)) = existing {
+                let mask = if let Some(value) = cached {
+                    value
+                } else {
+                    let mask = letters(&prose(entry).to_lowercase());
+                    tx.prepare_cached("UPDATE docs SET letters=? WHERE id=?")?
+                        .execute((mask, id))?;
+                    mask
+                };
+                (id, mask)
             } else {
                 let text = prose(entry).to_lowercase();
                 if text.trim().is_empty() {
                     continue;
                 }
-                insert.execute([key.as_slice()])?;
+                let mask = letters(&text);
+                insert.execute((key.as_slice(), mask))?;
                 let id = tx.last_insert_rowid();
                 fts::insert(&tx, id, &text, (!first).then_some(&mut added))?;
-                id
+                (id, mask)
             };
-            positions.push((id, at));
+            positions.push((id, at, mask));
         }
         drop((lookup, insert));
         positions.sort_unstable();
         // Only the first snapshot after close can discard old versions safely.
         if first {
             let mut all = tx.prepare("SELECT id FROM docs ORDER BY id")?;
-            let mut live = positions.iter().map(|&(id, _)| id).peekable();
+            let mut live = positions.iter().map(|&(id, _, _)| id).peekable();
             for row in all.query_map([], |row| row.get::<_, i64>(0))? {
                 let id = row?;
                 while live.peek().is_some_and(|&row| row < id) {
@@ -286,7 +310,7 @@ impl Source {
         // Generated fixtures can also use the built-in owner. Avoid loading the
         // books for a test of a synthetic list.
         content::definitions::source_file(&docs.first()?.1.path)?;
-        type Books = (Shared, HashMap<[u8; 32], Option<i64>>);
+        type Books = (Shared, HashMap<[u8; 32], Option<(i64, u64)>>);
         static BOOKS: LazyLock<Option<Books>> = LazyLock::new(|| {
             let entries = content::definitions::entries().ok()?;
             let docs: Vec<_> = entries
@@ -297,8 +321,8 @@ impl Source {
             let (store, positions) = Store::open(None, &docs).ok()?;
             // An entry with no visible prose has no SQLite row.
             let mut ids = vec![None; entries.len()];
-            for (id, at) in positions {
-                ids[at] = Some(id);
+            for (id, at, mask) in positions {
+                ids[at] = Some((id, mask));
             }
             let rows = entries
                 .iter()
@@ -311,8 +335,8 @@ impl Source {
         let mut positions = Positions::with_capacity(docs.len());
         for &(at, entry) in docs {
             // Match the same content as Store::attach. Edits can keep the id.
-            if let Some(id) = *rows.get(&digest(entry))? {
-                positions.push((id, at));
+            if let Some((id, mask)) = *rows.get(&digest(entry))? {
+                positions.push((id, at, mask));
             }
         }
         positions.sort_unstable();
@@ -390,17 +414,40 @@ impl Bodies {
         }
     }
 
-    pub fn change(&mut self, at: usize, entry: Option<&Entry>) {
+    /// The base snapshot, before any calls to change.
+    pub fn initial_letters(&self, count: usize) -> Vec<u64> {
+        debug_assert!(!self.has_edits());
+        let mut masks = vec![0; count];
+        for source in self.sources() {
+            for &(_, at, mask) in &source.positions {
+                masks[at] = mask;
+            }
+        }
+        masks
+    }
+
+    fn sources(&self) -> impl Iterator<Item = &Source> {
+        let sources = self.sources.iter();
+        #[cfg(any(test, feature = "test-support"))]
+        let sources = sources.filter_map(|load| load.as_ref());
+        sources
+    }
+
+    pub fn change(&mut self, at: usize, entry: Option<&Entry>) -> u64 {
         // An empty replacement hides an old hit, including after a deletion.
         let row = *self.changed.entry(at).or_insert_with(|| {
             self.positions.push_back(at);
             self.positions.len() - 1
         });
+        let mut mask = 0;
         self.edits.replace(row, |add| {
             if let Some(entry) = entry.filter(|e| searchable(e)) {
-                add(&prose(entry).to_lowercase());
+                let text = prose(entry).to_lowercase();
+                mask = letters(&text);
+                add(&text);
             }
         });
+        mask
     }
 
     pub fn has_edits(&self) -> bool {
@@ -412,16 +459,13 @@ impl Bodies {
         if typed.phrase().is_empty() {
             return hits;
         }
-        let sources = self.sources.iter();
-        #[cfg(any(test, feature = "test-support"))]
-        let sources = sources.filter_map(|load| load.as_ref());
-        for source in sources.filter(|s| !s.positions.is_empty()) {
+        for source in self.sources().filter(|s| !s.positions.is_empty()) {
             let guard = source.store.lock().unwrap();
             if let Some(store) = guard.as_ref() {
                 let _ = store.vocab.search(&store.db, typed, |id, rank| {
                     let rows = &source.positions;
-                    let first = rows.partition_point(|&(row, _)| row < id);
-                    for &(_, at) in rows[first..].iter().take_while(|&&(row, _)| row == id) {
+                    let first = rows.partition_point(|&(row, _, _)| row < id);
+                    for &(_, at, _) in rows[first..].iter().take_while(|&&(row, _, _)| row == id) {
                         hits.entry(at).or_insert(rank);
                     }
                 });
@@ -462,16 +506,29 @@ mod tests {
         crate::file_batch::create(&path, b"broken cache").unwrap();
         let (store, positions) = Store::open(Some(&path), &docs).unwrap();
         assert_eq!(store.db.path(), path.to_str());
-        let before = positions.iter().find(|(_, p)| *p == 0).unwrap().0;
+        let before = positions.iter().find(|(_, p, _)| *p == 0).unwrap().0;
         assert!(store.db.total_changes() > 0);
         drop(store);
         let (store, again) = Store::open(Some(&path), &docs).unwrap();
         assert_eq!(positions, again);
         assert_eq!(store.db.total_changes(), 0);
+        // A cache made before the first-letter index retains its existing FTS rows.
+        store
+            .db
+            .execute_batch("ALTER TABLE docs DROP COLUMN letters")
+            .unwrap();
+        drop(store);
+        let (store, migrated) = Store::open(Some(&path), &docs).unwrap();
+        assert_eq!(migrated, positions);
+        assert_eq!(
+            store.db.total_changes(),
+            2,
+            "only fill the two missing masks"
+        );
         drop(store);
         let changed = entry("A spell of forgetfulness.");
         let (store, positions) = Store::open(Some(&path), &[(1, &first), (2, &changed)]).unwrap();
-        assert!(positions.contains(&(before, 1)));
+        assert!(positions.contains(&(before, 1, letters(&prose(&first).to_lowercase()))));
         let mut ids = Vec::new();
         for query in ["result", "forgetfulenss"] {
             store
@@ -480,7 +537,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(ids.len(), 1);
-        assert!(positions.contains(&(ids[0], 2)));
+        assert!(positions.contains(&(ids[0], 2, letters(&prose(&changed).to_lowercase()))));
     }
 
     #[test]
@@ -494,7 +551,8 @@ mod tests {
         let copy = book.clone();
         let next = Source::load(&None, &[(9, book), (3, &copy)]).unwrap();
         let row = first.positions[0].0;
-        assert_eq!(next.positions, [(row, 3), (row, 9)]);
+        let mask = letters(&prose(book).to_lowercase());
+        assert_eq!(next.positions, [(row, 3, mask), (row, 9, mask)]);
         let mut changed = copy;
         changed.body = "Mauvequartz".into();
         let edited = Bodies::new(std::iter::once((3, None, &changed)));

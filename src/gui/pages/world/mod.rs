@@ -17,6 +17,8 @@ use std::sync::Arc;
 mod files;
 mod footer;
 mod list;
+mod mention;
+pub(crate) use mention::link_mention;
 pub(crate) mod panes;
 pub(crate) mod reader;
 pub(crate) mod stories;
@@ -39,12 +41,51 @@ pub struct State {
     threads: threads::Fields,
     marker: Option<kit::Copied<uuid::Uuid>>,
     repair_editor: Option<(String, kit::EditorHandle)>,
+    link_request: Option<LinkRequest>,
+    request_source: Option<(uuid::Uuid, String, usize)>,
     focus_answer: bool,
     focus_rename: bool,
+    form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
     hide_connections: bool,
     separate_connections: bool,
     /// The reader's scroll and its heading jump.
     pub(crate) jump: reader::Jump,
+}
+
+/// A review action belongs to the exact source file, including for a Session.
+/// Only the first draw of its editor can ask for the picker. No edit is submitted.
+struct LinkRequest {
+    campaign: uuid::Uuid,
+    source: crate::lookup::NoteFile,
+    name: String,
+}
+
+pub(super) fn repair_link(
+    root: &mut SplatRoot,
+    source: &crate::lookup::NoteFile,
+    handle: &kit::NoteHandle,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(request) = root.pages.world.link_request.take() else {
+        return;
+    };
+    if request.source != *source || root.app.campaigns.active_id() != Some(request.campaign) {
+        return;
+    }
+    let handle = handle.clone();
+    // The editor receives this file's words and link source when GPUI draws it.
+    window.defer(cx, move |window, cx| {
+        let note = handle.read(cx);
+        let Some(index) = kit::markdown::link_index_of(cx) else {
+            return;
+        };
+        if let Some(at) =
+            crate::world::checks::repair_at(&index, &request.source, &note.words, &request.name)
+        {
+            handle.change_link(at, window, cx);
+        }
+    });
 }
 
 /// Once, when the root is built.
@@ -130,6 +171,14 @@ pub(crate) fn render(
     };
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
+    let page = &root.app.world_page;
+    root.pages.world.form_origin.show(
+        (campaign.id, page.selected()),
+        page.new_kind().is_some() || page.files.form().is_some(),
+        &root.focus,
+        window,
+        cx,
+    );
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
     let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));

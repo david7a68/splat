@@ -10,7 +10,7 @@ use splat::content::creature_filter::{Facet, Filter};
 
 /// A body edit can change what a note mentions, but not the choices. Keep
 /// these name indexes with the other World pickers across such edits.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Options {
     places: ChoiceList<usize>,
     types: ChoiceList<usize>,
@@ -18,19 +18,41 @@ pub(super) struct Options {
 }
 
 impl Options {
+    fn words(index: &ContentIndex, at: usize) -> String {
+        let entry = &index.items[at].entry;
+        let mut words = entry.name.clone();
+        for alias in world::aliases(entry)
+            .into_iter()
+            .chain([entry.path.as_str()])
+        {
+            words.push('\n');
+            words.push_str(alias);
+        }
+        words
+    }
+
+    pub(super) fn put(&mut self, index: &ContentIndex, at: usize) {
+        let words = Self::words(index, at);
+        if index.items[at].entry.kind == "world" {
+            self.places
+                .put_by(at, words.clone(), None, index.choice_order(true));
+        }
+        self.notes
+            .put_by(at, words, None, index.choice_order(false));
+        let types = index.world_choices.get(&Facet::WorldType);
+        if self.types.len() != types.map_or(0, Vec::len) {
+            self.types = ChoiceList::new(
+                types
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, (name, _))| (i, name.clone(), None)),
+            );
+        }
+    }
+
     pub(super) fn follow(before: Option<&Self>, index: &ContentIndex, places: &[usize]) -> Self {
-        let row = |&at: &usize| {
-            let entry = &index.items[at].entry;
-            let mut words = entry.name.clone();
-            for alias in world::aliases(entry)
-                .into_iter()
-                .chain([entry.path.as_str()])
-            {
-                words.push('\n');
-                words.push_str(alias);
-            }
-            (at, words, None)
-        };
+        let row = |&at: &usize| (at, Self::words(index, at), None);
         let keep = |before: Option<&ChoiceList<usize>>, rows: Vec<_>| match before {
             Some(list) => ChoiceList::follow(list, rows),
             None => ChoiceList::new(rows),

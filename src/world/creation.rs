@@ -1,7 +1,7 @@
 //! New and Save NPC have one result per note in this window. Both readers show it.
 //! The background reader checks links. The window still owns the ticket,
 //! the drafts and the decision to remove the file when the check comes back.
-use super::{FooterAct, MadeNote, Reader, ReaderFault, Stamp, SuggestedPlace};
+use super::{FooterAct, MadeNote, Reader, ReaderFault, Stamp};
 use crate::{
     design::{
         Results,
@@ -23,9 +23,9 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Restore a saved card where it came from, including its proposed parent in World.
+/// Restore a saved card where it came from, including its proposed parent.
 pub enum SavedCard {
-    World(GeneratedCard, Option<Arc<SuggestedPlace>>),
+    World(GeneratedCard),
     Lookup(GeneratedCard),
 }
 
@@ -742,6 +742,7 @@ mod tests {
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         for words in [
             "[[Rook#Log|the captain]]".into(),
+            "[[../NPCs/Rook#^ford|crossing]]".into(),
             "![[NPCs/Rook]]".into(),
             format!("[[{id}|someone]]"),
             "[Captain](../NPCs/Rook.md)".into(),
@@ -914,6 +915,11 @@ mod tests {
         trial
             .world
             .set_log_words(campaign, other, "See [the captain](../NPCs/Rook.md)");
+        trial.refused("unsaved");
+        trial.start();
+        trial
+            .world
+            .set_log_words(campaign, other, "See [[../NPCs/Rook#^ford|crossing]]");
         trial.refused("unsaved");
         trial
             .world
