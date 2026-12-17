@@ -1087,8 +1087,9 @@ pub struct Shape {
     now: Option<u64>,
     at: std::collections::HashMap<String, usize>,
     sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>>,
-    /// The first event with each saved marker key, in story order.
-    markers: std::collections::HashMap<String, usize>,
+    // Place can change without a shape revision. Check each matching key against the
+    // event's current words at lookup. Usually there is just one.
+    markers: std::collections::HashMap<String, Vec<usize>>,
     /// The fights played in each journey, by the journey's id (`Within`).
     fights_in: std::collections::HashMap<String, Vec<usize>>,
 }
@@ -1107,7 +1108,12 @@ impl Shape {
             std::collections::HashMap::new();
         let mut markers = std::collections::HashMap::new();
         for (at, event) in events.iter().enumerate() {
-            markers.entry(event.marker.clone()).or_insert(at);
+            if !event.marker.is_empty() {
+                markers
+                    .entry(event.marker.clone())
+                    .or_insert_with(Vec::new)
+                    .push(at);
+            }
             if let Some(within) = &event.within {
                 fights_in
                     .entry(within.journey.clone())
@@ -3206,9 +3212,19 @@ impl Book {
     }
 
     /// The event added from this marker, however it was renamed since.
-    pub fn event_of_marker(&self, key: &str) -> Option<&Event> {
-        let at = *self.shape().markers.get(key)?;
-        self.events.get(at)
+    pub fn suggested_event(
+        &self,
+        key: &str,
+        marker: &Marker,
+        session: Option<Uuid>,
+    ) -> Option<&Event> {
+        self.shape().markers.get(key)?.iter().find_map(|&at| {
+            let event = self.events.get(at)?;
+            (event.own_session() == session
+                && event.place == marker.place
+                && event.duration == marker.duration)
+                .then_some(event)
+        })
     }
 
     /// A transcript suggestion becomes a normal Timeline add. Both views use this one ticket.
@@ -5250,9 +5266,9 @@ mod tests {
         .remove(0);
         let key = marker.key("night");
         let mut book = Book::default();
-        assert!(book.event_of_marker(&key).is_none());
+        assert!(book.suggested_event(&key, &marker, session).is_none());
         let ticket = book.add_marker(&marker, &key, session);
-        let event = book.event_of_marker(&key).unwrap();
+        let event = book.suggested_event(&key, &marker, session).unwrap();
         let id = event.id.clone();
         assert_eq!(book.added_view(&ticket).unwrap().value().id(), id);
         assert_eq!(
@@ -5268,18 +5284,30 @@ mod tests {
             "a late press keeps the edit"
         );
         assert_eq!(
-            book.event_of_marker(&key).map(|event| event.id.as_str()),
+            book.suggested_event(&key, &marker, session)
+                .map(|event| event.id.as_str()),
             Some(id.as_str())
         );
         let other = book.add(Kind::Travel, session);
         book.event_mut(&other).unwrap().title = "To Emberfall".into();
-        assert!(book.event_of_marker(&marker.key("another night")).is_none());
+        assert!(
+            book.suggested_event(&marker.key("another night"), &marker, session)
+                .is_none()
+        );
         let next = marker.key("another night");
         let added = book.add_marker(&marker, &next, session);
         book.edit_event(&id, |event| event.place = "Ford".into());
         assert!(book.undo_added(&added).is_some());
-        assert!(book.event_of_marker(&next).is_none());
-        assert_eq!(book.event_of_marker(&key).unwrap().place, "Ford");
+        assert!(book.suggested_event(&next, &marker, session).is_none());
+        assert!(book.suggested_event(&key, &marker, session).is_none());
+        let changed = Marker {
+            place: "Ford".into(),
+            ..marker
+        };
+        assert_eq!(
+            book.suggested_event(&key, &changed, session).unwrap().place,
+            "Ford"
+        );
     }
 
     #[test]

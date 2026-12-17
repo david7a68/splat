@@ -956,6 +956,7 @@ pub struct Recording {
     pub(crate) audio: crate::processing::AudioPlan,
     pub summary: bool,
     pub marked: bool,
+    pub first: bool,
     pub review: bool,
     /// What the DM must know about the result, if anything.
     pub warning: Option<String>,
@@ -979,29 +980,54 @@ pub fn recordings_folder(folder: &Path, session: Uuid) -> PathBuf {
 
 /// The newest first. The file name begins with the time it started.
 pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
-    let paths: std::collections::BTreeSet<PathBuf> =
-        fs::read_dir(recordings_folder(folder, session))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|file| {
-                let path = file.path();
-                let name = path.file_name()?.to_str()?;
-                [
-                    ".wav",
-                    ".transcript.md",
-                    ".summary.md",
-                    ".marked.md",
-                    ".cleaned.md",
-                    ".review.md",
-                    ".warning.md",
-                    ".state.txt",
-                ]
-                .iter()
-                .find_map(|suffix| name.strip_suffix(suffix))
-                .map(|stem| path.with_file_name(format!("{stem}.wav")))
-            })
-            .collect();
+    read_recordings(folder, session).0
+}
+
+/// One inaccessible entry need not hide its neighbours. A new session has no directory yet.
+fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<String>) {
+    let directory = recordings_folder(folder, session);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
+        Err(error) => return recording_entries(&directory, std::iter::once(Err(error))),
+    };
+    recording_entries(
+        &directory,
+        entries.map(|entry| entry.map(|file| file.path())),
+    )
+}
+
+fn recording_entries(
+    directory: &Path,
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> (Vec<Recording>, Option<String>) {
+    let fault = |error: std::io::Error| {
+        format!(
+            "Splat could not list all recordings in {}. {}",
+            directory.display(),
+            splat_content::file_fault::cause(&error)
+        )
+    };
+    let mut problem = None;
+    let paths: std::collections::BTreeSet<PathBuf> = entries
+        .filter_map(|entry| entry.map_err(|error| problem = Some(fault(error))).ok())
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            [
+                ".wav",
+                ".transcript.md",
+                ".summary.md",
+                ".marked.md",
+                ".cleaned.md",
+                ".review.md",
+                ".warning.md",
+                ".state.txt",
+            ]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .map(|stem| path.with_file_name(format!("{stem}.wav")))
+        })
+        .collect();
     let mut recordings: Vec<Recording> = paths
         .into_iter()
         .map(|path| Recording {
@@ -1018,6 +1044,7 @@ pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
             audio: crate::processing::AudioPlan::read(&path),
             summary: crate::processing::summary_path(&path).exists(),
             marked: crate::processing::marked_path(&path).exists(),
+            first: crate::processing::cleaned_path(&path).exists(),
             review: crate::processing::review_path(&path).exists(),
             warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
             status: fs::read_to_string(path.with_extension("state.txt")).ok(),
@@ -1026,7 +1053,7 @@ pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
         })
         .collect();
     recordings.sort_by(|a, b| b.name.cmp(&a.name));
-    recordings
+    (recordings, problem)
 }
 
 /// A new recording's path. The DM reads this name, so it is the local date and time.
@@ -1088,14 +1115,20 @@ fn failing_remove(path: &Path) -> Option<std::io::Error> {
 }
 
 /// The files that processing makes from a recording, beside it.
-fn made_from(recording: &Path) -> [PathBuf; 6] {
+fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
     [
-        crate::processing::transcript_path(recording),
-        crate::processing::summary_path(recording),
-        crate::processing::marked_path(recording),
-        crate::processing::cleaned_path(recording),
-        crate::processing::review_path(recording),
-        crate::processing::warning_path(recording),
+        (
+            "raw transcript",
+            crate::processing::transcript_path(recording),
+        ),
+        ("summary", crate::processing::summary_path(recording)),
+        (
+            "final transcript",
+            crate::processing::marked_path(recording),
+        ),
+        ("first pass", crate::processing::cleaned_path(recording)),
+        ("review", crate::processing::review_path(recording)),
+        ("warning", crate::processing::warning_path(recording)),
     ]
 }
 
@@ -1110,23 +1143,40 @@ pub struct RecordingShown {
     pub path: PathBuf,
     pub bin: file_batch::trash::Bin,
     audio: Option<file_batch::Identity>,
-    made: Vec<(PathBuf, Option<file_batch::Print>)>,
+    made: Vec<(&'static str, PathBuf, Option<file_batch::Print>)>,
+    status: bool,
 }
 
 impl RecordingShown {
+    /// Use the same snapshot for the warning and the checked removal.
+    pub fn contents(&self) -> String {
+        self.audio
+            .iter()
+            .map(|_| "audio")
+            .chain(
+                self.made
+                    .iter()
+                    .filter_map(|(label, _, print)| print.is_some().then_some(*label)),
+            )
+            .chain(self.status.then_some("recording status"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The recording at `path` and its made files, now.
     pub fn of(path: &Path) -> Self {
         Self {
             path: path.to_owned(),
             bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
             audio: file_batch::Identity::of(path).ok(),
+            status: path.with_extension("state.txt").is_file(),
             made: made_from(path)
                 .into_iter()
-                .map(|made| {
+                .map(|(label, made)| {
                     let print = fs::read(&made)
                         .ok()
                         .map(|bytes| file_batch::Print::of(&bytes));
-                    (made, print)
+                    (label, made, print)
                 })
                 .collect(),
         }
@@ -1170,13 +1220,13 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             list.push(name(path));
         }
     };
-    let recording = (shown.path.clone(), None);
     let files: Vec<_> = shown
         .made
         .iter()
-        .chain(std::iter::once(&recording))
+        .map(|(_, path, print)| (path, print))
+        .chain(std::iter::once((&shown.path, &None)))
         .collect();
-    for (at, (path, print)) in files.iter().enumerate() {
+    for (at, &(path, print)) in files.iter().enumerate() {
         let stop = |result: &mut RecordingDeleted, words: String| {
             result.stopped = Some(words);
             result.left = files[at + 1..]
@@ -3936,7 +3986,13 @@ mod tests {
         // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
         // never the system's, and the file it could not remove stays.
         FAILING_REMOVES.with(|code| code.set(Some(13)));
-        let refused = delete_recording(&RecordingShown::of(&rows[0].path));
+        let shown = RecordingShown::of(&rows[0].path);
+        assert_eq!(
+            shown.contents(),
+            "raw transcript, summary",
+            "no audio to delete"
+        );
+        let refused = delete_recording(&shown);
         FAILING_REMOVES.with(|code| code.set(None));
         assert_eq!(
             refused.words(),
@@ -6050,6 +6106,19 @@ mod tests {
             Some("Failed at part 3 of 24: busy")
         );
         assert!(!list[1].transcript);
+        let (partial, problem) = recording_entries(
+            &folder,
+            [
+                Ok(list[0].path.clone()),
+                Err(std::io::ErrorKind::PermissionDenied.into()),
+                Ok(list[1].path.clone()),
+            ]
+            .into_iter(),
+        );
+        assert!(
+            partial == list && problem.unwrap().contains(&*folder.to_string_lossy()),
+            "a denied entry identifies the folder without hiding its neighbours"
+        );
 
         // A recording that a sync replaced after the ask stays, and is named.
         let shown = RecordingShown::of(&list[0].path);

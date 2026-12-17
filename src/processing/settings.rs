@@ -759,6 +759,17 @@ impl ProcessingSettings {
             .filter(|_| self.tool().is_some_and(recording::Tool::can_choose_input))
     }
 
+    /// Use the device the saved settings will record, even with an unsaved Settings draft.
+    pub fn recording_input_label(&self) -> &str {
+        let Some(name) = self.input() else {
+            return "System default";
+        };
+        self.probe
+            .as_ref()
+            .and_then(|probe| probe.inputs.iter().find(|input| input.name == name))
+            .map_or(name, |input| input.description.as_str())
+    }
+
     /// The chosen input is gone. Recording stops here, not on another microphone.
     pub fn input_missing(&self) -> bool {
         let chosen = self.input();

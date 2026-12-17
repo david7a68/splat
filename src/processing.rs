@@ -678,21 +678,30 @@ struct Outputs {
 }
 
 impl Outputs {
-    fn read(recording: &Path, replace: Option<&Replace>) -> Self {
+    fn read(recording: &Path, replace: Option<&Replace>) -> Result<Self, String> {
         let [cleaned, summary, review, marked, warning] =
             result_paths(recording).map(|path| Output::read(path, replace));
         let ((cleaned, cleaned_text), (summary, _)) = (cleaned, summary);
-        Self {
+        // A sync can land between the press and this worker. Do not send any of the
+        // files until the DM has agreed to replace a result already on disk.
+        if replace.is_none() && !matches!(summary.base, Base::Absent) {
+            return Err(match &summary.base {
+                Base::Kept(Kept::Fault(words)) => words.clone(),
+                _ => splat_campaign::file_batch::Refusal::Exists
+                    .explain(&summary.path, splat_campaign::file_batch::Action::KeepEdit),
+            });
+        }
+        Ok(Self {
             // Process again starts from raw even if a sync removed the summary after the ask.
             kept_clean: cleaned_text
-                .filter(|_| replace.is_none() && matches!(summary.base, Base::Absent))
+                .filter(|_| replace.is_none())
                 .map(|text| crate::sessions::body_of(&text).trim().to_owned()),
             cleaned,
             summary,
             review: review.0,
             marked: marked.0,
             warning: warning.0,
-        }
+        })
     }
 
     /// `text` into the output `which` picks (`None`: removes it). A file kept is named at the
@@ -1579,7 +1588,7 @@ fn run_approved(
 ) -> Result<Option<String>, String> {
     // What processing may replace is what the DM agreed to (`Replace`); what it may make is what
     // is not there now, before any service is asked.
-    let outputs = Outputs::read(&request.recording, request.replace.as_ref());
+    let outputs = Outputs::read(&request.recording, request.replace.as_ref())?;
     let raw = transcribe(request, approved, cancel, report)?;
     clean_and_review(request, &raw, outputs, cancel, report)
 }
@@ -1694,8 +1703,8 @@ fn start_simulated(request: Request, approved: AudioPlan) -> Job {
     // The same writes as a real run, each while its file holds what the job read at its start.
     let write = || -> Result<Option<String>, String> {
         recording_input(&request, approved)?;
+        let mut outputs = Outputs::read(&request.recording, request.replace.as_ref())?;
         LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
-        let mut outputs = Outputs::read(&request.recording, request.replace.as_ref());
         Transcript {
             parts_done: 1,
             parts: 1,
@@ -1759,6 +1768,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             "DM's corrected transcript"
+        );
+        let wav = dir.path().join("evening.wav");
+        let recap = summary_path(&wav);
+        fs::write(&recap, "My own summary.").unwrap();
+        assert!(
+            Outputs::read(&wav, None).is_err()
+                && Outputs::read(&wav, Some(&Replace::of(&wav))).is_ok(),
+            "an existing summary requires approval before the worker can send any text"
         );
     }
     use crate::recording::wav_bytes;

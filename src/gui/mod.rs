@@ -1289,6 +1289,7 @@ impl Render for SplatRoot {
         let rail = rail::render(self, window, cx);
         let dialogs = [
             pages::screen::placement::dialog(self, window, cx),
+            pages::sessions::recording_preview(self, window, cx),
             self.app
                 .copy_dialog
                 .is_some()
@@ -1371,6 +1372,7 @@ impl Render for SplatRoot {
             )
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
+            .on_action(cx.listener(keys::stop_recording))
             .on_action(cx.listener(keys::open_page))
             .on_action(kit::markdown::select::copy)
             .on_action(cx.listener(keys::full_screen))
