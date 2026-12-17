@@ -228,7 +228,7 @@ pub fn action_group(actions: Vec<Action>) -> Div {
 mod tests {
     use super::*;
     use crate::fixtures::Seed;
-    use crate::gui::{harness::layout, icons};
+    use crate::gui::{harness::layout_resized, icons};
     use std::rc::Rc;
 
     /// Simulate a page beside a reference pane. At the smallest width, even the
@@ -242,7 +242,7 @@ mod tests {
             header_height: Pixels,
             entries: usize,
         }
-        let views = layout(
+        let views = layout_resized(
             "kit-page-header",
             Seed::Empty,
             |shell| {

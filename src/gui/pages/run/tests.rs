@@ -2478,8 +2478,9 @@ fn signed_in_run(shell: &mut Shell) {
         app.settings.simulate(crate::settings::Account::Connected);
     });
     open_saved(shell, RUN);
-    shell.poll_until(400, |shell| {
-        shell.read_app(|app| !app.party.reader.loading() && !app.party.reader.sheets.is_empty())
+    shell.wait_until("the party's sheets", |root| {
+        let reader = &root.app.party.reader;
+        !reader.loading() && !reader.sheets.is_empty()
     });
 }
 

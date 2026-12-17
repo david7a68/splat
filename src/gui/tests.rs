@@ -168,7 +168,7 @@ fn window_settings_retry_without_a_page_change() {
 /// A campaign write and a global read failure need separate paths even at minimum width.
 #[test]
 fn draft_recovery_layout() {
-    let sizes = super::harness::layout(
+    let sizes = super::harness::layout_resized(
         "draft-recovery",
         Seed::Campaign,
         |shell| {

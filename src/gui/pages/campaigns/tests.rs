@@ -755,7 +755,7 @@ fn expect_package_highlight(shell: &mut Shell, image: &image::RgbaImage) {
 /// stop widening when their fields reach the design system's form width.
 #[test]
 fn campaign_tab_layouts() {
-    use crate::gui::harness::{layout, layout_pixels};
+    use crate::gui::harness::{layout_pixels, layout_resized};
     let entries = layout_pixels(
         "campaign-package-entries",
         Seed::Campaign,
@@ -943,7 +943,7 @@ fn campaign_tab_layouts() {
             "Use a fallback party",
         ),
     ] {
-        let fields = layout(
+        let fields = layout_resized(
             name,
             Seed::Campaign,
             |shell| {
@@ -1595,8 +1595,8 @@ fn packages_repair_an_invalid_note() {
 
 /// Wait for the campaign package check (and its Apply), which runs on a thread.
 fn checked(shell: &mut Shell) {
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| !app.campaign_content.busy())
+    shell.wait_until("the package check", |root| {
+        !root.app.campaign_content.busy()
     });
     shell.settle();
 }

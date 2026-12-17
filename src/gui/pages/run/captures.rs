@@ -3683,8 +3683,8 @@ fn run_folder_defect() {
     shell.show_page(Page::Campaign);
     shell.click("Link and folder");
     // The settings are read on a thread of their own, in real time.
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).is_some())
+    shell.wait_until("the encounter settings", |root| {
+        root.app.encounters.folder(CombatFolder::Runs).is_some()
     });
     // Issue #1165: a file of the old folder that does not read may hold an unfinished fight or
     // not, so the warning says its count apart from the unfinished runs'.
@@ -3787,8 +3787,8 @@ fn run_folder_choices_layout() {
         |shell| {
             shell.show_page(Page::Campaign);
             shell.click("Link and folder");
-            shell.poll_until(200, |shell| {
-                shell.read_app(|app| app.encounters.run_form().is_some())
+            shell.wait_until("the run folder form", |root| {
+                root.app.encounters.run_form().is_some()
             });
             shell.update_app(|app| app.encounters.set_folder(CombatFolder::Runs, "Elsewhere"));
             shell.scroll_into_view("Save without moving");

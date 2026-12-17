@@ -1,7 +1,7 @@
 //! The DM screen in Play: both tiles while a fight is open, the empty state, two grids with the
 //! band's dots and preview, the keys of the tile contract, a narrow grid, an unreadable file,
 //! a change from outside, a kind that needs a newer Splat and the lenient load; the Lookup tile
-//! as the window's one Lookup (`screen__*` captures at 960×1080, 1920×1080 and 1920×2160).
+//! as the window's one Lookup (`screen__*` captures at 960×1080 and 1920×1080).
 #![allow(
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
@@ -16,8 +16,9 @@ use crate::gui::theme::{MIN_TARGET, Type, XS};
 use gpui::{Bounds, Modifiers, Pixels, px, size};
 use std::fs;
 
-/// Half a 1080p screen, a whole one, and half a 4K screen.
-const SIZES: [(f32, f32); 3] = [(960.0, 1080.0), (1920.0, 1080.0), (1920.0, 2160.0)];
+/// The sizes for a workflow: half a 1080p screen, where rows wrap and controls fold, and a whole
+/// one. The `*_layout` tests compare the look at all six sizes.
+const SIZES: [(f32, f32); 2] = [(960.0, 1080.0), (1920.0, 1080.0)];
 
 fn at(name: &str, (width, height): (f32, f32)) -> Shell {
     Shell::sized(name, Seed::Campaign, width, height)
@@ -468,9 +469,10 @@ fn fight_reminders_layout() {
 #[test]
 fn no_session_played_is_the_empty_state() {
     use crate::gui::theme::{HAIRLINE_WIDTH, L};
-    for window in SIZES
-        .into_iter()
-        .chain([(960., 640.), (1200., 800.), (3840., 2160.)])
+    for window in
+        SIZES
+            .into_iter()
+            .chain([(960., 640.), (1200., 800.), (1920., 2160.), (3840., 2160.)])
     {
         let name = sized("screen-empty", window);
         let mut shell = at(&name, window);
@@ -608,14 +610,14 @@ fn no_session_played_is_the_empty_state() {
         // Open the note without asking Write to add a line under What happened.
         shell.update_app(|app| app.sessions.gv_hide_panel());
         shell.settle();
-        if window.0 == 1920. {
+        if window == SIZES[1] {
             shell.press("ctrl-\\");
             shell.expect_bounds(
                 "Session 1: Harbor raid · 2025-12-24 · Takes new events",
                 "no longer in play",
             );
-        }
-        if window == SIZES[2] {
+            shell.click("Play this one");
+        } else {
             shell.update_and_notify(|root| {
                 root.app.processing.simulate_keys();
                 root.app.processing.simulate_input("table.mic");
@@ -624,12 +626,10 @@ fn no_session_played_is_the_empty_state() {
             shell.expect_bounds("Start recording", "play preserves recording consent");
             assert!(!shell.read_app(|app| app.sessions.recording()));
             shell.click("Not now");
-        } else {
-            shell.click("Play this one");
         }
         shell.settle();
         shell.expect_no_target("Play this one", "deliberate play clears the warning");
-        if window.0 == 1920. {
+        if window == SIZES[1] {
             shell.expect_bounds(
                 "Session 1: Harbor raid · 2025-12-24 · Playing",
                 "now playing",
@@ -774,18 +774,19 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         let page = reader.offset().y;
         let end = -reader.max_offset().y;
         assert!(page < px(0.), "PageDown scrolls the focused reader");
-        // A taller grid can show the rest of this note in one more page.
         assert_eq!(
             page,
-            (Type::Body.line_px() - reader.bounds().size.height).max(end),
-            "PageDown keeps one line of context until the reader reaches the end"
+            Type::Body.line_px() - reader.bounds().size.height,
+            "PageDown keeps one line of context"
         );
-        shell.press("end");
-        assert_eq!(
-            reader.offset().y,
-            end,
-            "End reaches the last line of the current section"
-        );
+        for key in ["end", "pagedown"] {
+            shell.press(key);
+            assert_eq!(
+                reader.offset().y,
+                end,
+                "{key} stops at the last line of the current section"
+            );
+        }
         shell.press("home down");
         let line = tab_state(&mut shell, "book", |tab| tab.body.offset().y);
         assert!(page < line && line < px(0.), "Down scrolls one line");
@@ -1510,7 +1511,7 @@ fn harbour(shell: &mut Shell) {
 /// The sides' HP stays ahead of the round in a short Fight tile.
 #[test]
 fn combat_tiles_layout() {
-    let views = crate::gui::harness::layout(
+    let views = crate::gui::harness::layout_resized(
         "screen-combat-tiles",
         Seed::Campaign,
         |shell| {
@@ -1890,6 +1891,55 @@ fn compact_grid_layout() {
     }
 }
 
+/// The dots of two grids, the preview of the one with the keyboard, and a tile with three tabs.
+/// A larger window gives the tile more room. The preview keeps its width and the grid's shape.
+#[test]
+fn grid_choice_layout() {
+    const SCREEN: &str = r#"{ "version": 2, "grids": [
+      { "id": "table", "name": "Table", "tiles": [
+        { "id": "book", "col": 0, "row": 0, "cols": 6, "rows": 4, "tabs": [
+          { "id": "party", "kind": "party" }, { "id": "fight", "kind": "run" },
+          { "id": "due", "kind": "due" }] }] },
+      { "id": "notes", "name": "Notes", "tiles": [
+        { "id": "log", "col": 0, "row": 0, "cols": 12, "rows": 4, "tabs": [
+          { "id": "log", "kind": "section", "heading": "What happened" }] }] } ] }"#;
+    let views = crate::gui::harness::layout_resized(
+        "screen-grid-choice",
+        Seed::Campaign,
+        |shell| {
+            playing(shell);
+            write_screen(shell, SCREEN);
+            shell.update(|root, window, cx| {
+                let first = root.pages.screen.dots[0].clone();
+                window.focus(&first, cx);
+            });
+            shell.press("tab");
+        },
+        |shell| {
+            for tab in ["tab Party", "tab Fight", "tab Due"] {
+                shell.expect_unclipped(tab);
+            }
+            shell.expect_unclipped("Show grid “Table”");
+            let dot = shell.expect_unclipped("Show grid “Notes”");
+            let preview = shell.expect_unclipped("preview Notes");
+            assert!(
+                preview.bottom() <= dot.top(),
+                "above the dot: {preview:?} {dot:?}"
+            );
+            (tile_box(shell, "book").size, preview.size)
+        },
+    );
+    assert!(views.compact.0.width < views.desktop.0.width);
+    assert!(views.desktop.0.height < views.tall.0.height);
+    let preview = views.map(|(_, preview)| *preview);
+    assert_eq!(preview.minimum.width, preview.full_4k.width);
+    assert!(
+        preview.desktop.height < preview.tall.height
+            && preview.full_4k.height < preview.tall.height,
+        "a taller grid has a taller preview, a wider one a flatter: {preview:?}"
+    );
+}
+
 /// A file that does not parse stops only the DM screen: the page says so with the reason, its
 /// line and `Open the folder`; the rest of the campaign works; a repaired file is read when it
 /// lands.
@@ -1914,7 +1964,8 @@ fn an_unreadable_file_stops_only_the_page() {
                 ),
             "then the parser's words and the next step: {words}"
         );
-        assert!(shell.has_target("Open the folder"));
+        shell.expect_unclipped("Open the folder");
+        shell.expect_unclipped("Use the built-in screen for now");
         assert!(!shell.has_target("tile Party"));
         shell.capture(&format!("screen-unreadable__01-fault__{}", dims(window)));
         let path = shell.read_app(|app| app.screen.file().unwrap());
@@ -2188,7 +2239,7 @@ fn plans_file(root: &crate::gui::SplatRoot, path: &str) -> bool {
 /// The quick actions keep their words under the planned names at minimum width.
 #[test]
 fn encounter_actions_layout() {
-    let views = crate::gui::harness::layout(
+    let views = crate::gui::harness::layout_resized(
         "screen-fight-actions",
         Seed::Groups,
         |shell| {
@@ -4039,7 +4090,7 @@ fn lookup_tile_spans_and_a_second_one() {
         SIZES[0],
         crate::gui::WINDOW_SIZE,
         SIZES[1],
-        SIZES[2],
+        (1920., 2160.),
         (3840., 2160.),
     ] {
         let suffix = dims(window);
@@ -4212,7 +4263,7 @@ fn pinned_prose_layout() {
         tasks: usize,
     }
     let line = Type::Prose.line_px();
-    let views = crate::gui::harness::layout(
+    let views = crate::gui::harness::layout_resized(
         "screen-pinned-prose",
         Seed::World,
         |shell| {
@@ -12439,7 +12490,7 @@ fn resting_after_recording_keeps_the_session_in_play() {
 
 #[test]
 fn placement_map_layout() {
-    let views = crate::gui::harness::layout(
+    let views = crate::gui::harness::layout_resized(
         "screen-pin-places",
         Seed::World,
         |shell| {

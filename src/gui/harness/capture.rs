@@ -140,6 +140,7 @@ impl Shell {
 
     #[track_caller]
     fn capture_frame(&mut self, name: &str, needs_pixels: bool) -> Option<RgbaImage> {
+        self.expect_each_size();
         layout::reserve(name);
         layout::begin();
         // The test clock holds autosaves. A capture shows the saved state.

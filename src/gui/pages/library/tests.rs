@@ -1790,10 +1790,7 @@ fn library_to_encounter_copy() {
         shell.read_app(|app| app.copy_dialog.is_some()),
         "Copy to… opens the dialog"
     );
-    // The catalogue loads on a thread.
-    shell.poll_until(100, |shell| {
-        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
-    });
+    wait_for_copy_plan(&mut shell);
     // The dialog opens with the copy's name selected: typing replaces it.
     let field = shell.expect_unclipped("Copy name");
     assert!(shell.shows_text("Copy “Aboleth” to…"));
@@ -4334,7 +4331,7 @@ fn package_duplicate_id() {
     shell.capture("package-duplicate-id__07-repaired-encounter-keeps-original-wolves__1200x800");
     // 08: the search finds the copy as its own creature, with its own HP.
     shell.type_in("Find a creature or party member", "Cinder Wolf");
-    shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf copy"));
+    assert!(shell.poll_until(100, |shell| shell.has_target("Add Cinder Wolf copy")));
     assert!(
         shell.bounds("Add Cinder Wolf").is_some(),
         "the two creatures are separate results: {:?}",
@@ -5273,10 +5270,12 @@ fn copy_review_layout() {
     assert_eq!(views.tall, views.full_4k, "the form stays at reading width");
 }
 
-/// Wait while the copy dialog works out its plan (on a thread).
+/// Wait while the copy dialog loads the catalogue and works out its plan (on a thread).
+#[track_caller]
 fn wait_for_copy_plan(shell: &mut Shell) {
-    shell.poll_until(100, |shell| {
-        shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| d.plan().is_some()))
+    shell.wait_until("the copy plan", |root| {
+        let dialog = root.app.copy_dialog.as_ref();
+        dialog.is_some_and(|dialog| dialog.plan().is_some())
     });
 }
 
@@ -5332,8 +5331,8 @@ fn book_to_package() {
     shell.click("Copy");
     wait_for_copy(&mut shell);
     shell.click("Edit the copy");
-    shell.poll_until(100, |shell| {
-        shell.read_app(|app| app.copy_dialog.is_none() && !app.library.loading())
+    shell.wait_until("the copy in the Library", |root| {
+        root.app.copy_dialog.is_none() && !root.app.library.loading()
     });
     loaded(&mut shell);
     assert_eq!(open_name(&mut shell).as_deref(), Some("Watch Aboleth"));
@@ -5919,8 +5918,9 @@ fn copy_to_two_folders() {
         if folder == "South" {
             shell.click("Copy again to…");
             shell.click_through(&["Destination", "Campaign · The Emberfall Marches"]);
+        } else {
+            wait_for_copy_plan(&mut shell);
         }
-        wait_for_copy_plan(&mut shell);
         shell.replace_in("Folder", folder);
         wait_for_copy_plan(&mut shell);
         shell.click("Copy");
@@ -6263,7 +6263,7 @@ fn package_folder_copied() {
     open_paused_encounter(&mut shell);
     shell.type_in("Find a creature or party member", "Cinder Wolf");
     // A result's package is its row's last fact (a named target, not kit text).
-    shell.poll_until(100, |shell| shell.has_target("Ashen Reaches"));
+    assert!(shell.poll_until(100, |shell| shell.has_target("Ashen Reaches")));
     let source = shell.expect_bounds("Ashen Reaches", "a result names the copy");
     let field = shell.expect_bounds("Find a creature or party member", "the search");
     assert!(
@@ -6537,7 +6537,7 @@ fn package_to_table() {
     // 04: the open encounter adds it; the draft Save accepts says Unsaved.
     shell.click("id:nav-Encounters");
     shell.type_in("Find a creature or party member", "Copper Drake");
-    shell.poll_until(100, |shell| shell.has_target("Add Copper Drake"));
+    assert!(shell.poll_until(100, |shell| shell.has_target("Add Copper Drake")));
     shell.click("Add Copper Drake");
     assert!(shell.read_app(|app| app.encounters.draft_dirty()));
     assert!(
