@@ -44,7 +44,7 @@ pub struct SpellTile {
 
 impl SpellTile {
     /// On the run, Cast marks its caster concentrating on it: it needs concentration and
-    /// rolls nothing (a tile that rolls marks it when it arms). The one rule for the stat
+    /// rolls nothing (a tile that rolls marks it when cast). The one rule for the stat
     /// block's Cast and the run's Cast key.
     pub fn cast_on_run(&self) -> bool {
         self.chip.is_none() && self.concentration
@@ -328,6 +328,9 @@ fn tile(
     };
     let chip = chip.map(for_cast);
     let hit_or_miss = hit_or_miss.map(for_cast);
+    if let Some(fact) = hit_or_miss.as_ref().and_then(|save| save.link.save_fact()) {
+        display.facts.push(("Hit or miss".into(), fact.into()));
+    }
     if let Some(level) = cast.filter(|_| cast != level)
         && let Some((_, value)) = display.facts.iter_mut().find(|(key, _)| key == "Level")
     {

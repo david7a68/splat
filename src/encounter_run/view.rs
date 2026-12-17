@@ -882,8 +882,8 @@ impl Run {
     /// Only a lone save rolled here already has its share in Amount.
     /// A typed total keeps its marks even when another target leaves.
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        if self.avoids_damage(row) {
-            return 0;
+        if let Some(fixed) = self.fixed_damage(row) {
+            return fixed;
         }
         let exact = self.save_caster().is_some()
             && self.page.also().is_empty()

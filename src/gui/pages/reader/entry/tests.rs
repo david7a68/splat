@@ -492,6 +492,10 @@ fn creature_spell_card_layout() {
                     preview.contains(&bounds.center()) && s == "DC 23 Dexterity · 3d6 cold"
                 })
                 .expect("the explosion is its own roll");
+            assert!(
+                shell.shows_text("Hit or miss: no damage on a success"),
+                "the preview explains the explosion"
+            );
             assert!(shell.shows_text("Rolls damage only."));
             shell.capture(&format!(
                 "reader-knife-preview__layout__{}x{}",

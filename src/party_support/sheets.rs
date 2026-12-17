@@ -1,7 +1,7 @@
 //! Character viewer, with combat sync on from the time Splat connects to D&D Beyond.
 use crate::library::reader::SpellDisplay;
 use crate::party_bar::HpFrom;
-use crate::rolls::Chip;
+use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
     auth::Login,
@@ -1445,7 +1445,31 @@ fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
 
 /// A character's actions, from its sheet's attacks.
 pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
-    attacks(record).map(|(chip, _)| chip).collect()
+    attacks(record)
+        .enumerate()
+        .map(|(at, (mut chip, _))| {
+            chip.spell_occurrence = Some(sheet_occurrence(at));
+            chip
+        })
+        .collect()
+}
+
+// Unlike a stat block, a sheet has one flat list of actions. Use the same
+// position as pair_attacks, even for two spells with the same name.
+fn sheet_occurrence(item: usize) -> SpellOccurrence {
+    SpellOccurrence {
+        paragraph: 0,
+        line: 0,
+        item,
+    }
+}
+
+/// Resolve the spell when the DM arms the action, never on a frame.
+pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence) -> bool {
+    sheet_entries(record, 2).iter().any(|entry| {
+        entry.attack.map(sheet_occurrence) == Some(occurrence)
+            && SpellFilter::Concentration.matches(entry)
+    })
 }
 
 /// A UTC date and time, so two runs saved on one day can be told apart.

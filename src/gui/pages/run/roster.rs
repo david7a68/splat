@@ -2040,10 +2040,12 @@ fn row_menu(
     let shown = run.shown_row(index);
     let key = p.key.as_str();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
-    let choice = |at: String, words: String, choice: RowAction, cx: &mut Context<SplatRoot>| {
-        let spoken = choice
-            .counter()
-            .then(|| format!("{} · {words}", p.shown_name()));
+    let choice = |at: String,
+                  heading: &str,
+                  words: String,
+                  choice: RowAction,
+                  cx: &mut Context<SplatRoot>| {
+        let spoken = choice.spoken(&p.shown_name(), heading, &words);
         let act = on_run(cx, move |run| choice.press(run));
         let item = kit::MenuItem::keyed(at, words);
         let item = if let Some(name) = spoken {
@@ -2065,7 +2067,7 @@ fn row_menu(
                     .child(kit::body_text(question)),
             );
             for (words, action) in choices {
-                menu = menu.item(choice(format!("{key}:{words}"), words, action, cx));
+                menu = menu.item(choice(format!("{key}:{words}"), "", words, action, cx));
             }
         }
         RowMenu::Sections(sections) => {
@@ -2073,6 +2075,7 @@ fn row_menu(
                 for (at, (words, row_choice)) in items.into_iter().enumerate() {
                     let item = choice(
                         format!("{key}:{heading}:{at}:{words}"),
+                        &heading,
                         words,
                         row_choice,
                         cx,

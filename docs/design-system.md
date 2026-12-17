@@ -4800,7 +4800,9 @@ a target row whose defences name that type ends its roll words with them and the
 fire: 6` (`Run::defence`, from `creature_filter::defences`, the one reader the filters use too; immune is 0,
 resistance halves, vulnerability doubles, on the target's own share of a save). It ends with the result it reads.
 Typing an amount over a save’s roll clears the defence suggestion until a new damage roll supplies the types.
-For the only target, the row's menu offers `Use 6 in Amount`; the DM decides. A defence with words that limit it
+For an attack, the row’s menu offers `Use 6 in Amount`. For a save, `Use 6 for this target` changes only that row.
+Keep the decision when another target joins or leaves. A new damage roll or typed total clears defence choices.
+A new save or change of mark clears the choice on that row. A defence with words that limit it
 (`Piercing damage from magic weapons`; in a group such as `Bludgeoning, Piercing, and Slashing from nonmagical
 attacks` the last words limit each piece) says them and both numbers, `· Resists piercing from magic weapons: 10 or
 20`, and the menu offers `Use 10 in Amount: it holds` and `Use 20 in Amount: it does not`, never one number as fact.
@@ -4902,10 +4904,13 @@ move focus to Close. Closing returns focus to the spell name. Apply the creature
 duration and component rules. Keep any other restriction with the facts for this cast.
 Use the cast level for the preview and for rolls. Put the save DC or attack bonus and damage at the top.
 Use Choose targets for a save and Choose a target for an attack. Arming a spell leaves
-concentration and outstanding saves alone. The first roll or save ruling starts concentration. Underline each number that rolls separately. Put the printed level
+concentration and outstanding saves alone. The first roll or save ruling starts concentration.
+For a physical attack with a spell that needs concentration, the target’s menu offers Record hit and Record miss.
+Either starts concentration. On a linked sheet use the spell paired with the attack, even for repeated names.
+If applying typed damage commits the cast, concentration and damage share one Undo. A refusal commits neither. Underline each number that rolls separately. Put the printed level
 before the rules when it differs from the cast level.
 When a save follows an attack on a hit or miss, show the two rolls separately in the card
-and the reader. Give each its own targeting control in Run. Both use the same cast.
+and the reader. Show the save rule with Hit or miss. Give each its own targeting control in Run. Both use the same cast.
 Keep the numbered shortcut on the attack.
 A roll spends no uses. Each counter belongs to the participant and the printed source of the allowance.
 Give alternatives that share an allowance a single control. Press the pips to spend one use.
@@ -4984,7 +4989,8 @@ Use the same participants for the count, rolls, preview, damage and Undo. Distin
 half damage, no damage and a rule that needs a decision. Show `Save needed` for a player
 or a creature without a modifier. The row menu can record success or failure and set
 full or zero damage. Wait for a decision before applying damage to the group.
-A new save resets only that row’s mark.
+A new save resets only that row’s mark. Name the save in each menu choice’s accessible label.
+Zero damage needs no current HP. For a blocked share, name the participant.
 
 After `Roll damage`, label the next roll `Reroll damage`. Keep the marks on a damage reroll.
 The DM can change any mark by clicking it or pressing H on that row. For a group,
@@ -4992,7 +4998,7 @@ put the H hint by Amount. Beside Notes or Lookup, direct the DM to the mark inst
 Show the target count and what Enter does once, with the save. Keep them by Amount
 when another panel hides the save.
 `Half on save`
-restores the marks for rolled saves. Say how many successful saves still take full damage.
+restores the marks for both rolled and manually recorded saves. Say how many successful saves still take full damage.
 For one target, show its share of a roll in Amount. Typing a replacement clears a half mark. A no-damage ruling stays until the DM changes it.
 For several targets, Amount is the full amount before each row’s mark. If one target remains,
 keep a typed total and show the damage after its mark. H uses the latest number the DM typed.

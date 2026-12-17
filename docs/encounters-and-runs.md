@@ -163,10 +163,13 @@ Moving the current participant takes effect after **Next turn**.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it
-  on the first roll or ruling. You can stop before then and keep the old spell.
+  on the first roll or ruling. With physical dice, choose **Record hit** or
+  **Record miss** in the target’s menu. Applying typed attack damage also
+  starts concentration. You can stop before then and keep the old spell.
 - Rolled damage of a type that the target resists, is immune or vulnerable to
   shows on its row with the damage after it, such as `Resists fire: 6`. The
-  row's menu puts that number in Amount. A defence with conditions, such as
+  row’s menu puts that number in Amount for an attack. For a save, choose
+  the amount for each target in its own menu. A defence with conditions, such as
   `from magic weapons`, shows its words and both numbers. You decide.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.

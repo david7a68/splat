@@ -108,6 +108,21 @@ impl Dock {
             Action::Idle => None,
             Action::Armed(a) | Action::Question(a, ..) => Some(a),
         };
+        // A defence amount belongs to the damage roll that supplied its types.
+        if matches!(
+            change,
+            Move::SaveDamage { .. }
+                | Move::SaveTargets {
+                    conditional: Some(_)
+                }
+        ) || matches!(&change, Move::Edit(words) if *words != dock.amount)
+        {
+            for save in dock.saves.values_mut() {
+                if matches!(save.share, super::Share::Defended(_)) {
+                    save.share = super::Share::Full;
+                }
+            }
+        }
         match change {
             Move::Arm(a) => {
                 dock.action = Action::Armed(a);

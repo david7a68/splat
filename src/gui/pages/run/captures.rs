@@ -597,6 +597,84 @@ fn run_rolls() {
     assert!(shell.lookup_open() && shell.read_run(|run| run.armed().is_none()));
 }
 
+#[test]
+fn action_and_concentration_saves_have_separate_choices() {
+    let mut shell = Shell::sized("run-two-saves", Seed::Campaign, 960., 640.);
+    open_saved(&mut shell, RUN);
+    let row = index(&mut shell, TARGET);
+    on_run(&mut shell, |run| {
+        run.concentrate_on(row, "Hold Person");
+        run.run_command(Command::Damage(row, 1));
+    });
+    shell.screen_reader();
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(TARGET);
+    shell.press("shift-f10");
+    let action = "Cinder Wolf 2’s Dexterity save against Ember Burst · Save made";
+    shell.accessible("MenuItem", action);
+    shell.accessible("MenuItem", "Concentration save, DC 10 · Save made");
+    shell.capture("run-two-saves__menu__960x640");
+    shell.click(Query::menu(action));
+    assert_eq!(
+        shell.read_run(|run| run.save_outcome(row)).as_deref(),
+        Some("Save made"),
+        "record the action save"
+    );
+    assert_eq!(
+        shell.read_run(|run| run.conc_save_dc(row)),
+        Some(10),
+        "concentration still needs a save"
+    );
+    on_run(&mut shell, |run| {
+        let entry = std::sync::Arc::make_mut(&mut run.fixture_state().participants[row].definition);
+        entry.fields.get_mut("splat_creature").unwrap()["resistances_text"] = "Fire".into();
+    });
+    shell.click(ATTACKER);
+    shell.click("Roll damage");
+    shell.right_click(TARGET);
+    shell.capture("run-two-saves__defence__960x640");
+    shell.press("end");
+    shell.capture("run-two-saves__end__960x640");
+    let last = shell.bounds("Tag").unwrap();
+    shell.scroll(
+        last.center(),
+        gpui::ScrollDelta::Lines(point(0., 100.)),
+        Default::default(),
+    );
+    shell.settle();
+    shell.capture("run-two-saves__wheel__960x640");
+    shell.press("enter");
+    shell.capture("run-two-saves__reveal__960x640");
+    shell.press("escape");
+    let player = index(&mut shell, PLAYER);
+    on_run(&mut shell, |run| {
+        run.disarm();
+        run.select(player);
+    });
+    on_run(&mut shell, |run| {
+        let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
+        crate::gui::pages::party::tests::add_cantrip(sheet);
+        sheet.character.attacks.push(serde_json::json!({
+            "name":"Ash Veil", "toHit":4, "damage":{"value":{"diceString":"1d4"},"type":"Fire"}
+        }));
+        let number = run.chips(player).len();
+        run.arm_by_number(number);
+    });
+    shell.right_click(TARGET);
+    shell.capture("run-two-saves__physical__960x640");
+    shell.click(Query::menu("Ash Veil against Cinder Wolf 2 · Record miss"));
+    assert_eq!(
+        shell
+            .read_run(|run| run.state().participants[player]
+                .conc_spell()
+                .map(str::to_owned))
+            .as_deref(),
+        Some("Ash Veil"),
+        "the linked spell starts concentration on a physical miss"
+    );
+}
+
 /// A save on one player by keyboard. Only the listed participant changes, including
 /// after overriding the share by hand and after Undo restores the preview.
 #[test]
@@ -4123,6 +4201,10 @@ fn live_spellbook() {
         shell.click(Query::under("run-reader", "Fireball").role(gpui::Role::Button));
         shell.expect_unclipped("Spend Fireball · 1 of 1 left");
         shell.expect_unclipped("Choose targets for Fireball");
+        assert!(
+            shell.shows_text("Save: half on a success"),
+            "Fireball gives its save rule"
+        );
         capture(&mut shell, "11-fireball");
         if w == 1200 {
             // The claw’s secondary save can be targeted without rolling the attack.
@@ -4165,6 +4247,10 @@ fn live_spellbook() {
         for name in [attack, "1d10", save, "3d6"] {
             shell.expect_unclipped(name);
         }
+        assert!(
+            shell.shows_text("Hit or miss: no damage on a success"),
+            "Ice Knife gives the explosion rule"
+        );
         capture(&mut shell, "12-ice-knife");
         if w == 1200 {
             let mut cast = None;
@@ -4189,6 +4275,16 @@ fn live_spellbook() {
                 }
                 shell.click(TARGET);
                 assert!(shell.read_run(Run::log_len) > log);
+                if action == attack {
+                    shell.replace_in("Amount", "9");
+                } else {
+                    shell.right_click(TARGET);
+                    shell.click(Query::menu("Save failed"));
+                    assert!(
+                        shell.read_run(|run| run.amount().is_empty()),
+                        "the failed save cannot spend the hit"
+                    );
+                }
             }
             shell.click("Roll damage");
             assert!(shell.read_run(|run| run.armed().unwrap().damage.is_some()));
