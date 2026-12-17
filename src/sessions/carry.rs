@@ -1847,6 +1847,29 @@ mod tests {
             paths.lines().skip(2).collect::<Vec<_>>(),
             "Carry over keeps fight and group paths"
         );
+        // A fight has its own place in play order even inside a scene.
+        let targets = super::super::plan::targets(&fights, &[]);
+        let ford = "- [[Ford Ambush]]";
+        let finished = format!("- [x] Cross the ford\n  {ford}");
+        let open = format!("- [ ] Cross the ford\n  {ford}");
+        let later = "- [[Ford Ambush]] after dark";
+        let pending = |plan: &str, played| {
+            to_come(
+                &headings(&format!("## Plan for tonight\n\n{plan}\n")),
+                &targets,
+                played,
+            )
+        };
+        let once = BTreeMap::from([(fights[1].id, 1)]);
+        assert_eq!(
+            [
+                pending(&finished, BTreeMap::new()),
+                pending(&format!("{finished}\n{later}"), once.clone()),
+                pending(&format!("{open}\n{later}"), once),
+            ],
+            [vec![ford], vec![later], vec![open.as_str(), later]],
+            "carry a waiting fight without its finished scene and count each play in note order"
+        );
         // The played fight stays out; the paused one carries, and keeps its `Resume`.
         let source = with_runs(&fights, &[paused()], |plan| {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()
