@@ -271,7 +271,6 @@ pub struct AnswerTarget(Question, AnswerId);
 #[serde(untagged)]
 enum SavedAnswers<T> {
     One(T),
-    Many(Vec<T>),
     All { answers: Vec<T> },
 }
 
@@ -330,7 +329,7 @@ impl Answers {
         let selected = match answer {
             None => Vec::new(),
             Some(SavedAnswers::One(tick)) => vec![tick],
-            Some(SavedAnswers::Many(answers) | SavedAnswers::All { answers }) => answers,
+            Some(SavedAnswers::All { answers }) => answers,
         };
         for tick in parked.into_iter().flatten().chain(selected) {
             if tick.campaign == campaign && !self.drafts.contains_key(&tick.question_key()) {
