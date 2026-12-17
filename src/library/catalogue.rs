@@ -729,7 +729,7 @@ pub fn page_faults(messages: &mut Messages<'_, LibraryPress>, errors: &[Option<&
 pub const PACKAGE_REGISTRATION_UNDO: UndoStep = UndoStep::words("Undo package registration");
 /// `Use the copy in encounters`: its result's Undo.
 pub const SOURCE_CHANGE_UNDO: UndoStep = UndoStep::words("Undo source change");
-/// `Choose all` on a package About page: its result's Undo.
+/// `Use whole package now` on a package About page: its result's Undo.
 pub const PACKAGE_CHOICE_UNDO: UndoStep = UndoStep::words("Undo package choice");
 /// A link update after a rename: its result's Undo.
 pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
@@ -3267,7 +3267,7 @@ pub fn scope_notice_words(name: &str) -> Sentence {
     crate::sentence!("Scope is now All sources, to show {}.", name)
 }
 
-/// The result of `Choose all` on a package About page.
+/// The result of `Use whole package now` on a package About page.
 pub const PACKAGE_USE_RESULT: Sentence =
     crate::sentence!("Every entry in this package is now chosen for this campaign.");
 

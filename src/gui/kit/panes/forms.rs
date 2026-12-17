@@ -23,21 +23,27 @@ impl FormLayout {
         (self.width - SCROLL_BAR_WIDTH - S).max(px(0.))
     }
 
+    /// A pinned row can use the scroll lane, up to the maximum width of the groups.
+    pub fn groups_width(self) -> Pixels {
+        let room = self.room();
+        self.width.min(if room >= READER_MEASURE * 2.0 + XXL {
+            FORM_WIDTH * 2.0 + XXL
+        } else {
+            FORM_WIDTH
+        })
+    }
+
     /// Two groups in one scroll, each with room for its field help.
     pub fn groups(self, first: Div, second: Div) -> Div {
-        let room = self.room();
-        if room >= READER_MEASURE * 2.0 + XXL {
+        let width = self.room().min(self.groups_width());
+        if width > FORM_WIDTH {
             flex_row()
-                .w(room.min(FORM_WIDTH * 2.0 + XXL))
+                .w(width)
                 .items_start()
                 .gap(XXL)
                 .children([first, second].map(|group| group.flex_1().min_w_0()))
         } else {
-            v_flex()
-                .w(room.min(FORM_WIDTH))
-                .gap(L)
-                .child(first)
-                .child(second)
+            v_flex().w(width).gap(L).child(first).child(second)
         }
     }
 

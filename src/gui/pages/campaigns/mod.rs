@@ -27,7 +27,8 @@ pub struct State {
     pub(crate) repairs_open: std::collections::BTreeSet<String>,
     /// Packages' needed list: its scroll and its active row. A new search clears the row.
     pub(crate) needed: crate::gui::kit::KeyList,
-    /// Packages' column of packages (and `Needed by your entries`): its keys (`kit::Keys`).
+    pub(crate) needed_index: kit::KeptIndex,
+    /// Packages' column of packages (and `Included automatically`): its keys (`kit::Keys`).
     pub(crate) packages: crate::gui::kit::KeyList,
     /// A package's entries: their keys, and their index by the list they were made for.
     pub(crate) entries: crate::gui::kit::KeyList,

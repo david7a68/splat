@@ -823,8 +823,7 @@ impl Library {
         if self.form == Form::Packages {
             self.close_package_form();
         } else if self.page_locked().is_none() {
-            self.form = Form::Packages;
-            self.focus_package_name = true;
+            self.open_package_form(PackageFocus::Name);
         }
     }
 
@@ -1391,8 +1390,13 @@ impl Library {
         std::mem::take(&mut self.focus_new_name)
     }
 
-    pub fn take_focus_package_name(&mut self) -> bool {
-        std::mem::take(&mut self.focus_package_name)
+    pub fn open_package_form(&mut self, focus: PackageFocus) {
+        self.form = Form::Packages;
+        self.package_focus = Some(focus);
+    }
+
+    pub fn take_package_focus(&mut self) -> Option<PackageFocus> {
+        self.package_focus.take()
     }
 
     /// Whether the editor asked for the keyboard (a repair, a new creature, Ctrl+J's way back),
@@ -1576,6 +1580,16 @@ impl Library {
                     self.new_entry = draft;
                     self.new_error = None;
                     self.open_new_entry();
+                }
+            }
+            (LibraryPress::Undo, Some(KeptKind::PackageDraft)) => {
+                if self.can_restore_package(campaigns)
+                    && let Some((_, draft)) = self.kept.take_package_draft()
+                {
+                    self.package.creation = draft;
+                    if self.page_locked().is_none() && !self.package.naming {
+                        self.open_package_form(PackageFocus::Name);
+                    }
                 }
             }
             (LibraryPress::Undo, Some(KeptKind::Removed)) => self.undo_remove(),
@@ -2101,7 +2115,7 @@ impl Library {
             Owner::Package(_)
                 if about && about_open_for_choices && choices_known && !every_chosen =>
             {
-                Some("Choose all")
+                Some("Use whole package now")
             }
             Owner::Package(_)
                 if !about
@@ -2993,6 +3007,12 @@ pub struct NewEntryView {
     pub root: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum PackageFocus {
+    Folder,
+    Name,
+}
+
 /// Manage packages this frame.
 pub struct PackageFormView {
     pub path: String,
@@ -3003,7 +3023,7 @@ pub struct PackageFormView {
     pub name: String,
     pub folder: String,
     pub creation: design::layout::Creation<String>,
-    pub clear: bool,
+    pub discard: bool,
     pub chosen: Option<bool>,
     pub registered: Vec<Module>,
     pub unregister_blocked: Option<String>,
@@ -3423,16 +3443,21 @@ impl Library {
         let parent = self.package_parent(campaigns);
         let reason = lock.or(self
             .package
+            .creation
             .name
             .trim()
             .is_empty()
             .then_some(PackageReason::NoName));
-        let namespace = Self::namespace(&self.package.name);
+        let namespace = Self::namespace(&self.package.creation.name);
         let reason = reason.map(reason_words).or_else(|| {
-            package_path_problem(&parent.join(&namespace), &self.package.name, &namespace)
+            package_path_problem(
+                &parent.join(&namespace),
+                &self.package.creation.name,
+                &namespace,
+            )
         });
         let reason = reason.or_else(|| {
-            if self.package.not_used {
+            if self.package.creation.not_used {
                 None
             } else {
                 campaigns.selection_block()
@@ -3446,11 +3471,11 @@ impl Library {
             add_blocked: add_reason.map(|reason| reason_words(reason).to_owned()),
             browse_blocked: lock.map(|_| "Browse waits for the reason below.".to_owned()),
             copy,
-            name: self.package.name.clone(),
+            name: self.package.creation.name.clone(),
             folder: parent.display().to_string(),
             creation,
-            clear: self.package.new_package_changed(),
-            chosen: campaign.then_some(!self.package.not_used),
+            discard: self.package.creation.changed(),
+            chosen: campaign.then_some(!self.package.creation.not_used),
             registered: campaigns.modules().to_vec(),
             unregister_blocked: self.page_locked().map(str::to_owned),
         }
@@ -3472,6 +3497,7 @@ impl Library {
                 .unwrap_or_default()
         };
         self.package
+            .creation
             .folder
             .get_or_insert_with(default_parent)
             .clone()
@@ -3485,7 +3511,7 @@ impl Library {
             .collect()
     }
 
-    /// Close and Escape hide both sections. Only Clear or a successful
+    /// Close and Escape hide both sections. Only Discard or a successful
     /// submission ends the work in its own section.
     pub fn close_package_form(&mut self) {
         self.form = Form::Closed;
@@ -3497,7 +3523,7 @@ impl Library {
         self.package.copy_name.clear();
         self.package.naming = false;
         self.package.copy_not_used = false;
-        if !self.package.new_package_changed() {
+        if !self.package.creation.changed() {
             self.close_package_form();
         }
     }
@@ -3585,52 +3611,68 @@ impl Library {
         }
     }
 
+    fn edit_new_package(&mut self) -> &mut NewPackage {
+        let _ = self.kept.take_package_draft();
+        &mut self.package.creation
+    }
+
     pub fn set_package_name(&mut self, words: &str) {
-        self.package.name = words.to_owned();
+        self.edit_new_package().name = words.to_owned();
     }
 
     pub fn set_package_folder(&mut self, words: &str, campaigns: &Campaigns) {
         if words != self.package_parent(campaigns).display().to_string() {
-            self.package.folder = Some(PathBuf::from(words));
-            self.package.folder_changed = true;
+            let form = self.edit_new_package();
+            form.folder = Some(PathBuf::from(words));
+            form.folder_changed = true;
         }
     }
 
     pub fn browse_package_folder(&mut self) {
         if let Some(chosen) = crate::hermetic::pick_folder() {
-            self.package.folder = Some(chosen);
-            self.package.folder_changed = true;
+            let form = self.edit_new_package();
+            form.folder = Some(chosen);
+            form.folder_changed = true;
         }
     }
 
     pub fn toggle_package_used(&mut self) {
-        self.package.not_used = !self.package.not_used;
+        let form = self.edit_new_package();
+        form.not_used = !form.not_used;
     }
 
-    /// Clear the New package section only.
-    pub fn clear_package(&mut self) {
-        self.package.name.clear();
-        self.package.folder = None;
-        self.package.folder_changed = false;
-        self.package.not_used = false;
+    pub(super) fn can_restore_package(&self, campaigns: &Campaigns) -> bool {
+        self.kept
+            .package_draft()
+            .is_some_and(|(owner, _)| *owner == campaigns.active_id())
+            && !self.package.creation.changed()
+    }
+
+    pub fn discard_package(&mut self, campaigns: &Campaigns) {
+        if self.form == Form::Packages && self.package.creation.changed() {
+            self.kept.set_package_draft((
+                campaigns.active_id(),
+                std::mem::take(&mut self.package.creation),
+            ));
+        }
     }
 
     /// Create package: the folder and its manifest, registered, chosen when asked; the New
     /// entry form opens in it.
     pub fn create_package(&mut self, campaigns: &mut Campaigns) {
-        if self.package_lock().is_some() || self.package.name.trim().is_empty() {
+        if self.package_lock().is_some() || self.package.creation.name.trim().is_empty() {
             return;
         }
-        let namespace = Self::namespace(&self.package.name);
+        let namespace = Self::namespace(&self.package.creation.name);
         let root = self.package_parent(campaigns).join(&namespace);
-        if package_path_problem(&root, &self.package.name, &namespace).is_some() {
+        if package_path_problem(&root, &self.package.creation.name, &namespace).is_some() {
             return;
         }
         match campaigns.create_package(
             &root,
-            &self.package.name,
+            &self.package.creation.name,
             &namespace,
-            !self.package.not_used,
+            !self.package.creation.not_used,
         ) {
             Ok(CreatedPackage {
                 module,
@@ -3649,7 +3691,7 @@ impl Library {
                 self.content_changed
                     .reload(campaigns.active_campaign().map(|c| c.path));
                 self.scope = Scope::Package(module.id);
-                self.clear_package();
+                self.package.creation = NewPackage::default();
                 if self.package.path.is_empty() {
                     self.open_new_entry();
                 }

@@ -756,6 +756,15 @@ fn entry(
                 .into_any_element()
         })
         .child(file_line(&view, width, window));
+    if view.entry().is_some_and(|entry| entry.kind == "package")
+        && view
+            .toolbar
+            .actions
+            .iter()
+            .any(|(_, act, _)| *act == ReaderAct::Choose)
+    {
+        head = head.child(kit::help("Using the whole package saves this campaign’s choices now and includes future additions."));
+    }
     if let Some(row) = save_row(&mut view, root.pages.save.on_page(), cx) {
         head = head.child(row);
     } else if view.toolbar.source && view.origin.builtin {

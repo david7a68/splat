@@ -38,6 +38,7 @@ pub(super) enum KeptKind {
     Identities,
     Discarded,
     NewDraft,
+    PackageDraft,
     Removed,
     Heading,
     Vital,
@@ -182,6 +183,7 @@ pub(super) struct LibraryKept {
     >,
     discarded: Option<DiscardedDraft>,
     new_draft: Option<(Option<Uuid>, super::NewEntry)>,
+    package_draft: Option<(Option<Uuid>, super::NewPackage)>,
     removed: Option<LetGo>,
     heading: Option<HeadingFix>,
     vital: Option<StatFix>,
@@ -265,6 +267,7 @@ impl LibraryKept {
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
+        PackageDraft: package_draft: (Option<Uuid>, super::NewPackage) => package_draft, set_package_draft, take_package_draft;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;

@@ -33,11 +33,14 @@ in Library or on the run to take it back.
 
 ## Register or create a package
 
-1. Open **Packages → Manage packages…**.
+1. Open **Library → Manage packages…** to start a new package, or **Campaign → Packages → Add package…** to enter a folder.
 2. To register a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
-   to choose its parent folder.
+   to choose its parent folder. **Discard** offers Undo and leaves Package folder alone.
+
+On a package’s About page, **Use whole package now** saves the choice immediately and
+includes future additions. **Undo package choice** puts the earlier choices back.
 
 New packages use `Package.md`. Splat also accepts existing `Module.md`
 manifests. **Unregister** keeps the files and offers **Undo unregister**.
@@ -63,8 +66,11 @@ both names hold notes, free one of the names before writing a new manifest.
 - In **Campaign → Packages**, choose the whole package or individual entries.
   A whole package includes future additions. Required entries appear with the
   entries that need them. Select **Save selections** to update `Campaign.md`.
-- Open **Needed by your entries** in Campaign to find missing dependencies.
-  Select one to open it in Lookup.
+  Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
+  to change your choice. If you untick an entry in a whole package, new entries
+  will no longer be included automatically.
+- **Included automatically** lists requirements you have not chosen directly. Open
+  a row’s menu to see which notes need it. Use **Show missing entries** to see repairs.
 - Select **Copy to…** to make an independent copy. Check the destination and
   dependencies before selecting **Create copy**. If a package copy requires a
   campaign entry, **Copy 2 entries** keeps the link between the copies.
@@ -76,6 +82,9 @@ both names hold notes, free one of the names before writing a new manifest.
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign
 Package** folder. Review proposed moves under **Campaign → Packages**.
+**Clear all** and **Select all** affect every page. To apply just one change, clear
+all, tick that change and select **Apply 1 change**. For a change on hold, open the
+note in Library and use Alt+Left to return to the review.
 [Imported character content](design/character-content.md)
 
 ## Repair an entry or recover a draft
