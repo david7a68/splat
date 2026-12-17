@@ -150,6 +150,13 @@ impl Files {
         count(1);
         let meta = std::fs::symlink_metadata(path);
         if meta.as_ref().is_ok_and(|meta| !meta.is_file()) {
+            if self
+                .unread
+                .get(path)
+                .is_some_and(|(_, file)| file.cause == super::UnreadCause::NotAFile)
+            {
+                return;
+            }
             self.remove(path);
             let file = UnreadRunFile::new(
                 path,
@@ -486,5 +493,15 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
     assert!(
         rows.recheck(directory, campaign, saved.id).is_err(),
         "recheck unsettled bytes before acting"
+    );
+    // A directory named like a save stays in the warning list without forcing
+    // all the fight rows to be published again on each window activation.
+    std::fs::create_dir(directory.join("backup.json")).unwrap();
+    let mut files = run.run_index.files();
+    files.refresh(directory, campaign, later).unwrap();
+    files.folder();
+    assert!(
+        files.changes(directory, campaign, false).unwrap().is_none(),
+        "a known directory keeps the same warning and fight list"
     );
 }
