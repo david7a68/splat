@@ -2723,6 +2723,57 @@ fn expect_sheets(shell: &mut Shell) {
     );
 }
 
+#[test]
+fn unfinished_ac_keeps_the_other_changes() {
+    for (name, group) in [("roster-preview", false), ("member-preview", true)] {
+        let mut shell = Shell::small(name, Seed::Groups);
+        ready(&mut shell);
+        if group {
+            open_group(&mut shell, "Rival");
+            shell.click_starting("id:member-change-");
+        } else {
+            open_encounter(&mut shell, crate::fixtures::RUN_ARENA);
+            shell.click_starting("id:roster-change:");
+        }
+        shell.replace_in("AC: value", "-2");
+        shell.scroll_into_view("AC: value");
+        shell.capture_layout(name);
+        assert!(
+            shell.shows_text("Changes for Rival Captain"),
+            "{name} title"
+        );
+        if !group {
+            let starting_hp = |shell: &mut Shell| {
+                shell.update(|root, _, _| {
+                    let roster = root
+                        .app
+                        .encounters
+                        .roster_view(&root.ctx, &root.app.party, false)
+                        .unwrap();
+                    let form = roster.rows.into_iter().find_map(|row| row.form).unwrap();
+                    form.values[0].initial
+                })
+            };
+            assert_eq!(starting_hp(&mut shell), Some(43), "use the changed maximum");
+            shell.replace_in("Maximum HP: amount", "-");
+            assert_eq!(starting_hp(&mut shell), None, "wait for a valid maximum");
+            shell.replace_in("Maximum HP: amount", "10");
+        }
+        shell.press("escape");
+        shell.capture_layout(&format!("{name}-folded"));
+        assert!(shell.shows_text("Rival Captain"), "{name} folded name");
+        assert!(shell.shows_text("HP\u{a0}43"), "{name} folded HP");
+        if group {
+            assert!(
+                shell.shows_text(
+                    "Rival Captain (as Ember Cultist): Correct the AC change before saving."
+                ),
+                "name the member that needs correction"
+            );
+        }
+    }
+}
+
 /// A roster row's changes form: the change words open it; a number's `Add` writes a change;
 /// a display name writes one; Done closes it and the row says its change again.
 #[test]

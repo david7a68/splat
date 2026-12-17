@@ -1286,9 +1286,14 @@ impl GroupDraft {
 
 /// A creature's name in an editor: the one it will have. Its changes say which entry it is.
 pub(super) fn shown_name(block: &Mapping, name: String) -> String {
-    Overrides::parse(block)
-        .ok()
-        .and_then(|overrides| overrides.name)
+    let draft = view::editing(block).ok();
+    preview_name(draft.as_ref().map(|(values, _)| values), name)
+}
+
+pub(super) fn preview_name(values: Option<&Overrides>, name: String) -> String {
+    values
+        .and_then(|values| values.name.as_deref())
+        .filter(|name| name.chars().count() <= MAX_NAME)
         .map_or(name, |changed| changed.trim().to_owned())
 }
 
@@ -1841,40 +1846,19 @@ impl Encounters {
     }
 }
 
-/// The line under a creature's name in an editor, with the values this block gives it.
-fn shown_changes(
-    block: &Mapping,
-    entry: &Entry,
-    side: &str,
-) -> Option<splat::content::overrides::Resolved> {
-    Overrides::parse(block)
-        .ok()
-        .filter(|overrides| !overrides.is_empty())
-        .and_then(|overrides| overrides.resolve_for(entry, side).ok())
-}
-
+/// The detail line and its HP warning always describe the same preview.
 pub(super) fn shown_detail(
-    block: &Mapping,
     entry: &Entry,
-    side: &str,
     creature: &Creature,
-) -> String {
-    shown_changes(block, entry, side).map_or_else(
-        || creature.detail.clone(),
-        |resolved| super::creature_detail(entry, creature.member.as_ref(), Some(&resolved)),
-    )
-}
-
-/// The member has no hit points after its changes, so `shown_detail` shows the HP fault.
-pub(super) fn shown_hp_missing(
-    block: &Mapping,
-    entry: &Entry,
-    side: &str,
-    creature: &Creature,
-) -> bool {
-    shown_changes(block, entry, side).map_or(creature.hp_missing, |resolved| {
-        super::max_hp(entry, Some(&resolved)).is_none()
-    })
+    changed: Option<&Resolved>,
+) -> (String, bool) {
+    match changed {
+        Some(values) => (
+            super::creature_detail(entry, creature.member.as_ref(), changed),
+            values.max_hp.is_none(),
+        ),
+        None => (creature.detail.clone(), creature.hp_missing),
+    }
 }
 
 /// One presentation for validation errors in the editor and Arrivals.

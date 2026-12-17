@@ -234,12 +234,15 @@ pub(in crate::encounters) fn checked_changes(block: &Mapping) -> Result<Override
     })
 }
 
-/// Keep unfinished fields in the draft mapping. Only this form accepts them.
+/// Forms and draft previews can show the other changes beside unfinished fields.
 /// Save and Start still parse the original mapping with all checks in force.
-fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
-    if let Ok(values) = Overrides::parse(block) {
-        return Ok((values, Mapping::new()));
-    }
+pub(in crate::encounters) fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
+    Overrides::parse(block)
+        .map(|values| (values, Mapping::new()))
+        .or_else(|_| split_unfinished(block))
+}
+
+fn split_unfinished(block: &Mapping) -> Result<(Overrides, Mapping), String> {
     let mut fields = block.clone();
     let mut pending = Mapping::new();
     for (label, key) in STATS {
@@ -274,7 +277,11 @@ pub fn changes_form(
     side: &str,
     sides: Option<&[String]>,
 ) -> ChangesForm {
-    let shown = shown_name(block, entry.name.clone());
+    let draft = editing(block);
+    let shown = preview_name(
+        draft.as_ref().ok().map(|(values, _)| values),
+        entry.name.clone(),
+    );
     let mut form = ChangesForm {
         key: key.to_owned(),
         title: format!("Changes for {shown}"),
@@ -290,7 +297,7 @@ pub fn changes_form(
         loot: None,
         loot_name: shown,
     };
-    let (overrides, pending) = match editing(block) {
+    let (overrides, pending) = match draft {
         Ok(overrides) => overrides,
         Err(error) => {
             form.unreadable = Some(format!("{error} Repair it in Library → Campaign only."));
@@ -1312,32 +1319,26 @@ fn member_row(
         parsed.as_ref().map_err(String::as_str),
     );
     let entry = assessed.entry();
-    let overrides = entry.and(parsed.as_ref().ok());
+    // Keep the full assessment for the fault, even when some changes can be shown.
+    let partial = match (&parsed, entry) {
+        (Err(_), Some(_)) => split_unfinished(&member.overrides).ok(),
+        _ => None,
+    };
+    let preview = partial.as_ref().map(|(values, _)| values);
+    let overrides = entry.and(parsed.as_ref().ok().or(preview));
     let base = member_base(snapshot, &member.creature);
     let edit_name = if entry.is_none() {
         format!("Replace {base}")
     } else {
         format!("Changes for {base}")
     };
-    let name = overrides
-        .and_then(|overrides| overrides.name.as_deref())
-        .map_or(base, |changed| changed.trim().to_owned());
+    let name = preview_name(overrides, base);
     let (detail, hp_missing) = match assessed.source {
         MemberSource::Found(entry, creature) => {
+            let stats = preview.and_then(|values| values.resolve_for(entry, side).ok());
             let changed = assessed.changed.as_ref().ok().and_then(Option::as_ref);
-            let (mut detail, hp_missing) = changed.map_or_else(
-                || (creature.detail.clone(), creature.hp_missing),
-                |changed| {
-                    (
-                        super::super::creature_detail(
-                            entry,
-                            creature.member.as_ref(),
-                            Some(changed),
-                        ),
-                        changed.max_hp.is_none(),
-                    )
-                },
-            );
+            let (mut detail, hp_missing) =
+                shown_detail(entry, creature, changed.or(stats.as_ref()));
             detail = super::super::roster_detail(&detail);
             if let Some(source) = &creature.source {
                 detail.push_str(&format!(" · {source}"));

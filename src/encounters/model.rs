@@ -2685,7 +2685,15 @@ fn roster_row(
     let definition = resolved
         .and_then(|id| snapshot.catalogue.entries.get(&id))
         .map(|e| &e.entry);
-    let name = roster_name(slot, definition, &snapshot.known_creature_names);
+    let draft = groups::view::editing(&slot.overrides).ok();
+    let overrides = draft.as_ref().map(|(values, _)| values);
+    let name = groups::preview_name(
+        overrides,
+        roster_base_name(slot, definition, &snapshot.known_creature_names),
+    );
+    let stats = overrides
+        .filter(|values| !values.is_empty())
+        .and_then(|values| values.resolve_for(definition?, &slot.side).ok());
     let missing = definition.is_none();
     let unreadable = slot
         .creature
@@ -2696,36 +2704,25 @@ fn roster_row(
     let sheet = live
         .zip(creature)
         .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
-    let hp_missing = sheet.is_none()
-        && creature.zip(definition).is_some_and(|(creature, entry)| {
-            groups::shown_hp_missing(&slot.overrides, entry, &slot.side, creature)
-        });
-    let detail = sheet.map_or_else(
-        || {
-            creature
-                .zip(definition)
-                .map_or_else(String::new, |(creature, entry)| {
-                    let detail = groups::shown_detail(&slot.overrides, entry, &slot.side, creature);
-                    if synced || slot.initial.is_empty() {
-                        return detail;
-                    }
-                    let changed = Overrides::parse(&slot.overrides)
-                        .ok()
-                        .and_then(|changes| changes.resolve_for(entry, &slot.side).ok());
-                    if let Some(max) = max_hp(entry, changed.as_ref()) {
-                        let party = creature.member.is_some();
-                        detail.replacen(
-                            &format!("HP {}", starting_hp(max, None, party)),
-                            &format!("HP {}", starting_hp(max, Some(&slot.initial), party)),
-                            1,
-                        )
-                    } else {
-                        detail
-                    }
-                })
-        },
-        |record| crate::party::SheetNow::of(record).line(),
-    );
+    let (detail, hp_missing) = match (sheet, creature, definition) {
+        (Some(record), ..) => (crate::party::SheetNow::of(record).line(), false),
+        (_, Some(creature), Some(entry)) => {
+            let (mut detail, hp_missing) = groups::shown_detail(entry, creature, stats.as_ref());
+            if !synced
+                && !slot.initial.is_empty()
+                && let Some(max) = max_hp(entry, stats.as_ref())
+            {
+                let party = creature.member.is_some();
+                detail = detail.replacen(
+                    &format!("HP {}", starting_hp(max, None, party)),
+                    &format!("HP {}", starting_hp(max, Some(&slot.initial), party)),
+                    1,
+                );
+            }
+            (detail, hp_missing)
+        }
+        _ => Default::default(),
+    };
     let detail = detail
         .strip_prefix("Party copy · ")
         .map_or_else(|| detail.clone(), str::to_owned);
@@ -2759,21 +2756,19 @@ fn roster_row(
         parts.truncate(1);
         parts.push((fault_words.to_owned(), muted, false));
     }
-    let change_word = (changed && !open && !missing)
-        .then(|| {
-            definition.and_then(|entry| {
-                Overrides::parse(&slot.overrides).ok().map(|overrides| {
-                    groups::change_words(
-                        &overrides,
-                        entry,
-                        &slot.side,
-                        &crate::loot_editor::missing_in(ctx, overrides.loot.as_deref()),
-                    )
-                })
-            })
-        })
-        .flatten()
-        .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
+    let change_word = definition.filter(|_| changed && !open).map(|entry| {
+        overrides.map_or_else(
+            || "Changed".to_owned(),
+            |values| {
+                groups::change_words(
+                    values,
+                    entry,
+                    &slot.side,
+                    &crate::loot_editor::missing_in(ctx, values.loot.as_deref()),
+                )
+            },
+        )
+    });
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
         sides: sides.to_vec(),
@@ -2794,9 +2789,11 @@ fn roster_row(
                     .as_i64()
             };
             let hp = definition.and_then(|entry| {
-                let changes = Overrides::parse(&slot.overrides).ok()?;
-                if changes.max_hp.is_some() {
-                    changes.resolve_for(entry, &slot.side).ok()?.max_hp
+                let (values, pending) = draft.as_ref()?;
+                if pending.contains_key("max_hp") {
+                    None
+                } else if values.max_hp.is_some() {
+                    stats.as_ref()?.max_hp
                 } else {
                     initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
                 }
