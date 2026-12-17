@@ -1811,7 +1811,7 @@ mod tests {
         reader.open_item(item);
         reader.press_change("status", item);
         assert_eq!(reader.field_words(InlineField::Status), Some(""));
-        reader.set_field_text(InlineField::Status, "safe");
+        reader.set_field_text(campaign.id, InlineField::Status, "safe");
         let captured = before.replace(
             "splat_type: npc",
             "splat_type: npc\nsplat_status: [captured]",
@@ -1851,7 +1851,7 @@ mod tests {
         // A malformed property that cannot be repaired here must not look
         // like a successful clear just because the parser omitted its value.
         reader.press_change("occupation", item);
-        reader.set_field_text(InlineField::Occupation, "");
+        reader.set_field_text(campaign.id, InlineField::Occupation, "");
         let wrong = saved.replace("splat_occupation: Guard", "splat_occupation: [captured]");
         fs::write(&path, &wrong).unwrap();
         reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
@@ -1904,7 +1904,7 @@ mod tests {
                     _ => "Some words",
                 };
                 reader.press_change(key, item);
-                reader.set_field_text(field, words);
+                reader.set_field_text(campaign.id, field, words);
                 assert!(
                     matches!(reader.save_field(field, item, &index, &campaign), Some(Nav::Reload(at)) if at == id),
                     "{key} {:?}",
@@ -1944,10 +1944,10 @@ mod tests {
                 ];
                 for (key, words) in fields {
                     assert_eq!(reader.field_words(key), Some(""));
-                    reader.set_field_text(key, words);
+                    reader.set_field_text(campaign.id, key, words);
                 }
                 reader.press_change("relationships", item);
-                reader.set_field_text(InlineField::Relationships, "Owes [[Gate]]");
+                reader.set_field_text(campaign.id, InlineField::Relationships, "Owes [[Gate]]");
                 let due = reader.next_field_save().unwrap();
                 assert_eq!(
                     reader.save_fields_due(due - Duration::from_millis(1), &index, &campaign),
@@ -1991,7 +1991,7 @@ mod tests {
                 // An idle save between two tags must leave the separator in
                 // the active box so the DM can carry on typing the next tag.
                 reader.press_change("tags", item);
-                reader.set_field_text(InlineField::Tags, "harbor;");
+                reader.set_field_text(campaign.id, InlineField::Tags, "harbor;");
                 let due = reader.next_field_save().unwrap();
                 reader.save_fields_due(due, &index, &campaign);
                 assert_eq!(reader.field_words(InlineField::Tags), Some("harbor;"));
@@ -2025,7 +2025,7 @@ mod tests {
         lookup.compact = true;
         reader.open_item(item);
         reader.press_change("relationships", item);
-        reader.set_field_text(InlineField::Relationships, "Owes");
+        reader.set_field_text(campaign.id, InlineField::Relationships, "Owes");
         assert!(reader.field_error(InlineField::Relationships).is_some());
         assert!(
             reader
@@ -2111,7 +2111,7 @@ mod tests {
         // The readers keep separate property drafts. Leaving Lookup's target
         // parks this draft, and a draft on another NPC must survive a retry.
         lookup.press_change("occupation", target);
-        lookup.set_field_text(InlineField::Occupation, "Captain");
+        lookup.set_field_text(campaign.id, InlineField::Occupation, "Captain");
         lookup.open_item(&refreshed.items[refreshed.position(member).unwrap()]);
         assert!(press(&mut reader, &lookup).is_none());
         assert!(
@@ -2127,7 +2127,7 @@ mod tests {
         let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
         lookup.open_item(unrelated);
         lookup.press_change("occupation", unrelated);
-        lookup.set_field_text(InlineField::Occupation, "Scout");
+        lookup.set_field_text(campaign.id, InlineField::Occupation, "Scout");
         assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
         assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
         assert!(!created.exists());

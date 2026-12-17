@@ -1715,7 +1715,11 @@ fn values(
                             {
                                 return None;
                             }
-                            page.set_field_text(InlineField::Status, &stage.to_lowercase());
+                            page.set_field_text(
+                                campaign.id,
+                                InlineField::Status,
+                                &stage.to_lowercase(),
+                            );
                             page.save_field(InlineField::Status, item, index, campaign)
                         })),
                 );
@@ -2491,7 +2495,7 @@ fn inline_field(
                             if reader.field_words(key).is_none() || reader.field_unsaved(key) {
                                 return None;
                             }
-                            reader.set_field_text(key, choice);
+                            reader.set_field_text(campaign.id, key, choice);
                             if reader.field_unsaved(key) {
                                 reader.save_field(key, item, index, campaign)
                             } else {
@@ -2542,7 +2546,7 @@ fn inline_field(
         .search_name("Find a related note")
         .placeholder("Link a note")
         .on_pick(move |root, pick, _, cx| {
-            let Some((_, index)) = super::world(root) else {
+            let Some((campaign, index)) = super::world(root) else {
                 return kit::Answer::Took;
             };
             let kit::Pick::Row(to) = pick else {
@@ -2561,7 +2565,7 @@ fn inline_field(
             let Some(words) = crate::world::add_relationship(current, &index.link_to(at)) else {
                 return kit::Answer::Refused("Type a role before choosing a note.".into());
             };
-            reader.set_field_text(key, &words);
+            reader.set_field_text(campaign.id, key, &words);
             cx.notify();
             kit::Answer::Took
         })
@@ -2572,9 +2576,12 @@ fn inline_field(
         .focus(select && unsaved)
         .focus_selected(select && !unsaved)
         .on_change(on_words(cx, move |root, words| {
+            let Some(campaign_id) = root.app.campaigns.active_id() else {
+                return;
+            };
             let reader = host.reader(root);
             if reader.showing() == Some(id) && reader.field_words(key).is_some() {
-                reader.set_field_text(key, words);
+                reader.set_field_text(campaign_id, key, words);
             }
         }))
         .on_enter(move |window, cx| enter(&gpui::ClickEvent::default(), window, cx))

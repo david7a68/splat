@@ -3665,14 +3665,16 @@ detect an outside change. Only a new edit restarts the timer after recovery. The
 keeps its own autosave throughout.
 
 Only a recovered field draft or a disk conflict needs a review. Show the changed values and offer
-`Apply draft` and `Discard`, or the disk choices when versions differ. Discard has Undo. During
+`Apply draft` and `Discard`, or the disk choices when versions differ. Undo can restore a discarded
+review until the next field edit or review of that note in the same reader and campaign.
+Opening a field keeps Undo. Undo never replaces another review or its reload backup. During
 review a Log field for the same entry waits with its words, in either reader. Say why once on the
 review's save row or, if the review is out of sight, in the reader's footer.
 A draft whose note is gone (deleted, or another note took its place outside Splat) warns below the open note's file line, with
 `Copy text` (quiet, with its icon) and, an `L` gap after it, `Discard draft` with the secondary border, as every
 message action without an icon has. Discard draft lets the words go with `<name> draft discarded.`
 and `Undo discard of <name>`, a result of the pane: it sits in the pane's message footer, whatever entry is open, first among
-its messages while its Undo is live, until another discard on that note or the Undo.
+its messages while its Undo is live.
 The rail's `World draft` opens the edited note in its own reader. For several edits, list each
 note once per reader with `World` or `Lookup` after its name. Show `World repair draft` once
 for an unsaved repair. Open it by path. When several repairs wait, let the DM choose a file.

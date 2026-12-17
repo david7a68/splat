@@ -5308,7 +5308,7 @@ impl Reader {
                 Ok(Some(change)) => self.record_change(item, campaign, change),
                 Ok(None) => {
                     if let Some(draft) = conflict {
-                        self.edits.insert(item.entry.id, draft);
+                        self.start_review(item.entry.id, draft);
                     }
                 }
                 Err(reason) => {
@@ -5754,7 +5754,9 @@ impl Reader {
                     !editing && self.inline.get(id, draft.field).is_none()
                 }
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                ReaderResult::Discarded(..) => true, // selected by anywhere_in
+                ReaderResult::Discarded(at, draft) => {
+                    self.edits.can_restore(*at, draft, campaign).is_ok()
+                }
                 _ => false,
             };
             if !shows {
@@ -5829,7 +5831,8 @@ impl Reader {
                 batch::FileState::read(&file, Some(expected.as_bytes()))
                     .verify(batch::Action::Edit(path))
             }
-            ReaderResult::Discarded(..) | ReaderResult::TextReloaded(..) => Ok(()),
+            ReaderResult::Discarded(id, draft) => self.edits.can_restore(*id, draft, campaign),
+            ReaderResult::TextReloaded(..) => Ok(()),
             ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
@@ -9778,7 +9781,7 @@ mod tests {
         reader.open_item(item);
         reader.press_change("status", item);
         let field = InlineField::Status;
-        reader.set_field_text(field, "captured by");
+        reader.set_field_text(campaign.id, field, "captured by");
         reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -9786,7 +9789,7 @@ mod tests {
             "pause in play"
         );
         assert_eq!(reader.field_words(field), Some("captured by"));
-        reader.set_field_text(field, "captured by the Iron Factors");
+        reader.set_field_text(campaign.id, field, "captured by the Iron Factors");
         reader.save_field(field, item, &index, &campaign);
         let changed = original.replace(
             "splat_status: alive",
@@ -9954,7 +9957,7 @@ mod tests {
         let other = &index.items[index.position(oren).unwrap()];
         lookup.open_item(other);
         lookup.press_change("status", other);
-        lookup.set_field_text(InlineField::Status, "on the road");
+        lookup.set_field_text(campaign.id, InlineField::Status, "on the road");
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -9962,7 +9965,7 @@ mod tests {
             Some(&index),
         );
         // Clear before the next checkpoint. The parked edit must replace the older words.
-        lookup.set_field_text(InlineField::Status, "on the run");
+        lookup.set_field_text(campaign.id, InlineField::Status, "on the run");
         lookup.clear();
         lookup.played = reader().played;
         let fire = &index.items[index.position(story.id).unwrap()];

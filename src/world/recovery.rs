@@ -117,7 +117,7 @@ impl Reader {
         if let Some(saved) = draft_work {
             for (id, edit) in saved.forms {
                 if edit.campaign == campaign && !self.edits.contains_key(&id) {
-                    self.edits.insert(id, edit);
+                    self.start_review(id, edit);
                 }
             }
             for (id, field) in saved.fields {
