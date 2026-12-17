@@ -1338,7 +1338,7 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
         let focus = pair.note.frame_focus(cx);
         window.focus(&focus, cx);
     });
-    let (selection, text_area) = shell.update(|_, window, cx| {
+    let (selection, text_area) = shell.read_window(|window, cx| {
         (
             pair.note.model(cx, |model| {
                 model.selection().map(|selection| selection.range())
@@ -1681,9 +1681,8 @@ fn held_controls(shell: &mut Shell, pair: &Pair) {
     }
     pair.reset_note_at(shell, DRAG_NOTE, 0);
     shell.click(DRAG_TASK);
-    let note = pair.note.clone();
     assert!(
-        shell.update(move |_, window, cx| note.focused(window, cx)),
+        shell.read_window(|window, cx| pair.note.focused(window, cx)),
         "the box gave the note the keyboard"
     );
     assert_eq!(pair.note_text(shell), ticked, "a click ticks it");
@@ -2014,7 +2013,7 @@ fn long_drags(shell: &mut Shell) {
         "the left release after it changes nothing more"
     );
     let note_focus = {
-        shell.update(|_, window, cx| note.input(cx).read(cx).focus_handle(cx).is_focused(window))
+        shell.read_window(|window, cx| note.input(cx).read(cx).focus_handle(cx).is_focused(window))
     };
     assert!(note_focus, "the open block has the keyboard");
     shell.press("escape");
@@ -5176,8 +5175,7 @@ fn burst_in_view(
                     ));
                 }
                 let painted = tinted();
-                let words = words.clone();
-                let (shown, less, boxes) = shell.update(|_, window, cx| {
+                let (shown, less, boxes) = shell.read_window(|window, cx| {
                     let (selection, seat, shown) = note.model(cx, |model| {
                         (
                             model.selection().map(|selection| selection.range()),
@@ -6891,7 +6889,7 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
     .unwrap();
     let art = std::sync::Arc::new(splat::content::art::ArtIndex::load([folder.as_path()]));
     shell.update(move |root, _, _| crate::art::use_index(&root.ctx, art));
-    let scale = shell.update(|_, window, _| window.scale_factor());
+    let scale = shell.read_window(|window, _| window.scale_factor());
     CHANGE_WALK.with(|walk| {
         walk.set(Some((NOTE_WIDTH.get(), PLAIN_WIDTH.get(), scale)));
     });
@@ -7452,10 +7450,9 @@ fn undo_goes_back_across_blocks() {
         // Undo step, the caret on its words; Ctrl+] and Ctrl+[ do the same. Where the item cannot
         // move, Tab keeps the keyboard and changes nothing; Escape, then Tab, moves it on.
         let has_keyboard = |shell: &mut Shell| {
-            let (note, plain) = (pair.note.clone(), pair.plain.clone());
-            shell.update(move |_, window, cx| match which {
-                Which::Note => note.focused(window, cx),
-                Which::Plain => plain.focused(window, cx),
+            shell.read_window(|window, cx| match which {
+                Which::Note => pair.note.focused(window, cx),
+                Which::Plain => pair.plain.focused(window, cx),
             })
         };
         let (flat, nested) = ("- ash\n- birch", "- ash\n  - birch");
@@ -8163,14 +8160,8 @@ fn a_quiet_frame_does_nothing() {
                 crate::gui::kit::markdown::ROWS_MEASURED.get(),
             )
         };
-        let frames = |shell: &mut Shell, frames: u32| {
-            let before = counts();
-            shell.frame_cost(frames);
-            let after = counts();
-            (after.0 - before.0, after.1 - before.1)
-        };
-        let (two, one) = (frames(shell, 2), frames(shell, 1));
-        let quiet = (two.0 - one.0, two.1 - one.1);
+        let (before, after) = shell.sample_frames(1, counts);
+        let quiet = (after.0 - before.0, after.1 - before.1);
         let placed = crate::gui::kit::markdown::LAST_PLACED
             .with(|last| last.borrow().as_ref().map(|placed| placed.rows.len()))
             .expect("the note was placed");
@@ -8387,8 +8378,8 @@ fn the_keyboard_stays_through_a_crossing() {
         format!("{}Q{}", &NOTE[..end], &NOTE[end..]),
         "the keys pressed after the crossing acted in the next block"
     );
-    let note = pair.note.clone();
-    let (focused, caret, open_start) = shell.update(move |_, window, cx| {
+    let note = &pair.note;
+    let (focused, caret, open_start) = shell.read_window(|window, cx| {
         (
             note.focused(window, cx),
             note.caret_bounds(cx),
@@ -9349,10 +9340,9 @@ fn a_selection_tints_only_the_rows_built() {
     shell.update(|_, window, _| window.refresh());
     shell.settle();
     let painted = tinted();
-    let words_now = words.clone();
-    let (function, column) = shell.update(|_, window, cx| {
+    let (function, column) = shell.read_window(|window, cx| {
         (
-            pair.note.tint(&words_now, 0..words_now.len(), window, cx),
+            pair.note.tint(&words, 0..words.len(), window, cx),
             pair.note.scroll(cx).bounds(),
         )
     });
@@ -9417,16 +9407,17 @@ fn a_selection_tint_captures() {
         let end = words.find("Last line").unwrap() + 4;
         super::SHOWN_SELECTION.with(|shown| *shown.borrow_mut() = Some(start..end));
         let pair = show(&mut shell, &words);
-        shell.capture(name);
+        let image = shell.capture_pixels(name);
         // The tint boxes alone cannot tell whether a later fill covered them.
         // Compare spaces, where no glyph can hide the selection colour.
         let space = |shell: &mut Shell, phrase: &str| {
             let at = words.find(phrase).unwrap() + phrase.find(' ').unwrap();
-            shell.update(|_, window, cx| pair.note.tint(&words, at..at + 1, window, cx)[0].center())
+            shell.read_window(|window, cx| {
+                pair.note.tint(&words, at..at + 1, window, cx)[0].center()
+            })
         };
         let prose = space(&mut shell, "The party");
         let code = space(&mut shell, "let toll");
-        let image = shell.screenshot();
         let pixel = |p: gpui::Point<gpui::Pixels>| {
             *image.get_pixel(f32::from(p.x) as u32, f32::from(p.y) as u32)
         };
@@ -9904,7 +9895,7 @@ fn a_blur_ends_a_hold_at_rest(shell: &mut Shell) {
     let b = drawn(shell, "The ferryman waits.").center();
     shell.hold_and_move(a, b);
     let state = |shell: &mut Shell| {
-        shell.update(|_, window, cx| {
+        shell.read_window(|window, cx| {
             (
                 pair.note.model(cx, |m| (m.holding(), m.seat())),
                 pair.note.focused(window, cx),
@@ -10015,13 +10006,7 @@ fn a_hold_over_a_long_table(shell: &mut Shell) {
         shell.mouse(Move, to, Default::default());
         assert!(shell.inspect(|cx| pair.note.model(cx, |m| m.holding())));
         let count = || super::TINT_VISITS.get();
-        let before = count();
-        shell.frame_cost(2);
-        let two = count() - before;
-        let before = count();
-        shell.frame_cost(1);
-        let one = count() - before;
-        counts.push(two - one);
+        counts.push(shell.frame_work(1, count));
         shell.mouse(Up, to, Default::default());
         let before = count();
         shell.frame_cost(2);
@@ -10096,15 +10081,7 @@ fn a_long_range_tints_only_built_rows(shell: &mut Shell) {
     shell.mouse(Move, to, gpui::Modifiers::shift());
     let before = pair.note_selection(shell);
     assert!(before.start == 0 && before.end >= 100_000, "{before:?}");
-    let measure = |shell: &mut Shell| {
-        let count = || super::TINT_VISITS.get();
-        let before = count();
-        shell.frame_cost(2);
-        let two = count() - before;
-        let before = count();
-        shell.frame_cost(1);
-        two - (count() - before)
-    };
+    let measure = |shell: &mut Shell| shell.frame_work(1, || super::TINT_VISITS.get());
     let held = measure(shell);
     assert!(held > 0 && held < 300, "{held} hits per still frame");
     shell.mouse(Up, to, gpui::Modifiers::shift());
@@ -10362,7 +10339,7 @@ fn a_hover_after_a_press_lost_while_hidden_opens_nothing() {
     shell.mouse(Up, at, Default::default());
     shell.update_and_notify(move |root| root.pages.reader.preview = Some(view));
     shell.pointer_batch(vec![Batched::Input(pointer::hover(at))]);
-    let state = shell.update(|_, window, cx| {
+    let state = shell.read_window(|window, cx| {
         (
             pair.note.model(cx, |m| m.seat()),
             pair.note.focused(window, cx),
@@ -10601,8 +10578,9 @@ fn a_press_beside_a_note_at_rest() {
             _ => gpui::point(last.left() + px(2.), last.bottom() + px(8.)),
         };
         shell.click_at(at);
-        let (selected, focused) = shell
-            .update(|_, window, cx| (pair.note.read(cx).selection, pair.note.focused(window, cx)));
+        let (selected, focused) = shell.read_window(|window, cx| {
+            (pair.note.read(cx).selection, pair.note.focused(window, cx))
+        });
         let caret = if name == "below" { words.len() } else { 0 };
         assert_eq!(
             (pair.note_text(&mut shell), selected, focused),
@@ -10664,9 +10642,9 @@ fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
         pair.plain.set_caret(0, cx);
     });
     shell.mouse(Up, spot, Default::default());
-    assert!(shell.update(|_, window, cx| pair.plain.focused(window, cx)));
+    assert!(shell.read_window(|window, cx| pair.plain.focused(window, cx)));
     shell.update_and_notify(move |root| root.pages.reader.preview = Some(original));
-    assert!(shell.update(|_, window, cx| pair.plain.focused(window, cx)));
+    assert!(shell.read_window(|window, cx| pair.plain.focused(window, cx)));
     // The mouse returned after release. No button is down.
     shell.update(move |_, window, cx| {
         window.dispatch_event(pointer::hover(spot), cx);
@@ -12066,7 +12044,7 @@ fn note_link_and_selection_menus() {
         right(&mut shell, middle.center());
         assert!(shell.expect_unclipped("Bold").top() >= middle.bottom());
         assert!(
-            shell.in_window(|window, cx| pair
+            shell.read_window(|window, cx| pair
                 .note
                 .input(cx)
                 .read(cx)
@@ -12134,7 +12112,7 @@ fn spelling_in_drawn_words_and_source() {
         let words = "Cross the **brdge**. `zzcode` [gate](zzurl) [[Rook#Brdgezz]] 2d20\n\nFind Zyrrith.\n\n| Watch `zzcell` |\n| --- |\n| brdge |";
         let pair = show(&mut shell, words);
         let marks = |shell: &mut Shell| {
-            shell.in_window(|window, _| {
+            shell.read_window(|window, _| {
                 window
                     .painted_underlines()
                     .iter()
@@ -12261,7 +12239,7 @@ fn spelling_in_drawn_words_and_source() {
         let pair = show(&mut shell, &long);
         assert_eq!(marks(&mut shell), 1);
         assert!(
-            !shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
+            !shell.read_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
             "no lookup for distant prose"
         );
         shell.in_window(|window, cx| {
@@ -12269,7 +12247,7 @@ fn spelling_in_drawn_words_and_source() {
             pair.note.focus(window, cx);
         });
         assert!(
-            shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
+            shell.read_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
             "the last word is checked when it comes into view"
         );
     }

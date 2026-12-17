@@ -50,6 +50,8 @@ devenv shell -- cargo test --locked -p splat-content
 ```
 
 `devenv shell -- check` runs formatting and Clippy for the workspace.
+The design lint reads Rust sources across packages, including GUI tests.
+For a focused check of those rules, run `devenv shell -- cargo test --locked -p splat-design --lib`.
 When checks overlap, run the widest one you need. An unfiltered
 `devenv shell -- cargo test --locked -p splat`, `devenv shell -- cargo test --locked --workspace`
 or `devenv test` already runs the full GUI suite and writes its captures. A successful run
@@ -347,6 +349,20 @@ in one process, give all their filters together. For example,
 `devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
 either filter. Each test runs once even if both filters match.
 
+Use `devenv shell -- gui-test --fast gui::pages::run` while editing. Omit the filter
+to check all GUI tests. This mode still saves pending edits, settles the window, checks
+capture names, records clipping and renders every image a test reads. It skips images
+used only for review. The report is `artifacts/screenshots/gpui-fast/layout-only.jsonl`
+on the test machine. Its names identify frames. There are no PNGs in that report.
+Run without `--fast` for review. The pictures in `gpui/` still belong to the previous run.
+
+For a profile, run `devenv shell -- env SPLAT_GUI_PROFILE=1 gui-test` with the same
+options. Each window writes one row to `windows.jsonl` in that mode's output folder.
+It counts settled draws, image reads, PNGs and bytes. Times in microseconds cover fixture
+creation, window setup, explicit draws, image reads, encoding and file writes.
+Only a profiled run replaces this file. Windows run together, so use the test runner's
+elapsed time to compare runs.
+
 For a full run on an idle machine, you can set the worker count to match the available
 cores. For example, use `devenv shell -- gui-test gui:: -- --test-threads 16` on a machine
 with 16 free cores. Keep the assigned worker count when other jobs share the machine.
@@ -385,6 +401,9 @@ gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the
 Use [`gui::harness::layout`](../src/gui/harness.rs) for each changed layout. The first closure
 opens the same populated state at six sizes. The harness settles and captures each window,
 then calls the second closure to measure it. Keep the data, selection and open panels the same.
+Use `layout_pixels` when a measurement also reads the image. For successive states of
+one fixture, use `layouts` and `shell.capture_layout(name)` at each step. Return all
+measurements together and use `Layout::map` to compare each step across sizes.
 
 | Measurement | Window in pixels | Purpose |
 | --- | --- | --- |
@@ -528,8 +547,12 @@ fn library_browse() {
   no settle and no task run between, then settles: a check that the last letters before Ctrl+S reach
   the file. It cannot hold a draw back: GPUI's test mode draws a dirty window when an event ends, so
   a field that hands its words over only at the next draw cannot be tested through the harness.
-- The window has the system's keyboard from the start, as the app's does once it opens, so a focused
-  field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
+- Use `read_window` or `read_root_window` to inspect the current frame without another draw.
+  For repeated fixture text, `fixture_text` types each key at 1200 × 800 and inserts the
+  whole string at other sizes. Use `type_text` when individual keystrokes matter.
+- The window has the system's keyboard from the start, so a focused field draws its caret
+  and selection. Use `capture_pixels(name)` to check the frame saved for review.
+  Use `screenshot()` for a separate image without saving pending edits or writing a PNG.
 - `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is
   scrolled into view first (a touchpad scroll), and one that no scroll brings into view fails the test.
 - A click or a measurement needs one match. Use `Query::under("reader", "Open")` with

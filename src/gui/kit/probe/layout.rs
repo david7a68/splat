@@ -2,8 +2,7 @@
 //! A clipped label or a popup outside its room gets a closer look during review.
 use gpui::{Bounds, Pixels, TextAlign, TextLayout, Window, px};
 use std::cell::{Cell, RefCell};
-use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 #[derive(serde::Serialize)]
 pub(crate) struct Finding {
@@ -117,24 +116,4 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
             });
         }
     });
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a review report beside the test captures"
-)]
-pub(crate) fn finish(path: &std::path::Path) {
-    static FILE: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
-    let file = FILE.get_or_init(|| {
-        Mutex::new(
-            std::fs::File::create(path.with_file_name("captures.jsonl"))
-                .expect("create the capture report"),
-        )
-    });
-    let row = serde_json::json!({
-        "capture": path.file_name().unwrap().to_str().unwrap(),
-        "test": std::thread::current().name(),
-        "findings": take()
-    });
-    writeln!(file.lock().unwrap(), "{row}").expect("write the capture report");
 }

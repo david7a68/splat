@@ -709,7 +709,7 @@ fn run_settings_read(shell: &mut Shell) {
     }));
 }
 
-fn expect_package_highlight(shell: &mut Shell) {
+fn expect_package_highlight(shell: &mut Shell, image: &image::RgbaImage) {
     let id = shell.read_app(|app| {
         app.campaign_content
             .package_rows(&app.campaigns)
@@ -726,7 +726,6 @@ fn expect_package_highlight(shell: &mut Shell) {
         "More actions for the selected row",
     ));
     // Sample above the text and icons, just inside the keyboard ring.
-    let image = shell.screenshot();
     let scale = image.width() as f32 / f32::from(shell.size().width);
     let pixel = |p| (f32::from(p) * scale) as u32;
     let selected = gpui::Rgba::from(crate::gui::theme::colors().selected);
@@ -745,8 +744,8 @@ fn expect_package_highlight(shell: &mut Shell) {
 /// stop widening when their fields reach the design system's form width.
 #[test]
 fn campaign_tab_layouts() {
-    use crate::gui::harness::layout;
-    let entries = layout(
+    use crate::gui::harness::{layout, layout_pixels};
+    let entries = layout_pixels(
         "campaign-package-entries",
         Seed::Campaign,
         |shell| {
@@ -754,8 +753,8 @@ fn campaign_tab_layouts() {
             shell.expect_campaign_content();
             shell.click_starting("D&D 2024 · SRD");
         },
-        |shell| {
-            expect_package_highlight(shell);
+        |shell, image| {
+            expect_package_highlight(shell, image);
             let reload = shell.expect_unclipped(Query::under("content-reload", "Reload from disk"));
             assert!(
                 reload.bottom()
@@ -816,8 +815,8 @@ fn campaign_tab_layouts() {
     shell.click_starting("Ashen Marches · ");
     shell.press("end up enter");
     assert!(shell.shows_text("Not used"));
-    expect_package_highlight(&mut shell);
-    shell.capture("campaign-package-selection__unchecked__960x640");
+    let image = shell.capture_pixels("campaign-package-selection__unchecked__960x640");
+    expect_package_highlight(&mut shell, &image);
 
     // Two empty packages can have the same name and count. Keep their folder labels
     // in the list, its menu and the heading. Each choice belongs to only one id.
@@ -1270,9 +1269,8 @@ fn rules_and_runs_discard_and_undo() {
     ] {
         shell.replace_in(&format!("id:{field}-{id}"), value);
     }
-    shell.capture("campaign-rules__05-note-folders__1200x800");
+    let picture = shell.capture_pixels("campaign-rules__05-note-folders__1200x800");
     save_label(&mut shell, "Save group folder");
-    let picture = shell.screenshot();
     let fill = |shell: &mut Shell, name| {
         let bounds = shell.expect_bounds(name, "both folders can be saved");
         picture
@@ -2116,10 +2114,9 @@ fn packages_review_and_apply() {
     assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
     let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.get();
     let built = || super::packages::REVIEW_ROWS_BUILT.get();
-    let (worded, made) = (wordings(), built());
-    shell.frame_cost(5);
+    let worded = wordings();
+    let per_frame = shell.frame_work(5, built) / 5;
     assert_eq!(wordings(), worded, "quiet frames word no row");
-    let per_frame = (built() - made) / 5;
     assert!(
         per_frame > 0 && per_frame < rows.len(),
         "a frame builds only the rows in view: {per_frame} of {}",
@@ -2600,9 +2597,8 @@ fn list_formats_campaign() {
         shell.pointer_batch(vec![
             crate::gui::harness::pointer::hover(Default::default()),
         ]);
-        list_capture(shell, size, "03b-issues-closed");
+        let picture = shell.capture_pixels(&format!("list-formats__03b-issues-closed__{size}"));
         let bounds = shell.expect_bounds(heading, "the count stays visible");
-        let picture = shell.screenshot();
         let warning = gpui::Rgba::from(crate::gui::theme::colors().result.warning);
         let rgb = [warning.r, warning.g, warning.b].map(|c| (c * 255.0).round() as u8);
         let scale = picture.width() as f32 / f32::from(shell.size().width);

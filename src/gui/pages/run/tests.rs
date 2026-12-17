@@ -399,7 +399,7 @@ fn encounter_run_live() {
     // F1 opens no Keys panel over the menu: the menu and its pending choice stay.
     shell.press("f1");
     assert!(
-        !shell.update(|_, window, cx| crate::gui::keys::open(window, cx)),
+        !shell.read_window(crate::gui::keys::open),
         "no Keys panel over the row menu"
     );
     assert!(
@@ -428,7 +428,7 @@ fn encounter_run_live() {
     // C opens Conditions with the keyboard on its first toggle.
     shell.press("c");
     assert!(
-        shell.update(|root, window, _| root
+        shell.read_root_window(|root, window, _| root
             .pages
             .run
             .conditions_focus
@@ -459,9 +459,9 @@ fn encounter_run_live() {
     // F6 on the live run: from a roster control to the Conditions panel beside it, and back to
     // that same control.
     let pane = |shell: &mut Shell| {
-        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+        shell.read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
-    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let focused = |shell: &mut Shell| shell.read_window(gpui::Window::focused);
     shell.click("Ember Cultist");
     let (roster, control) = (pane(&mut shell), focused(&mut shell));
     assert!(
@@ -918,7 +918,7 @@ fn encounter_run_setup() {
     // Enter after the last total puts the keyboard on Begin combat, one Enter from the fight.
     shell.press("enter");
     assert!(
-        shell.update(|root, window, _| root
+        shell.read_root_window(|root, window, _| root
             .pages
             .run
             .begin_focus
@@ -1042,7 +1042,7 @@ fn encounter_run_setup() {
     shell.press("shift-f10");
     let menu = shell.read_run(|run| run.state().participants[run.key_row()].key.clone());
     assert!(
-        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(
+        shell.read_window(|window, cx| crate::gui::kit::menu::is_open(
             &super::setup::row_menu_id(&menu),
             window,
             cx
@@ -1243,7 +1243,7 @@ fn encounter_run_setup() {
     let key = participant(&mut small, "Iselle Marrowind").key;
     small.press("shift-f10");
     assert!(
-        small.update(|_, window, cx| crate::gui::kit::menu::is_open(
+        small.read_window(|window, cx| crate::gui::kit::menu::is_open(
             &super::setup::row_menu_id(&key),
             window,
             cx
@@ -1826,7 +1826,7 @@ fn strip_and_creation_layout() {
         |shell| {
             let item = shell.expect_unclipped("id:nav-Encounters");
             open_saved(shell, RUN);
-            shell.update(|_, window, _| {
+            shell.read_window(|window, _| {
                 let ty = Type::Name;
                 let room = super::measure::width(window, ty, "Kestrel… 12");
                 let label = super::measure::fit_name(window, ty, "Kestrelfeatherstorm 12", room);
@@ -1876,7 +1876,7 @@ fn strip_and_creation_layout() {
             );
             if shell.size().width >= crate::gui::theme::RAIL_WIDE_FROM {
                 assert_eq!(
-                    shell.update(|root, window, cx| root.rail_width(window, cx)),
+                    shell.read_root_window(|root, window, cx| root.rail_width(window, cx)),
                     crate::gui::theme::RAIL_WIDE_WIDTH
                 );
             }
@@ -1931,11 +1931,11 @@ fn run_strip_on_another_page() {
     let before = participant(&mut shell, "Ember Cultist").hp();
     for dice in ["bad", "1d1+3"] {
         shell.replace_in("Dice", dice);
-        let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+        let focus = shell.read_window(gpui::Window::focused).unwrap();
         let lines = shell.read_run(|run| run.state().log.len());
         shell.press("enter enter");
         assert!(
-            shell.update(|_, window, _| focus.is_focused(window)),
+            shell.read_window(|window, _| focus.is_focused(window)),
             "repeat roll keeps Dice focused for {dice}"
         );
         assert_eq!(participant(&mut shell, "Ember Cultist").hp(), before);
@@ -2052,7 +2052,7 @@ fn run_strip_on_another_page() {
         cx.notify();
     });
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(|root, window, cx| root.rail_width(window, cx)),
         px(180.0),
         "the fight keeps the dragged rail width"
     );
@@ -2718,7 +2718,7 @@ fn run_sync_conflict() {
             .and_then(|name| wide.bounds(&name))
             .expect("the conflict");
     let undo = wide.bounds("id:run-undo").expect("Undo");
-    let count = wide.update(|_, window, _| super::header::reminder_button("3").width(window));
+    let count = wide.read_window(|window, _| super::header::reminder_button("3").width(window));
     assert!(
         reminders.left() > conflict.right()
             && reminders.right() < undo.left()
@@ -3182,12 +3182,12 @@ fn run_arrivals_add_tie_and_drag() {
     shell.type_text(&tie.to_string());
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
     let saved = std::fs::read(&path).unwrap();
-    let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+    let focus = shell.read_window(gpui::Window::focused).unwrap();
     splat_campaign::file_batch::outside::write(&path, b"outside").unwrap();
     shell.press("enter");
     assert!(
         shell.read_run(|run| run.has_disk_conflict())
-            && shell.update(|_, window, _| focus.is_focused(window)),
+            && shell.read_window(|window, _| focus.is_focused(window)),
         "refused panel Enter keeps initiative focus"
     );
     splat_campaign::file_batch::outside::write(&path, saved).unwrap();
@@ -3658,9 +3658,9 @@ fn run_effects_on_rows() {
         "Effect: words for this row",
         "Bless 10 rounds, end of Zorblin’s turn",
     );
-    let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+    let focus = shell.read_window(gpui::Window::focused).unwrap();
     shell.press("enter");
-    assert!(shell.update(|_, window, _| focus.is_focused(window)));
+    assert!(shell.read_window(|window, _| focus.is_focused(window)));
     assert!(shell.shows_text("No one in this fight is named Zorblin."));
     assert_eq!(
         waiting(&mut shell).as_deref(),
@@ -3965,7 +3965,7 @@ fn run_keys_after_lookup_and_notes() {
     // the note of a session made later.
     let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
     shell.click_at(blank);
-    assert!(shell.update(|root, window, _| root.focus.is_focused(window)));
+    assert!(shell.read_root_window(|root, window, _| root.focus.is_focused(window)));
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
             "Pasted before a session".into(),
@@ -4034,7 +4034,7 @@ fn run_keys_after_lookup_and_notes() {
     shell.press("escape");
     assert!(shell.notes_open(), "the note editor gets the first Escape");
     assert!(
-        shell.update(|_, window, _| window
+        shell.read_window(|window, _| window
             .context_stack()
             .iter()
             .any(|ctx| ctx.contains("NoteEscaped"))),

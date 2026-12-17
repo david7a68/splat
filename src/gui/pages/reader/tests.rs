@@ -1240,7 +1240,7 @@ fn a_figure_opens_full_size() {
     });
     shell.click("The keep");
     shell.press("escape");
-    let opener = shell.update(|_, window, cx| window.focused(cx).unwrap());
+    let opener = shell.read_window(|window, cx| window.focused(cx).unwrap());
     let text = shell
         .text_bounds(|words| words.contains("to lift the gate"))
         .unwrap();
@@ -2347,12 +2347,7 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             .jump_in(column)
             .into_any_element()
         });
-        let words = |shell: &mut Shell, frames| {
-            let before = kit::markdown::LAYOUTS.get();
-            shell.frame_cost(frames);
-            kit::markdown::LAYOUTS.get() - before
-        };
-        samples.push(words(&mut shell, 2) - words(&mut shell, 1));
+        samples.push(shell.frame_work(1, || kit::markdown::LAYOUTS.get()));
 
         // The middle rows have never been painted. A drag still copies them once,
         // including the section headings and the links' visible words.

@@ -187,7 +187,7 @@ fn no_note_in_play_routes_to_the_rules() {
     // Opening Trackers gives it the keyboard. A closed panel always opens
     // on Lookup with Ctrl+K, even when it last showed Trackers.
     shell.press("ctrl-t");
-    assert!(shell.update(|root, window, cx| super::super::lookup::has_keyboard(root, window, cx)));
+    assert!(shell.read_root_window(super::super::lookup::has_keyboard));
     shell.press("escape ctrl-k");
     assert!(
         shell.lookup_open() && !shell.trackers_open(),
@@ -423,7 +423,7 @@ fn quick_actions_notices_and_amounts() {
         !toggle.contains(&jump.center()),
         "the count has its own target"
     );
-    let room = shell.in_window(|window, _| {
+    let room = shell.read_window(|window, _| {
         use crate::gui::{kit::measure::width, theme};
         width(window, theme::Type::Body, "Trackers")
             + theme::XS
@@ -439,7 +439,7 @@ fn quick_actions_notices_and_amounts() {
     shell.expect_bounds("Done: Bell", "the Bell is due");
     shell.expect_no_target("More actions for Bell", "there is no change to dismiss");
     shell.expect_no_target("id:rail-trackers", "the rail has one tracker control");
-    let shot = shell.capture("trackers__03-trackers-a-notice__1200x800");
+    let shot = shell.capture_pixels("trackers__03-trackers-a-notice__1200x800");
     shell.expect_ring_color(&shot, "Roll Rival Track", crate::gui::theme::colors().focus);
     // A Due row's controls are named by its notice, not its place in the list.
     let names = crate::gui::kit::probe::names();
@@ -1316,7 +1316,7 @@ fn editable_values_and_repeated_presses() {
         shell.press("shift-tab");
         let souls = "Set value: Souls in the jar";
         expect_focus(&mut shell, souls);
-        let shot = shell.capture(&format!("trackers__05-value-focus__{size}"));
+        let shot = shell.capture_pixels(&format!("trackers__05-value-focus__{size}"));
         shell.expect_focus_ring(&shot, souls);
         let before = shell.expect_unclipped("Take seal: Party");
         let undo = shell.expect_unclipped("Undo: Crowd loves it");

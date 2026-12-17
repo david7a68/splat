@@ -838,111 +838,9 @@ fn every_sync_state(shell: &mut Shell) {
 /// belongs to the fight even while one sheet has a conflict.
 #[test]
 fn party_sync_layout() {
-    for name in [
-        "run-sync-setup",
-        "run-sync-correct",
-        "run-sync-ended",
-        "run-sync-no-reply",
-    ] {
-        let views = crate::gui::harness::layout(
-            name,
-            Seed::Campaign,
-            |shell| {
-                if name == "run-sync-setup" {
-                    start(shell, SHRINE);
-                    shell.update_app(|app| {
-                        app.settings.simulate(crate::settings::Account::Connected);
-                        app.encounters.run_mut().unwrap().keep_party_synced();
-                        for (who, state) in SYNC_STATES {
-                            app.encounters.simulate_sync_state(who, state);
-                        }
-                    });
-                } else {
-                    every_sync_state(shell);
-                    if name == "run-sync-no-reply" {
-                        on_run(shell, |run| {
-                            let who = index_in(run, "Iselle Marrowind");
-                            run.fixture_only_sync(who);
-                            let sync = run.sync_editor(who).unwrap();
-                            sync.open_rest(true);
-                            sync.take_rest().unwrap();
-                        });
-                    }
-                    if matches!(name, "run-sync-ended" | "run-sync-no-reply") {
-                        shell.click_through(&["End fight…", "id:run-end-confirm"]);
-                        if name == "run-sync-no-reply" {
-                            on_run(shell, |run| {
-                                let who = index_in(run, "Iselle Marrowind");
-                                run.sync_editor(who).unwrap().simulate_lost_action();
-                            });
-                        }
-                    } else {
-                        shell.click_through(&["Iselle Marrowind", "Correct"]);
-                        // Temporary HP belongs with the run's HP, before Initiative.
-                        shell.scroll_into_view("Increase Temporary HP");
-                        shell.expect_unclipped("Increase Temporary HP");
-                        assert_eq!(kit::probe::find_all("Increase Temporary HP").len(), 1);
-                    }
-                }
-            },
-            |shell| {
-                if name == "run-sync-no-reply" {
-                    let rest = "No reply about the rest";
-                    assert_eq!(
-                        shell.visible_words().filter(|t| t.contains(rest)).count(),
-                        1,
-                        "the failed rest appears once after End"
-                    );
-                    shell.expect_no_target("Stop sync", "the request has finished");
-                    assert_eq!(shell.read_run(|run| run.close_block()), None);
-                    let size = shell.expect_unclipped("run-ended-panel-body").size;
-                    let read = "The next sheet read failed.";
-                    on_run(shell, |run| {
-                        let who = index_in(run, "Iselle Marrowind");
-                        run.sync_editor(who).unwrap().simulate_read_error(read);
-                    });
-                    assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
-                    return size;
-                }
-                shell.expect_unclipped("Stop sync");
-                assert_eq!(kit::probe::find_all("Stop sync").len(), 1);
-                for (who, _) in SYNC_STATES {
-                    shell.expect_no_target(
-                        &format!("Stop sync for {who}"),
-                        "one choice for this fight",
-                    );
-                }
-                if name == "run-sync-correct" {
-                    shell.expect_no_target(
-                        "Sync this sheet with D&D Beyond",
-                        "no individual opt-in",
-                    );
-                    shell.scroll_into_view("Read now");
-                    shell.expect_unclipped("Read now");
-                } else {
-                    let choice = conflict_choice(shell, "Brannoch Vale", true);
-                    shell.expect_unclipped(&choice);
-                    assert_eq!(kit::probe::find_all(&choice).len(), 1);
-                    if name == "run-sync-setup" {
-                        shell.expect_unclipped("Review 1 sync conflict");
-                        shell.click("Review 1 sync conflict");
-                        assert_eq!(selected(shell), "Brannoch Vale");
-                        shell.expect_unclipped(&choice);
-                        shell.click("Correct");
-                        assert_eq!(kit::probe::find_all(&choice).len(), 1);
-                        shell.expect_unclipped(&choice);
-                    }
-                }
-                if name == "run-sync-ended" {
-                    shell.expect_unclipped("run-ended-panel-body").size
-                } else {
-                    let id = shell.read_run(|run| {
-                        super::panel::body_id(run, run.page.panel(), run.page.selected())
-                    });
-                    shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
-                }
-            },
-        );
+    use crate::gui::harness::{Layout, layout, layouts};
+
+    let check_growth = |name: &str, views: Layout<gpui::Size<gpui::Pixels>>| {
         assert!(
             views.narrow.height > views.minimum.height && views.tall.height > views.desktop.height,
             "taller windows show more of the sync panel: {name} {views:?}"
@@ -951,7 +849,126 @@ fn party_sync_layout() {
             views.desktop.width >= views.compact.width && views.full_4k.width >= views.tall.width,
             "the panel keeps its reading room as the roster grows: {name} {views:?}"
         );
-    }
+    };
+    let stop_sync = |shell: &mut Shell| {
+        shell.expect_unclipped("Stop sync");
+        assert_eq!(kit::probe::find_all("Stop sync").len(), 1);
+        for (who, _) in SYNC_STATES {
+            shell.expect_no_target(&format!("Stop sync for {who}"), "one choice for this fight");
+        }
+    };
+    let conflict = |shell: &mut Shell| {
+        let choice = conflict_choice(shell, HERO, true);
+        shell.expect_unclipped(&choice);
+        assert_eq!(kit::probe::find_all(&choice).len(), 1);
+        choice
+    };
+    let panel_size = |shell: &mut Shell| {
+        let id =
+            shell.read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
+        shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
+    };
+
+    let setup = layout(
+        "run-sync-setup",
+        Seed::Campaign,
+        |shell| {
+            start(shell, SHRINE);
+            shell.update_app(|app| {
+                app.settings.simulate(crate::settings::Account::Connected);
+                app.encounters.run_mut().unwrap().keep_party_synced();
+                for (who, state) in SYNC_STATES {
+                    app.encounters.simulate_sync_state(who, state);
+                }
+            });
+        },
+        |shell| {
+            stop_sync(shell);
+            let choice = conflict(shell);
+            shell.expect_unclipped("Review 1 sync conflict");
+            shell.click("Review 1 sync conflict");
+            assert_eq!(selected(shell), HERO);
+            shell.expect_unclipped(&choice);
+            shell.click("Correct");
+            assert_eq!(kit::probe::find_all(&choice).len(), 1);
+            shell.expect_unclipped(&choice);
+            panel_size(shell)
+        },
+    );
+    check_growth("run-sync-setup", setup);
+
+    let play = layouts("run-sync-correct", Seed::Campaign, |shell| {
+        every_sync_state(shell);
+        let original = selected(shell);
+        let roster = shell.read(|root| root.pages.run.roster_scroll.clone());
+        let offset = roster.offset();
+        shell.click_through(&[PLAYER, "Correct"]);
+        // Temporary HP belongs with the run's HP, before Initiative.
+        shell.scroll_into_view("Increase Temporary HP");
+        shell.expect_unclipped("Increase Temporary HP");
+        assert_eq!(kit::probe::find_all("Increase Temporary HP").len(), 1);
+        shell.capture_layout("run-sync-correct");
+        stop_sync(shell);
+        shell.expect_no_target("Sync this sheet with D&D Beyond", "no individual opt-in");
+        shell.scroll_into_view("Read now");
+        shell.expect_unclipped("Read now");
+        let correct = panel_size(shell);
+
+        // End from the same selection and roster position as the saved fight.
+        shell.click("Close Correct");
+        select(shell, &original);
+        if roster.offset() != offset {
+            roster.set_offset(offset);
+            shell.settle();
+        }
+        assert_eq!(roster.offset(), offset);
+        shell.click_through(&["End fight…", "id:run-end-confirm"]);
+        shell.capture_layout("run-sync-ended");
+        stop_sync(shell);
+        conflict(shell);
+        (correct, shell.expect_unclipped("run-ended-panel-body").size)
+    });
+    check_growth("run-sync-correct", play.map(|pair| pair.0));
+    check_growth("run-sync-ended", play.map(|pair| pair.1));
+
+    let no_reply = layout(
+        "run-sync-no-reply",
+        Seed::Campaign,
+        |shell| {
+            every_sync_state(shell);
+            on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                run.fixture_only_sync(who);
+                let sync = run.sync_editor(who).unwrap();
+                sync.open_rest(true);
+                sync.take_rest().unwrap();
+            });
+            shell.click_through(&["End fight…", "id:run-end-confirm"]);
+            on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                run.sync_editor(who).unwrap().simulate_lost_action();
+            });
+        },
+        |shell| {
+            let rest = "No reply about the rest";
+            assert_eq!(
+                shell.visible_words().filter(|t| t.contains(rest)).count(),
+                1,
+                "the failed rest appears once after End"
+            );
+            shell.expect_no_target("Stop sync", "the request has finished");
+            assert_eq!(shell.read_run(|run| run.close_block()), None);
+            let size = shell.expect_unclipped("run-ended-panel-body").size;
+            let read = "The next sheet read failed.";
+            on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                run.sync_editor(who).unwrap().simulate_read_error(read);
+            });
+            assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
+            size
+        },
+    );
+    check_growth("run-sync-no-reply", no_reply);
 }
 
 /// Scenario `run-sync-states`: each sync state on its row, a linked row with sync off, and the
@@ -1051,7 +1068,7 @@ fn arrivals_made_up(shell: &mut Shell) {
 /// Arrivals' Find a group: the group named `name` is chosen, and shows as a row.
 fn choose_group(shell: &mut Shell, name: &str) {
     shell.click("Find a group");
-    shell.type_text(name);
+    shell.fixture_text(name);
     shell.press("enter");
     assert!(
         shell.has_target(&format!("Initiative total for {name}")),
@@ -1126,7 +1143,7 @@ fn search_large_catalogue(shell: &mut Shell) {
             shell.press("pagedown pagedown pagedown pagedown");
             shell.frame_cost(3);
             let at = shell
-                .update(|root, _, _| root.pages.run.creature_keys.active(100))
+                .read(|root| root.pages.run.creature_keys.active(100))
                 .unwrap();
             let quill = format!("Quill {at:02} · ");
             at >= 20
@@ -1481,7 +1498,7 @@ fn run_add_creature() {
         shell.press("pagedown");
     }
     let active = shell
-        .update(move |root, _, _| root.pages.run.creature_keys.active(found))
+        .read(|root| root.pages.run.creature_keys.active(found))
         .expect("an active row");
     assert!(active >= 20, "Page Down moved far: row {active}");
     let name = matches[active].entry.name.clone();
@@ -1505,7 +1522,7 @@ fn run_add_creature() {
     shell.type_in("New creature count", "2");
     // A group's name shows whole while the heading has room for it (`Rival Team`).
     let title = shell.expect_bounds("Arrivals title of Rival Team", "Rival Team’s title");
-    let whole = shell.update(|_, window, _| {
+    let whole = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(window, crate::gui::theme::Type::Strong, "Rival Team")
     });
     assert!(
@@ -1626,7 +1643,7 @@ fn long_effect(shell: &mut Shell) {
     select(shell, EDGE_TARGET);
     on_run(shell, Run::open_conditions_tab);
     shell.click("Other effect");
-    shell.type_text(LONG_EFFECT);
+    shell.fixture_text(LONG_EFFECT);
     shell.click("id:run-other-effect-add");
     assert!(
         row_text(shell, EDGE_TARGET).contains("Wreathed"),
@@ -1700,7 +1717,7 @@ fn run_conditions_layout() {
 #[test]
 fn fight_phases_layout() {
     let check_back = |shell: &mut Shell| {
-        let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
+        let rail = shell.read_root_window(|root, window, cx| root.rail_width(window, cx));
         let back = shell.expect_unclipped("View encounters");
         assert!(
             back.left() >= rail,
@@ -1741,7 +1758,8 @@ fn fight_phases_layout() {
             check_back(shell);
             shell.click("Add to fight");
             choose_group(shell, "Goblin Wave");
-            shell.type_in(FIELD, "Ghost of the Mill");
+            shell.click(FIELD);
+            shell.fixture_text("Ghost of the Mill");
             shell.expect_unclipped("Clear the creature search");
             capture(shell, "02-add");
             shell.click("Close Add to fight");
@@ -1749,8 +1767,8 @@ fn fight_phases_layout() {
                 shell.read_run(|run| run.state().participants[run.state().order[0]].name.clone());
             shell.click(&row);
             shell.click("Correct");
-            shell.scroll_into_view("DM note");
-            shell.type_in("DM note", "Holds the door");
+            shell.click("DM note");
+            shell.fixture_text("Holds the door");
             let note = shell.expect_unclipped("DM note");
             let add = shell.expect_unclipped("Add note");
             assert!(
@@ -1763,7 +1781,7 @@ fn fight_phases_layout() {
             shell.click("Close Correct");
             let roster = shell.read(|root| root.pages.run.roster_scroll.bounds());
             shell.click_through(&["End fight…"]);
-            shell.type_text("Fled");
+            shell.fixture_text("Fled");
             assert_eq!(
                 shell.read(|root| root.pages.run.roster_scroll.bounds()),
                 roster
@@ -1786,7 +1804,7 @@ fn fight_phases_layout() {
                 );
             }
             let name = shell.expect_unclipped("Name of Sable Harrowgate");
-            let needed = shell.update(|_, window, _| {
+            let needed = shell.read_window(|window, _| {
                 super::measure::width_at(
                     window,
                     crate::gui::theme::Type::Name,
@@ -2536,7 +2554,7 @@ fn column_resize() {
             .unwrap_or_else(|| panic!("{field}’s words"))
             .size
             .width;
-        let words = shell.update(|_, window, _| {
+        let words = shell.read_window(|window, _| {
             kit::measure::width(window, crate::gui::theme::Type::Body, placeholder)
         });
         assert!(
@@ -2578,7 +2596,7 @@ fn column_resize() {
     assert_eq!(edge.center().x, natural);
     on_run(&mut shell, Run::simulate_fresh_live_history);
     let reason = shell.expect_unclipped("Nothing to undo: Nothing to undo");
-    let needed = shell.update(|_, window, _| {
+    let needed = shell.read_window(|window, _| {
         kit::measure::exact_width(window, crate::gui::theme::Type::Small, "Nothing to undo")
     });
     assert!(
@@ -2716,7 +2734,7 @@ fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
         label.starts_with(prefix) && label.ends_with(suffix),
         "a compact name keeps its prefix and copy number: {name} became {label}"
     );
-    let width = shell.update(|_, window, _| {
+    let width = shell.read_window(|window, _| {
         super::measure::width_at(
             window,
             theme::Type::Name,
@@ -2962,7 +2980,7 @@ fn run_absent_player() {
             .expect("the initiative field")
             .size
             .width;
-        let total = shell.update(|_, window, _| {
+        let total = shell.read_window(|window, _| {
             crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "-12")
         });
         // The caret's room after the digits.
@@ -2975,7 +2993,7 @@ fn run_absent_player() {
     shell.capture("run-absent-player__01-ready-with-one-absent__1200x800");
     shell.click_through(&["Roll NPC initiative another way", "Individually"]);
     assert!(
-        shell.update(|root, window, _| root
+        shell.read_root_window(|root, window, _| root
             .pages
             .run
             .begin_focus
@@ -3211,7 +3229,7 @@ fn run_roster_conflict() {
         }
         let notice = shell.bounds(&shown).expect("the notice’s bounds");
         let undo = shell.expect_bounds("id:run-undo", "Undo");
-        let words = shell.update(|_, window, _| {
+        let words = shell.read_window(|window, _| {
             crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &shown)
         });
         // The Undo row starts at its reason while the history is empty, else at Undo.
@@ -3787,21 +3805,22 @@ fn live_spellbook() {
             "the cast comes before the reference facts"
         );
         shell.expect_unclipped("Choose targets for Lightning Bolt");
+        let remaining = |run: &Run, row: usize, name: &str| {
+            run.state().participants[row]
+                .conditions
+                .iter()
+                .find_map(|condition| match condition.time() {
+                    Some(crate::encounter_run::effect::Time::Uses { left, .. })
+                        if condition.name() == name =>
+                    {
+                        Some(left)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
         let left = |shell: &mut Shell, row: usize, name: &str| {
-            shell.read_run(|run| {
-                run.state().participants[row]
-                    .conditions
-                    .iter()
-                    .find_map(|condition| match condition.time() {
-                        Some(crate::encounter_run::effect::Time::Uses { left, .. })
-                            if condition.name() == name =>
-                        {
-                            Some(left)
-                        }
-                        _ => None,
-                    })
-                    .unwrap()
-            })
+            shell.read_run(|run| remaining(run, row, name))
         };
         let before = shell.read_run(Run::log_len);
         shell.click("12d6");
@@ -4017,10 +4036,20 @@ fn live_spellbook() {
             assert!(shell.read_run(|run| run.armed().unwrap().damage.is_some()));
             shell.press("escape");
         }
-        open_saved(&mut shell, RUN);
-        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
-        assert_eq!(left(&mut shell, twin, "Lightning Bolt"), 2);
-        assert_eq!(left(&mut shell, dragon, "Legendary Resistance"), 2);
+        // Resume through the UI after each Ice Knife path. At the other sizes
+        // check the same file without refreshing the whole encounter list.
+        let check = |run: &Run| {
+            assert_eq!(remaining(run, mage, "Lightning Bolt"), 0);
+            assert_eq!(remaining(run, twin, "Lightning Bolt"), 2);
+            assert_eq!(remaining(run, dragon, "Legendary Resistance"), 2);
+        };
+        if matches!((w, h), (1200, 800) | (960, 640)) {
+            open_saved(&mut shell, RUN);
+            shell.read_run(check);
+        } else {
+            let path = shell.read_run(|run| run.path().unwrap().to_owned());
+            check(&Run::open(&path, shell.campaign().id).unwrap());
+        }
     }
     assert!(
         visible_effects[0] < visible_effects[3],

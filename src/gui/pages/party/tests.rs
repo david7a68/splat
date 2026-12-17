@@ -176,11 +176,11 @@ fn list_and_sheet() {
     shell.accessible("ListBoxOption", &row);
     shell.press("shift-f10");
     assert!(
-        !shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)),
+        !shell.read_window(crate::gui::kit::menu::any_open),
         "no row menu"
     );
     shell.right_click(&format!("id:party-member-{}", members[1]));
-    assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
+    assert!(!shell.read_window(crate::gui::kit::menu::any_open));
     shell.click(&format!("id:party-member-{}", members[1]));
     let mut heading_top = None;
     for (tab, page, step) in [
@@ -424,8 +424,13 @@ fn full_ribbon(shell: &mut Shell) {
     shell.click_starting("Iselle Marrowind · ");
 }
 
-fn expect_sheet_color(shell: &mut Shell, x: gpui::Pixels, y: gpui::Pixels, color: gpui::Hsla) {
-    let picture = shell.screenshot();
+fn expect_sheet_color(
+    shell: &mut Shell,
+    picture: &image::RgbaImage,
+    x: gpui::Pixels,
+    y: gpui::Pixels,
+    color: gpui::Hsla,
+) {
     let scale = picture.width() as f32 / f32::from(shell.size().width);
     let at = |v: gpui::Pixels| (f32::from(v) * scale) as u32;
     let actual = picture.get_pixel(at(x), at(y)).0;
@@ -442,11 +447,11 @@ fn expect_sheet_color(shell: &mut Shell, x: gpui::Pixels, y: gpui::Pixels, color
 
 #[test]
 fn linked_sheet_layout() {
-    let views = crate::gui::harness::layout(
+    let views = crate::gui::harness::layout_pixels(
         "party-overview",
         Seed::Campaign,
         full_ribbon,
-        |shell| {
+        |shell, picture| {
             let view = shell.expect_unclipped("party-sheet-body");
             let ribbon = shell.expect_unclipped("Party members");
             let bag = shell.expect_unclipped("Party inventory");
@@ -495,6 +500,7 @@ fn linked_sheet_layout() {
             if size.width == px(1200.) {
                 expect_sheet_color(
                     shell,
+                    picture,
                     slots.left() + crate::gui::theme::S / 2.,
                     slots.center().y,
                     crate::gui::theme::colors().muted,
@@ -937,12 +943,12 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         "Enter opens the filtered spell"
     );
     assert_eq!(shell.accessible("Button", "Light")["expanded"], true);
-    let path = shell.capture("party-disclosures__01-spell__1200x800");
-    shell.expect_focus_ring(&path, "Light");
+    let picture = shell.capture_pixels("party-disclosures__01-spell__1200x800");
+    shell.expect_focus_ring(&picture, "Light");
     let panel = shell.expect_unclipped("Spell reader");
     let heading = shell.expect_unclipped("Spell reader heading");
     let c = crate::gui::theme::colors();
-    shell.expect_ring_color(&path, "Spell reader heading", c.hairline);
+    shell.expect_ring_color(&picture, "Spell reader heading", c.hairline);
     assert_eq!(heading.origin, panel.origin);
     assert_eq!(heading.right(), panel.right());
 
@@ -952,12 +958,13 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         shell.shows_text("A small object gives light."),
         "clearing the filter keeps Light open"
     );
-    let path = shell.capture("party-disclosures__01b-unfocused-spell__1200x800");
-    shell.expect_ring_color(&path, "Light", c.selected_mark);
-    shell.expect_ring_color(&path, "Mage Hand", c.raised);
+    let picture = shell.capture_pixels("party-disclosures__01b-unfocused-spell__1200x800");
+    shell.expect_ring_color(&picture, "Light", c.selected_mark);
+    shell.expect_ring_color(&picture, "Mage Hand", c.raised);
     let light = shell.expect_unclipped("Light");
     expect_sheet_color(
         &mut shell,
+        &picture,
         light.left() + crate::gui::theme::XS,
         light.center().y,
         c.selected,
@@ -1505,7 +1512,9 @@ fn a_party_made_by_hand() {
         if w < 1000.0 {
             shell.press("ctrl-k");
             assert!(
-                shell.update(|root, window, cx| root.side_width(window, cx).is_some()),
+                shell
+                    .read_root_window(crate::gui::SplatRoot::side_width)
+                    .is_some(),
                 "Lookup is beside the page"
             );
             let name = shell.expect_bounds("Name", "the form's Name field");
@@ -2000,7 +2009,7 @@ fn party_sync_editor() {
         shell.expect_no_target("Restore full HP", "Escape cancels the review");
         shell.click("Long rest…");
         assert!(
-            shell.update(|_, window, cx| crate::gui::kit::dialog::any_open(window, cx)),
+            shell.read_window(crate::gui::kit::dialog::any_open),
             "a long rest uses the recovery dialog"
         );
         shell.expect_unclipped("Take long rest");
@@ -2097,7 +2106,7 @@ fn party_sync_editor() {
         shell.click_through(&["Stat block", "Sync"]);
         shell.click("Short rest…");
         assert!(
-            shell.update(|_, window, cx| crate::gui::kit::dialog::any_open(window, cx)),
+            shell.read_window(crate::gui::kit::dialog::any_open),
             "a short rest uses the recovery dialog"
         );
         let rest_controls = |shell: &mut Shell| {
@@ -2317,9 +2326,6 @@ fn party_sync_editor() {
         let at = shell.bounds(&item).expect("its item").center();
         // Hover updates the party bar. Dispatch with the root free for its listener.
         shell.pointer_batch(vec![pointer::hover(at)]);
-        for _ in 0..20 {
-            shell.wait(std::time::Duration::from_millis(50));
-        }
         let id = shell.read_app(|app| {
             let party = app.party.glances(&Default::default());
             let short = |name| {
@@ -3167,8 +3173,8 @@ fn sheet_numbers_roll() {
         .expect("Tab reaches Survival");
     // The ring now lies inside the target. The whole target must fit in the pane.
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
-    let path = shell.capture("party-rolls__01-focused-skill__960x640");
-    shell.expect_ring_color(&path, &skill, crate::gui::theme::colors().focus);
+    let picture = shell.capture_pixels("party-rolls__01-focused-skill__960x640");
+    shell.expect_ring_color(&picture, &skill, crate::gui::theme::colors().focus);
     shell.press("enter");
     let link = RollLink::d20(D20::Skill, bonus, "Survival");
     let result = shell
@@ -3506,7 +3512,7 @@ fn party_bar_more_takes_keyboard_focus() {
         "`{more}` is whole: {count:?} inside {line:?}"
     );
     let focused = |shell: &mut Shell| {
-        shell.update(|root, window, _| {
+        shell.read_root_window(|root, window, _| {
             root.pages
                 .party
                 .more_focus
@@ -3536,8 +3542,8 @@ fn party_bar_more_takes_keyboard_focus() {
         1,
         "say the source once: {player}"
     );
-    let path = shell.capture("party-bar-crowded__03-player-focused__700x640");
-    shell.expect_focus_ring(&path, &player);
+    let picture = shell.capture_pixels("party-bar-crowded__03-player-focused__700x640");
+    shell.expect_focus_ring(&picture, &player);
     shell.press("space");
     assert_eq!(shell.page(), Page::Party);
     assert!(shell.shows_text("Oren Thistlewick"));
@@ -3698,8 +3704,8 @@ fn shared_inventory_layout() {
                     shell.replace_in("Lantern count in Backpack #201", "17x");
                     let row = shell.expect_unclipped("id:inventory-row-12");
                     let input = shell.expect_unclipped("Lantern count in Backpack #201");
-                    let well =
-                        shell.update(|_, window, _| crate::gui::kit::stepper::well_for(window, 3));
+                    let well = shell
+                        .read_window(|window, _| crate::gui::kit::stepper::well_for(window, 3));
                     assert!(
                         input.size.width + crate::gui::theme::HAIRLINE_WIDTH * 2. >= well,
                         "leave room for all three characters of 17x and the caret"

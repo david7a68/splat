@@ -243,10 +243,8 @@ fn encounter_list() {
     // A quiet frame of the ledger makes only the blocks in view, measures no row, lists no
     // block and makes no session link, at 600 rows and at 1,200 (after the renames below).
     let quiet = |shell: &mut Shell| {
-        shell.settle();
-        work();
-        shell.frame_cost(1);
-        work()
+        // Reading the counters resets them.
+        shell.sample_frames(2, work).1
     };
     shell.press("escape");
     let small_frame = quiet(&mut shell);
@@ -1237,10 +1235,17 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // draws, for its line, and no more: two removals cost twice what one does, never a search
     // of the others for each.
     let looked = |shell: &mut Shell| {
-        shell.settle();
-        let before = crate::design::results::projection_work().looked;
-        shell.frame_cost(5);
-        crate::design::results::projection_work().looked - before
+        // An Undo or save in a parallel test can make begin_draw sweep file
+        // results in every window. Only compare frames without that work.
+        let mut writes = splat_campaign::changes::FileWrites::default();
+        writes.changed();
+        for _ in 0..10 {
+            let visits = shell.frame_work(6, || crate::design::results::projection_work().looked);
+            if !writes.changed() {
+                return visits;
+            }
+        }
+        panic!("file changes interrupted every sample of the removal footer");
     };
     let one = looked(&mut shell);
     // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
@@ -1825,14 +1830,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     // Ctrl+S waits while a menu is open over the editor: nothing saves beneath it.
     assert!(shell.encounter_dirty());
     open_first_roster_menu(&mut shell);
-    assert!(shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
+    assert!(shell.read_window(crate::gui::kit::menu::any_open));
     shell.press("ctrl-s");
     assert!(
         shell.encounter_dirty(),
         "Ctrl+S under an open menu saves nothing"
     );
     shell.press("escape");
-    assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
+    assert!(!shell.read_window(crate::gui::kit::menu::any_open));
     // So does the close prompt, the window's own modal.
     assert!(!shell.close_window());
     shell.press("ctrl-s");
@@ -2460,19 +2465,18 @@ fn the_editors_at_the_smallest_window() {
         at(name.right())
     );
     // An empty lane here: one result.
-    let lane = |shell: &mut Shell| {
-        let picture = shell.screenshot();
+    let bottom = at(shell.size().height - px(24.0));
+    let lane = |picture: &image::RgbaImage| {
         let (from, to) = (
             at(name.right()),
             at(name.right() + crate::gui::theme::SCROLL_BAR_WIDTH),
         );
-        let (top, bottom) = (at(name.top()), at(shell.size().height - px(24.0)));
         (from..to)
-            .flat_map(|x| (top..bottom).map(move |y| (x, y)))
+            .flat_map(|x| (at(name.top())..bottom).map(move |y| (x, y)))
             .map(|(x, y)| picture.get_pixel(x, y).0)
             .collect::<Vec<_>>()
     };
-    let empty = lane(&mut shell);
+    let empty = lane(&picture);
     shell.press("ctrl-a");
     shell.type_text("brannoch");
     let shown = shell.texts();
@@ -2483,7 +2487,7 @@ fn the_editors_at_the_smallest_window() {
             .map(|(_, seen)| *seen)
     };
     let (copy, hp) = (cell("Party copy"), cell("HP 62 max"));
-    let word = shell.update(|_, window, _| {
+    let word = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, "Party copy")
     });
     assert!(
@@ -2509,7 +2513,7 @@ fn the_editors_at_the_smallest_window() {
     });
     assert!(end > 1.0, "the results run past the list’s foot: {end}");
     assert_ne!(
-        lane(&mut shell),
+        lane(&shell.screenshot()),
         empty,
         "the list draws its bar in its lane"
     );
@@ -3297,7 +3301,7 @@ fn an_encounters_own_groups() {
     // F6 into a pane not visited yet gives its first control, not the column splitter on its
     // edge: back from the roster into the editor around it.
     let pane = |shell: &mut Shell| {
-        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+        shell.read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
     shell.update(|_, window, cx| window.blur(cx));
     for _ in 0..12 {
@@ -4870,7 +4874,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
 }
 
 /// The same open draft with and without Lookup, including the two widths at 2160 px high.
-fn editor_layout(name: &str, roster: Roster, lookup: bool) {
+fn editor_layout(name: &str, roster: Roster) {
     let (seed, title, notes, search, action) = match roster {
         Roster::Encounter => (
             Seed::Campaign,
@@ -4887,148 +4891,147 @@ fn editor_layout(name: &str, roster: Roster, lookup: bool) {
             "Save group",
         ),
     };
-    #[derive(Debug)]
+    #[derive(Clone, Copy, Debug)]
     struct View {
         notes: gpui::Size<gpui::Pixels>,
         adds: usize,
     }
-    let views = crate::gui::harness::layout(
-        name,
-        seed,
-        |shell| {
-            ready(shell);
-            match roster {
-                Roster::Encounter => open_encounter(shell, ""),
-                Roster::Group => open_group(shell, "Rival Team"),
-            }
-            if lookup {
-                shell.press("ctrl-k");
-                shell.expect_index();
-                shell.type_text("Guard");
-            }
-        },
-        |shell| {
-            if lookup {
-                shell.expect_unclipped(crate::lookup::SEARCH_NAME);
-            }
-            if matches!(roster, Roster::Group) {
-                let side = format!("{} Rivals", crate::gui::icons::GROUP);
-                let key = shell.update_app(|app| {
-                    app.encounters.group_frame(None).unwrap().fields.members[0]
-                        .key
-                        .clone()
-                });
-                let start = shell.expect_text(Query::under(format!("roster-drop:{key}"), &side));
-                let end = shell
-                    .text_bounds(|line| line.replace('\u{a0}', " ") == "as Ember Cultist")
-                    .expect("the member’s base creature");
-                let stats = shell.expect_unclipped("Drag row 1");
-                let edit = shell.expect_unclipped("id:member-edit-0");
-                assert!(
-                    [stats, start, end]
-                        .iter()
-                        .all(|part| part.right() <= edit.left()),
-                    "the member's stats {stats:?} must clear Edit {edit:?}"
-                );
-            }
-            if shell.size().width >= px(1920.0) {
-                expect_full_width(shell, title, notes, search, action, true);
-            }
-            let view = View {
-                notes: shell.expect_unclipped(notes).size,
-                adds: shell.whole_rows("add:"),
-            };
-            if matches!(roster, Roster::Encounter) && !lookup {
-                shell.click_through(&["Filter creatures", "Habitat"]);
-                let label = shell.target_starting("Planar (Elemental Plane of Water) (");
-                // At minimum height the last visible row straddles the bottom of the menu.
-                let (row, menu) = Query::from(&label).control();
-                if row.bottom() > menu.bottom() {
-                    shell.scroll(
-                        menu.center(),
-                        gpui::ScrollDelta::Pixels(point(px(0.), -row.size.height)),
-                        gpui::Modifiers::default(),
-                    );
-                }
-                let size = shell.size();
-                shell.capture(&format!(
-                    "{name}__habitat__{}x{}",
-                    f32::from(size.width),
-                    f32::from(size.height)
-                ));
-                let choice = shell.expect_unclipped(&label);
-                let words = shell.update(|_, window, _| {
-                    crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, &label)
-                });
-                let needed = crate::gui::kit::Checkbox::MARK_SIZE
-                    + crate::gui::theme::S
-                    + words
-                    + crate::gui::theme::XS;
-                assert!(
-                    choice.size.width >= needed
-                        && choice.right() <= menu.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
-                    "{label} needs {needed:?} with its checkbox and count in {choice:?}"
-                );
-                shell.press("escape escape");
-                shell.type_in(search, "zzzzmissing");
-                reads_done(shell);
-                shell.capture(&format!(
-                    "{name}__no-creatures__{}x{}",
-                    f32::from(size.width),
-                    f32::from(size.height)
-                ));
-                let heading = shell
-                    .text_bounds(|words| words == "No creatures match")
-                    .expect("only the missing creatures belong in the heading");
-                let advice = shell
-                    .text_bounds(|words| words.starts_with("Try fewer words."))
-                    .expect("the search advice is in the body");
-                let link = shell.expect_unclipped("Open Campaign packages");
-                assert_eq!(heading.left(), advice.left());
-                assert!(link.top() >= heading.bottom() + crate::gui::theme::S);
-                if link.top() >= advice.bottom() {
-                    assert_eq!(
-                        link.left(),
-                        heading.left(),
-                        "the wrapped link starts at the text edge"
-                    );
-                }
-            }
-            view
-        },
-    );
-    let wider = views.desktop.notes.height > views.narrow.notes.height
-        && views.desktop.notes.height > views.compact.notes.height
-        && views.full_4k.notes.width > views.tall.notes.width;
-    let taller = views.desktop.adds > views.compact.adds
-        && views.tall.notes.height > views.desktop.notes.height
-        && views.tall.adds > views.desktop.adds
-        && views.full_4k.adds >= views.tall.adds;
-    assert!(
-        wider && taller,
-        "{name}: wider shows more notes ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
-    );
-    if lookup {
-        assert_eq!(
-            (views.minimum.adds, views.narrow.adds, views.compact.adds),
-            (0, 0, 0)
-        );
-    } else {
+    let measure = |shell: &mut Shell, stage: &str| {
+        shell.capture_layout(stage);
+        if matches!(roster, Roster::Group) {
+            let side = format!("{} Rivals", crate::gui::icons::GROUP);
+            let key = shell.update_app(|app| {
+                app.encounters.group_frame(None).unwrap().fields.members[0]
+                    .key
+                    .clone()
+            });
+            let start = shell.expect_text(Query::under(format!("roster-drop:{key}"), &side));
+            let end = shell
+                .text_bounds(|line| line.replace('\u{a0}', " ") == "as Ember Cultist")
+                .expect("the member’s base creature");
+            let stats = shell.expect_unclipped("Drag row 1");
+            let edit = shell.expect_unclipped("id:member-edit-0");
+            assert!(
+                [stats, start, end]
+                    .iter()
+                    .all(|part| part.right() <= edit.left()),
+                "the member's stats {stats:?} must clear Edit {edit:?}"
+            );
+        }
+        if shell.size().width >= px(1920.0) {
+            expect_full_width(shell, title, notes, search, action, true);
+        }
+        View {
+            notes: shell.expect_unclipped(notes).size,
+            adds: shell.whole_rows("add:"),
+        }
+    };
+    let lookup_name = format!("{name}-lookup");
+    let views = crate::gui::harness::layouts(name, seed, |shell| {
+        ready(shell);
+        match roster {
+            Roster::Encounter => open_encounter(shell, ""),
+            Roster::Group => open_group(shell, "Rival Team"),
+        }
+        let plain = measure(shell, name);
+        shell.press("ctrl-k");
+        shell.expect_index();
+        shell.type_text("Guard");
+        let lookup = measure(shell, &lookup_name);
+        shell.expect_unclipped(crate::lookup::SEARCH_NAME);
+        assert_eq!(shell.lookup_query(), "Guard");
+        if roster == Roster::Encounter {
+            shell.click("Close Lookup");
+            shell.expect_unclipped(search);
+            shell.expect_no_target("Clear creature search", "Lookup left creature search empty");
+            assert_eq!(shell.whole_rows("add:"), plain.adds);
+            creature_filters(shell, name, search);
+        }
+        (plain, lookup)
+    });
+    let plain = views.map(|view| view.0);
+    let lookup = views.map(|view| view.1);
+    for (stage, views) in [(name, &plain), (lookup_name.as_str(), &lookup)] {
+        let wider = views.desktop.notes.height > views.narrow.notes.height
+            && views.desktop.notes.height > views.compact.notes.height
+            && views.full_4k.notes.width > views.tall.notes.width;
+        let taller = views.desktop.adds > views.compact.adds
+            && views.tall.notes.height > views.desktop.notes.height
+            && views.tall.adds > views.desktop.adds
+            && views.full_4k.adds >= views.tall.adds;
         assert!(
-            views.minimum.adds > 0 && views.narrow.adds > views.minimum.adds,
-            "{views:?}"
+            wider && taller,
+            "{stage}: wider shows more notes ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
+        );
+    }
+    assert!(
+        plain.minimum.adds > 0 && plain.narrow.adds > plain.minimum.adds,
+        "{plain:?}"
+    );
+    assert_eq!(
+        (lookup.minimum.adds, lookup.narrow.adds, lookup.compact.adds),
+        (0, 0, 0)
+    );
+}
+
+fn creature_filters(shell: &mut Shell, name: &str, search: &str) {
+    shell.click_through(&["Filter creatures", "Habitat"]);
+    let label = shell.target_starting("Planar (Elemental Plane of Water) (");
+    // At minimum height the last visible row straddles the bottom of the menu.
+    let (row, menu) = Query::from(&label).control();
+    if row.bottom() > menu.bottom() {
+        shell.scroll(
+            menu.center(),
+            gpui::ScrollDelta::Pixels(point(px(0.), -row.size.height)),
+            gpui::Modifiers::default(),
+        );
+    }
+    let size = shell.size();
+    shell.capture(&format!(
+        "{name}__habitat__{}x{}",
+        f32::from(size.width),
+        f32::from(size.height)
+    ));
+    let choice = shell.expect_unclipped(&label);
+    let words = shell.read_window(|window, _| {
+        crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, &label)
+    });
+    let needed =
+        crate::gui::kit::Checkbox::MARK_SIZE + crate::gui::theme::S + words + crate::gui::theme::XS;
+    assert!(
+        choice.size.width >= needed
+            && choice.right() <= menu.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "{label} needs {needed:?} with its checkbox and count in {choice:?}"
+    );
+    shell.press("escape escape");
+    shell.type_in(search, "zzzzmissing");
+    reads_done(shell);
+    shell.capture(&format!(
+        "{name}__no-creatures__{}x{}",
+        f32::from(size.width),
+        f32::from(size.height)
+    ));
+    let heading = shell
+        .text_bounds(|words| words == "No creatures match")
+        .expect("only the missing creatures belong in the heading");
+    let advice = shell
+        .text_bounds(|words| words.starts_with("Try fewer words."))
+        .expect("the search advice is in the body");
+    let link = shell.expect_unclipped("Open Campaign packages");
+    assert_eq!(heading.left(), advice.left());
+    assert!(link.top() >= heading.bottom() + crate::gui::theme::S);
+    if link.top() >= advice.bottom() {
+        assert_eq!(
+            link.left(),
+            heading.left(),
+            "the wrapped link starts at the text edge"
         );
     }
 }
 
 #[test]
 fn encounter_editor_layout() {
-    editor_layout("encounter-editor", Roster::Encounter, false);
-}
-
-#[test]
-fn encounter_editor_layout_with_lookup() {
-    editor_layout("encounter-editor-lookup", Roster::Encounter, true);
+    editor_layout("encounter-editor", Roster::Encounter);
 }
 
 /// The pane shows which of two identical rows will get the copy. Removing the row
@@ -5103,12 +5106,7 @@ fn encounter_copy_layout() {
 
 #[test]
 fn group_editor_layout() {
-    editor_layout("group-editor", Roster::Group, false);
-}
-
-#[test]
-fn group_editor_layout_with_lookup() {
-    editor_layout("group-editor-lookup", Roster::Group, true);
+    editor_layout("group-editor", Roster::Group);
 }
 
 /// Search and actions stay at the page edge. The roster always touches the search gutter.

@@ -849,7 +849,7 @@ fn list_tools(mut shell: Shell, size: &str) {
     // the button: Enter opens the menu again.
     let menu = crate::gui::kit::FilterBar::menu_id(&"world-filter".into());
     let menu_open = |shell: &mut Shell| {
-        shell.update(|_, window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
+        shell.read_window(|window, cx| crate::gui::kit::menu::is_open(&menu, window, cx))
     };
     let types = |shell: &mut Shell| {
         shell.read_app(|app| {
@@ -1135,7 +1135,6 @@ fn world_places_change_and_undo() {
     assert!(loose.1 < keep.1, "No place needs no fold column");
     shell.expect_no_target("Edit Rook Ambry", "fields are edited in place");
     shell.expect_no_target("Save changes", "each selection commits one field");
-    shell.capture("world-places__03-inline-values__1200x800");
     let place = shell.expect_unclipped("Change Place");
     let choices = [
         "Change Stat block",
@@ -1159,7 +1158,7 @@ fn world_places_change_and_undo() {
     shell.click_at(choices[1].center());
     shell.expect_unclipped("Find a home base");
     shell.press("escape");
-    let shot = shell.capture("world-places__04-focus-home__1200x800");
+    let shot = shell.capture_pixels("world-places__04-focus-home__1200x800");
     shell.expect_ring_color(&shot, "Change Home base", crate::gui::theme::colors().focus);
     shell.press("enter");
     shell.expect_unclipped("Find a home base");
@@ -1317,149 +1316,148 @@ fn world_places_change_and_undo() {
 /// Two presses at one point always turn two pages in the same direction.
 #[test]
 fn world_paging_keeps_next_in_place() {
-    for (name, questions) in [
-        ("world-questions-pages", true),
+    let cases = [
         ("world-connections-pages", false),
-    ] {
-        let views = crate::gui::harness::layout(
-            name,
-            Seed::Campaign,
-            |shell| {
-                let id = entry(shell, "Locations/Bell Hill.md", "Bell Hill", "location", "");
-                for number in 1..=82 {
-                    flat_entry(
-                        shell,
-                        &format!("NPCs/Keeper {number:02}.md"),
-                        &format!("Keeper {number:02}"),
-                        if number == 1 {
-                            "splat_type: npc\nsplat_in: '[[Bell Hill]]'\nsplat_home: '[[Bell Hill]]'"
-                        } else {
-                            "splat_type: npc\nsplat_in: '[[Bell Hill]]'"
-                        },
-                        &format!(
-                            "Keeper {number:02} guards the pier.\n\n- [ ] Where is chart {number:02}?\n"
-                        ),
-                    );
-                }
-                shell.show_page(Page::World);
-                shell.reload_index(Some(id));
-                shell.update_app(|app| app.world_page.press_note(id));
-                shell.expect_no_target("Places 83", "a single tree needs no duplicate heading");
-                if questions {
-                    shell.click_starting("Questions ·");
-                }
-                shell.scroll_into_view("Next");
-            },
-            |shell| {
-                let position = |shell: &mut Shell| {
-                    ["Previous", "Next"].map(|button| shell.expect_unclipped(button).center())
-                };
-                let first = position(shell);
-                // Keeper names also appear in the list. Count only the pane being paged.
-                let left = shell.expect_unclipped("Previous").left();
-                if !questions && shell.read(|root| root.pages.world.separate_connections) {
-                    let text = shell.expect_bounds("Text", "the editor beside Connections");
-                    let gap = left - text.right();
-                    assert!(
-                        gap > px(0.) && gap <= crate::gui::theme::L * 4.,
-                        "Connections starts just past the editor, with room for its splitter: {gap:?}"
-                    );
-                    assert!(shell.size().width - left <= px(500.) + crate::gui::theme::L);
-                }
-                let prefix = if questions {
-                    "Where is chart"
+        ("world-questions-pages", true),
+    ];
+    let sizes = crate::gui::harness::layouts(cases[0].0, Seed::Campaign, |shell| {
+        let id = entry(shell, "Locations/Bell Hill.md", "Bell Hill", "location", "");
+        for number in 1..=82 {
+            flat_entry(
+                shell,
+                &format!("NPCs/Keeper {number:02}.md"),
+                &format!("Keeper {number:02}"),
+                if number == 1 {
+                    "splat_type: npc\nsplat_in: '[[Bell Hill]]'\nsplat_home: '[[Bell Hill]]'"
                 } else {
-                    "Keeper "
-                };
-                let rows = shell
-                    .texts()
-                    .into_iter()
-                    .filter(|(words, bounds)| bounds.left() >= left && words.starts_with(prefix))
-                    .count();
-                let page = |shell: &mut Shell| shell.read_app(|app| app.world_page.question_page.0);
-                shell.click_at(first[0]);
-                assert_eq!(page(shell), 0);
-                shell.click_at(first[1]);
-                assert_eq!(position(shell), first);
-                let second = page(shell);
-                if questions {
-                    assert!(second > 0);
-                    assert!(shell.shows_text("Notes 41–80 of 82"));
-                    let (w, h) = (
-                        f32::from(shell.size().width),
-                        f32::from(shell.size().height),
-                    );
-                    shell.capture(&format!("world-questions-pages__second__{w}x{h}"));
-                    if w >= 1920. {
-                        assert!(shell.has_text(|words| words.contains("guards the pier.")));
-                    }
-                } else {
-                    let start = shell.read_app(|app| {
-                        app.world_page.connection_start[crate::world::page::Connection::Here]
-                    });
-                    assert!(start >= 24);
-                    assert!(shell.shows_text(&format!(
-                        "{}–{} of 82",
-                        start + 1,
-                        (2 * start).min(82)
-                    )));
-                    if shell.size() == default_size() {
-                        let name = format!("Keeper {:02}", start + 1);
-                        let member = shell
-                            .unique_text(|words, bounds| words == name && bounds.left() >= left)
-                            .expect("a member on page two");
-                        shell.click_at(member.1.center());
-                        assert_eq!(
-                            shell.read_app(|app| app.world_page.connection_start
-                                [crate::world::page::Connection::Here]),
-                            0
-                        );
-                        shell.press("alt-left");
-                        assert_eq!(
-                            shell.read_app(|app| app.world_page.connection_start
-                                [crate::world::page::Connection::Here]),
-                            start
-                        );
-                        shell.scroll_into_view("Next");
-                    }
-                }
-                shell.click_at(first[1]);
-                if questions {
-                    let third = page(shell);
-                    assert!(third > second);
-                    shell.click("Next");
-                    assert_eq!(page(shell), third, "The last page has no next page");
-                    shell.type_in("Filter questions", "chart 12");
-                    shell.settle();
-                    assert!(
-                        shell.has_target("Where is chart 12?")
-                            && !shell.has_target("Where is chart 13?")
-                    );
-                } else {
-                    let start = shell.read_app(|app| {
-                        app.world_page.connection_start[crate::world::page::Connection::Here]
-                    });
-                    assert!(
-                        start >= 48,
-                        "two presses move forward or stop at the last page"
-                    );
-                    let resident = shell.read_app(|app| {
-                        let index = app.lookup.index().unwrap();
-                        index.residents(app.world_page.selected().unwrap())[0]
-                    });
-                    shell.expect_bounds(
-                        &format!("id:world-resident-{resident}"),
-                        "paging Here keeps the resident visible",
-                    );
-                    let prefix = format!("{}–", start + 1);
-                    assert!(
-                        shell
-                            .has_text(|line| line.starts_with(&prefix) && line.ends_with(" of 82"))
+                    "splat_type: npc\nsplat_in: '[[Bell Hill]]'"
+                },
+                &format!(
+                    "Keeper {number:02} guards the pier.\n\n- [ ] Where is chart {number:02}?\n"
+                ),
+            );
+        }
+        shell.show_page(Page::World);
+        shell.reload_index(Some(id));
+        shell.update_app(|app| app.world_page.press_note(id));
+        shell.expect_no_target("Places 83", "a single tree needs no duplicate heading");
+        let page = |shell: &mut Shell| shell.read_app(|app| app.world_page.question_page.0);
+        let here = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                app.world_page.connection_start[crate::world::page::Connection::Here]
+            })
+        };
+        cases.map(|(name, questions)| {
+            if questions {
+                // Leave Connections on its first page before switching panes.
+                shell.click("Previous");
+                shell.click("Previous");
+                if shell.size() == default_size() {
+                    // Back revealed Bell Hill below the two check rows.
+                    let list = shell.scroll_into_view("Bell Hill · ");
+                    shell.scroll(
+                        list,
+                        gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(800.))),
+                        gpui::Modifiers::default(),
                     );
                 }
-                rows
-            },
-        );
+                shell.click_starting("Questions ·");
+            }
+            assert_eq!(page(shell), 0);
+            assert_eq!(here(shell), 0);
+            shell.scroll_into_view("Next");
+            shell.capture_layout(name);
+            let position = |shell: &mut Shell| {
+                ["Previous", "Next"].map(|button| shell.expect_unclipped(button).center())
+            };
+            let first = position(shell);
+            // Keeper names also appear in the list. Count only the pane being paged.
+            let left = shell.expect_unclipped("Previous").left();
+            if !questions && shell.read(|root| root.pages.world.separate_connections) {
+                let text = shell.expect_bounds("Text", "the editor beside Connections");
+                let gap = left - text.right();
+                assert!(
+                    gap > px(0.) && gap <= crate::gui::theme::L * 4.,
+                    "Connections starts just past the editor, with room for its splitter: {gap:?}"
+                );
+                assert!(shell.size().width - left <= px(500.) + crate::gui::theme::L);
+            }
+            let prefix = if questions {
+                "Where is chart"
+            } else {
+                "Keeper "
+            };
+            let rows = shell
+                .texts()
+                .into_iter()
+                .filter(|(words, bounds)| bounds.left() >= left && words.starts_with(prefix))
+                .count();
+
+            shell.click_at(first[0]);
+            assert_eq!(page(shell), 0);
+            assert_eq!(here(shell), 0);
+            shell.click_at(first[1]);
+            assert_eq!(position(shell), first);
+            let second = page(shell);
+            if questions {
+                assert!(second > 0);
+                assert!(shell.shows_text("Notes 41–80 of 82"));
+                let (w, h) = (f32::from(shell.size().width), f32::from(shell.size().height));
+                shell.capture(&format!("world-questions-pages__second__{w}x{h}"));
+                if w >= 1920. {
+                    assert!(shell.has_text(|words| words.contains("guards the pier.")));
+                }
+            } else {
+                let start = here(shell);
+                assert!(start >= 24);
+                assert!(shell.shows_text(&format!("{}–{} of 82", start + 1, (2 * start).min(82))));
+                if shell.size() == default_size() {
+                    let name = format!("Keeper {:02}", start + 1);
+                    let member = shell
+                        .unique_text(|words, bounds| words == name && bounds.left() >= left)
+                        .expect("a member on page two");
+                    shell.click_at(member.1.center());
+                    assert_eq!(here(shell), 0);
+                    shell.press("alt-left");
+                    assert_eq!(here(shell), start);
+                    shell.scroll_into_view("Next");
+                }
+            }
+            shell.click_at(first[1]);
+            if questions {
+                let third = page(shell);
+                assert!(third > second);
+                shell.click("Next");
+                assert_eq!(page(shell), third, "The last page has no next page");
+                shell.type_in("Filter questions", "chart 12");
+                shell.settle();
+                assert!(
+                    shell.has_target("Where is chart 12?") && !shell.has_target("Where is chart 13?")
+                );
+            } else {
+                let start = here(shell);
+                assert!(
+                    start >= 48,
+                    "two presses move forward or stop at the last page"
+                );
+                let resident = shell.read_app(|app| {
+                    let index = app.lookup.index().unwrap();
+                    index.residents(app.world_page.selected().unwrap())[0]
+                });
+                shell.expect_bounds(
+                    &format!("id:world-resident-{resident}"),
+                    "paging Here keeps the resident visible",
+                );
+                let prefix = format!("{}–", start + 1);
+                assert!(
+                    shell.has_text(|line| line.starts_with(&prefix) && line.ends_with(" of 82"))
+                );
+            }
+            rows
+        })
+    });
+    for (i, (name, _)) in cases.into_iter().enumerate() {
+        let views = sizes.map(|rows| rows[i]);
         assert!(
             views.minimum > 0
                 && views.narrow > views.minimum
@@ -2017,6 +2015,8 @@ fn world_edit_round_trip() {
     let mut shell = world("world-edit-round-trip", default_size());
     shell.click_starting("Setting · ");
     assert!(shell.has_target("Edit in Obsidian"));
+    let original = "A cold war around an inner sea.";
+    assert!(shell.has_text(|words| words.contains(original)));
     shell.capture("world-edit-round-trip__01-before-disk-edit__1200x800");
     let setting = shell.campaign().path.join("Setting.md");
     let edited = "# Setting\n\nThe cold war ended this morning.\n";
@@ -2039,6 +2039,10 @@ fn world_edit_round_trip() {
         edited,
         "reading writes nothing"
     );
+    // The index and the open editor follow outside changes separately.
+    shell.update_app(|app| app.world_page.reader.texts().check_next_poll());
+    assert!(shell.has_text(|words| words.contains("The cold war ended this morning.")));
+    assert!(!shell.has_text(|words| words.contains(original)));
     shell.capture("world-edit-round-trip__02-after-disk-edit__1200x800");
     shell.click_through(&["New ▾", "Note…"]);
     shell.type_text("Ashfall Faction");
@@ -2070,7 +2074,7 @@ fn world_edit_round_trip() {
     shell.press("escape");
     shell.expect_no_target("Write", "Text keeps its place when the caret leaves");
     shell.click("Text");
-    assert!(shell.update(|_, window, _| crate::gui::kit::field::typing(window)));
+    assert!(shell.read_window(|window, _| crate::gui::kit::field::typing(window)));
     shell.press("escape");
     shell.expect_no_target("Edit Ashfall Faction", "One place to change each field");
     shell.click("Change Status");
@@ -2279,32 +2283,14 @@ fn inline_world_fields_layout() {
                     shell.expect_unclipped(Query::menu(choice));
                 }
                 shell.click(Query::menu("Known to party"));
-                shell.reload_index(None);
-                shell.expect_unclipped("Change Visibility");
-                assert!(shell.shows_text("Known to party"));
-                // The saved spelling is narrower than the displayed stage.
+                // Keep the two-note layout above. Load the remaining examples with
+                // the saved visibility change in one read of the campaign.
                 let story = entry(
                     shell,
                     "Storylines/The seal.md",
                     "The seal",
                     "storyline",
                     "  status: resolved\n",
-                );
-                shell.reload_index(Some(story));
-                if lookup {
-                    shell.update_and_notify(|root| root.app.lookup.open_id(story));
-                } else {
-                    shell.update_app(|app| app.world_page.press_note(story));
-                }
-                shell.settle();
-                shell.capture(&format!("{scenario}__story-status__{w}x{h}"));
-                assert!(
-                    shell
-                        .text_bounds(|words| words == "Resolved")
-                        .is_some_and(
-                            |status| status.size.height == crate::gui::theme::Type::Body.line_px()
-                        ),
-                    "{scenario} keeps the displayed story status on one line"
                 );
                 let body = (1..=70)
                     .map(|n| format!("Day {n} · On the bridge.\n\n"))
@@ -2316,24 +2302,6 @@ fn inline_world_fields_layout() {
                     "splat_type: event\nsplat_when: 12 years ago\nsplat_until: 10 years ago",
                     &body,
                 );
-                shell.reload_index(Some(event));
-                if lookup {
-                    shell.update_and_notify(|root| root.app.lookup.open_id(event));
-                } else {
-                    shell.update_app(|app| app.world_page.press_note(event));
-                }
-                shell.settle();
-                let start = shell.expect_unclipped("Change When");
-                let end = shell.expect_unclipped("Change Until");
-                assert!(
-                    start.bottom() <= end.top(),
-                    "both event dates have their own row"
-                );
-                shell.capture(&format!("{scenario}__event-dates__{w}x{h}"));
-                let days = shell
-                    .visible_words()
-                    .filter(|line| line.starts_with("Day "))
-                    .count();
                 image::RgbImage::from_fn(64, 64, |x, y| {
                     if x.abs_diff(32) + y.abs_diff(32) < 24 {
                         image::Rgb([230, 180, 90])
@@ -2358,12 +2326,48 @@ fn inline_world_fields_layout() {
                     "A stone bridge.\n",
                 );
                 shell.reload_index(Some(watch));
-                if lookup {
-                    shell.update_and_notify(|root| root.app.lookup.open_id(watch));
-                } else {
-                    shell.update_app(|app| app.world_page.press_note(watch));
-                }
-                shell.settle();
+                shell.read_app(|app| {
+                    let index = app.lookup.index().unwrap();
+                    for id in [story, event] {
+                        assert!(
+                            index.position(id).is_some(),
+                            "{id} loaded with the organization"
+                        );
+                    }
+                });
+                shell.expect_unclipped("Change Visibility");
+                assert!(shell.shows_text("Known to party"));
+                let open = |shell: &mut Shell, id| {
+                    if lookup {
+                        shell.update_and_notify(|root| root.app.lookup.open_id(id));
+                    } else {
+                        shell.update_app(|app| app.world_page.press_note(id));
+                    }
+                };
+                // The saved spelling is narrower than the displayed stage.
+                open(shell, story);
+                shell.capture(&format!("{scenario}__story-status__{w}x{h}"));
+                assert!(
+                    shell
+                        .text_bounds(|words| words == "Resolved")
+                        .is_some_and(
+                            |status| status.size.height == crate::gui::theme::Type::Body.line_px()
+                        ),
+                    "{scenario} keeps the displayed story status on one line"
+                );
+                open(shell, event);
+                let start = shell.expect_unclipped("Change When");
+                let end = shell.expect_unclipped("Change Until");
+                assert!(
+                    start.bottom() <= end.top(),
+                    "both event dates have their own row"
+                );
+                shell.capture(&format!("{scenario}__event-dates__{w}x{h}"));
+                let days = shell
+                    .visible_words()
+                    .filter(|line| line.starts_with("Day "))
+                    .count();
+                open(shell, watch);
                 shell.expect_unclipped("Change Emblem");
                 shell.expect_unclipped("Change Disposition toward party");
                 assert!(shell.shows_text("Watch.png"));
@@ -6038,9 +6042,7 @@ fn world_note_deleted() {
         Some(npc),
         "Back twice returns to the NPC"
     );
-    let menu_open = |shell: &mut Shell| {
-        shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx))
-    };
+    let menu_open = |shell: &mut Shell| shell.read_window(crate::gui::kit::menu::any_open);
     shell.right_click("id:nav-forward");
     assert!(menu_open(&mut shell), "Watch House is still available");
     std::fs::remove_file(shell.campaign().path.join("Locations/Watch House.md")).unwrap();
@@ -7298,17 +7300,44 @@ fn window_history_layout() {
                 .collect();
             shell.show_page(Page::World);
             shell.reload_index(Some(stops[0]));
-            for id in stops {
+            // Keep each jump within the list's measured rows so that the list
+            // follows the selection. Visit the last two notes in separate frames.
+            let (earlier, last) = stops.split_at(stops.len() - 2);
+            for batch in earlier.chunks(8) {
+                shell.update_and_notify(|root| {
+                    for &id in batch {
+                        root.app.world_page.press_note(id);
+                        crate::gui::places::observe(root);
+                    }
+                });
+            }
+            for &id in last {
                 shell.update_and_notify(|root| root.app.world_page.press_note(id));
             }
+            assert_eq!(shell.selected_world_note(), stops.last().copied());
+            let current = shell.target_starting("Beacon district · Pier 48 ·");
+            shell.expect_unclipped(&current);
             shell.right_click("id:nav-back");
         },
         |shell| {
             let back = shell.expect_unclipped("id:nav-back");
             let forward = shell.expect_unclipped("id:nav-forward");
             let first = shell.expect_unclipped("Beacon district · Pier 47");
+            let mut piers = Vec::new();
+            crate::gui::kit::probe::for_each_target(|name, _| {
+                if let Some(number) = name.strip_prefix("Beacon district · Pier ")
+                    && let Ok(number) = number.parse::<usize>()
+                {
+                    piers.push(number);
+                }
+            });
+            assert_eq!(
+                piers,
+                (1..=47).rev().collect::<Vec<_>>(),
+                "all earlier visits, newest first"
+            );
             let scroll = shell
-                .update(|_, window, cx| crate::gui::kit::menu::layer_scroll(window, cx))
+                .read_window(crate::gui::kit::menu::layer_scroll)
                 .unwrap();
             assert!(scroll.bounds().size.height <= shell.size().height / 2.);
             assert!(scroll.max_offset().y > gpui::px(0.));
@@ -7373,7 +7402,7 @@ fn window_history_layout() {
 /// The source of a carry stays history when the carried copy is completed.
 #[test]
 fn world_continuity() {
-    use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+    use crate::gui::pages::sessions::tests::{fixture_session, session_file};
     for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
         let mut shell = Shell::sized(
             "world-continuity",
@@ -7411,9 +7440,10 @@ fn world_continuity() {
             "splat_type: npc\nsplat_in: '[[Beacon Hall]]'",
             "An apprentice with an old chart.\n",
         );
-        new_session_on_page(&mut shell, "Arrival");
-        new_session(&mut shell, "Fog");
-        new_session(&mut shell, "The promise");
+        shell.click("Session");
+        for title in ["Arrival", "Fog", "The promise"] {
+            fixture_session(&mut shell, title);
+        }
         let third = session_file(&mut shell);
         let task = "[[Ira]] promised [[Esen]] a chart.";
         shell.update_app(|app| {
@@ -7422,7 +7452,7 @@ fn world_continuity() {
             app.sessions.flush();
         });
         let original = std::fs::read(&third).unwrap();
-        new_session(&mut shell, "The chart");
+        fixture_session(&mut shell, "The chart");
         let fourth = session_file(&mut shell);
         if let Some(folder) = &outside {
             assert!(
@@ -7546,9 +7576,7 @@ fn world_continuity() {
         shell.right_click("id:nav-forward");
         shell.press("escape");
         assert_eq!(shell.selected_world_note(), Some(hall));
-        let menu_open = |shell: &mut Shell| {
-            shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx))
-        };
+        let menu_open = |shell: &mut Shell| shell.read_window(crate::gui::kit::menu::any_open);
         assert!(!menu_open(&mut shell), "Escape closes history");
         shell.click("id:active-campaign");
         shell.press("escape shift-tab");
