@@ -165,8 +165,8 @@ pub struct State {
     side_open: bool,
     /// Begin combat's keyboard place: Enter after the last initiative total goes there.
     begin_focus: Option<gpui::FocusHandle>,
-    /// The Conditions tab's first toggle: `C` puts the keyboard there.
-    conditions_focus: Option<gpui::FocusHandle>,
+    /// One focus handle per condition, in the same order as the toggles.
+    conditions_focus: Vec<gpui::FocusHandle>,
     /// Arrivals' list, with the offer's `serial` it was laid out for.
     arrivals: std::cell::RefCell<Option<(u64, gpui::ListState)>>,
     /// The Groups panel's creature matches, a key list (`panel::creature_list`), and their
@@ -178,7 +178,10 @@ pub struct State {
 /// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.pages.run.begin_focus = Some(cx.focus_handle());
-    root.pages.run.conditions_focus = Some(cx.focus_handle());
+    root.pages.run.conditions_focus = splat_party::combat_sync::CONDITIONS
+        .iter()
+        .map(|_| cx.focus_handle())
+        .collect();
 }
 
 /// The run's keys as the Keys panel shows them (`gui::keys`).
@@ -264,9 +267,14 @@ pub(crate) fn render(
     };
     // The live reading column takes only room beyond the roster and card. Resizing
     // across its threshold must not move a control or change the saved card width.
-    let spare = root.page_width(window, cx) - room - theme::M;
-    let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH)
-        .then(|| spare.min(theme::PANEL_MAX_WIDTH));
+    let available = root.page_width(window, cx);
+    let panel = side_width(Side::Live, room, window_width, cx);
+    let kept = px(theme::RUN_LARGE.max_width) + theme::SCROLL_BAR_WIDTH + theme::M + panel;
+    let spare = available - kept - theme::M;
+    let reading = (phase == Phase::Running && spare >= theme::PANEL_MIN_WIDTH).then(|| {
+        (available - room - theme::M).clamp(theme::PANEL_MIN_WIDTH, theme::PANEL_MAX_WIDTH)
+    });
+    let room = reading.map_or(room, |column| room.min(available - column - theme::M));
     if let Some(run) = root.app.encounters.run_mut() {
         run.page.show_reading_column(reading.is_some());
     }
@@ -516,15 +524,15 @@ fn undo_button(
     density: theme::Density,
     press: OnPlain,
 ) -> kit::Undo {
-    undo_button_keyed(run, scope, (id, words), (density, true), press)
+    undo_button_keyed(run, scope, (id, words), (density, None), press)
 }
 
-/// `undo_button`, whose key letter may give up its room (`key` false) before its words shorten.
+/// Supply the run’s own shortcut only when it works and fits.
 fn undo_button_keyed(
     run: &Run,
     scope: &kit::UndoScope,
     (id, words): (&'static str, String),
-    (density, key): (theme::Density, bool),
+    (density, key): (theme::Density, Option<&'static str>),
     press: OnPlain,
 ) -> kit::Undo {
     let label = run.undo_label();
@@ -532,15 +540,7 @@ fn undo_button_keyed(
         .density(density)
         .name(label.clone())
         .hint(label);
-    let button = if key
-        && run.step_count() > 0
-        && matches!(run.state().phase, Phase::Running)
-        && !run.page.lookup_open()
-    {
-        button.key(kit::undo_key::KEY)
-    } else {
-        button
-    };
+    let button = button.when_some(key, |button, key| button.key(key));
     kit::Undo::new(scope, None, button, press)
         .blocked((run.step_count() == 0).then(|| run.empty_undo_reason().to_owned()))
 }

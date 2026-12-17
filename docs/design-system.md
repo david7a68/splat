@@ -4188,7 +4188,9 @@ keeps HP in the detail line with AC and the HP state. Reserve the width of the h
 name so the columns stay in place when the turn changes. A selection alone never marks a turn.
 
 In live play, keep initiative, the side and portrait, name, AC, passive Perception (PP), HP and conditions
-in aligned columns. Use the printed perception value where available and an em dash for an unknown value.
+in aligned columns. Show the printed perception value or an em dash. When all values are unknown, or most are unknown
+on a dense, narrow roster, give the space to names until the HIT column is needed. Keep the
+known values in each row’s description.
 Keep the movement speeds on the creature's card. A blue row and a star at initiative mark the current turn.
 A chevron marks the next turn. The selection has its own inset mark and fill. When both coincide, keep
 the star and blue fill. Use the same columns at every row height. Keep a copy number or tag when shortening
@@ -4198,15 +4200,16 @@ Show current and maximum HP above a thin bar. Temporary HP has a shield, its own
 segment attached to the bar. Use the same HP display on the card. While several rows are targets, the check
 or ½ replaces the side and portrait. A save total belongs with the row's results. Keep AC in its column.
 
-Use one row height and one set of columns for the whole roster. Below 560 px of usable width,
-put states under the name in 52 px rows. When at least ten such rows would need to scroll,
-move states beside HP and let all rows shrink to 28 px. At 560 px and above, reserve 148 px
-for conditions so a duration and the count of other effects fit.
+Use one row height and one set of columns for the whole roster. Below 760 px of usable width,
+put states under the name when all rows fit at 52 px. Below 560 px, keep that layout for fewer
+than ten participants even when it scrolls. Otherwise move states beside HP and let compact rows
+shrink to 28 px. From 560 px, a separate conditions column reserves 148 px for a duration and count.
 Only a name with its tag that needs the space can take up to 20 px of this. Keep the HP column intact.
 Keep the health icon when its word gives way. Fit the first condition and
 count the rest. Keep Absent visible even on a crowded row. Prefer an open conflict, a concentration
-save, missing initiative, sync status or a counter over secondary details. Keep all conditions in
-the hover and accessible name. During an attack, put the chance to hit in the PP column under HIT
+save, missing initiative or a counter over secondary details. Give a condition or its clickable
+count space before routine sync text. Keep all conditions in the hover and accessible name.
+An armed action marks its actor in the portrait slot, separate from the turn star. During an attack, put the chance to hit in the PP column under HIT
 so the conditions stay in place. Fit roll results beside or below the state words within the row.
 Keep each target in place while aiming, applying conditions and rolling. Give the whole fight
 one sync control in the live header or beside Add to fight… in Setup. Keep sheet failures and conflicts
@@ -4217,7 +4220,9 @@ name column to 432 px (24 times the regular name size). This keeps AC, PP and HP
 even on a full 4K screen. Give the remaining room to conditions in play.
 Limit the roster and card together to two large roster widths plus the usual maximum card width
 (2,080 px). The DM can still drag the splitter and keep the card width.
-In live play, when a further `M` gap and at least 340 px fit, show Recent log beside the card.
+In live play, show Recent log beside the card as soon as a large roster, the card at its
+chosen width and a third pane of at least 340 px fit with their gutters. Give the roster more
+space up to the combined limit, then widen the log.
 Show up to a screenful of entries, newest first. Keep this column at most 560 px wide for reading.
 The header’s Log and Prep tabs open their full views in that column while the card stays in place.
 Close Log or Prep to return to Recent log.
@@ -4273,7 +4278,8 @@ The live row menu always offers Conditions, Correct, Tag, concentration and Mark
 Mark present after any roll choices. The selected card names the participant’s side and offers
 Conditions and Correct directly. Keep either panel open as the selection or turn changes.
 Opening Correct leaves sync unchanged. Show Current HP once and name the linked D&D Beyond sheet
-there. Offer Clear only where HP may be unknown. Use Set for an unknown value. In Setup, keep
+there. Align local and linked corrections and the initiative total with the HP values.
+Offer Clear only where HP may be unknown. Use Set for an unknown value. In Setup, keep
 a link with the conflict count above the scrolling list. Give each conflict one pair of choices.
 Name the person and the values on each choice. `Sync party` and `Stop sync`
 apply to all linked participants in this fight. If the fight has sync on while disconnected,
@@ -4309,7 +4315,8 @@ not even the name's first letter and its copy mark fit, the heading paints that 
 Keep the final copy number, such as `Cinder… 1`. Hover and accessibility keep the full name.
 The notice line keeps a result icon and notice at the left and Undo and Redo at the right.
 Keep Redo visible but blocked without a step in setup and live play. Keep the `S` gap after Undo
-so repeated clicks cannot land on Redo. Show Ctrl+Z where the Undo key is active and fits. Measure
+so repeated clicks cannot land on Redo. Show Ctrl+Z where that key works and fits. In Amount,
+show U for fight Undo when letters belong to the fight. Ctrl+Z edits the field. Measure
 the notice first and leave `L` before Undo. Keep the word `Undo`. Shorten its target before
 dropping the next name. A state notice stays whole. Beside one, keep a shortened target while
 one fits, such as `Undo: 3 damage to Brannoch…`: a sheet's step drops `D&D Beyond` before its name
@@ -4349,7 +4356,9 @@ the Undo of an ending or of a planned group's add end it. Redo lasts the session
 name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
-Notice priority is conflict, recording silence, other sync notices, turn reminders and the next name. Use a pin and Strong type for reminders. When everyone is absent, clear the active turn and block Next turn here and on the strip.
+Keep conflicts and recording warnings visible. Reserve the pinned reminder count before the
+Undo description and next name. Press it for the full list, including effects on other participants.
+When everyone is absent, clear the active turn, show how to mark someone present and block Next turn here and on the strip.
 Silence and short sync state
 stay together when space is tight. Open Settings loses its link before either state loses its word. Keep recording silence visible even with party sync off. A link after a notice's words (`Review`, `Open Settings`)
 starts `S` after them, and the fit counts that gap. If the Undo target cannot fit, show `Undo` and keep
@@ -4388,14 +4397,18 @@ With an unsigned amount, Enter deals damage, Shift+Enter heals and T gives tempo
 Enter on the action it takes when space allows. `+5` heals, `−7` deals damage and `=20` sets
 current HP. For `=`, put `Enter sets current HP.` below the field. Show Shift+Enter in Heal's
 hint only when it heals. Shift+Enter uses the same rule as Heal, so it refuses `=20` and `−7`.
-Conditions opens the condition list. Concentrate becomes Concentrating while selected. It and
-Effect act on this participant. Return from the list or corrections to the same participant. The stat block
+Conditions opens the condition list. Arrow keys move within the grid. A first letter moves
+to the next match. Space toggles the focused condition. Concentrate becomes Concentrating
+while selected. The card buttons act on this participant. C, E, Shift+C and Shift+A act on the
+outlined keyboard row. When it differs from the HP selection, name the recipient above the edit. Return from the list or corrections to the same participant. The stat block
 or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
 When Lookup or Notes takes the side column, keep the compact actions under the roster.
 Put the name, HP and Amount controls on one line and keep the second line. Omit Dice there.
 Keep a typed amount when targets change within a turn. Clear rolled damage when targets change.
 Clear Amount on Next turn.
-Start a new number after a selection beside Lookup. Show the target count and what Enter does.
+Beside Lookup or Notes a plain selection starts a fresh number. Adding or removing a target
+keeps the typed amount and each remaining target’s share. Preview the damage for one remaining
+half share. Show the target count and what Enter does.
 Offer half marks for damage only. A refused step keeps the amount, targets and half marks.
 Allow the reason to wrap across the available width. Name the participant and limit for invalid HP.
 
@@ -4423,8 +4436,8 @@ is one state machine (`effect::Time` its states, `Effect::step` its one move fun
 turn and which edge moves it. With none, rounds go down at the end of the bearer's turn and nothing else moves
 by itself; a clocked count of uses comes all back, and a clocked spent recharge rolls, its words in the turn's
 Log line. A creature's stat block gives its counters when it joins (`effect::from_stat_block`): legendary
-actions and each `(Recharge X–Y)` on a start-of-its-turn clock, each `(N/Day)` with none. Conditions lists an
-effect's clock after its words, `Hold Person 9 · goes down at the end of Mara’s turn`, and the clock's
+actions and each `(Recharge X–Y)` on a start-of-its-turn clock, each `(N/Day)` with none. Conditions shows a counted condition’s clock by its toggle. It lists a custom
+effect’s clock after its words, `Hold Person 9 · goes down at the end of Mara’s turn`, and the clock's
 turn reminds of it, `Ogre: Hold Person 9`.
 
 A row's effects never add a line or change its height: the row has the lines and the height of the same row
@@ -4439,11 +4452,12 @@ number moves no word, and the line keeps the rest of the room of its widest form
 after its last word, so no hole opens between the effect and what follows it and the line keeps its lines. The words
 after it move only at `last round` and `time is up`, when the DM must look. Its underline stops at its last letter. Words read `Bless 9`, `Bless · last
 round`, `Bless · time is up` (the `result.warning` icon, words in `text`), `Legendary actions 2 of 3`, `Fire
-Breath ready`, `Fire Breath spent ⚄`. An official condition's name opens its rule; the count is its own
+Breath ready`, `Fire Breath spent ⚄`. An official condition’s name and the row menu’s Read action open its rule in Lookup.
+Escape returns to the same targets, shares and amount. The count is its own
 target of at least `XL`: a running count or words shown on each turn open Conditions, `time is up` removes,
 uses spend one (at none it stays at 0 and opens the row's menu, where `Refill` gives the uses back), a ready
 recharge is marked spent and a spent one rolls 1d6: its die
-shows in the dice total's place, named `Rolled 2 for Cinder Drake: Fire Breath`, and the run's footer and the
+shows as `Recharge d6` in the dice total’s place, named `Rolled 2 for Cinder Drake: Fire Breath`, and the run's footer and the
 total's hover say `Rolled 2 for Cinder Drake: Fire Breath still spent.` until the DM's next act: any step, roll or
 Undo. The row's menu (Shift+F10) has the same moves under `Counters`: `Spend one use of Legendary actions (2 of 3
 left)`, `Refill Legendary actions`, `Mark Fire Breath spent`, `Roll the recharge of Fire Breath` and `Mark Fire Breath

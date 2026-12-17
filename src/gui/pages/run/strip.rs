@@ -258,7 +258,7 @@ pub(crate) fn render_strip(
                     run,
                     &strip_scope(),
                     ("run-strip-undo", "Undo turn".to_owned()),
-                    (Density::Read, false),
+                    (Density::Read, None),
                     super::on_run_plain(cx, |run| {
                         if run.newest_is_next_turn() {
                             run.undo();

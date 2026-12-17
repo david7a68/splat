@@ -210,7 +210,7 @@ fn ended_undo(
     if run.step_count() == 0 || run.undo_blocked().is_some() {
         return None;
     }
-    let (words, key) = super::header::undo_words(run, room, window);
+    let (words, key) = super::header::undo_words(run, room, window, cx);
     let undo = super::undo_button(
         run,
         &super::page_scope(),
@@ -221,7 +221,11 @@ fn ended_undo(
             run.page.return_to_side();
         }),
     );
-    Some(if key { undo } else { undo.fixed_width() })
+    Some(if key.is_some() {
+        undo
+    } else {
+        undo.fixed_width()
+    })
 }
 
 /// Keep unfinished sync decisions above the selected view. Log opens on ending

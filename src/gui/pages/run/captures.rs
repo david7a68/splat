@@ -674,8 +674,8 @@ fn save_damage_layout() {
             views.tall.2,
             views.full_4k.2
         ],
-        [false, false, false, false, false, true],
-        "only 4K also fits the Log next to the caster’s card"
+        [false, false, false, true, true, true],
+        "desktop and wider also fit the Log next to the caster’s card"
     );
 }
 
@@ -1801,11 +1801,7 @@ fn run_edge_states() {
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
-    if shell.has_target("Read all conditions") {
-        shell.click("Read all conditions");
-    } else {
-        on_run(&mut shell, Run::open_conditions_tab);
-    }
+    shell.click("Conditions for this participant");
     assert_eq!(
         shell.read_run(|run| run.page.panel()),
         Panel::Conditions,
@@ -1830,6 +1826,10 @@ fn run_edge_states() {
             .iter()
             .any(|label| crowded.contains(&label.center())),
         "Kestrel’s conditions leave her attendance visible"
+    );
+    assert!(
+        shell.shows_text("Choose Mark present from a row menu."),
+        "show how to resume the fight"
     );
     shell.capture("run-edge-states__05-all-absent__1200x800");
     shell.show_page(Page::Encounters);
@@ -1965,6 +1965,12 @@ fn run_edge_states() {
     let mut shell = Shell::small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
     shell.capture("run-edge-states__01-long-effect-text__960x640");
+    on_run(&mut shell, |run| {
+        for at in 0..run.state().participants.len() {
+            run.run_command(Command::Presence(at, false));
+        }
+    });
+    shell.capture("run-edge-states__05-all-absent__960x640");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2005,8 +2011,13 @@ fn run_effects() {
     // The counts act from their rows, as the DM's clicks do.
     shell.click(&format!("Spend one use of Legendary actions of {ATTACKER}"));
     assert!(row_text(&mut shell, ATTACKER).contains("2 of 3"));
+    shell.replace_in("Dice", "2d8");
     shell.click_through(&["Mark Fire Breath spent", "Roll 1d6. 5–6 makes it ready"]);
     assert!(row_text(&mut shell, CASTER).contains("Fire Breath"));
+    assert!(
+        shell.shows_text("Recharge d6") && shell.read_run(|run| run.dice == "2d8"),
+        "identify the counter’s die and keep Dice"
+    );
     shell.capture("run-effects__02-effects-on-rows__1200x800");
 
     // Beside Lookup: an effect added from Conditions.
@@ -2014,7 +2025,11 @@ fn run_effects() {
     open_lookup(&mut shell);
     shell.type_text("frightened");
     select(&mut shell, ISELLE);
-    effect(&mut shell, ISELLE, "Frightened 10 rounds");
+    effect(
+        &mut shell,
+        ISELLE,
+        &format!("Frightened 10 rounds, end of {CASTER}’s turn"),
+    );
     if !shell.lookup_open() {
         shell.press("ctrl-k");
     }
@@ -2035,10 +2050,30 @@ fn run_effects() {
     // panel know these effects even when the roster folds both away.
     shell.expect_unclipped("Rule: Frightened");
     shell.expect_unclipped("Wis save DC 15…");
-    assert_eq!(kit::probe::find_all("1\u{a0}more").len(), 2);
+    // Both formerly folded counts have room for the effect itself.
+    shell.expect_unclipped("Bless");
+    shell.expect_unclipped("Hold Person");
+    let clock = format!("goes down at the end of {CASTER}’s turn");
+    let before = shell.shows_text(&clock);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
     on_run(&mut shell, |run| run.page.show(Panel::Log));
     shell.capture("run-effects__05-log__1200x800");
+    let caster = index(&mut shell, CASTER);
+    on_run(&mut shell, |run| {
+        for _ in 0..run.state().order.len() {
+            let at = run.current();
+            run.next_turn();
+            if at == Some(caster) {
+                break;
+            }
+        }
+    });
+    select(&mut shell, ISELLE);
+    on_run(&mut shell, Run::open_conditions_tab);
+    assert!(
+        before && shell.shows_text(&clock) && shell.has_target("Frightened 9"),
+        "Frightened counts down on the caster’s turn"
+    );
 
     let mut shell = Shell::small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
@@ -2163,6 +2198,7 @@ fn run_lookup_layout() {
         |shell| {
             shell.expect_unclipped(CASTER);
             shell.expect_unclipped("Selected: Ember Cultist");
+            shell.expect_unclipped("Acting: Ember Cultist · Ember Burst");
             shell.expect_unclipped("Amount");
             let stop = shell.expect_unclipped("Stop");
             if shell.read_run(|run| run.page.hide_panel()) {
@@ -2708,7 +2744,7 @@ fn run_large_roster() {
                 "a condition cannot move the next row"
             );
             if shell.size().width == px(960.0) {
-                compact_name(shell, "Cinder Wolf 12", "Ci", " 12");
+                compact_name(shell, "Cinder Wolf 12", "Cinder", " 12");
             }
         },
         |shell| shell.read(|root| root.pages.run.roster_scroll.bounds().size),
@@ -2798,6 +2834,19 @@ fn run_large_roster() {
     assert!(
         shell.has_target("Copy 50"),
         "the row the keys reached is built"
+    );
+    open_lookup(&mut shell);
+    shell.press("escape");
+    let row = index(&mut shell, "Copy 50");
+    on_run(&mut shell, |run| {
+        run.run_command(Command::Condition(row, "Blinded".into()))
+    });
+    shell.press("shift-f10 end enter");
+    let opened = shell.lookup_open();
+    shell.press("escape");
+    assert!(
+        opened && !shell.lookup_open() && selected(&mut shell) == "Copy 50",
+        "read a rule from a row initially off screen and return by keyboard"
     );
     // The ended view's final state is a virtual list too, and keeps its plan while nothing it
     // reads changes: a quiet frame builds only the rows near the view and fits none again.
@@ -3128,11 +3177,12 @@ fn run_roster_conflict() {
 
     select(&mut shell, LOADED_ROW);
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
-    if shell.has_target("Read all conditions") {
-        shell.click("Read all conditions");
-    } else {
-        on_run(&mut shell, Run::open_conditions_tab);
-    }
+    shell.click(&format!("Read all conditions for {LOADED_ROW}"));
+    assert_eq!(
+        shell.read_run(|run| run.page.panel()),
+        Panel::Conditions,
+        "open the crowded row’s conditions"
+    );
     shell.capture("run-roster-conflict__03-all-conditions-from-summary__1200x800");
 
     select(&mut shell, ONE_MORE_LINE);

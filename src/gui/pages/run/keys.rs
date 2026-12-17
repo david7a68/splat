@@ -22,7 +22,7 @@ kit::key_table::actions! {
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
-        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo",
+        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo a fight step. In Amount use U. Ctrl+Z edits the field",
         Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
@@ -33,12 +33,12 @@ kit::key_table::actions! {
         RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu",
         Escape [Chord::Plain("escape")] =>
             "Clear Amount, stop the armed action, close the panel or return to the current turn",
-        Conditions [Chord::Plain("c")] => "Conditions, with the keyboard there",
+        Conditions [Chord::Plain("c")] => "Conditions for the keyboard row. Move with arrows or type the first letter",
         Concentration [Chord::Shift("c")] => "Mark or clear concentration",
         Cast [Chord::Plain("s")] =>
             "Cast a concentration spell that rolls nothing from the stat block; again for the next",
         Absent [Chord::Shift("a")] => "Mark absent or present",
-        Effect [Chord::Plain("e")] => "Effect",
+        Effect [Chord::Plain("e")] => "Effect on the keyboard row",
         HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
         Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
         ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
@@ -296,8 +296,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             run.edit_amount(words);
             run.page.focus = Some(FocusTarget::Amount);
         }
-        RunKey::Conditions => run.open_conditions_tab(),
-        RunKey::Effect => run.open_effect_field(),
+        RunKey::Conditions => run.conditions_for(run.key_row()),
+        RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
             let row = run.key_row();

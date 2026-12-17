@@ -2837,7 +2837,7 @@ impl ContentIndex {
             return None;
         }
         let wanted = format!("{name} [condition]");
-        self.items.iter().position(|item| item.lower == wanted)
+        self.by_lower.get(&wanted)?.first().copied()
     }
 
     /// The campaign's tables for the NPC generator, from its world notes and entries. Paths

@@ -245,6 +245,7 @@ pub(crate) fn panel(
             host,
             &editor,
             sync.max_hp().unwrap_or(0),
+            None,
             window,
             cx,
         )));
@@ -445,6 +446,7 @@ fn step_grid(
 pub(crate) fn run_life(
     index: usize,
     sync: &CombatSync,
+    columns: (Pixels, Pixels),
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<Div> {
@@ -453,6 +455,7 @@ pub(crate) fn run_life(
         Host::Run(index),
         &editor,
         sync.max_hp().unwrap_or(0),
+        Some(columns),
         window,
         cx,
     ))
@@ -463,6 +466,7 @@ fn life(
     host: Host,
     editor: &Editor,
     max_hp: i64,
+    columns: Option<(Pixels, Pixels)>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -482,21 +486,24 @@ fn life(
             .map(|step| step.value)
             .chain([max_hp]),
     );
-    let labels = label_column(
-        window,
-        Type::Body,
-        rows.clone().filter_map(|row| match row {
-            Row::Step(step) => Some(step.label.clone()),
-            Row::Inspiration(_) => None,
-        }),
-    );
+    let (labels, well) = match columns {
+        Some((label_width, value_width)) => (label_width, well.max(value_width)),
+        None => (
+            label_column(window, Type::Body, steps.map(|step| step.label.clone())),
+            well,
+        ),
+    };
     let writable = editor.writable;
     let mut grid = kit::v_flex().gap(XS);
     for row in rows {
         grid = grid.child(match row {
             Row::Step(step) => grid_row(
                 labels,
-                Some(kit::body_text(step.label.clone())),
+                Some(if columns.is_some() {
+                    kit::secondary_text(step.label.clone())
+                } else {
+                    kit::body_text(step.label.clone())
+                }),
                 stepper_and_note(host, step, well, writable, cx),
             ),
             Row::Inspiration(on) => {

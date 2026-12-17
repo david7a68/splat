@@ -39,28 +39,18 @@ thread_local! {
     static GROUP_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Where an official condition is among a participant's conditions (Exhaustion at any level).
-fn found_condition(p: &Participant, name: &str) -> Option<usize> {
-    p.conditions
-        .iter()
-        .position(|c| c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion")))
-}
-
-/// An official condition's words on its toggle while it holds (`Bless 9` with a count), or
-/// `None` while it does not.
-pub fn condition_label(p: &Participant, name: &str) -> Option<String> {
-    found_condition(p, name).map(|at| {
-        let c = &p.conditions[at];
-        c.count().map_or_else(|| name.to_owned(), |_| c.words())
-    })
-}
-
-/// A press on an official condition's toggle: it holds now, or it ends.
-pub fn condition_press(p: &Participant, index: usize, name: &str) -> Command {
-    found_condition(p, name).map_or_else(
-        || Command::Condition(index, name.to_owned()),
-        |at| Command::RemoveCondition(index, at),
-    )
+/// Read the active condition and choose its toggle command in one lookup.
+pub fn condition_toggle<'a>(
+    p: &'a Participant,
+    index: usize,
+    name: &str,
+) -> (Option<&'a super::Condition>, Command) {
+    match p.conditions.iter().enumerate().find(|(_, c)| {
+        c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion"))
+    }) {
+        Some((at, condition)) => (Some(condition), Command::RemoveCondition(index, at)),
+        None => (None, Command::Condition(index, name.to_owned())),
+    }
 }
 
 /// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
@@ -596,10 +586,6 @@ impl Run {
             self.target(row, None);
             return;
         }
-        // The selected row alone is already the one target: nothing to add or take back.
-        if row == self.page.selected() && self.page.also().is_empty() {
-            return;
-        }
         self.toggle_target(row);
         self.set_key_row(row);
     }
@@ -613,11 +599,11 @@ impl Run {
         }
     }
 
-    /// A single target can switch between the full roll and half of it. A group can
-    /// also split a typed amount by hand.
+    /// Keep a surviving half mark available to switch back to full damage.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also().is_empty()
+                || self.takes_half(row)
                 || self.armed().is_some_and(|armed| armed.damage.is_some()))
             && self.is_target(row)
     }
@@ -625,7 +611,8 @@ impl Run {
     /// With one target, typing an exact amount overrides its share of the roll.
     pub fn takes_half(&self, row: usize) -> bool {
         self.page.halved().contains(&row)
-            && (!self.page.also().is_empty()
+            && (self.armed().is_none()
+                || !self.page.also().is_empty()
                 || self.dock.amount_source == super::rolling::AmountSource::Action)
     }
 
@@ -802,9 +789,16 @@ impl Run {
 
     /// Add or take back one row, for one amount on several targets.
     pub(super) fn toggle_target(&mut self, index: usize) {
+        if self.is_target(index) {
+            if !self.page.remove_target(index) {
+                return;
+            }
+        } else {
+            self.page.add_target(index);
+        }
         self.dock.step(super::rolling::Move::Withdraw);
-        self.page.toggle_target(index);
-        self.changed_targets();
+        self.dock
+            .step(super::rolling::Move::TargetsChanged { fresh: false });
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -852,7 +846,7 @@ impl Run {
         }
         self.dock.step(super::rolling::Move::Withdraw);
         self.page.mark_half(index, !self.takes_half(index));
-        if self.page.also().is_empty() {
+        if self.page.also().is_empty() && self.armed().is_some() {
             self.dock.step(super::rolling::Move::LoneHalf);
             self.refresh_save_damage();
         }
@@ -876,23 +870,23 @@ impl Run {
             .collect()
     }
 
-    /// The same step on the selected row and on every other target, as one step of undo. Half
-    /// is for damage, and it rounds down.
+    /// A lone save already put its exact share in Amount. Manual damage and
+    /// group rolls keep the full amount there until the command is built.
+    pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
+        if self.takes_half(row) && (self.armed().is_none() || !self.page.also().is_empty()) {
+            amount / 2
+        } else {
+            amount
+        }
+    }
+
     pub(super) fn amount_command(&self, amount: i64, act: super::dock::Act) -> Command {
         let targets = self.targets();
+        let command = |row| act.command(self, row, amount);
         if let [row] = targets.as_slice() {
-            return act.command(self, *row, amount);
+            return command(*row);
         }
-        let halves = act == super::dock::Act::Damage;
-        Command::Several(
-            targets
-                .into_iter()
-                .map(|index| {
-                    let half = halves && self.takes_half(index);
-                    act.command(self, index, if half { amount / 2 } else { amount })
-                })
-                .collect(),
-        )
+        Command::Several(targets.into_iter().map(command).collect())
     }
 
     pub fn select(&mut self, index: usize) {
@@ -900,7 +894,9 @@ impl Run {
         self.selection_left_save();
         if self.page.selected() != index || !self.page.also().is_empty() || self.page.lookup_open()
         {
-            self.changed_targets();
+            self.dock.step(super::rolling::Move::TargetsChanged {
+                fresh: self.page.lookup_open(),
+            });
         }
         self.clear_targets();
         if self.page.selected() != index {
@@ -1289,8 +1285,15 @@ impl Run {
     }
 
     pub fn open_conditions_tab(&mut self) {
+        self.conditions_for(self.page.selected());
+    }
+
+    /// Condition controls act on the indicated participant. The HP targets
+    /// remain independent, including a pending save.
+    pub fn conditions_for(&mut self, row: usize) {
+        self.set_key_row(row);
         self.page.show_conditions();
-        self.focus_row(self.page.selected(), RowFocus::Conditions);
+        self.focus_row(row, RowFocus::Conditions);
     }
 
     /// Both effect fields edit the same participant's draft.
@@ -1330,14 +1333,18 @@ impl Run {
         }
     }
 
-    /// E always edits the selected row in place, keeping any Amount hint below it.
     pub fn open_effect_field(&mut self) {
+        self.effect_for(self.page.selected());
+    }
+
+    pub fn effect_for(&mut self, row: usize) {
         if self.fight.state().phase != Phase::Running {
             return;
         }
-        let key = self.fight.rows()[self.page.selected()].key.clone();
+        self.set_key_row(row);
+        let key = self.fight.rows()[row].key.clone();
         self.effect_fields.entry(key.clone()).or_default();
-        self.focus_row(self.page.selected(), RowFocus::InlineEffect);
+        self.focus_row(row, RowFocus::InlineEffect);
         self.page.edit_effect(Some(key));
     }
 
