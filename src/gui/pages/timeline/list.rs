@@ -331,8 +331,7 @@ pub(super) fn delete_event(
     if let Some(row) = row {
         keys(root).set_active(root, row.min(count - 1));
     }
-    let focus = root.pages.timeline.list.focus_handle(cx, true);
-    window.focus(&focus, cx);
+    super::focus_list(root, window, cx);
 }
 
 /// What event `id` offers from its row's keys and its menu: the open event's Copy link and

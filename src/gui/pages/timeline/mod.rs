@@ -158,6 +158,11 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     ]
 }
 
+fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let focus = root.pages.timeline.list.focus_handle(cx, true);
+    window.focus(&focus, cx);
+}
+
 fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let view = root.app.timeline_page.view(&root.app.timeline);
     let row = list::open_row(&root.app, &view);
@@ -165,8 +170,7 @@ fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Splat
         && let Some(row) = row
     {
         list::keys(root).set_active(root, row);
-        let focus = root.pages.timeline.list.focus_handle(cx, true);
-        window.focus(&focus, cx);
+        focus_list(root, window, cx);
     } else if let Some(focus) = &root.pages.timeline.menu_focus {
         window.focus(focus, cx);
     }
@@ -190,8 +194,7 @@ fn watch_visibility(visible: std::rc::Rc<std::cell::Cell<bool>>) -> impl IntoEle
 
 fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     root.app.timeline_page.select(None);
-    let focus = root.pages.timeline.list.focus_handle(cx, true);
-    window.focus(&focus, cx);
+    focus_list(root, window, cx);
     cx.notify();
 }
 

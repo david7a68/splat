@@ -205,8 +205,7 @@ pub(crate) fn render(
                 if root.app.timeline_page.narrow {
                     super::close_details(root, window, cx);
                 } else {
-                    let focus = root.pages.timeline.list.focus_handle(cx, true);
-                    window.focus(&focus, cx);
+                    super::focus_list(root, window, cx);
                 }
             });
         });
