@@ -894,6 +894,16 @@ fn lists(
             cx,
         )
     };
+    // Keep both entry menus inside their column. Long paths can wrap above
+    // the row over the diagnostics when there is little space below it.
+    let right = kit::KeyList::menu_room(
+        div()
+            .relative()
+            .size_full()
+            .child(kit::layer::body_height_start(M))
+            .child(right)
+            .child(kit::layer::room_end()),
+    );
     kit::flex_row()
         .key_context(super::super::save::scope(SaveTarget::Selections))
         .w_full()

@@ -2869,6 +2869,12 @@ fn list_formats_campaign() {
         );
         let action = format!("Open {name}");
         shell.expect_unclipped(Query::menu(&action));
+        let edge = shell.expect_bounds("Resize campaign packages column", "the package list edge");
+        let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the needed entry menu");
+        assert!(
+            menu.left() >= edge.right(),
+            "the needed entry menu {menu:?} crosses the package splitter {edge:?}"
+        );
         list_capture(shell, size, "06b-needed-users");
         shell.click(Query::menu(&action));
         shell.expect_index();
