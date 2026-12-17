@@ -3758,6 +3758,16 @@ fn lookup_follows_the_grid_and_the_page() {
                 words.rfind("hinges").unwrap(),
                 "World shows the second match"
             );
+            assert_eq!(
+                shell
+                    .read_app(|app| app
+                        .world_page
+                        .place()?
+                        .passage_detail(app.lookup.index()?.as_ref()))
+                    .as_deref(),
+                Some("Line 165 · character 13"),
+                "history identifies the later occurrence in the editor"
+            );
         } else {
             assert_eq!(
                 shell.read(|root| root.pages.library.find.current()),

@@ -12,6 +12,8 @@ pub enum Passage {
     Match {
         bytes: Range<usize>,
         stamp: u64,
+        line: usize,
+        column: usize,
     },
     Excerpt(SourceLine, Option<String>),
     /// An outline choice refers to a specific occurrence, even with duplicate headings.
@@ -24,9 +26,19 @@ pub enum Passage {
 impl Passage {
     pub fn found(words: &str, bytes: Range<usize>) -> Option<Self> {
         words.get(bytes.clone())?;
+        // Window history can outlive the draft that was searched.
+        let before = &words[..bytes.start];
         Some(Self::Match {
             bytes,
             stamp: crate::lookup::text_hash(words),
+            line: before.bytes().filter(|&b| b == b'\n').count() + 1,
+            column: before
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+                + 1,
         })
     }
 
@@ -65,7 +77,7 @@ impl Passage {
     /// that the first typed character would replace.
     pub fn range(&self, snapshot: &Snapshot) -> Option<Range<usize>> {
         match self {
-            Self::Match { bytes, stamp } => {
+            Self::Match { bytes, stamp, .. } => {
                 (crate::lookup::text_hash(&snapshot.words) == *stamp).then(|| bytes.clone())
             }
             Self::Excerpt(line, term) => {

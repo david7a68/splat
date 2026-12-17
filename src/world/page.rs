@@ -690,6 +690,7 @@ impl Place {
         }
         Some(match &self.passage.as_ref()?.target {
             Passage::Heading(words) => words.clone(),
+            Passage::Match { line, column, .. } => format!("Line {line} · character {column}"),
             Passage::Section { index, words } => format!("Section {} · {words}", index + 1),
             Passage::Excerpt(source, term) => {
                 let lines = &index.items[index.position(self.note?)?].lines;
