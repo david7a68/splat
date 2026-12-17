@@ -6495,6 +6495,99 @@ fn world_empty_links() {
     }
 }
 
+#[test]
+fn linked_note_drafts_survive_a_detour_and_restart() {
+    const NAME: &str = "world-link-drafts";
+    let mut shell = world_over(NAME, Seed::Campaign, default_size());
+    let guild = |shell: &mut Shell, name| {
+        flat_entry(
+            shell,
+            &format!("Organizations/{name}.md"),
+            name,
+            "splat_type: organization\nsplat_leader: '[[Reed]]'",
+            "",
+        )
+    };
+    let watch = guild(&mut shell, "Bridge Watch");
+    let guard = guild(&mut shell, "Gate Guard");
+    let quay = entry(&mut shell, "Locations/Quay.md", "Quay", "location", "");
+    let dir = shell.campaign().path.clone();
+    let source = dir.join("Organizations/Bridge Watch.md");
+    let current = || std::fs::read_to_string(&source).unwrap();
+    let original = current();
+    let show = |shell: &mut Shell, id| shell.update_app(|app| app.world_page.press_note(id));
+    let propose = |shell: &mut Shell, field, name| {
+        shell.type_in(field, name);
+        shell.choose_menu("Create by type…", "Another type…");
+        shell.insert_text("captain");
+        shell.press("enter");
+    };
+    shell.reload_index(Some(watch));
+    show(&mut shell, watch);
+    propose(&mut shell, "Change Leader", "Nerava");
+    shell.type_in("Place for new note", "Quay");
+    shell.press("enter");
+    show(&mut shell, guard);
+    propose(&mut shell, "Change Leader", "Mara");
+    show(&mut shell, watch);
+    assert!(shell.has_target("Resume Leader"), "Back offers Resume");
+    propose(&mut shell, "Change Place", "Beacon Hall");
+    shell.update_and_notify(|root| root.app.lookup.open_id(watch));
+    propose(&mut shell, "Change Leader", "Ira");
+    shell.update_and_notify(|root| root.app.lookup.open_id(guard));
+    shell.advance_clock(std::time::Duration::from_secs(2));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    shell.show_page(Page::World);
+    shell.reload_index(Some(watch));
+    show(&mut shell, watch);
+    shell.click("Resume Leader");
+    shell.press("escape");
+    shell.click_through(&["Resume Leader", "Discard draft"]);
+    assert!(shell.has_target("Change Leader"), "Discard ends the draft");
+    shell.click("Resume Place");
+    assert!(
+        shell.shows_text("Beacon Hall · Captain"),
+        "Place keeps its draft"
+    );
+    shell.click(&undo_words(crate::design::outcome::Verb::Discard, "Nerava"));
+    assert!(
+        shell.shows_text("Nerava · Captain"),
+        "Undo restores the leader"
+    );
+    assert_eq!(current(), original, "Resume leaves the source alone");
+    let made = dir.join("Captains/Nerava.md");
+    assert!(!made.exists(), "only Create and link can make the note");
+    let outside = original.replace("Reed", "Finch");
+    std::fs::write(&source, &outside).unwrap();
+    shell.click("Create and link");
+    assert_eq!(current(), outside, "keep the outside leader");
+    shell.reload_index(Some(watch));
+    shell.click("Create and link");
+    shell.reload_index(Some(watch));
+    let captain = note_id(&mut shell, "Nerava");
+    let place = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        index.place_of(captain).map(|at| index.items[at].entry.id)
+    });
+    assert_eq!(place, Some(quay), "the chosen place reaches the file");
+    assert!(shell.has_target("Change Leader"), "Creation ends the draft");
+    shell.click("Resume Place");
+    assert!(
+        shell.shows_text("Beacon Hall · Captain"),
+        "Create keeps Place"
+    );
+    show(&mut shell, guard);
+    shell.click("Resume Leader");
+    assert!(shell.shows_text("Mara · Captain"), "Gate Guard keeps Mara");
+    shell.update_and_notify(|root| root.app.lookup.open_id(watch));
+    shell.click("Resume Leader");
+    shell.press("escape");
+    shell.click("Resume Leader");
+    assert!(shell.shows_text("Ira · Captain"), "Lookup keeps Ira");
+}
+
 /// Pending fields survive a crash before the field timer runs. The body has its own timer.
 #[test]
 fn world_status_survives_a_crash_while_the_body_saves() {

@@ -3492,7 +3492,11 @@ buttons. Put the other unset fields in **Add field** on that line. Hide the menu
 when it has no choices. A note's type determines which fields to offer. Keep
 values the DM supplied on other types. Use the inline editor for words, the
 three visibility choices for Visibility and a searchable note picker for links.
-Offer Remove for each link in a list. Render the campaign image at its field
+Offer Remove for each link in a list. **Create by type** keeps the proposed name, type and
+place with this field on this note, separately in World and Lookup. **Hide**, Escape
+and a detour keep the proposal. **Resume** opens it again, even after a restart. **Discard draft**
+offers Undo. Only **Create and link** writes the proposal.
+Render the campaign image at its field
 and name the field Portrait, Map or Emblem on an NPC, location or organization.
 Show links from other entries under Relationships with the role and a link back
 to the entry that owns the fact. Page these links like other related notes.

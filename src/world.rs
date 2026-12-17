@@ -2926,7 +2926,6 @@ enum PickerStage {
     #[default]
     Opening,
     Searching,
-    Creating(model::FieldCreation),
 }
 
 #[derive(Clone)]
@@ -4185,6 +4184,8 @@ pub struct Reader {
     pub compact: bool,
     other_types: HashMap<Uuid, String>,
     adding: std::collections::BTreeMap<JoinOwner, Adding>,
+    /// The campaign's unfinished links. A picker only selects which draft is visible.
+    creations: std::collections::BTreeMap<(Uuid, &'static str), model::FieldCreation>,
     picker: Option<Picker>,
     /// The form closed with nothing to write: the note's path and its text, while it reads so.
     kept: Option<(String, String)>,
@@ -4552,6 +4553,7 @@ impl Slot {
 enum Recovery {
     Log,
     Inline(InlineField),
+    Link(&'static str),
     Discard,
     Reload,
     Overwrite,
@@ -4579,6 +4581,7 @@ enum ReaderResult {
     Discarded(Uuid, Box<edit::EditDraft>),
     LogDiscarded(LogKey, Box<LogField>),
     InlineDiscarded(LogKey, InlineDraft),
+    LinkDiscarded(LogKey, &'static str, model::FieldCreation),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
     Reloaded(Uuid, Uuid),
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
@@ -4605,6 +4608,9 @@ impl design::results::Kept for ReaderResult {
             Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
             Self::InlineDiscarded((campaign, id), draft) => {
                 recovery(Recovery::Inline(draft.field), *campaign, *id)
+            }
+            Self::LinkDiscarded((campaign, id), key, _) => {
+                recovery(Recovery::Link(key), *campaign, *id)
             }
             Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
@@ -4711,6 +4717,7 @@ impl Reader {
             compact: false,
             other_types: Default::default(),
             adding: Default::default(),
+            creations: Default::default(),
             picker: None,
             kept: None,
             disk_checked: None,
@@ -5264,6 +5271,12 @@ impl Reader {
                             return Ok(now.to_owned());
                         }
                         if let Some(plan) = plan {
+                            if set.unread
+                                || (!is_link_list(key)
+                                    && set.before.as_ref() != reader_field(&item.entry, key))
+                            {
+                                return Err(crate::library::NOTE_CHANGED.as_str().into());
+                            }
                             if set.after.is_none() {
                                 return Err(format!(
                                     "{} already holds that value. Nothing was made.",
@@ -5702,6 +5715,7 @@ impl Reader {
                 ReaderResult::Discarded(..)
                 | ReaderResult::LogDiscarded(..)
                 | ReaderResult::InlineDiscarded(..)
+                | ReaderResult::LinkDiscarded(..)
                 | ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
                 | ReaderResult::TextOverwritten(..) => false,
@@ -5742,6 +5756,7 @@ impl Reader {
         let recoveries = [Recovery::Log, Recovery::Reload, Recovery::Overwrite]
             .into_iter()
             .chain(InlineField::ALL.iter().copied().map(Recovery::Inline))
+            .chain(CREATION_FIELDS.iter().copied().map(Recovery::Link))
             .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
             .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
         for shown in recoveries {
@@ -5753,6 +5768,7 @@ impl Reader {
                 ReaderResult::InlineDiscarded(_, draft) => {
                     !editing && self.inline.get(id, draft.field).is_none()
                 }
+                ReaderResult::LinkDiscarded(..) => !editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
                 ReaderResult::Discarded(at, draft) => {
                     self.edits.can_restore(*at, draft, campaign).is_ok()
@@ -5769,6 +5785,7 @@ impl Reader {
                 ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
                 ReaderResult::InlineDiscarded(_, draft) => discarded_outcome(draft.field.label(item), FooterAct::Undo),
+                ReaderResult::LinkDiscarded(_, _, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -5816,6 +5833,7 @@ impl Reader {
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::LogDiscarded((owner, id), _)
+            | ReaderResult::LinkDiscarded((owner, id), _, _)
             | ReaderResult::InlineDiscarded((owner, id), _) => (*owner == campaign.id
                 && open == Some(*id))
             .then_some(())
@@ -5848,6 +5866,14 @@ impl Reader {
             }
             Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
                 self.inline.restore(id, draft);
+                None
+            }
+            Ok((ReaderResult::LinkDiscarded((_, id), key, draft), ())) => {
+                self.creations.insert((id, key), draft);
+                self.picker = Some(Picker {
+                    key,
+                    ..Default::default()
+                });
                 None
             }
             Ok((ReaderResult::Discarded(id, draft), ())) => {

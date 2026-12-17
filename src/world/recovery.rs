@@ -13,6 +13,8 @@ struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
     #[serde(alias = "statuses", deserialize_with = "read_fields")]
     fields: Vec<(Uuid, InlineDraft)>,
+    #[serde(default)]
+    creations: Vec<(Uuid, String, super::model::FieldCreation)>,
     logs: BTreeMap<Uuid, SavedLog>,
     gone: Vec<(super::GoneField, String, String)>,
     types: BTreeMap<Uuid, String>,
@@ -123,6 +125,11 @@ impl Reader {
             for (id, field) in saved.fields {
                 self.inline.insert(id, field);
             }
+            for (id, key, draft) in saved.creations {
+                if let Some(&key) = super::CREATION_FIELDS.iter().find(|&&field| field == key) {
+                    self.creations.entry((id, key)).or_insert(draft);
+                }
+            }
             if let Some(position) = self.showing.and_then(|id| index?.position(id))
                 && let Some(index) = index
             {
@@ -178,6 +185,15 @@ impl Reader {
         }
         if let Some(index) = index {
             self.missing_statuses(campaign, index);
+            // Keep the proposal through a missing or duplicate source without locking
+            // the campaign. A later load can make the same field available again.
+            for (&(id, _), draft) in &mut self.creations {
+                draft.source = index
+                    .position(id)
+                    .map(|at| &index.items[at])
+                    .filter(|item| super::edit::editable(item, index))
+                    .map(|item| item.entry.name.clone());
+            }
         }
         let mut logs = BTreeMap::new();
         let keys: Vec<_> = self.held.log_fields.keys().copied().collect();
@@ -228,6 +244,11 @@ impl Reader {
                 .unsaved()
                 .map(|(id, draft)| (id, draft.clone()))
                 .collect(),
+            creations: self
+                .creations
+                .iter()
+                .map(|(&(id, key), draft)| (id, key.to_owned(), draft.clone()))
+                .collect(),
             logs,
             gone: self
                 .gone_logs(campaign)
@@ -246,6 +267,7 @@ impl Reader {
         };
         let any = !work.forms.is_empty()
             || !work.fields.is_empty()
+            || !work.creations.is_empty()
             || !work.logs.is_empty()
             || !work.gone.is_empty()
             || !work.types.is_empty()

@@ -177,21 +177,25 @@ pub enum PickAct {
 }
 
 /// A type and parent chosen before the target file exists.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FieldCreation {
+    /// Only a source the DM can open belongs in the list of drafts to finish.
+    #[serde(skip)]
+    pub(super) source: Option<String>,
     pub name: String,
     pub kind: WorldType,
     pub place: Option<Uuid>,
 }
 
 impl FieldCreation {
-    fn suggested(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
+    fn suggested(item: &Item, key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
         let kind = field_creation(key)?.kind();
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
         Some(Self {
+            source: Some(item.entry.name.clone()),
             name: name.to_owned(),
             kind,
             place,
@@ -918,10 +922,7 @@ impl Reader {
                 && (matches!(key, "in" | "part_of")
                     || definition.is_some_and(|definition| definition.suggests(key)))
         };
-        for key in ["creature", "in", "home", "part_of"]
-            .into_iter()
-            .chain(EXTRA_LINKS.iter().copied())
-        {
+        for key in std::iter::once("creature").chain(CREATION_FIELDS.iter().copied()) {
             let blocked = if key == "part_of" {
                 reader.and_then(|reader| reader.unread_groups(entry.id))
             } else {
@@ -931,7 +932,8 @@ impl Reader {
             let value = if blocked.is_some() {
                 ValueShown::NotRead
             } else if reader_field(entry, key).is_none_or(is_empty_list) {
-                if !offered(key)
+                let pending = editable && reader.is_some_and(|r| r.has_creation(entry.id, key));
+                if (!offered(key) && !pending)
                     || (key == "creature"
                         && reader.is_some_and(|reader| {
                             reader.adding.contains_key(&(reader.run_owner, entry.id))
@@ -1004,7 +1006,7 @@ impl Reader {
             }
             self.picker = None;
             self.inline.open(item, field);
-        } else if unread_field(&item.entry, key).is_none() {
+        } else if unread_field(&item.entry, key).is_none() || self.has_creation(id, key) {
             self.picker = Some(Picker {
                 key,
                 stage: PickerStage::Opening,
@@ -1067,24 +1069,54 @@ impl Reader {
         }
     }
 
-    pub fn preview_field_creation(&mut self, id: Uuid, key: &str, name: &str, place: Option<Uuid>) {
-        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.key == key)
+    pub fn has_creation(&self, id: Uuid, key: &'static str) -> bool {
+        self.creations.contains_key(&(id, key))
+    }
+
+    pub fn preview_field_creation(
+        &mut self,
+        campaign: Uuid,
+        item: &Item,
+        key: &'static str,
+        name: &str,
+        place: Option<Uuid>,
+    ) {
+        let id = item.entry.id;
+        if self.picker.as_ref().is_some_and(|picker| picker.key == key)
             && self.showing == Some(id)
-            && matches!(picker.stage, PickerStage::Searching | PickerStage::Opening)
-            && let Some(creation) = FieldCreation::suggested(key, name, place)
+            && !self.has_creation(id, key)
+            && let Some(creation) = FieldCreation::suggested(item, key, name, place)
         {
-            picker.stage = PickerStage::Creating(creation);
+            self.end(recovery(Recovery::Link(key), campaign, id));
+            self.creations.insert((id, key), creation);
         }
     }
 
-    pub fn field_creation_mut(&mut self, id: Uuid, key: &str) -> Option<&mut FieldCreation> {
-        let picker = self
-            .picker
-            .as_mut()
+    pub fn field_creation_mut(
+        &mut self,
+        id: Uuid,
+        key: &'static str,
+    ) -> Option<&mut FieldCreation> {
+        self.picker
+            .as_ref()
             .filter(|picker| self.showing == Some(id) && picker.key == key)?;
-        match &mut picker.stage {
-            PickerStage::Creating(creation) => Some(creation),
-            _ => None,
+        self.creations.get_mut(&(id, key))
+    }
+
+    pub fn discard_creation(
+        &mut self,
+        campaign: Uuid,
+        id: Uuid,
+        key: &'static str,
+        expected: &FieldCreation,
+    ) {
+        if self.field_creation_mut(id, key).as_deref() == Some(expected)
+            && let Some(draft) = self.creations.remove(&(id, key))
+        {
+            self.picker = None;
+            self.held
+                .results
+                .record(ReaderResult::LinkDiscarded((campaign, id), key, draft));
         }
     }
 
@@ -1125,6 +1157,13 @@ impl Reader {
     ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
+        // A stale search callback cannot act on an open proposal, or vice versa.
+        let creation = self.creations.get(&(item.entry.id, key));
+        if creation.is_some() != (act == PickAct::CreateChosen)
+            || (creation.is_some() && self.showing != Some(item.entry.id))
+        {
+            return None;
+        }
         let links = self.picked_links(item);
         let chosen = match act {
             PickAct::Match(at) => Some(Chosen::Value(if is_link_list(key) {
@@ -1143,12 +1182,9 @@ impl Reader {
             PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
             PickAct::Create(ref name, place) => {
-                FieldCreation::suggested(key, name, place).map(Chosen::New)
+                FieldCreation::suggested(item, key, name, place).map(Chosen::New)
             }
-            PickAct::CreateChosen => match &picker.stage {
-                PickerStage::Creating(creation) => Some(Chosen::New(creation.clone())),
-                _ => None,
-            },
+            PickAct::CreateChosen => creation.cloned().map(Chosen::New),
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -1213,8 +1249,11 @@ impl Reader {
                     value
                 };
                 let go = self.change_making(campaign, item, index, key, value, Some(plan));
-                if go.is_none() && self.error.is_some() {
+                if self.error.is_some() {
                     self.picker = Some(picker);
+                } else if go.is_some() {
+                    self.creations.remove(&(item.entry.id, key));
+                    self.end(recovery(Recovery::Link(key), campaign.id, item.entry.id));
                 }
                 go
             }
@@ -2134,7 +2173,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 
         reader.press_change("in", item);
-        reader.preview_field_creation(guild, "in", "Beacon Hall", Some(guild));
+        reader.preview_field_creation(campaign.id, item, "in", "Beacon Hall", Some(guild));
         assert!(
             reader
                 .pick_and_change(PickAct::CreateChosen, item, &index, &campaign)

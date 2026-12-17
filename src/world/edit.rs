@@ -881,6 +881,9 @@ impl Reader {
                 .drafts
                 .get(&id)
                 .is_some_and(|drafts| drafts.iter().any(super::InlineDraft::dirty))
+            || super::CREATION_FIELDS
+                .iter()
+                .any(|key| self.has_creation(id, key))
             || self.held.log_fields.iter().any(|((owner, at), open)| {
                 *at == id && here(*owner) && !open.field.words.trim().is_empty()
             })
@@ -904,6 +907,10 @@ impl Reader {
     ) -> bool {
         let linked = |id, words: &str| target.in_entry(index, id, words);
         self.protects_note(campaign, target.id)
+            || self
+                .creations
+                .values()
+                .any(|draft| draft.place == Some(target.id))
             || self.edits.values().any(|draft| {
                 draft.campaign == campaign
                     && draft.dirty()
@@ -942,6 +949,9 @@ impl Reader {
             .iter()
             .any(|(&id, draft)| draft.dirty() && found(id, &draft.name))
             || self.typed_log_lines().any(|(id, name)| found(id, name))
+            || self.creations.iter().any(|(&(id, _), draft)| {
+                draft.source.as_deref().is_some_and(|name| found(id, name))
+            })
             || self
                 .inline
                 .unsaved()
@@ -990,6 +1000,7 @@ impl Reader {
             inline: std::mem::take(&mut self.inline),
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
+            creations: std::mem::take(&mut self.creations),
             edits: std::mem::take(&mut self.edits),
             ..self.reset_view()
         };

@@ -204,6 +204,7 @@ pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
 macro_rules! link_fields {
     ($($key:literal => $label:literal, $inverse:literal, $suggested:ident,)+) => {
         pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
+        pub(super) const CREATION_FIELDS: &[&str] = &["in", "home", "part_of", $($key,)+];
         /// Every relationship offers its most common target type first.
         pub fn field_creation(key: &str) -> Option<WorldDefinition> {
             Some(match key {

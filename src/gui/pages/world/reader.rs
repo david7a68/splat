@@ -1648,6 +1648,21 @@ fn values(
     let mut fields = Vec::new();
     let mut add_picker = false;
     let writable = crate::world::edit::editable(item, index);
+    if let Some(key) = picker_key.filter(|&key| host.reader(root).has_creation(id, key)) {
+        column = column.on_action(
+            cx.listener(move |root, _: &crate::gui::Dismiss, window, cx| {
+                if root.modal_open(window, cx)
+                    || kit::field::typing(window)
+                    || host.reader(root).field_creation_mut(id, key).is_none()
+                {
+                    cx.propagate();
+                } else {
+                    host.reader(root).escape();
+                    cx.notify();
+                }
+            }),
+        );
+    }
     for (key, label, blocked, unset, value) in rows {
         if writable
             && let Some(field) = InlineField::of_key(key)
@@ -1656,14 +1671,21 @@ fn values(
             column = column.child(inline_field(root, host, item, field, window, cx));
             continue;
         }
+        let pending = host.reader(root).has_creation(id, key);
+        let open = pending && picker_key == Some(key);
         let change = move |cx: &mut Context<SplatRoot>| {
             on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, _| {
-                reader.press_change(key, item);
+                if open {
+                    reader.field_creation_mut(id, key)?;
+                    reader.escape();
+                } else if reader.showing() == Some(id) && reader.has_creation(id, key) == pending {
+                    reader.press_change(key, item);
+                }
                 None
             })
         };
         let story_status = key == "status" && crate::world::stories::is_story(item);
-        if writable && unset {
+        if writable && unset && !pending {
             add_picker |= picker_key == Some(key);
             // Keep the NPC's combat and group shortcuts. A story needs its
             // stage, and an event needs its dates. Other additions share one menu.
@@ -1742,9 +1764,16 @@ fn values(
             continue;
         }
         let button = writable.then(|| {
-            kit::Button::quiet(change_id(host, key), "Change")
-                .name(format!("Change {label}"))
-                .blocked(blocked)
+            let action = if open {
+                "Hide"
+            } else if pending {
+                "Resume"
+            } else {
+                "Change"
+            };
+            kit::Button::quiet(change_id(host, key), action)
+                .name(format!("{action} {label}"))
+                .blocked(if pending { None } else { blocked })
                 .on_click(change(cx))
                 .into_any_element()
         });
@@ -2106,13 +2135,13 @@ fn picker(
         part = part.create(definition.command).create_alternate(
             "Create by type…",
             move |root, words, window, cx| {
-                if let Some((_, index)) = super::world(root)
+                if let Some((campaign, index)) = super::world(root)
                     && let Some(at) = index.position(id)
                 {
                     let place =
                         relationships::parent(root, host, index.items[at].entry.id, key, &index);
                     let reader = host.reader(root);
-                    reader.preview_field_creation(id, key, words, place);
+                    reader.preview_field_creation(campaign.id, &index.items[at], key, words, place);
                     if reader.field_creation_mut(id, key).is_some() {
                         kit::menu::open_popup(relationships::type_menu(host), window, cx);
                     }
