@@ -754,12 +754,23 @@ impl RenderOnce for NoteEditor {
                 });
             })
         };
-        // After the selection changed, the caret's line comes into view once it is laid out.
-        let after = reveal.is_some().then(|| {
+        // A warning or a comparison can take space without a selection
+        // change. Follow the line only if it was in view before this layout.
+        let previous = scroll.bounds().size;
+        let follow = !at_rest && state.read(cx).visible_caret(cx).is_some();
+        let after = (reveal.is_some() || follow).then(|| {
             let state = state.clone();
+            let scroll = scroll.clone();
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| {
+                    let now = scroll.bounds().size;
+                    if reveal.is_none()
+                        && now.height >= previous.height
+                        && now.width >= previous.width
+                    {
+                        return;
+                    }
                     let moved = state.update(cx, |state, cx| state.after_paint(cx));
                     if moved {
                         crate::gui::kit::refresh_next_frame(window);

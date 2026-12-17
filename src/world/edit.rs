@@ -2428,6 +2428,16 @@ mod tests {
                 Some("Owes Rook"),
                 "keep the unrelated draft"
             );
+            let mut drafts = Drafts::new(Some(campaign.id));
+            for _ in 0..3 {
+                reader.recover(&mut drafts, kind(), &campaign, Some(&index));
+                drafts.finish();
+            }
+            assert_eq!(
+                drafts.encodings(kind()),
+                1,
+                "idle reader fields, compact {compact}"
+            );
         }
     }
 

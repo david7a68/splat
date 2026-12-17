@@ -8,6 +8,12 @@ use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+#[derive(PartialEq)]
+pub(super) struct ReaderStamp {
+    fields: Vec<(Uuid, u64)>,
+    other: Option<serde_json::Value>,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
@@ -232,18 +238,14 @@ impl Reader {
                 },
             );
         }
-        let work = ReaderDraft {
+        let mut work = ReaderDraft {
             forms: self
                 .edits
                 .iter()
                 .filter(|(_, form)| form.campaign == campaign && form.dirty())
                 .map(|(&id, form)| (id, form))
                 .collect(),
-            fields: self
-                .inline
-                .unsaved()
-                .map(|(id, draft)| (id, draft.clone()))
-                .collect(),
+            fields: Vec::new(),
             creations: self
                 .creations
                 .iter()
@@ -265,13 +267,39 @@ impl Reader {
                 .map(|(&owner, form)| (owner, form.clone()))
                 .collect(),
         };
-        let any = !work.forms.is_empty()
-            || !work.fields.is_empty()
+        let other = !work.forms.is_empty()
             || !work.creations.is_empty()
             || !work.logs.is_empty()
             || !work.gone.is_empty()
             || !work.types.is_empty()
             || !work.adding.is_empty();
-        draft.changes(drafts, any, || work);
+        let fields: Vec<_> = self.inline.unsaved().collect();
+        if fields.is_empty() {
+            draft.changes(drafts, other, || work);
+            return;
+        }
+        // The same file slot also holds forms and log entries. Keep their
+        // existing comparison separate from the potentially long field text.
+        let metadata = other.then(|| serde_json::to_value(&work)).transpose();
+        let key = fields
+            .iter()
+            .map(|(id, field)| (*id, field.revision))
+            .collect();
+        let capture = || {
+            work.fields = fields
+                .into_iter()
+                .map(|(id, field)| (id, field.clone()))
+                .collect();
+            work
+        };
+        match metadata {
+            Ok(other) => self.field_checkpoint.capture(
+                draft,
+                drafts,
+                Some(ReaderStamp { fields: key, other }),
+                capture,
+            ),
+            Err(_) => draft.update(drafts, capture()),
+        }
     }
 }

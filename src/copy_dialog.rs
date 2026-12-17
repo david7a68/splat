@@ -3,10 +3,11 @@ use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{Catalogue, CopyPlan, CopySource, EntryUse, Made, check_destination},
-    design::memo::Revised,
+    design::memo::{Revised, Revision},
     library::OwnerKey,
 };
 use std::{
+    borrow::Cow,
     path::PathBuf,
     sync::{Arc, mpsc},
 };
@@ -15,17 +16,17 @@ use uuid::Uuid;
 /// Only the inputs survive. The dependency check and copy plan must use the
 /// current catalogue and compare the source against the original bytes.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Checkpoint {
+struct Checkpoint<'a, T = CopyDraft> {
     #[serde(flatten)]
-    current: CopyDraft,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    others: Vec<CopyDraft>,
+    current: T,
+    #[serde(default, skip_serializing_if = "<[CopyDraft]>::is_empty")]
+    others: Cow<'a, [CopyDraft]>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct CopyDraft {
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct CopyDraft<T = String> {
     path: String,
-    text: String,
+    text: T,
     root: Option<PathBuf>,
     campaign: Option<Uuid>,
     destination: Option<(bool, Uuid)>,
@@ -39,6 +40,7 @@ pub struct CopyDrafts {
     editor: splat_content::recovery::Editor,
     campaign: Option<Uuid>,
     paused: Vec<CopyDraft>,
+    checkpoint: splat_content::recovery::Checkpoint<Option<CopyDraft<Revision>>>,
     discarded: crate::design::Results<SourceFile, CopyDraft>,
 }
 
@@ -90,7 +92,7 @@ impl CopyDrafts {
         });
         if let Some((at, old)) = paused {
             let mut dialog = CopyDialog::new(old, campaigns, ctx);
-            dialog.restore(self.paused.remove(at));
+            dialog.restore(self.resume_paused(at));
             return dialog;
         }
         let mut dialog = CopyDialog::new(source, campaigns, ctx);
@@ -102,8 +104,14 @@ impl CopyDrafts {
 
     pub fn pause(&mut self, dialog: &CopyDialog) {
         if dialog.changed() {
+            self.checkpoint = Default::default();
             self.paused.push(dialog.inputs());
         }
+    }
+
+    fn resume_paused(&mut self, at: usize) -> CopyDraft {
+        self.checkpoint = Default::default();
+        self.paused.remove(at)
     }
 
     pub fn recover(
@@ -130,7 +138,8 @@ impl CopyDrafts {
             };
             let mut dialog = CopyDialog::new(source, campaigns, ctx);
             dialog.restore(work.current);
-            self.paused = work.others;
+            self.paused = work.others.into_owned();
+            self.checkpoint = Default::default();
             *open = Some(dialog);
             claim.unchanged(drafts);
             return;
@@ -139,11 +148,23 @@ impl CopyDrafts {
             dialog.saved().is_none()
                 && (dialog.changed() || self.discarded.get(&dialog.file()).is_none())
         });
-        let mut others = self.paused.clone();
-        if let Some(current) = current.map(CopyDialog::inputs).or_else(|| others.pop()) {
-            claim.update(drafts, Checkpoint { current, others });
+        // The immutable source has one revision for the life of the dialog.
+        if let Some(dialog) = current {
+            let inputs = dialog.with_source(dialog.source.revision());
+            self.checkpoint
+                .capture(claim, drafts, Some(Some(inputs)), || Checkpoint {
+                    current: dialog.with_source(dialog.source.text.as_str()),
+                    others: Cow::Borrowed(&self.paused),
+                });
         } else {
-            claim.resolved(drafts);
+            let paused = self.paused.split_last();
+            self.checkpoint
+                .capture(claim, drafts, paused.map(|_| None), || {
+                    paused.map(|(current, others)| Checkpoint {
+                        current,
+                        others: Cow::Borrowed(others),
+                    })
+                });
         }
     }
 
@@ -316,7 +337,7 @@ enum Availability {
 
 pub struct CopyDialog {
     initial_destination: Option<(bool, Uuid)>,
-    source: CopySource,
+    source: Revised<CopySource>,
     destination: Option<(bool, Uuid)>,
     name: String,
     folder: String,
@@ -346,9 +367,13 @@ impl CopyDialog {
     }
 
     fn inputs(&self) -> CopyDraft {
+        self.with_source(self.source.text.clone())
+    }
+
+    fn with_source<T>(&self, text: T) -> CopyDraft<T> {
         CopyDraft {
             path: self.source.entry.path.clone(),
-            text: self.source.text.clone(),
+            text,
             root: self.source.root.clone(),
             campaign: self.source.campaign.as_ref().map(|c| c.id),
             destination: self.destination,
@@ -386,7 +411,7 @@ impl CopyDialog {
             initial_destination: destination,
             name: source.entry.name.clone(),
             destination,
-            source,
+            source: Revised::new(source),
             folder: String::new(),
             stage: Stage::Planning,
             dependencies,

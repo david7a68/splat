@@ -143,6 +143,9 @@ pub struct Drafts {
     entries: BTreeMap<String, Entry>,
     #[serde(skip)]
     changed: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
+    encodings: BTreeMap<String, usize>,
     /// Each pass can issue short-lived claims, including for new entries.
     #[serde(skip)]
     pass: Arc<()>,
@@ -275,6 +278,10 @@ impl Claim {
             return;
         }
         let key = self.kind.0;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *drafts.encodings.entry(key.to_string()).or_default() += 1;
+        }
         let Ok(value) = serde_json::to_value(work) else {
             let entry = drafts
                 .entries
@@ -347,6 +354,49 @@ impl Claim {
     }
 }
 
+/// The last inputs captured by one editor, valid only for the exact entry
+/// they produced. A restart, replacement or new owner needs a new capture.
+pub struct Checkpoint<K>(Option<(K, Weak<()>)>);
+
+impl<K> Default for Checkpoint<K> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<K: PartialEq> Checkpoint<K> {
+    pub fn capture<T: Serialize>(
+        &mut self,
+        claim: Claim,
+        drafts: &mut Drafts,
+        key: Option<K>,
+        work: impl FnOnce() -> T,
+    ) {
+        let Some(key) = key else {
+            self.0 = None;
+            claim.resolved(drafts);
+            return;
+        };
+        if !claim.can_write(drafts) {
+            return;
+        }
+        if let Some((previous, revision)) = &self.0
+            && let Access::Held(current) = &claim.access
+            && current.ptr_eq(revision)
+            && key == *previous
+        {
+            claim.unchanged(drafts);
+            return;
+        }
+        let kind = claim.kind.0.clone();
+        claim.update(drafts, work());
+        self.0 = drafts
+            .entries
+            .get(kind.as_ref())
+            .map(|entry| (key, Arc::downgrade(&entry.revision)));
+    }
+}
+
 /// Only failed direct writes can be discarded by the close prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backup {
@@ -403,6 +453,14 @@ impl Drafts {
             campaign,
             ..Self::default()
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn encodings(&self, kind: Kind) -> usize {
+        self.encodings
+            .get(kind.0.as_ref())
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn campaign(&self) -> Option<Uuid> {
@@ -644,5 +702,28 @@ mod tests {
         let current = drafts.review(Backup::Session).unwrap();
         drafts.discard(&current);
         assert!(drafts.is_empty(), "the current decision can discard");
+
+        let mut cache = Checkpoint::default();
+        cache.capture(
+            note(&mut drafts, &editor),
+            &mut drafts,
+            Some(1),
+            || "same words",
+        );
+        drafts.restart();
+        let replacement = Editor::default();
+        note(&mut drafts, &replacement).update(&mut drafts, "another editor");
+        drop(replacement);
+        cache.capture(
+            note(&mut drafts, &editor),
+            &mut drafts,
+            Some(1),
+            || "same words",
+        );
+        assert_eq!(
+            saved(&drafts),
+            "same words",
+            "another owner invalidates the cached entry"
+        );
     }
 }

@@ -1495,6 +1495,14 @@ fn recording_services_fit_the_page() {
             shell.shows_text("Leave pauses in.") && shell.shows_text("Remove pauses."),
             "the dialog opens on the first change"
         );
+        if w == 3840 {
+            let lines = shell
+                .texts()
+                .iter()
+                .filter(|(text, _)| text == shared.lines().next().unwrap())
+                .count();
+            assert_eq!(lines, 40, "both columns show all twenty unchanged lines");
+        }
         comparisons.push(shell.expect_unclipped("Recording comparison").size);
         shell.capture(&format!("settings-recording__10-compare__{w}x{h}"));
         shell.click("Select text");

@@ -30,11 +30,36 @@ pub(crate) fn render(
         .as_ref()
         .and_then(kit::Copied::owner)
         .copied();
+    let panel = root.app.sessions.notes_open
+        && root.app.page != crate::Page::Sessions
+        && root.app.lookup.place() != crate::lookup::Place::Panel;
+    let inset = if panel {
+        let width = root.side_width(window, cx).unwrap_or_default();
+        (root.page_width(window, cx) + width - width.max(theme::FORM_WIDTH)).max(gpui::px(0.))
+    } else {
+        gpui::px(0.)
+    };
     let messages = banner
         .messages
         .into_iter()
         .enumerate()
-        .map(|(at, message)| self::message(at, message, copied, cx))
+        .map(|(at, message)| {
+            let note = message.choices.iter().any(|choice| {
+                matches!(
+                    choice.act,
+                    BannerAct::CopyDraft {
+                        template: false,
+                        ..
+                    }
+                )
+            });
+            let row = self::message(at, message, copied, cx);
+            if note {
+                div().pl(inset).child(row).into_any_element()
+            } else {
+                row
+            }
+        })
         .collect::<Vec<_>>();
     if messages.is_empty() {
         return None;

@@ -103,8 +103,13 @@ pub(super) fn render(
         px(0.)
     };
     let available = width - offset;
-    // Give the plan or disk comparison its own column only if the draft can
-    // keep a full measure. All remaining space belongs to the draft.
+    // Keep both versions near the writing measure. Reserve the same
+    // outside edge before Compare so the editor and its tools stay put.
+    let width = if root.app.sessions.gv_conflict() {
+        width.min(offset + LIST_MEASURE * 2. + L)
+    } else {
+        width
+    };
     let spare = (available - LIST_MEASURE - L).min(LIST_MEASURE);
     let versions = (spare >= READER_MEASURE)
         .then(|| super::note::versions(root, true))
@@ -171,7 +176,7 @@ pub(super) fn render(
             .w(edge)
             .child(last_time(root, last, edge, window, cx))
     });
-    let mut body = kit::flex_row().flex_1().min_h_0().gap(L);
+    let mut body = kit::flex_row().flex_1().min_h_0().max_w(width).gap(L);
     let mut upper = None;
     if shown {
         let content = match panel {

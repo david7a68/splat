@@ -941,6 +941,16 @@ fn session_conflict_layout() {
                 };
                 check_header(shell);
                 let before = shell.expect_unclipped("Note text");
+                let writing = shell.read(if panel {
+                    panel_note_handle
+                } else {
+                    page_note_handle
+                });
+                let caret = shell.inspect(|cx| writing.caret_bounds(cx));
+                assert!(
+                    caret.is_some_and(|line| before.contains(&line.center())),
+                    "{name} warning keeps the typing line visible: {caret:?} in {before:?}"
+                );
                 let toggle = shell.expect_unclipped("Compare changes");
                 let choices = [
                     "Copy my draft",
@@ -948,6 +958,12 @@ fn session_conflict_layout() {
                     "Overwrite with my draft",
                 ]
                 .map(|choice| (choice, shell.expect_unclipped(choice)));
+                if panel {
+                    assert!(
+                        choices[2].1.right() >= before.left(),
+                        "the overwrite choice reaches the Notes column"
+                    );
+                }
                 shell.click("Compare changes");
                 shell.settle();
                 check_header(shell);
@@ -960,6 +976,11 @@ fn session_conflict_layout() {
                 let comparison = shell.expect_unclipped("Session note comparison");
                 let beside = !panel && size.width >= px(1920.);
                 if beside {
+                    assert!(
+                        comparison.left() - before.left()
+                            <= crate::gui::theme::LIST_MEASURE + crate::gui::theme::L,
+                        "the comparison starts within one draft width"
+                    );
                     assert_eq!(comparison.right(), before.right());
                     assert!(comparison.size.width >= crate::gui::theme::READER_MEASURE);
                 } else {
@@ -1041,6 +1062,91 @@ fn session_conflict_layout() {
         assert!(views.desktop.1.height > views.compact.1.height);
         assert!(views.full_4k.1.height > views.desktop.1.height);
     }
+
+    // Two source lines of context can be taller than the comparison.
+    let mut shell = Shell::new("session-wrapped-change", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    let context = "Lanterns line the river bank. ".repeat(40);
+    let disk =
+        format!("## Departure\n\nFirst file line.\n\n## Crossing\n\n{context}\n\nLast file line.");
+    set_note(&mut shell, &disk);
+    shell.update_app(|app| app.sessions.flush());
+    set_note(&mut shell, &disk.replace("file", "draft"));
+    shell.click("Note text");
+    shell.press("ctrl-end ctrl-f");
+    shell.type_text("draft");
+    shell.press("shift-enter");
+    shell.update_and_notify(|root| {
+        root.app.sessions.simulate_disk_change();
+        root.app.sessions.flush();
+    });
+    shell.settle();
+    let note = note_handle(&mut shell);
+    let editor = shell.expect_unclipped("Note text");
+    let caret = shell.inspect(|cx| note.caret_bounds(cx));
+    assert!(
+        caret.is_some_and(|line| editor.contains(&line.center())),
+        "the last match keeps its caret with Find open"
+    );
+    assert!(
+        painted(&mut shell, "2 of 2"),
+        "the warning leaves the last match selected"
+    );
+    for control in ["Find options", "Previous match", "Next match"] {
+        shell.expect_unclipped(control);
+    }
+    shell.capture("session-wrapped-change__find__1200x800");
+    shell.click("Compare changes");
+    for (step, side, words) in [
+        ("Next difference", "Your draft", "Last draft line."),
+        ("Previous difference", "In the file now", "First file line."),
+    ] {
+        shell.click(step);
+        let comparison = shell.expect_unclipped("Session note comparison");
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(text, row)| text == words && comparison.contains(&row.center())),
+            "{step} shows {words}"
+        );
+        shell.click(&format!("Copy change · {side}"));
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some(words),
+            "{step} copies {side}"
+        );
+    }
+    // Overwrite checks the version the DM saw. A refusal ends the old review.
+    let path = session_file(&mut shell);
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("First file line.", "New departure.");
+    std::fs::write(&path, &outside).unwrap();
+    shell.click("Overwrite with my draft");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        outside,
+        "a stale overwrite keeps the second outside edit"
+    );
+    shell.settle();
+    assert!(
+        painted(&mut shell, "2 of 2"),
+        "Find stays on the match under Crossing"
+    );
+    shell.click("Compare changes");
+    assert!(
+        painted(&mut shell, "New departure."),
+        "the new review shows the second outside edit"
+    );
+    for choice in [
+        "Copy my draft",
+        "Use disk version",
+        "Overwrite with my draft",
+    ] {
+        shell.expect_unclipped(choice);
+    }
+    shell.capture("session-wrapped-change__updated__1200x800");
 }
 
 #[test]

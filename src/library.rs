@@ -4618,6 +4618,15 @@ mod tests {
             open.is_none() && !drafts.is_empty(),
             "Escape parks the work without reopening it"
         );
+        for _ in 0..2 {
+            drafts.finish();
+            forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
+        }
+        assert_eq!(
+            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
+            1,
+            "idle paused sources"
+        );
         drafts.restart();
         CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
@@ -4630,6 +4639,16 @@ mod tests {
         let mut rebuilt = None;
         let mut forms = CopyDrafts::default();
         forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+        rebuilt.as_mut().unwrap().set_name("West gate");
+        for _ in 0..3 {
+            forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+            drafts.finish();
+        }
+        assert_eq!(
+            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
+            2,
+            "one capture after renaming the restored copy"
+        );
         let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
         forms.discard(&mut rebuilt);
         forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);

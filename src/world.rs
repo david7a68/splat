@@ -4182,6 +4182,7 @@ pub struct Reader {
     /// Secondary files of a field change and files of a rename, in either direction.
     written_files: crate::lookup::Changed,
     draft_editor: splat_content::recovery::Editor,
+    field_checkpoint: splat_content::recovery::Checkpoint<recovery::ReaderStamp>,
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
@@ -4722,6 +4723,7 @@ impl Reader {
         Self {
             written_files: Default::default(),
             draft_editor: Default::default(),
+            field_checkpoint: Default::default(),
             held: Held::new(texts, renames),
             showing: None,
             linked_reminder: None,

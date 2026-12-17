@@ -287,6 +287,7 @@ struct Answers {
     selected: Option<Question>,
     /// Where the parked answers were saved. None after a membership change.
     saved: Option<AnswerSlots>,
+    active: splat_content::recovery::Checkpoint<AnswerId>,
 }
 
 impl Answers {
@@ -343,13 +344,20 @@ impl Answers {
             (false, false) => return,
         };
         let save_set = self.saved.replace(slots) != Some(slots);
-        let tick = self
-            .current()
-            .map(|draft| &draft.tick)
-            .filter(|tick| !tick.answer.is_empty());
+        let selected = self
+            .selected
+            .as_ref()
+            .and_then(|key| self.drafts.get(key))
+            .filter(|draft| !draft.tick.answer.is_empty());
+        let mut capture_selected = |active, drafts: &mut _| {
+            self.active
+                .capture(active, drafts, selected.map(|draft| draft.id), || {
+                    selected.map(|draft| &draft.tick)
+                });
+        };
         if !save_set {
             if slots == AnswerSlots::Both {
-                active.changes(drafts, tick.is_some(), || tick);
+                capture_selected(active, drafts);
             } else {
                 active.unchanged(drafts);
             }
@@ -364,10 +372,10 @@ impl Answers {
             .map(|(_, draft)| &draft.tick)
             .collect();
         if slots == AnswerSlots::Both {
-            active.changes(drafts, tick.is_some(), || tick);
+            capture_selected(active, drafts);
             kept.changes(drafts, !answers.is_empty(), || answers);
         } else {
-            answers.extend(tick);
+            answers.extend(selected.map(|draft| &draft.tick));
             if slots == AnswerSlots::Selected {
                 active.changes(drafts, !answers.is_empty(), || SavedAnswers::All {
                     answers,
@@ -1563,6 +1571,7 @@ impl WorldPage {
         match action {
             AnswerAction::Edit(words) => {
                 words.clone_into(&mut draft.tick.answer);
+                self.answers.active = Default::default();
                 if self.answers.saved != Some(AnswerSlots::Both) {
                     self.answers.saved = None;
                 }
@@ -3478,6 +3487,26 @@ mod tests {
                 Some("unreadable")
             );
         }
+        let mut drafts = Drafts::new(Some(campaign.id));
+        drop(questions);
+        page.start_answer(first);
+        page.answer_action(page.answer().unwrap().id(), AnswerAction::Leave);
+        page.start_answer(second);
+        let visit = page.answer().unwrap().id();
+        page.answer_action(visit, AnswerAction::Edit("At the gate"));
+        for _ in 0..3 {
+            page.recover(&mut drafts, &campaign, Some(&index));
+            drafts.finish();
+        }
+        page.answer_action(visit, AnswerAction::Edit("At the east gate"));
+        page.recover(&mut drafts, &campaign, Some(&index));
+        let counts =
+            [Kind::WORLD_ANSWER, Kind::WORLD_ANSWERS_KEPT].map(|kind| drafts.encodings(kind));
+        assert_eq!(
+            counts,
+            [2, 1],
+            "only an edited answer needs another encoding"
+        );
     }
 
     /// A campaign change keeps typed Log words, by their campaign: the switch guard counts

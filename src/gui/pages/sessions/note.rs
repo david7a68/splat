@@ -581,7 +581,6 @@ fn drawn_editor(
             with_comparison(
                 root,
                 drawn,
-                &handle,
                 revision,
                 if view == NoteView::Panel {
                     CompareIn::Panel
@@ -744,7 +743,6 @@ impl State {
 pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
-    handle: &kit::NoteHandle,
     revision: BodyRevision,
     host: CompareIn,
     cx: &mut Context<SplatRoot>,
@@ -765,7 +763,6 @@ pub(super) fn with_comparison(
     } else {
         comparison_view(root, template, false)
     };
-    let handle = handle.clone();
     let toggle =
         action
             .button("session-draft-compare")
@@ -780,7 +777,6 @@ pub(super) fn with_comparison(
                 }
                 *root.pages.sessions.note.comparison_mut(template) =
                     action.apply(seen_at, revision, draft.clone(), &disk);
-                handle.reveal_caret(cx);
                 cx.notify();
             }));
     let tools = kit::button::toolbar(toggle).flex_none().child(kit::label(

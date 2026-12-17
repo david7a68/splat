@@ -718,12 +718,8 @@ impl NoteState {
         self.pointer(Step::Key, window, cx);
         // Opening or hiding previews can change the height above the caret.
         // Keep its place only if the DM has not scrolled it out of view.
-        let column = self.scroll.bounds();
-        if let Some(caret) = self.caret_line(cx)
-            && caret.bottom() > column.top()
-            && caret.top() < column.bottom()
-        {
-            self.note.keep_at(caret.top() - column.top());
+        if let Some(caret) = self.visible_caret(cx) {
+            self.note.keep_at(caret.top() - self.scroll.bounds().top());
         }
         self.note.program(window, cx, NoteModel::toggle_source);
         self.source_changed(window, cx);
@@ -2989,6 +2985,12 @@ impl NoteState {
         }
     }
 
+    pub(super) fn visible_caret(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let column = self.scroll.bounds();
+        self.caret_line(cx)
+            .filter(|caret| caret.bottom() > column.top() && caret.top() < column.bottom())
+    }
+
     fn caret_line(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
         let head = self.note.read().display()?.selection.head.get();
         self.note.input().read(cx).range_to_bounds(&(head..head))
@@ -3007,12 +3009,10 @@ impl NoteState {
         let column = self.scroll.bounds();
         let offset = self.scroll.offset();
         let (top, bottom) = (caret.top() - line, caret.bottom() + line);
-        let y = match self.note.reveal() {
-            Some(Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
-            Some(Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
-            Some(Reveal::Nearest) if bottom > column.bottom() => {
-                offset.y - (bottom - column.bottom())
-            }
+        let y = match self.note.reveal().unwrap_or(Reveal::Nearest) {
+            Reveal::Keep(at) => offset.y + (column.top() + at - caret.top()),
+            Reveal::Nearest if top < column.top() => offset.y + (column.top() - top),
+            Reveal::Nearest if bottom > column.bottom() => offset.y - (bottom - column.bottom()),
             _ => return false,
         };
         let y = y.clamp(-self.scroll.max_offset().y, px(0.0));
@@ -3948,11 +3948,6 @@ impl NoteHandle {
     /// The caret, as a byte of the words shown (0 at rest).
     pub fn caret(&self, cx: &App) -> usize {
         self.read(cx).caret()
-    }
-
-    /// Keep the insertion point in sight when a new pane takes part of the editor's height.
-    pub(crate) fn reveal_caret(&self, cx: &mut App) {
-        self.0.update(cx, |state, cx| state.note.reveal_caret(cx));
     }
 
     /// Toggle Markdown in this view only.

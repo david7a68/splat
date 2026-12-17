@@ -274,7 +274,6 @@ fn editor(
             super::note::with_comparison(
                 root,
                 editor,
-                &handle,
                 revision,
                 super::note::CompareIn::Template,
                 cx,

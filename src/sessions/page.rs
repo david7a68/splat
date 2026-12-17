@@ -28,11 +28,11 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
-use splat_content::recovery::Kind as DraftKind;
 #[cfg(test)]
 use splat_content::recovery::key as draft_key;
+use splat_content::recovery::{Checkpoint, Kind as DraftKind};
 use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
-use splat_content_ui::note_draft::ReadError;
+use splat_content_ui::note_draft::{BackupRevision, ReadError};
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -1203,9 +1203,19 @@ struct TonightLinks {
     groups: PlannedGroups,
 }
 
+fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
+    draft
+        .path
+        .strip_prefix(folder)
+        .unwrap_or(&draft.path)
+        .to_owned()
+}
+
 #[derive(Default)]
 pub struct Sessions {
     draft_editor: splat_content::recovery::Editor,
+    note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
+    template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
     /// `<file> is now a separate session.` and its Undo.
     separation_names: splat_content_ui::file_act::SeparationIndex<PathBuf>,
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
@@ -4497,14 +4507,10 @@ impl Sessions {
             .selected
             .zip(self.draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        note_copy.changes(drafts, note.is_some(), || {
-            note.map(|(id, draft)| {
-                (
-                    id,
-                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
-                    draft.backup(),
-                )
-            })
+        let key =
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
+        self.note_copy.capture(note_copy, drafts, key, || {
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
         });
     }
 
@@ -4533,14 +4539,15 @@ impl Sessions {
             .as_ref()
             .zip(self.template_draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        template_copy.changes(drafts, template.is_some(), || {
-            template.map(|(name, draft)| {
-                (
-                    name,
-                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
-                    draft.backup(),
-                )
-            })
+        let key = template.map(|(name, draft)| {
+            (
+                name.clone(),
+                relative_path(draft, folder),
+                draft.backup_revision(),
+            )
+        });
+        self.template_copy.capture(template_copy, drafts, key, || {
+            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
         });
     }
 
@@ -9768,6 +9775,46 @@ mod tests {
         assert!(
             !drafts.is_open(draft_key::SESSION_NOTE) && !drafts.is_open(draft_key::TEMPLATE_BODY)
         );
+        // One capture for each changed draft, even when both editors are open.
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.select_template("Mine");
+        sessions.gv_note_set("At the inn");
+        let template = sessions.template_draft.as_mut().unwrap();
+        template.body.own_words("My template", None);
+        template.edited();
+        let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut drafts);
+        let counts = |copies: &splat_content::recovery::Drafts| {
+            [DraftKind::SESSION_NOTE, DraftKind::TEMPLATE_BODY].map(|kind| copies.encodings(kind))
+        };
+        for _ in 0..2 {
+            drafts.finish();
+            sessions.recover(&mut drafts);
+        }
+        assert_eq!(counts(&drafts), [1, 1], "idle note and template");
+        let draft = sessions.draft.as_mut().unwrap();
+        let header = format!("{}\n", draft.header());
+        draft.propose_header(header);
+        sessions.recover(&mut drafts);
+        assert_eq!(counts(&drafts), [2, 1], "only the changed header");
+        let template = sessions.template_draft.as_mut().unwrap();
+        template.body.own_words("Changed template", None);
+        sessions.recover(&mut drafts);
+        assert_eq!(
+            counts(&drafts),
+            [2, 2],
+            "only the new template body revision"
+        );
+        let draft = sessions.draft.as_mut().unwrap();
+        let other = outside.replace(
+            &draft.owner().unwrap().to_string(),
+            &Uuid::new_v4().to_string(),
+        );
+        fs::write(&draft.path, other).unwrap();
+        drop(draft.meet_file());
+        sessions.recover(&mut drafts);
+        assert_eq!(counts(&drafts), [3, 2], "only the displaced baseline");
     }
 
     #[cfg(unix)]

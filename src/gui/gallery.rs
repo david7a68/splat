@@ -722,7 +722,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
     let revision = gallery.sample_versions.revision();
     let compare = gallery.comparison.action(1, revision);
-    let disk = "Ira\nBridge\nDusk";
+    let disk = "Ira\nBridge\nThe river runs past the tower and the houses by the old gate.\nDusk";
     let messages = saved
         .column()
         .gap(theme::S)
@@ -768,7 +768,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .child(kit::button::line([compare.button("g-compare").on_click(
             kit::clicked(cx, move |root| {
                 root.gallery_mut().comparison =
-                    compare.apply(1, revision, "Mira\nBridge\nDawn".into(), disk);
+                    compare.apply(1, revision, "Mira\nBridge\nThe river runs past the tower and the houses by the old gate.\nDawn".into(), disk);
             }),
         )]))
         .children(gallery.comparison.shown(1).map(|review| {

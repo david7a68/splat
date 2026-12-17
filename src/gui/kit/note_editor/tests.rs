@@ -7945,6 +7945,14 @@ fn the_caret_comes_into_view() {
     assert!(!in_view(&mut shell), "the wheel scrolled the caret away");
     shell.update(|_, _, cx| cx.notify());
     assert!(!in_view(&mut shell), "and it stays away on the next frame");
+    let height = NOTE_HEIGHT.replace(280.);
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        !in_view(&mut shell),
+        "shrinking keeps a deliberate scroll away"
+    );
+    NOTE_HEIGHT.set(height);
+    shell.update(|_, _, cx| cx.notify());
     shell.press("right");
     assert!(in_view(&mut shell), "a caret move brings it back");
     // PageUp and PageDown scroll the column by its height less a line; the caret stays.
