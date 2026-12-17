@@ -2627,7 +2627,10 @@ waits after a failed save: the DM presses again, and a number typed for `add: as
 `Campaign.md` or `Trackers.md` cannot be read, name the file and show no tracker
 (`PagePlaceholder`, with `Try again` and `Show file` for `Trackers.md`). When one rule
 cannot be read, keep independent rules available. Flag incomplete counts in the rail,
-the Due tile and Trackers. At the end of the list, report missing notes, unusable day
+the Due tile and Trackers. This includes a change outside the number range and a
+schedule with more than 30,000 open days. Keep History available for that schedule.
+Show its next day only after Splat can count all open days.
+At the end of the list, report missing notes, unusable day
 marks, uncounted entries including names missing from a tracker, and values below
 their minimum. Link back to the rule when known. With no house rule note in play the view is the empty state
 (`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button

@@ -489,11 +489,13 @@ impl Trackers {
         &self.problems
     }
 
-    /// A paused clock has no forecast. Existing due notices are handled separately.
-    pub fn next_day(&self, mark: &super::DayMark) -> Option<u64> {
+    /// A paused clock or a schedule with withheld dates has no forecast.
+    pub fn next_day(&self, day: &super::Dated) -> Option<u64> {
         match self.today {
-            super::Today::Day(today) => mark.next_day(today),
-            super::Today::NotRead(_) => None,
+            super::Today::Day(today) if !self.state.too_many_days.contains(&day.key) => {
+                day.def.as_ref().ok()?.next_day(today)
+            }
+            _ => None,
         }
     }
 

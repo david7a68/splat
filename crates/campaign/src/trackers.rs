@@ -827,7 +827,7 @@ pub struct State {
     /// Keep the entry in the ledger and the last readable value in play.
     pub overflowed: Vec<String>,
     /// Day marks with too many open notices for a single ledger action.
-    pub too_many_days: Vec<String>,
+    pub too_many_days: std::collections::BTreeSet<String>,
     /// Why the day count is not known while day marks are in play. Then no day notice shows.
     pub clock_not_read: Option<String>,
 }
@@ -997,7 +997,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
                 .take(MAX_OPEN_DAYS + 1)
                 .collect();
             if days.len() > MAX_OPEN_DAYS {
-                state.too_many_days.push(key.to_owned());
+                state.too_many_days.insert(key.to_owned());
                 return None;
             }
             let first = id(*days.first()?);

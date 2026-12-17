@@ -982,6 +982,22 @@ fn tracker_panel_layout() {
                 shell.expect_unclipped("Dismiss 2 days of Market");
                 shell.capture("tracker-dates__series__960x640");
                 shell.press("escape");
+                // The 30,001st Market cannot fit in a single ledger action.
+                shell.update_and_notify(|root| {
+                    let timeline = &mut root.app.timeline;
+                    timeline.event_mut(&road).unwrap().duration = "900031 days".into();
+                    timeline.touch();
+                    timeline.save();
+                });
+                shell.expect_unclipped("History of Market");
+                assert_eq!(
+                    (
+                        shell.has_text(|line| line.contains("Some notices may be missing")),
+                        shell.has_text(|line| line.contains("Next on Day")),
+                    ),
+                    (true, false),
+                    "warn about withheld days and do not forecast a later Market"
+                );
                 shell.update_and_notify(|root| {
                     root.app.timeline.remove(&road);
                     root.app.timeline.save();

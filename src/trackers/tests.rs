@@ -1059,6 +1059,12 @@ fn a_tracker_action_must_fit_and_saved_overflows_name_the_entry() {
             "{label}"
         );
     }
+    let mut trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+    trackers.state = state;
+    assert!(
+        trackers.due_incomplete(),
+        "a skipped change can hide a notice"
+    );
 }
 
 #[test]

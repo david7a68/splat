@@ -775,9 +775,12 @@ impl Trackers {
         self.rules.in_play()
     }
 
-    /// A problem in one note can hide notices from this count.
+    /// A rule, ledger change or schedule left out of the count can hide notices.
     pub fn due_incomplete(&self) -> bool {
-        !self.rules.problems.is_empty() || !self.state.missing_lines.is_empty()
+        !self.rules.problems.is_empty()
+            || !self.state.missing_lines.is_empty()
+            || !self.state.overflowed.is_empty()
+            || !self.state.too_many_days.is_empty()
     }
 
     /// The open notices, or none while the ledger or the definitions cannot be read.
