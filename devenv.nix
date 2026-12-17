@@ -92,9 +92,13 @@ in {
   # too, so a new worktree can build the app without recompiling them.
   scripts.audit-warm.exec = "cargo build --locked && cargo test --locked --no-run && check";
   # The GPUI page tests and their captures (`src/gui/`). Captures land in
-  # artifacts/screenshots/gpui/. `gui-test [filter] [test args]`: the filter defaults to `gui::`,
+  # artifacts/screenshots/gpui/. `gui-test [--fast] [filter] [test args]`: the filter defaults to `gui::`,
   # for example `gui-test gui::pages::run -- --nocapture`.
   scripts.gui-test.exec = ''
+    if [ "''${1:-}" = "--fast" ]; then
+      export SPLAT_GUI_FAST=1
+      shift
+    fi
     filter="''${1:-gui::}"
     if [ "$#" -gt 0 ]; then
       shift
@@ -104,7 +108,11 @@ in {
     fi
     ${withSoftwareVulkan ''cargo test --locked --package splat --lib -- "$filter" "$@"''}
     status=$?
-    echo "Captures: $PWD/artifacts/screenshots/gpui"
+    if [ "''${SPLAT_GUI_FAST:-}" = 1 ]; then
+      echo "Fast run without review images. Layout findings in $PWD/artifacts/screenshots/gpui-fast"
+    else
+      echo "Captures: $PWD/artifacts/screenshots/gpui"
+    fi
     exit "$status"
   '';
   enterTest = withSoftwareVulkan "cargo test --locked";

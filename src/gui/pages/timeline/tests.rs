@@ -159,7 +159,11 @@ fn session_notes_timeline_steps() {
         assert!(
             selected(&mut shell).as_deref() == Some(event.id.as_str())
                 && link.top() >= title.bottom()
-                && shell.update(|root, window, _| root.pages.timeline.list.focused(window))
+                && shell.read_root_window(|root, window, _| root
+                    .pages
+                    .timeline
+                    .list
+                    .focused(window))
                 && shell.read(|root| root.pages.timeline.form.offset().y) == px(0.0),
             "one click reads {} with the source below Title and focus in the list",
             event.title
@@ -744,7 +748,7 @@ fn add_name_rule_remove_and_save() {
     // The Title has the keyboard.
     shell.type_text("Rest at the mill");
     shell.press("enter");
-    assert!(shell.update(|root, window, _| root.pages.timeline.list.focused(window)));
+    assert!(shell.read_root_window(|root, window, _| root.pages.timeline.list.focused(window)));
     let title = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.timeline
@@ -811,7 +815,7 @@ fn add_name_rule_remove_and_save() {
         Some(0),
         "deleting the last event leaves the day active"
     );
-    assert!(shell.update(|root, window, _| root.pages.timeline.list.focused(window)));
+    assert!(shell.read_root_window(|root, window, _| root.pages.timeline.list.focused(window)));
     shell.click("Undo delete Rest at the mill");
     assert_eq!(
         selected(&mut shell),
@@ -924,7 +928,7 @@ fn add_name_rule_remove_and_save() {
     });
     shell.click("More actions for Rest at the old mill");
     assert!(
-        shell.update(|root, window, cx| root.modal_open(window, cx)),
+        shell.read_root_window(crate::gui::SplatRoot::modal_open),
         "the menu is open"
     );
     shell.press("ctrl-s");
@@ -1851,15 +1855,10 @@ fn an_uncounted_length_says_why_on_hover() {
     });
     // Before the hover delay the row shows no tooltip; after it, its words are drawn over the
     // page, so the picture changes.
-    let before = shell.capture("timeline-uncounted__00-row-hover-before-tip__1200x800");
+    let before = shell.capture_pixels("timeline-uncounted__00-row-hover-before-tip__1200x800");
     shell.wait(std::time::Duration::from_secs(1));
-    let after = shell.capture("timeline-uncounted__01-row-hover__1200x800");
-    let pixels = |path: &std::path::Path| image::open(path).expect("the capture").to_rgba8();
-    assert_ne!(
-        pixels(&before),
-        pixels(&after),
-        "the uncounted length says why on hover"
-    );
+    let after = shell.capture_pixels("timeline-uncounted__01-row-hover__1200x800");
+    assert_ne!(before, after, "the uncounted length says why on hover");
 }
 
 /// M0556: a long Timeline opens at its last event, whole in view, with its first out of view.
@@ -1922,7 +1921,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         Some(ids[57].as_str()),
         "Escape leaves only the field"
     );
-    assert!(shell.update(|root, window, _| root.pages.timeline.list.focused(window)));
+    assert!(shell.read_root_window(|root, window, _| root.pages.timeline.list.focused(window)));
     shell.press("escape");
     assert_eq!(
         selected(&mut shell),

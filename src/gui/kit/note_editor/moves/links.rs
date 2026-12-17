@@ -1458,7 +1458,7 @@ impl NoteState {
                 Err(error) => return self.links_error(error, cx),
             };
         }
-        // When Create fills the exact path in an existing link, its original
+        // When Create keeps the path and heading of an existing link, its original
         // spelling is already correct. A bare replacement for ../Gate could
         // point to another Gate. Keep Markdown escapes and the label too.
         if matches!(
@@ -1467,13 +1467,14 @@ impl NoteState {
         ) && let Made::Note { name, .. } | Made::Entry { name, .. } = &new.made
             && name.contains('/')
             && let Some(range) = self.links_range()
-            && let Some((original, _)) = suffix::destination(
+            && let Some((original, original_heading)) = suffix::destination(
                 self.note.read().source(),
                 range.start,
                 self.links.from.as_ref(),
                 Some(&links),
             )
             && original == *name
+            && original_heading == open.heading
         {
             new.link = slice(self.note.read().source(), range).to_owned();
         }

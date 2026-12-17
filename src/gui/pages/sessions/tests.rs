@@ -24,8 +24,17 @@ fn expect_fights(shell: &mut Shell) {
 
 /// A session made through the form.
 pub(crate) fn new_session(shell: &mut Shell, title: &str) {
+    create_session(shell, title, Shell::type_text);
+}
+
+/// A title that sets up the same fixture at several window sizes.
+pub(crate) fn fixture_session(shell: &mut Shell, title: &str) {
+    create_session(shell, title, Shell::fixture_text);
+}
+
+fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
     shell.click("New session");
-    shell.type_text(title);
+    enter(shell, title);
     shell.click("Create session");
 }
 
@@ -2632,7 +2641,7 @@ fn session_carry_over_offered() {
         "the empty plan points to the carry action"
     );
     // `Carry over` follows the preview's words on the Last time line, not the line's far end.
-    let preview = shell.update(|_, window, _| {
+    let preview = shell.read_window(|window, _| {
         crate::gui::pages::trackers::measure::width(
             window,
             crate::gui::theme::Type::Small,
@@ -3505,7 +3514,7 @@ fn note_typing_saves_at_ctrl_s() {
     shell.press("ctrl-\\");
     let note = note_handle(&mut shell);
     assert!(
-        shell.update(|_, window, cx| note.focused(window, cx)),
+        shell.read_window(|window, cx| note.focused(window, cx)),
         "the note has the keyboard before close"
     );
     shell.press("ctrl-q");
@@ -3513,7 +3522,7 @@ fn note_typing_saves_at_ctrl_s() {
     assert!(shell.bounds("Keep editing").is_some() && failed(&mut shell));
     shell.press("escape");
     assert!(
-        shell.update(|_, window, cx| note.focused(window, cx)),
+        shell.read_window(|window, cx| note.focused(window, cx)),
         "Escape returns the keyboard to the note after a failed close"
     );
     shell.update_app(|app| app.sessions.gv_fail_note_writes(None));
@@ -3902,22 +3911,18 @@ fn list_toggle_key_and_button() {
             && shows(&mut shell, &twin("Session 70 (copy).md")),
         "#1092: two notes with one label and date each show their file"
     );
-    // #1092: a frame where nothing changed makes no list, and makes only the rows in view: the
-    // rows of ten more frames, over a settled run of the same frames.
-    let made = |shell: &mut Shell, frames: u32| {
-        crate::sessions::page::gpui_facade::LIST_MADE.with(|made| made.set((0, 0)));
-        shell.frame_cost(frames);
-        crate::sessions::page::gpui_facade::LIST_MADE.with(std::cell::Cell::get)
-    };
-    let (one, eleven) = (made(&mut shell, 1), made(&mut shell, 11));
+    // #1092: a frame where nothing changed makes no list and only the rows in view.
+    let made = &crate::sessions::page::gpui_facade::LIST_MADE;
+    made.set((0, 0));
+    let (before, after) = shell.sample_frames(10, || made.get());
     let list = shell.bounds("id:session-list-keys").expect("the list");
     let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
     assert_eq!(
-        (one.0, eleven.0),
+        (before.0, after.0),
         (0, 0),
         "a quiet frame makes no list model"
     );
-    let per_frame = (eleven.1 - one.1) / 10;
+    let per_frame = (after.1 - before.1) / 10;
     assert!(
         per_frame > 0 && per_frame <= in_view && in_view < 30,
         "a quiet frame makes the rows in view ({per_frame} rows, {in_view} fit), not all 63"
@@ -9190,7 +9195,7 @@ fn prep_to_table() {
             .unwrap_or_else(|| panic!("{player}’s initiative field"))
             .size
             .width;
-        let digits = shell.update(|_, window, _| {
+        let digits = shell.read_window(|window, _| {
             crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, total)
         });
         assert!(
@@ -12049,7 +12054,7 @@ fn planner_and_play_keep_different_places() {
         assert!(heading_in_note(&mut shell), "prep keeps the empty prompt");
         shell.click("What happened");
         let editor = note_handle(&mut shell);
-        assert!(shell.update(|_, window, cx| editor.focused(window, cx)));
+        assert!(shell.read_window(|window, cx| editor.focused(window, cx)));
         assert_eq!(shell.inspect(|cx| editor.caret(cx)), initial.len());
         assert_eq!(note_words(&mut shell), initial);
         assert!(
@@ -12540,7 +12545,8 @@ fn notebook_layout() {
         "session-notebook",
         Seed::Campaign,
         |shell| {
-            new_session_on_page(shell, "Watch at the ford");
+            shell.click("Session");
+            fixture_session(shell, "Watch at the ford");
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             shell.capture(&format!("session-notebook__template__{dims}"));
@@ -12577,7 +12583,7 @@ fn notebook_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
-            shell.type_text("The drowned bell");
+            shell.fixture_text("The drowned bell");
             shell.click("Create session");
             set_note(
                 shell,
@@ -12619,7 +12625,6 @@ fn notebook_layout() {
             let size = shell.size();
             let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
             let capture = |shell: &mut Shell, view: &str| {
-                shell.settle();
                 shell.capture(&format!("session-notebook__{view}__{dims}"));
             };
             let original = note_words(shell);
@@ -12666,7 +12671,7 @@ fn notebook_layout() {
             let writing = shell.expect_unclipped("Note text");
             let last = shell.expect_unclipped("id:last-time-link");
             assert!(last.left() >= writing.left());
-            let identifier = shell.in_window(|window, _| {
+            let identifier = shell.read_window(|window, _| {
                 crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "Session 1…")
             });
             assert!(
@@ -12684,7 +12689,6 @@ fn notebook_layout() {
             if size == gpui::size(px(1200.), px(800.)) {
                 for at in 0..20 {
                     shell.click_at(toggle.center());
-                    shell.settle();
                     let shown = at % 2 == 1;
                     let name = if shown {
                         "Hide left panel"
@@ -12837,7 +12841,7 @@ fn notebook_layout() {
                     let cue = shell
                         .text_bounds(|line| line == "Takes new events")
                         .expect("destination");
-                    let needs = shell.update(|_, window, _| {
+                    let needs = shell.read_window(|window, _| {
                         crate::gui::kit::measure::width(
                             window,
                             crate::gui::theme::Type::Small,

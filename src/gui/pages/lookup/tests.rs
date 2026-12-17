@@ -1525,10 +1525,10 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
             Step::Adding => {}
             Step::Refused => {
                 std::fs::write(&run_path, b"outside").unwrap();
-                let focus = shell.update(|_, window, cx| window.focused(cx)).unwrap();
+                let focus = shell.read_window(|window, cx| window.focused(cx)).unwrap();
                 shell.press("enter");
                 assert!(
-                    shell.update(|_, window, _| focus.is_focused(window)),
+                    shell.read_window(|window, _| focus.is_focused(window)),
                     "refused NPC Enter keeps initiative focus"
                 );
                 linked = Some(std::fs::read(&note).unwrap());
