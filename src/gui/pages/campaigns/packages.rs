@@ -1239,6 +1239,7 @@ fn package_column(
                     root.pages.campaigns.entries.focus(window, cx);
                     cx.notify();
                 }));
+            let required = row.needed.is_some();
             let detail = match row.needed {
                 Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
                 Some(needed) => needed,
@@ -1260,6 +1261,11 @@ fn package_column(
                             .child(
                                 kit::text::one_line(Type::Body, c.text, row.name.clone())
                                     .min_w_0()
+                                    // A long list of users must leave the entry identifiable.
+                                    .when(required, |title| {
+                                        let share = if show_source { 0.4 } else { 0.6 };
+                                        title.flex_shrink_0().max_w(gpui::relative(share))
+                                    })
                                     .id(id("content-entry-title", entry))
                                     .with_tooltip(row.name),
                             )

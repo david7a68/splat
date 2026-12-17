@@ -805,6 +805,19 @@ fn campaign_tab_layouts() {
             shell.click("Find an entry in this package");
             shell.press("down tab end");
             assert_eq!(shell.expect_unclipped("Save selections"), save);
+            shell.press("ctrl-k");
+            shell.expect_index();
+            shell.click_starting("Ashen Marches · ");
+            shell.click("Clear whole package");
+            shell.capture_layout("campaign-required-entries");
+            let name = "Ember Cultist";
+            let title = shell.expect_text(Query::from(name));
+            let width =
+                shell.update(|_, window, _| crate::gui::kit::text::width(window, Type::Body, name));
+            assert!(
+                title.size.width.ceil() >= width,
+                "the dependency list squeezed {name} into {title:?}, needs {width:?}"
+            );
             list.size
         },
     );
