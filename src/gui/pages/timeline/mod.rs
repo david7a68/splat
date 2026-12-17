@@ -159,13 +159,9 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 }
 
 fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let page = &mut root.app.timeline_page;
-    let row = page
-        .selected
-        .as_deref()
-        .and_then(|id| root.app.timeline.position(id))
-        .and_then(|at| page.view(&root.app.timeline).rows.binary_search(&at).ok());
-    if !page.narrow
+    let view = root.app.timeline_page.view(&root.app.timeline);
+    let row = list::open_row(&root.app, &view);
+    if !root.app.timeline_page.narrow
         && let Some(row) = row
     {
         list::keys(root).set_active(root, row);
@@ -176,14 +172,19 @@ fn leave_field(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Splat
     }
 }
 
+/// Keep what this frame measured. A change draws one more frame with it.
+fn keep_measured<T: Copy + PartialEq>(kept: &std::cell::Cell<T>, now: T, window: &mut Window) {
+    if kept.replace(now) != now {
+        window.refresh();
+    }
+}
+
 /// The pinned header takes over for controls that are no longer fully in view.
 fn watch_visibility(visible: std::rc::Rc<std::cell::Cell<bool>>) -> impl IntoElement {
     kit::on_prepaint(move |bounds, window, _| {
         let shown =
             bounds.intersect(&window.content_mask().bounds).size.height >= bounds.size.height;
-        if visible.replace(shown) != shown {
-            window.refresh();
-        }
+        keep_measured(&visible, shown, window);
     })
 }
 
@@ -313,11 +314,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     app.timeline_page.modal = modal;
 }
 
-/// The page's width: the window less the rail, the side panel and the page's sides.
-fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
-    root.page_width(window, cx)
-}
-
 /// The open event's column beside the list (`design::side_panel_width`).
 fn detail_width(page: Pixels) -> Pixels {
     if page >= LIST_MEASURE + S + detail::SIDE_NOTES + L + HAIRLINE_WIDTH {
@@ -354,7 +350,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     if root.app.campaigns.active_campaign().is_none() {
         return div().into_any_element();
     }
-    let page_width = page_width(root, window, cx);
+    let page_width = root.page_width(window, cx);
     {
         let app = &mut root.app;
         let page = &mut app.timeline_page;
@@ -747,16 +743,12 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
                 .and_then(|kept| kept.resolve(choice, &mut root.app.timeline));
         }
     };
+    let choice = |words, repair| Choice::new(MessageChoice::Choice(words), repair);
     let message = if let Some(error) = book.unreadable() {
-        let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
-            MessageChoice::Choice("Try again"),
-            Repair::ReadAgain,
-        ));
+        let mut message = FaultMessage::new(&Unread(error.to_owned()))
+            .choice(choice("Try again", Repair::ReadAgain));
         if book.gone() {
-            message = message.choice(Choice::new(
-                MessageChoice::Choice("Save this timeline there again"),
-                Repair::SaveAgain,
-            ));
+            message = message.choice(choice("Save this timeline there again", Repair::SaveAgain));
         }
         message
     } else if book.conflict() {
@@ -785,21 +777,17 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
             return Some(div().pb(L).child(message).into_any_element());
         }
         let confirming = matches!(review, Review::Confirming(_));
-        let mut message = FaultMessage::new(&Changed(confirming));
+        let message = FaultMessage::new(&Changed(confirming));
         if confirming {
-            message = message
-                .choice(Choice::new(MessageChoice::Choice("Cancel"), Repair::Cancel))
+            message
+                .choice(choice("Cancel", Repair::Cancel))
                 .choice(Choice::new(
                     MessageChoice::Lose(crate::design::OVERWRITE_DRAFT),
                     Repair::Overwrite,
-                ));
+                ))
         } else {
-            message = message.choice(Choice::new(
-                MessageChoice::Choice(crate::design::RELOAD_DRAFT),
-                Repair::Reload,
-            ));
+            message.choice(choice(crate::design::RELOAD_DRAFT, Repair::Reload))
         }
-        message
     } else {
         return None;
     };
@@ -1167,7 +1155,7 @@ fn filters(
     page_width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
     let keys = list::keys(root);
     const SESSION_WIDTH: Pixels = px(150.0);
     let search_width = px(160.0).min(page_width - S - SESSION_WIDTH);
@@ -1198,7 +1186,7 @@ fn filters(
                 .edit_filters(|filters| filters.search = words.to_owned());
             cx.notify();
         }));
-    let mut session = kit::Picker::new(
+    let session = kit::Picker::new(
         "timeline-session-filter",
         "Show one session",
         pickers::sessions(),
@@ -1207,14 +1195,15 @@ fn filters(
     .search_name("Find a session")
     .clear("All sessions")
     .width(SESSION_WIDTH);
-    session = match page.list_filters().session {
+    let listed = page
+        .list_filters()
+        .session
+        .and_then(|key| Some((key, page.session_choices.get(&key)?)));
+    let session = match listed {
+        Some((key, row)) => session.chosen(row.words, Some(key)),
         None => session.chosen("All sessions", None),
-        Some(key) => match page.session_choices.get(&key) {
-            Some(row) => session.chosen(row.words, Some(key)),
-            None => session.chosen("All sessions", None),
-        },
-    };
-    let session = session.on_pick(|root, pick, _, cx| {
+    }
+    .on_pick(|root, pick, _, cx| {
         root.app.timeline_page.edit_filters(|filters| {
             filters.session = match pick {
                 kit::Pick::Row(id) => Some(id),
@@ -1230,17 +1219,10 @@ fn filters(
         .child(keys.field(search, cx))
         .children(choices.then_some(session));
     let session_width = if choices { S + SESSION_WIDTH } else { px(0.0) };
-    if tabs.width(window) + L + search_width + session_width <= page_width {
-        kit::h_flex()
-            .gap(L)
-            .child(tabs)
-            .child(controls)
-            .into_any_element()
+    let line = if tabs.width(window) + L + search_width + session_width <= page_width {
+        kit::h_flex().gap(L)
     } else {
-        kit::v_flex()
-            .gap(S)
-            .child(tabs)
-            .child(controls)
-            .into_any_element()
-    }
+        kit::v_flex().gap(S)
+    };
+    line.child(tabs).child(controls)
 }
