@@ -17,7 +17,7 @@ use crate::gui::theme::TypeFace;
 mod close;
 mod draft_links;
 mod draft_review;
-pub(crate) use draft_review::DiscardedDraft;
+use draft_review::{DiscardedDraft, DraftId};
 mod file;
 pub(crate) mod gallery;
 #[cfg(test)]

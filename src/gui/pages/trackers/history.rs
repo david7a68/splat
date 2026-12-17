@@ -304,7 +304,7 @@ pub(crate) fn dialog(
                     }),
                 ),
             )
-            .on_escape(super::act(cx, cancel))
+            .on_escape(kit::on_act(cx, cancel))
             .present(window, cx),
     )
 }

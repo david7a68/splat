@@ -105,7 +105,6 @@ pub(super) fn grid_dialog(
 ) -> Option<AnyElement> {
     active_target(root, window, cx)?;
     let state = root.pages.screen.grid_search.as_mut()?;
-    let entity = cx.entity().downgrade();
     let search = &mut state.search;
     let field = kit::TextField::new("arrange-entry-search", search.words.clone())
         .search()
@@ -118,7 +117,7 @@ pub(super) fn grid_dialog(
                 state.search.chosen = None;
             }
         }))
-        .on_enter(crate::gui::pages::settings::act(cx, |root, window, cx| {
+        .on_enter(kit::on_window_act(cx, |root, window, cx| {
             if let Some(state) = &mut root.pages.screen.grid_search
                 && let Some(index) = root.app.lookup.index()
                 && let Some(row) = state.search.chosen_row(&index)
@@ -184,9 +183,7 @@ pub(super) fn grid_dialog(
                     cx.listener(|root, _, window, cx| close_grid_search(root, window, cx)),
                 ),
             )
-            .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| close_grid_search(root, window, cx));
-            })
+            .on_escape(kit::on_window_act(cx, close_grid_search))
             .present(window, cx),
     )
 }

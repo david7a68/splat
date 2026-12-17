@@ -4846,11 +4846,16 @@ impl Encounters {
             return;
         }
         self.validated = Some(key);
-        self.error = self
-            .draft
-            .as_ref()
-            .and_then(|draft| draft.validate(snapshot).err())
-            .map(EditorMessage::Refused);
+        self.error = self.draft_refusal().map(EditorMessage::Refused);
+    }
+    /// Check the open encounter against the read its editor shows.
+    fn draft_refusal(&self) -> Option<Invalid> {
+        self.draft.as_ref()?.validate(self.snapshot.as_ref()?).err()
+    }
+    /// Save and Start check the displayed draft before reading the files again.
+    fn check_open_draft(&mut self) -> Option<Invalid> {
+        self.watch_refusals(self.draft.as_ref()?.path.clone());
+        self.draft_refusal()
     }
     /// Save or a start checks this draft now. A refusal starts the watch (`refused`). It stays
     /// through a later Save, so an Undo that brings the fault back says so again; another draft
@@ -6428,22 +6433,13 @@ impl Encounters {
             .end_unreachable(|mark| mark.draft.alive());
     }
     fn save_draft(&mut self, _ctx: &StateContext, active: &Campaign, modules: &[Module]) {
-        let Some(draft) = self.draft.as_mut() else {
-            return;
-        };
-        let path = draft.path.clone();
-        self.watch_refusals(path);
-        let Some(draft) = self.draft.as_mut() else {
-            return;
-        };
-        if let Some(error) = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| draft.validate(snapshot).err())
-        {
+        if let Some(error) = self.check_open_draft() {
             self.refused(error);
             return;
         }
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
         let outcome = draft.save_with(active, modules, self.snapshot.as_ref());
         draft.groups_written = false;
         match outcome {
@@ -6504,8 +6500,7 @@ impl Encounters {
                 }
             }
             Err(ActFault::Refused { refusal, read }) => {
-                self.take_refused_read(*read);
-                let invalid = self.draft_refusal(refusal);
+                let invalid = self.recheck_refusal(*read, refusal);
                 self.refused(invalid);
             }
             Err(ActFault::Failed(words)) => self.act_failed(words),
@@ -6734,14 +6729,10 @@ impl Encounters {
         self.reading.step(reading::Event::ReadNow);
         self.install_read(read, true);
     }
-    /// The open draft's refusal after `take_refused_read`: its check of the page's read, the one
-    /// the watch makes. `invalid`, the act's own, stands only when that check finds nothing.
-    fn draft_refusal(&self, invalid: Invalid) -> Invalid {
-        self.snapshot
-            .as_ref()
-            .zip(self.draft.as_ref())
-            .and_then(|(snapshot, draft)| draft.validate(snapshot).err())
-            .unwrap_or(invalid)
+    /// Recheck with the names the editor kept. Use the act's refusal if the draft passes.
+    fn recheck_refusal(&mut self, read: FreshRead, refusal: Invalid) -> Invalid {
+        self.take_refused_read(read);
+        self.draft_refusal().unwrap_or(refusal)
     }
     /// A read made on this frame's thread becomes the list. `keep_names` keeps the creature
     /// names of the read it replaces (`take_read`).
@@ -8501,15 +8492,7 @@ impl Encounters {
     }
 
     fn open_run(&mut self, active: &Campaign, modules: &[Module]) {
-        if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
-            self.watch_refusals(path);
-        }
-        if let Some(error) = self
-            .snapshot
-            .as_ref()
-            .zip(self.draft.as_ref())
-            .and_then(|(snapshot, draft)| draft.validate(snapshot).err())
-        {
+        if let Some(error) = self.check_open_draft() {
             self.start_refused(error);
             return;
         }
@@ -8528,8 +8511,7 @@ impl Encounters {
                 self.error = None;
             }
             Err(ActFault::Refused { refusal, read }) => {
-                self.take_refused_read(*read);
-                let invalid = self.draft_refusal(refusal);
+                let invalid = self.recheck_refusal(*read, refusal);
                 self.start_refused(invalid);
             }
             Err(ActFault::Failed(words)) => self.act_failed(words),

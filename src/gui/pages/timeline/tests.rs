@@ -2615,15 +2615,16 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
     );
 }
 
-/// Narrow (the open event takes the list's place). Review of #817 (`m-p0-back-keeps-list`): an
-/// event opened from a row far down the list, then All events: the list is back at its place.
-/// Review of #827 (`m-p0-short-detail-footer`): with the Add result and its Undo in the footer,
-/// at every height of the sweep the header and the footer leave the form room, or the header
-/// scrolls with the form: wheel steps over the form bring its Kind whole into view above the
-/// footer.
+/// Narrow (the open event takes the list's place), in the smallest window with Lookup open.
+/// Review of #817 (`m-p0-back-keeps-list`): an event opened from a row far down the list, then
+/// All events: the list is back at its place. Review of #827 (`m-p0-short-detail-footer`): with
+/// the Add result and its Undo in the footer, the form has room for its Kind above them.
 #[test]
 fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
-    let (mut shell, ids) = long_timeline("timeline-narrow", size(px(600.0), px(600.0)));
+    let (width, height) = crate::gui::WINDOW_MIN_SIZE;
+    let (mut shell, ids) = long_timeline("timeline-narrow", size(px(width), px(height)));
+    shell.press("ctrl-k");
+    assert!(shell.lookup_open());
     let row = |shell: &mut Shell, at: usize| shell.bounds(&format!("id:timeline-row-{}", ids[at]));
     let place = row(&mut shell, 55).expect("the row of Stop 55, in view");
     shell.click(&format!("id:timeline-row-{}", ids[55]));
@@ -2638,54 +2639,16 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
         Some(place),
         "m-p0-back-keeps-list: the list is back at its place"
     );
-    for height in (260..=420).step_by(8) {
-        let window = size(px(600.0), px(height as f32));
-        let (mut shell, _) = long_timeline("timeline-narrow-short", window);
-        shell.click_through(&["More actions for adding events", "Major event"]);
-        let footer = shell
-            .bounds("Undo add Major event")
-            .unwrap_or_else(|| panic!("{window:?}: the footer holds the Add result"))
-            .top();
-        let kind = |shell: &mut Shell| shell.expect_bounds("Kind of event", "the form’s Kind");
-        let title = |shell: &mut Shell| shell.expect_bounds("Title", "the Title field").bottom();
-        let back = shell.expect_bounds("All events", "All events").bottom();
-        let whole = |shell: &mut Shell| {
-            let rect = kind(shell);
-            rect.top() >= title(shell).max(back) && rect.bottom() <= footer
-        };
-        let factor = shell.read_app(|app| app.touchpad_speed.factor());
-        let mut steps = 0;
-        while !whole(&mut shell) && steps < 80 {
-            // Over the form's room, towards the Kind: under the back line when the header
-            // scrolls with the form, under the Title when it stays.
-            let top = if steps % 2 == 0 {
-                back
-            } else {
-                title(&mut shell).max(back)
-            };
-            let at = gpui::point(window.width / 2.0, (top.min(footer) + footer) / 2.0);
-            // 20 px steps: the app multiplies a touchpad's scroll by the DM's speed
-            // (`gui::touchpad`), so the step is asked for over that factor.
-            let step = px(20.0 / factor);
-            let by = if kind(&mut shell).top() < title(&mut shell).max(back) {
-                step
-            } else {
-                -step
-            };
-            shell.scroll(
-                at,
-                gpui::ScrollDelta::Pixels(gpui::point(px(0.0), by)),
-                gpui::Modifiers::default(),
-            );
-            steps += 1;
-        }
-        let reached = kind(&mut shell);
-        assert!(
-            whole(&mut shell),
-            "m-p0-short-detail-footer: at {window:?} the form’s Kind comes whole above the \
-             footer at {footer:?}: {reached:?}"
-        );
-    }
+    shell.click_through(&["More actions for adding events", "Major event"]);
+    let footer = shell.expect_unclipped("Undo add Major event").top();
+    let back = shell.expect_unclipped("All events").bottom();
+    let title = shell.expect_unclipped("Title").bottom();
+    let kind = shell.expect_unclipped("Kind of event");
+    assert!(
+        kind.top() >= title.max(back) && kind.bottom() <= footer,
+        "m-p0-short-detail-footer: {kind:?} between {back:?}, the title at {title:?} and {footer:?}"
+    );
+    shell.capture("timeline-narrow__01-added-event__960x640");
 }
 
 /// An open fight's result on its Timeline row is a link back to its run. The link keeps its own

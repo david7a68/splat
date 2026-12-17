@@ -1595,8 +1595,8 @@ fn packages_repair_an_invalid_note() {
 
 /// Wait for the campaign package check (and its Apply), which runs on a thread.
 fn checked(shell: &mut Shell) {
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| !app.campaign_content.busy())
+    shell.wait_until("the package check", |root| {
+        !root.app.campaign_content.busy()
     });
     shell.settle();
 }

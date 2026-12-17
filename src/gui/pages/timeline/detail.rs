@@ -60,7 +60,7 @@ pub(crate) fn event_field(
         // Only a journey with checks can have a pending length.
         let commit = || {
             let owner = owner.clone();
-            crate::gui::pages::trackers::act(cx, move |root| {
+            kit::on_act(cx, move |root| {
                 let book = &mut root.app.timeline;
                 if book.file() == owner.file {
                     crate::timeline::checks::commit_length(book, &owner.id);
@@ -197,18 +197,15 @@ pub(crate) fn render(
     if let Some(reason) = saving_blocked(book) {
         header = header.child(kit::secondary_text(reason));
     }
-    let view = cx.weak_entity();
     let title_field = event_field(book.of_event(id), EventLine::Title(event.title.clone()), cx)
         .focus(focus_title)
-        .on_enter(move |window, cx| {
-            let _ = view.update(cx, |root, cx| {
-                if root.app.timeline_page.narrow {
-                    super::close_details(root, window, cx);
-                } else {
-                    super::focus_list(root, window, cx);
-                }
-            });
-        });
+        .on_enter(kit::on_window_act(cx, |root, window, cx| {
+            if root.app.timeline_page.narrow {
+                super::close_details(root, window, cx);
+            } else {
+                super::focus_list(root, window, cx);
+            }
+        }));
     let title_field = kit::field(
         "Title",
         (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into()),

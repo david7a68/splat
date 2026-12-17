@@ -4,7 +4,7 @@
 #![warn(deprecated)]
 use super::*;
 use crate::encounters::model::NoteField;
-use crate::encounters::{Template, Templates};
+use crate::encounters::{Draft, Template, Templates};
 use crate::state_context::StateContext;
 use std::ops::RangeInclusive;
 
@@ -13,6 +13,19 @@ use std::ops::RangeInclusive;
 pub enum GroupAt {
     Open,
     Owned(usize),
+}
+
+impl GroupAt {
+    fn draft_mut<'a>(
+        self,
+        open: &'a mut Option<GroupDraft>,
+        encounter: &'a mut Option<Draft>,
+    ) -> Option<&'a mut GroupDraft> {
+        match self {
+            Self::Open => open.as_mut(),
+            Self::Owned(index) => encounter.as_mut()?.groups.get_mut(index),
+        }
+    }
 }
 
 /// A callback follows the member through reordering. If the group or member
@@ -41,6 +54,22 @@ impl MemberTarget {
             .members
             .iter()
             .position(|member| member.id.0 == self.id)
+    }
+
+    fn resolve(self, page: &Encounters) -> Option<(&GroupDraft, &MemberDraft)> {
+        let group = page.group_at(self.at)?;
+        let member = group.setup.members.get(self.index(group)?)?;
+        Some((group, member))
+    }
+
+    fn resolve_mut<'a>(
+        self,
+        open: &'a mut Option<GroupDraft>,
+        encounter: &'a mut Option<Draft>,
+    ) -> Option<(&'a mut GroupDraft, usize)> {
+        let group = self.at.draft_mut(open, encounter)?;
+        let index = self.index(group)?;
+        Some((group, index))
     }
 }
 
@@ -824,10 +853,9 @@ impl Encounters {
     /// group's own draft, including while Undo holds a removed group.
     pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
         match changes {
-            Some(ChangesOf::Member(target)) => self
-                .group_at(target.at)
-                .filter(|group| target.index(group).is_some())
-                .map(GroupDraft::results_watch),
+            Some(ChangesOf::Member(target)) => {
+                target.resolve(self).map(|(group, _)| group.results_watch())
+            }
             Some(ChangesOf::Row(_)) | None => self.draft.as_ref().map(|d| d.results_key.watch()),
         }
         .unwrap_or_default()
@@ -1077,38 +1105,18 @@ impl Encounters {
 
     /// Change a group draft: the group editor's, or one of the open encounter's own.
     pub fn edit_group_at(&mut self, at: GroupAt, edit: impl FnOnce(&mut GroupEdit<'_>)) {
-        let draft = match at {
-            GroupAt::Open => self.group_draft.as_mut(),
-            GroupAt::Owned(index) => self
-                .draft
-                .as_mut()
-                .and_then(|draft| draft.groups.get_mut(index)),
-        };
-        if let Some(draft) = draft {
+        if let Some(draft) = at.draft_mut(&mut self.group_draft, &mut self.draft) {
             edit(&mut GroupEdit(draft));
         }
     }
 
     /// A member's change from its row, in any group draft.
     pub fn member_act(&mut self, target: MemberTarget, act: MemberAct<'_>) {
-        let Encounters {
-            snapshot,
-            group_draft,
-            draft,
-            expanded,
-            ..
-        } = self;
-        let Some(snapshot) = snapshot.as_ref() else {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let group = match target.at {
-            GroupAt::Open => group_draft.as_mut(),
-            GroupAt::Owned(index) => draft.as_mut().and_then(|draft| draft.groups.get_mut(index)),
-        };
-        let Some(group) = group else {
-            return;
-        };
-        let Some(index) = target.index(group) else {
+        let Some((group, index)) = target.resolve_mut(&mut self.group_draft, &mut self.draft)
+        else {
             return;
         };
         match act {
@@ -1153,8 +1161,10 @@ impl Encounters {
             }
             MemberAct::Remove => {
                 // Only the removed member's own form closes: a form is keyed by its member.
-                if expanded.as_deref() == Some(member_key(&group.setup.members[index]).as_str()) {
-                    *expanded = None;
+                if self.expanded.as_deref()
+                    == Some(member_key(&group.setup.members[index]).as_str())
+                {
+                    self.expanded = None;
                 }
                 remove_member(group, index, snapshot);
             }
@@ -1171,13 +1181,10 @@ impl Encounters {
 
     /// A member's Edit (or `Replace…`): its form opens, or closes when open.
     pub fn toggle_member(&mut self, target: MemberTarget) {
-        let Some(key) = self
-            .group_at(target.at)
-            .and_then(|group| group.setup.members.get(target.index(group)?))
-            .map(member_key)
-        else {
+        let Some((_, member)) = target.resolve(self) else {
             return;
         };
+        let key = member_key(member);
         self.toggle_row(&key);
     }
 
@@ -1205,8 +1212,7 @@ impl Encounters {
                 ))
             }
             ChangesOf::Member(target) => {
-                let group = self.group_at(target.at)?;
-                let member = &group.setup.members[target.index(group)?];
+                let (group, member) = target.resolve(self)?;
                 let entry = entry_of(snapshot, &member.creature)?;
                 Some(changes_form(
                     &member_key(member),
@@ -1221,18 +1227,12 @@ impl Encounters {
 
     /// One edit of a Changes form. A member's change is an edit of its group.
     pub fn edit_changes(&mut self, of: &ChangesOf, edit: ChangeEdit) {
-        let Encounters {
-            snapshot,
-            draft,
-            group_draft,
-            ..
-        } = self;
-        if snapshot.is_none() {
+        if self.snapshot.is_none() {
             return;
         }
         match of {
             ChangesOf::Row(key) => {
-                let Some(draft) = draft.as_mut() else {
+                let Some(draft) = self.draft.as_mut() else {
                     return;
                 };
                 if let Some(index) = draft.slot_index(key) {
@@ -1241,14 +1241,8 @@ impl Encounters {
                 }
             }
             ChangesOf::Member(target) => {
-                let group = match target.at {
-                    GroupAt::Open => group_draft.as_mut(),
-                    GroupAt::Owned(owned) => {
-                        draft.as_mut().and_then(|draft| draft.groups.get_mut(owned))
-                    }
-                };
-                if let Some(group) = group
-                    && let Some(index) = target.index(group)
+                if let Some((group, index)) =
+                    target.resolve_mut(&mut self.group_draft, &mut self.draft)
                     && apply_change(&mut group.setup.members[index].overrides, edit)
                 {
                     group.touch();
@@ -1265,24 +1259,11 @@ impl Encounters {
     /// `Use` in a missing member's replacement picker: the member takes `creature`, with a
     /// result whose Undo gives its creature back.
     pub fn replace_member(&mut self, target: MemberTarget, creature: Uuid) {
-        let Encounters {
-            snapshot,
-            group_draft,
-            draft,
-            expanded,
-            ..
-        } = self;
-        let Some(snapshot) = snapshot.as_ref() else {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
-        let group = match target.at {
-            GroupAt::Open => group_draft.as_mut(),
-            GroupAt::Owned(owned) => draft.as_mut().and_then(|draft| draft.groups.get_mut(owned)),
-        };
-        let Some(group) = group else {
-            return;
-        };
-        let Some(index) = target.index(group) else {
+        let Some((group, index)) = target.resolve_mut(&mut self.group_draft, &mut self.draft)
+        else {
             return;
         };
         let member = &mut group.setup.members[index];
@@ -1300,7 +1281,7 @@ impl Encounters {
         group.member_new.push(MemberUndo::Replaced(result));
         group.members_saved = None;
         group.touch();
-        *expanded = None;
+        self.expanded = None;
     }
 }
 

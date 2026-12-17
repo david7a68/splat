@@ -344,7 +344,6 @@ fn new_template(
     owns_save: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let entity = cx.entity().downgrade();
     let stem = crate::sessions::file_safe(&name);
     let destination = if stem.is_empty() {
         Err("Type a name first.".to_owned())
@@ -386,12 +385,7 @@ fn new_template(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.sessions.gv_set_new_template_name(words);
         }))
-        .on_enter(move |_, cx| {
-            let _ = entity.update(cx, |root, cx| {
-                create_template(root);
-                cx.notify();
-            });
-        });
+        .on_enter(kit::on_act(cx, create_template));
     super::form::controls(cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)

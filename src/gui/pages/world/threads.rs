@@ -150,17 +150,35 @@ impl super::State {
             })
     }
 
-    pub(crate) fn review_thread(root: &mut SplatRoot, key: Key, label: String) {
-        let Some(words) = root.pages.world.threads.drafts.get(&key).cloned() else {
+    pub(crate) fn resume_thread(root: &mut SplatRoot, key: Key, missing: bool, title: &str) {
+        let (campaign, entry, session) = key;
+        let Some(words) = root.pages.world.threads.drafts.get(&key) else {
             return;
         };
+        // A stale press must not switch between opening the editor and a review.
+        let available = root
+            .app
+            .lookup
+            .index()
+            .is_some_and(|index| index.position(entry).is_some());
+        if available == missing {
+            return;
+        }
+        if available {
+            root.app.page = crate::Page::World;
+            root.app.world_page.press_note(entry);
+            root.pages.world.hide_connections = false;
+            root.pages.world.threads.focus = Some(key);
+            return;
+        }
+        let label = title.to_owned();
+        let words = words.clone();
         root.review_draft(
-            format!("thread:{key:?}"),
+            crate::gui::DraftId::Thread(entry, session),
             label.clone(),
             "Restore the World note to edit this thread.".into(),
             words.clone(),
             move |root| {
-                let (campaign, entry, _) = key;
                 if root.app.lookup.index()?.position(entry).is_some() {
                     return None;
                 }
@@ -172,26 +190,19 @@ impl super::State {
                 let ticket = std::rc::Rc::new(std::cell::RefCell::new(Some(ticket)));
                 let current = ticket.clone();
                 Some(crate::gui::DiscardedDraft::new(
-                    move |root| {
+                    move |_, pages| {
                         current.borrow().as_ref().is_some_and(|ticket| {
-                            root.pages.world.threads.discarded.get_by(ticket).is_some()
+                            pages.world.threads.discarded.get_by(ticket).is_some()
                         })
                     },
-                    move |root| {
-                        let Some(ticket) = ticket.take() else {
-                            return false;
-                        };
-                        let fields = &mut root.pages.world.threads;
-                        fields.undo_discard(campaign, entry, ticket)
+                    move |_, pages| {
+                        ticket.take().is_some_and(|ticket| {
+                            pages.world.threads.undo_discard(campaign, entry, ticket)
+                        })
                     },
                 ))
             },
         );
-    }
-
-    pub(crate) fn focus_thread(&mut self, campaign: Uuid, entry: Uuid, session: Uuid) {
-        self.hide_connections = false;
-        self.threads.focus = Some((campaign, entry, session));
     }
 
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {

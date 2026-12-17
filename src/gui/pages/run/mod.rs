@@ -400,16 +400,21 @@ fn arrival_result(
     messages.into_plain()
 }
 
-/// A click handler that acts on the run, then draws again.
-fn on_run(cx: &mut Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnClick {
-    Box::new(
-        cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                act(run);
-            }
-            cx.notify();
-        }),
-    )
+/// Look up the run at the press, for both keyboard and mouse.
+fn in_run(act: impl Fn(&mut Run)) -> impl Fn(&mut SplatRoot) {
+    move |root| {
+        if let Some(run) = root.app.encounters.run_mut() {
+            act(run);
+        }
+    }
+}
+
+fn on_run(cx: &Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnClick {
+    Box::new(kit::clicked(cx, in_run(act)))
+}
+
+fn on_run_plain(cx: &Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnPlain {
+    Box::new(kit::on_act(cx, in_run(act)))
 }
 
 /// A boxed handler with no event (a field's Enter, a dialog's Escape).
@@ -547,24 +552,4 @@ fn undo_button_keyed(
     let button = button.when_some(key, |button, key| button.key(key));
     kit::Undo::new(scope, None, button, press)
         .blocked((run.step_count() == 0).then(|| run.empty_undo_reason().to_owned()))
-}
-
-/// A handler with no event that acts on the run, as `on_run` does for a click.
-fn on_run_plain(cx: &mut Context<SplatRoot>, act: impl Fn(&mut Run) + 'static) -> OnPlain {
-    plain(cx, move |root, _, cx| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            act(run);
-        }
-        cx.notify();
-    })
-}
-
-/// A handler with no event (a field's Enter, a dialog's Escape) that acts on the root.
-fn plain(
-    cx: &mut Context<SplatRoot>,
-    act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
-) -> OnPlain {
-    let listener =
-        cx.listener(move |root: &mut SplatRoot, _: &(), window, cx| act(root, window, cx));
-    Box::new(move |window, cx| listener(&(), window, cx))
 }

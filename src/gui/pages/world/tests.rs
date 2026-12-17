@@ -8173,13 +8173,7 @@ fn the_second_heading_survives_refresh_and_open() {
     shell.expect_no_target("Pin section…", "a repeated heading cannot be pinned");
     shell.click("Open in World");
     let campaign = shell.campaign().id;
-    let caret = shell.update(|root, window, cx| {
-        root.pages
-            .world
-            .jump
-            .editor(campaign, id, window, cx)
-            .caret(cx)
-    });
+    let caret = shell.world_caret(campaign, id);
     assert_eq!(
         caret,
         body.rfind("Nightwatch").unwrap(),
@@ -8244,15 +8238,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
                     ("Section 1 · Quay", body.find("Quay").unwrap()),
                     ("Section 2 · Ford", body.find("Ford").unwrap()),
                 ],
-                |shell| {
-                    shell.update(|root, window, cx| {
-                        root.pages
-                            .world
-                            .jump
-                            .editor(campaign, id, window, cx)
-                            .caret(cx)
-                    })
-                },
+                |shell| shell.world_caret(campaign, id),
             );
             shell.right_click("id:nav-back");
             assert!(
@@ -8314,13 +8300,7 @@ fn expand_mentions_and_open_the_source_line() {
     shell.settle();
     assert_eq!(shell.selected_world_note(), Some(source));
     let campaign = shell.campaign().id;
-    let caret = shell.update(|root, window, cx| {
-        root.pages
-            .world
-            .jump
-            .editor(campaign, source, window, cx)
-            .caret(cx)
-    });
+    let caret = shell.world_caret(campaign, source);
     assert_eq!(caret, body.find("Quay has lights.").unwrap());
     shell.press("alt-left");
     shell.settle();
@@ -8329,13 +8309,7 @@ fn expand_mentions_and_open_the_source_line() {
     let number = body[..caret].lines().count();
     shell.click(&format!("id:world-link-mention-{source_at}-{number}"));
     shell.settle();
-    let linked = shell.update(|root, window, cx| {
-        root.pages
-            .world
-            .jump
-            .editor(campaign, source, window, cx)
-            .caret(cx)
-    });
+    let linked = shell.world_caret(campaign, source);
     assert_eq!(
         linked,
         caret + "[[".len(),
