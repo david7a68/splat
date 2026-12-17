@@ -360,6 +360,18 @@ pub struct ExternalEdit {
 }
 
 impl ExternalEdit {
+    pub fn owner(&self) -> (Uuid, Uuid) {
+        (self.campaign, self.id)
+    }
+
+    pub fn can_retry(&self, texts: &Texts) -> bool {
+        texts
+            .store
+            .borrow_mut()
+            .find(self.campaign, self.id)
+            .is_some_and(|text| text.draft.can_save())
+    }
+
     pub fn words(&self, texts: &Texts, path: &Path) -> Option<String> {
         let store = texts.store.borrow();
         let text = store.texts.iter().find(|text| {

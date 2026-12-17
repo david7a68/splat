@@ -802,6 +802,7 @@ impl Splat {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let played = self.sessions.current_link();
+        let played_id = self.sessions.gv_played();
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = timeline::day_now(self.timeline.events());
@@ -840,6 +841,7 @@ impl Splat {
                 add_to_fight = Some((at, fight));
             }
             reader.played.clone_from(&played);
+            reader.played_id = played_id;
             reader.day = day;
             reader.sides = sides.clone();
             reader.run_owner = run_owner;

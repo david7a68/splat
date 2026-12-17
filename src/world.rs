@@ -3903,6 +3903,7 @@ pub struct Reader {
     /// The session being played, as a Log line names it: `[[Session 1]]`. None when no
     /// session is being played (`played_session`).
     pub played: Option<String>,
+    pub played_id: Option<Uuid>,
     /// The campaign's day on the Timeline's clock, when the clock has one.
     pub day: Option<u64>,
     /// The entries whose edit form is open in the other reader (Lookup's, or the World
@@ -3988,8 +3989,7 @@ pub fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<FooterAct> {
 
 /// Whose an `Add to Log` field is: the campaign and the entry's ID, nothing else. A copied note
 /// in another campaign has the same entry ID, so the campaign is part of the key, and the words
-/// never reach another campaign's note. The session is not: the stamp is the session being
-/// played at Enter, so a renamed, closed or changed session cannot hide typed words.
+/// never reach another campaign's note. The stamp travels with the field so a change of session cannot hide or redate words.
 pub(crate) type LogKey = (Uuid, Uuid);
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -4015,6 +4015,24 @@ pub(crate) struct GoneLog {
     words: String,
 }
 
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct LogStamp {
+    session: Option<Uuid>,
+    link: Option<String>,
+    day: Option<u64>,
+}
+
+impl LogStamp {
+    fn words(self) -> Option<String> {
+        match (self.link, self.day) {
+            (Some(link), Some(day)) => Some(format!("{link}, Day {day}")),
+            (Some(link), None) => Some(link),
+            (None, Some(day)) => Some(format!("Day {day}")),
+            _ => None,
+        }
+    }
+}
+
 /// One open `Add to Log` field: its words, and whether its next draw selects them.
 #[derive(Default)]
 struct LogField {
@@ -4025,6 +4043,7 @@ struct LogField {
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
     source: LogSource,
+    stamp: Option<LogStamp>,
     from: Option<Uuid>,
 }
 
@@ -4080,6 +4099,8 @@ pub enum FooterAct {
     UndoAnswerDraft,
     UndoThreadDraft,
     CopyLinkingFiles(Arc<str>),
+    OpenLinkingFile(Uuid),
+    MoreLinkingFiles(usize),
     UndoDelete,
     DeletedPage(bool),
     CopyKeptLinks,
@@ -4382,6 +4403,7 @@ impl Reader {
             in_run: Default::default(),
             select_run: None,
             played: None,
+            played_id: None,
             day: None,
             edited_elsewhere: Default::default(),
             logs_elsewhere: Default::default(),
@@ -4523,32 +4545,42 @@ impl Reader {
             })
     }
 
-    /// The stamp that a change's Log line begins with: the session being played and the day,
-    /// `[[Session 1]], Day 1`. With no session, a change writes no Log line.
+    /// Automatic changes use the live session. Authored lines keep the stamp
+    /// they showed when the DM started typing, even when it was blank.
     fn log_as(&self) -> Option<String> {
-        let session = self.played.as_ref()?;
-        Some(match self.day {
-            Some(day) => format!("{session}, Day {day}"),
-            None => session.clone(),
-        })
+        self.played.as_ref()?;
+        self.current_stamp().words()
     }
 
-    /// The stamp of an `Add to Log` line: a change's stamp, or the day alone when no session
-    /// is being played, because the DM asked for a line.
-    fn line_stamp(&self) -> Option<String> {
-        self.log_as()
-            .or_else(|| self.day.map(|day| format!("Day {day}")))
+    fn current_stamp(&self) -> LogStamp {
+        LogStamp {
+            session: self.played_id,
+            link: self.played.clone(),
+            day: self.day,
+        }
     }
 
-    /// The stamp of the open field's line, the one the field shows and the one its Enter
-    /// writes. A field a scene of another session opened names that session alone: today's
-    /// day is not that session's day.
+    fn initial_stamp(&self, source: &LogSource) -> LogStamp {
+        match source {
+            LogSource::Scene(scene) => LogStamp {
+                session: Some(scene.id),
+                link: Some(scene.link.clone()),
+                day: self
+                    .day
+                    .filter(|_| self.played.as_ref() == Some(&scene.link)),
+            },
+            _ => self.current_stamp(),
+        }
+    }
+
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        match self.held.log_fields.get(&key).map(|field| &field.source) {
-            Some(LogSource::Scene(scene)) if self.played.as_ref() != Some(&scene.link) => {
-                Some(scene.link.clone())
-            }
-            _ => self.line_stamp(),
+        match self.held.log_fields.get(&key) {
+            Some(open) => open
+                .stamp
+                .clone()
+                .unwrap_or_else(|| self.initial_stamp(&open.source))
+                .words(),
+            None => self.current_stamp().words(),
         }
     }
 
@@ -4573,16 +4605,16 @@ impl Reader {
     /// The session notes were listed again (a rename, say): each open field's scene session
     /// takes its note's name now, by its id. A session no longer listed keeps its last name.
     pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
-        let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
-        for key in keys {
-            if let Some(LogSource::Scene(scene)) = self
-                .held
-                .log_fields
-                .get_mut(&key)
-                .map(|field| &mut field.source)
+        for open in self.held.log_fields.fields.values_mut() {
+            if let LogSource::Scene(scene) = &mut open.source
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
+            }
+            if let Some(stamp) = &mut open.stamp
+                && let Some(now) = stamp.session.and_then(&link)
+            {
+                stamp.link = Some(now);
             }
         }
     }
@@ -4596,11 +4628,13 @@ impl Reader {
 
     fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
         self.end(recovery(Recovery::Log, key.0, key.1));
+        let stamp = (!words.is_empty()).then(|| self.initial_stamp(&source));
         let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
         if open.field.words.trim().is_empty() {
             open.source = source;
+            open.stamp = stamp;
             open.from = None;
             words.clone_into(&mut open.field.words);
             open.select = !words.is_empty();
@@ -8911,6 +8945,22 @@ mod tests {
             reader.set_log_words(campaign.id, hob, "Paid the toll.");
             enter(&mut reader, stamp, shown);
         }
+        reader.played_id = Some(s1.id);
+        reader.open_log(campaign.id, hob, "Hob", "");
+        reader.set_log_words(campaign.id, hob, "Paid the toll.");
+        reader.day = Some(3);
+        reader.played = Some("[[Session 2]]".into());
+        reader.played_id = Some(Uuid::new_v4());
+        reader.relink_log_sessions(|id| (id == s1.id).then(|| "[[Ford]]".into()));
+        enter(&mut reader, "[[Ford]], Day 2", "Ford, Day 2");
+        reader.open_log(campaign.id, hob, "Hob", "");
+        reader.set_log_words(campaign.id, hob, "Paid the toll.");
+        reader.day = Some(4);
+        reader.use_current_stamp(campaign.id, hob);
+        enter(&mut reader, "[[Session 2]], Day 4", "Day 4");
+        reader.day = Some(2);
+        reader.played = Some(s1.link.clone());
+        reader.played_id = Some(s1.id);
         // Words typed from Session 0's scene keep Session 0 when a Session 1 scene opens the
         // field again before Enter, and a rename of Session 0's note while the field is open
         // gives the field and its line the new name.
@@ -9170,7 +9220,9 @@ mod tests {
             &campaign,
             Some(&index),
         );
+        lookup.played = Some("[[Session 2]]".into());
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
+        assert_eq!(prompt.use_current.as_deref(), Some("Use Session 2"));
         assert_eq!(
             prompt.reminder.as_deref(),
             Some("Hob · Ask about the fire.")
@@ -9180,9 +9232,10 @@ mod tests {
         let _ = lookup.log_enter(fire, &campaign);
         let saved = fs::read_to_string(&story_path).unwrap();
         assert!(
-            saved.contains("Hob saw smoke. · [[Hob]] ^fire")
+            saved.contains("[[Session 1]]: Hob saw smoke. · [[Hob]] ^fire")
                 && !saved.contains("Ask about the fire")
         );
+        lookup.played = reader().played;
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         assert_eq!(
             lookup.log_view(item, &index, &campaign).unwrap().words,
@@ -9433,7 +9486,7 @@ mod tests {
         assert!(!lookup.held.log_fields.contains_key(&(other.id, hob)));
 
         // Every draft that the guards count has a field in view. A renamed played session
-        // does not hide typed words: the stamp is the session at Enter, not the field's key.
+        // does not hide typed words. The session is part of the stamp, not the field’s key.
         fs::write(&path, &edited).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];

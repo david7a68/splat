@@ -240,6 +240,14 @@ pub struct Tick {
     note_name: String,
 }
 
+type QuestionKey = (Uuid, usize, String);
+
+impl Tick {
+    fn key(&self) -> QuestionKey {
+        (self.note, self.at, self.line.clone())
+    }
+}
+
 /// One visit to the answer editor. Even reopening the same question starts a new visit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AnswerId(Uuid);
@@ -477,9 +485,11 @@ pub struct WorldPage {
     tick_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
     answer_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
     discarded_answers: design::Results<TickOwner, DiscardedAnswer>,
-    answer: Option<AnswerDraft>,
+    answers: std::collections::BTreeMap<QuestionKey, AnswerDraft>,
+    active_answer: Option<QuestionKey>,
     pub show_resolved: bool,
-    pub question_page: usize,
+    pub question_page: (usize, usize),
+    pub question_search: String,
     /// Each section remembers its own first visible entry for this visit.
     pub connection_start: ConnectionPages,
     pub problem_pages: crate::world::checks::ProblemPages,
@@ -508,7 +518,8 @@ pub struct Place {
     search: String,
     filter: Filter,
     resolved: bool,
-    question_page: usize,
+    question_page: (usize, usize),
+    question_search: String,
     connection_start: ConnectionPages,
 }
 
@@ -762,9 +773,11 @@ impl WorldPage {
             form_rows: Default::default(),
             answer_rows: Default::default(),
             discarded_answers: Default::default(),
-            answer: None,
+            answers: Default::default(),
+            active_answer: None,
             show_resolved: false,
-            question_page: 0,
+            question_page: (0, 0),
+            question_search: String::new(),
             connection_start: Default::default(),
             problem_pages: Default::default(),
             tick_error: None,
@@ -805,22 +818,39 @@ impl WorldPage {
         }
         npc.changes(drafts, self.has_generated(), || self.held.held());
 
-        let (answer, answer_work) = drafts.claim::<Tick>(
+        // A pre-upgrade draft holds a single question. The next checkpoint
+        // writes the same list as a fresh campaign.
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum SavedAnswers {
+            Many(Vec<Tick>),
+            One(Tick),
+        }
+        let (answer, work) = drafts.claim::<SavedAnswers>(
             &self.draft_editor,
             splat_content::recovery::Kind::WORLD_ANSWER,
         );
-        if let Some(tick) = answer_work
-            && tick.campaign == campaign.id
-            && self.answer.is_none()
-        {
-            self.answer = Some(AnswerDraft::new(tick, View::Questions));
+        if let Some(work) = work {
+            let ticks = match work {
+                SavedAnswers::One(tick) => vec![tick],
+                SavedAnswers::Many(ticks) => ticks,
+            };
+            for tick in ticks
+                .into_iter()
+                .filter(|tick| tick.campaign == campaign.id)
+            {
+                self.answers
+                    .entry(tick.key())
+                    .or_insert_with(|| AnswerDraft::new(tick, View::Questions));
+            }
         }
-        let tick = self
-            .answer
-            .as_ref()
-            .map(|draft| &draft.tick)
-            .filter(|tick| !tick.answer.is_empty());
-        answer.changes(drafts, tick.is_some(), || tick);
+        let ticks: Vec<_> = self
+            .answers
+            .values()
+            .map(|d| &d.tick)
+            .filter(|t| !t.answer.is_empty())
+            .collect();
+        answer.changes(drafts, !ticks.is_empty(), || ticks);
 
         let (kept, kept_work) = drafts.claim(
             &self.draft_editor,
@@ -981,10 +1011,11 @@ impl WorldPage {
             self.cancel_new();
             self.kept_forms.clear();
             self.error = None;
-            self.answer = None;
+            self.answers.clear();
             self.set_view(View::Reader);
             self.show_resolved = false;
-            self.question_page = 0;
+            self.question_page = (0, 0);
+            self.question_search.clear();
             self.connection_start = ConnectionPages::default();
             self.problem_pages = Default::default();
             self.search.clear();
@@ -1233,81 +1264,93 @@ impl WorldPage {
             question: found.words.clone(),
             note_name: item.entry.name.clone(),
         };
-        (self.can_tick(&tick) && crate::world::edit::editable_text(item, index)).then_some(tick)
+        crate::world::edit::editable_text(item, index).then_some(tick)
     }
 
     /// Recheck at dispatch. A checkbox drawn before Answer opened must not bypass its draft.
     fn can_tick(&self, tick: &Tick) -> bool {
-        self.campaign == Some(tick.campaign)
-            && !self.answer.as_ref().is_some_and(|draft| {
-                draft.tick.note == tick.note
-                    && draft.tick.at == tick.at
-                    && draft.tick.line == tick.line
-            })
+        self.campaign == Some(tick.campaign) && self.answer_for(tick).is_none()
+    }
+
+    pub fn answer_for(&self, tick: &Tick) -> Option<&AnswerDraft> {
+        self.answers.get(&tick.key())
     }
 
     pub fn start_answer(&mut self, tick: Tick) -> bool {
-        if self.answer.is_some() || tick.reopening() || !self.can_tick(&tick) {
+        if tick.reopening() || !self.can_tick(&tick) {
             return false;
         }
-        self.show_resolved = false;
         self.discarded_answers
             .owner_changed(&design::results::Kept::owner(&tick));
-        self.answer = Some(AnswerDraft::new(tick, self.view));
-        self.press_check_row(View::Answer);
+        self.open_answer(tick);
         true
     }
 
+    fn open_answer(&mut self, tick: Tick) {
+        let from = self.view();
+        if from != View::Reader || self.selected != Some(tick.note) {
+            self.open_view(View::Answer);
+        } else {
+            self.leave_answer();
+        }
+        self.show_resolved = false;
+        let key = tick.key();
+        self.answers
+            .insert(key.clone(), AnswerDraft::new(tick, from));
+        self.active_answer = Some(key);
+    }
+
     pub fn resume_answer(&mut self, id: AnswerId) -> bool {
-        let Some(draft) = self
-            .answer
-            .as_mut()
-            .filter(|draft| draft.id == id && self.view == View::Questions)
-        else {
+        let Some(draft) = self.answers.values().find(|draft| draft.id == id) else {
             return false;
         };
-        draft.id = AnswerId(Uuid::new_v4());
-        draft.from = self.view;
-        self.press_check_row(View::Answer);
+        self.open_answer(draft.tick.clone());
         true
     }
 
     pub fn answer(&self) -> Option<&AnswerDraft> {
-        self.answer.as_ref()
+        self.answers.get(self.active_answer.as_ref()?)
+    }
+
+    pub fn unfinished_answers(&self) -> impl Iterator<Item = &AnswerDraft> {
+        self.answers.values()
     }
 
     pub fn answering_from_note(&self) -> bool {
-        self.answer
-            .as_ref()
+        self.answer()
             .is_some_and(|draft| draft.from == View::Reader)
             && self.selected.is_some()
     }
 
-    /// Visiting a different note, form or list releases a blank answer just like Escape.
-    fn set_view(&mut self, view: View) {
-        if view != View::Answer
+    fn leave_answer(&mut self) {
+        if let Some(key) = self.active_answer.take()
             && self
-                .answer
-                .as_ref()
+                .answers
+                .get(&key)
                 .is_some_and(|draft| draft.tick.answer.is_empty())
         {
-            self.answer = None;
+            self.answers.remove(&key);
         }
+    }
+
+    fn set_view(&mut self, view: View) {
+        self.leave_answer();
         self.view = view;
     }
 
     pub fn answer_action(&mut self, id: AnswerId, action: AnswerAction<'_>) {
         let Some(draft) = self
-            .answer
-            .as_mut()
-            .filter(|draft| draft.id == id && self.view == View::Answer)
+            .active_answer
+            .as_ref()
+            .and_then(|key| self.answers.get_mut(key))
+            .filter(|draft| draft.id == id)
         else {
             return;
         };
         let from = draft.from;
         match action {
             AnswerAction::Edit(words) => words.clone_into(&mut draft.tick.answer),
-            AnswerAction::Leave => self.press_check_row(from),
+            AnswerAction::Leave => self.set_view(from),
             AnswerAction::Discard(words) => {
                 if draft.tick.answer == words {
                     self.discarded_answers
@@ -1326,8 +1369,8 @@ impl WorldPage {
     }
 
     fn cancel_answer(&mut self) {
-        if let Some(draft) = self.answer.take()
-            && self.view == View::Answer
+        if let Some(key) = self.active_answer.take()
+            && let Some(draft) = self.answers.remove(&key)
         {
             self.set_view(draft.from);
         }
@@ -1414,7 +1457,7 @@ impl WorldPage {
         note: Option<Uuid>,
     ) {
         let key = (campaign.id, note);
-        if self.answer.is_none() {
+        {
             let rows = self
                 .answer_rows
                 .get(self.discarded_answers.revision(), key, || {
@@ -1728,6 +1771,7 @@ impl WorldPage {
             filter: self.filter(),
             resolved: self.show_resolved,
             question_page: self.question_page,
+            question_search: self.question_search.clone(),
             connection_start: self.connection_start,
         })
     }
@@ -1740,6 +1784,7 @@ impl WorldPage {
             && self.search == place.search
             && self.show_resolved == place.resolved
             && self.question_page == place.question_page
+            && self.question_search == place.question_search
             && self.connection_start == place.connection_start
             && self.list_view().map_or_else(
                 || place.filter.is_empty(),
@@ -1755,6 +1800,7 @@ impl WorldPage {
         self.search.clone_from(&place.search);
         self.show_resolved = place.resolved;
         self.question_page = place.question_page;
+        self.question_search.clone_from(&place.question_search);
         if let Some(id) = place.note {
             self.reveal(campaign, id);
         } else {
@@ -1935,7 +1981,21 @@ impl WorldPage {
                 }
                 hidden =
                     (tree && !self.place_open(index.items[position].entry.id)).then_some(depth);
-                Some(list_row(index, position, depth))
+                let mut row = list_row(index, position, depth);
+                if self.layout() == Layout::Places
+                    && !tree
+                    && let Some(parent) = index.place_of(row.id)
+                {
+                    let place = index.shown_name(parent);
+                    for line in [&mut row.detail, &mut row.kept] {
+                        *line = if line.is_empty() {
+                            place.clone()
+                        } else {
+                            format!("{place} · {line}")
+                        };
+                    }
+                }
+                Some(row)
             })
             .collect()
     }
@@ -1963,7 +2023,7 @@ impl WorldPage {
             && self.filter().is_empty()
             && self.new.is_none()
             && matches!(self.held, HeldNpc::None)
-            && self.answer.is_none()
+            && self.answers.is_empty()
             && self.error.is_none()
     }
 
@@ -2052,7 +2112,7 @@ impl WorldPage {
                 (0, _) => "No suggestions".to_owned(),
                 _ => detail,
             };
-            if count > 0 || kept {
+            if count > 0 || kept || (view == View::Questions && !self.answers.is_empty()) {
                 shown.push((view, title, detail, open));
             }
         }
@@ -2403,7 +2463,7 @@ impl WorldPage {
                 .chain(&self.kept_repairs)
                 .filter_map(crate::world::repair::Repair::snapshot)
                 .any(|(path, (_, words))| target.source(path, words))
-                || self.answer.as_ref().is_some_and(|draft| {
+                || self.answers.values().any(|draft| {
                     let tick = &draft.tick;
                     !tick.answer.is_empty()
                         && target.in_entry(index.as_deref(), tick.note, &tick.answer)
@@ -2797,9 +2857,18 @@ impl WorldPage {
     ) -> Option<crate::world::model::Effect> {
         let open = self.selected.filter(|_| self.view == View::Reader);
         match press.id {
+            crate::world::FooterAct::MoreLinkingFiles(offset) => {
+                self.files.show_links(campaign.id, offset);
+                None
+            }
+            crate::world::FooterAct::OpenLinkingFile(id) => {
+                if let Some(at) = index.position(id) {
+                    self.press_open(index, at, None);
+                }
+                None
+            }
             crate::world::FooterAct::UndoAnswerDraft => {
-                if self.answer.is_none()
-                    && let Some(ticket) = press.ticket
+                if let Some(ticket) = press.ticket
                     && let Ok((DiscardedAnswer(answer), ())) =
                         self.discarded_answers.undo_by(ticket, |draft| {
                             (draft.0.campaign == campaign.id).then_some(()).ok_or(())
@@ -3186,10 +3255,12 @@ mod tests {
         assert_eq!(page.proposed_place(), Some("Harbor"));
         page.cancel_new();
         assert_eq!(
-            page.answer().map(AnswerDraft::words),
+            page.unfinished_answers().next().map(AnswerDraft::words),
             Some(("Rook", "Who pays Rook?", "  The ferryman"))
         );
         assert_eq!(std::fs::read(&rook_path).unwrap(), original);
+        let id = page.unfinished_answers().next().unwrap().id();
+        page.resume_answer(id);
         page.cancel_answer();
         page.open_repair(&campaign, "Broken.md");
         let repair = page.repair_mut().unwrap();
@@ -3206,7 +3277,7 @@ mod tests {
         page = WorldPage::default();
         page.recover(&mut drafts, &campaign, Some(&index));
         assert!(!page.dirty() && page.new_kind().is_none());
-        assert!(page.answer().is_none());
+        assert!(page.unfinished_answers().next().is_none());
         page.open_held();
         assert_eq!(page.card(&index).unwrap().npc, rolled.npc);
         assert_eq!(page.proposed_place(), Some("Harbor"));

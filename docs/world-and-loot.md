@@ -16,23 +16,29 @@
 - **Recent play** shows excerpts from saved notes. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
-- Open **⋯** on the note or its row and select **Rename…**, or press F2 on the row. Enter a new
+- In **Questions**, filter by question or source. Select **Answer…** in a note
+  to keep the text in view. Press Enter or Ctrl+S to save the answer and resolve
+  the question. Escape keeps the draft. Each question has its own draft.
+- **Add to Log** keeps the session and day from when you started the line.
+  If either changes, you can choose the current stamp before saving.
+- Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
+  Select **Rename…**, or press F2 on the row. Enter a new
   name and select **Rename** to move the file and update its links. Escape
   keeps the new name as a draft. Open **Rename…** again to finish or discard it.
   If the name cannot change, the dialog stays open and shows the reason.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
-  keeps the note if a link or a draft needs it. For links from several notes,
-  use **Copy file list** to get their paths. Use **Undo** in the footer to
+  keeps the note if a link or a draft needs it. Open the linking note from the
+  warning. Use **More files** for the next links or **Copy file list** for all paths. Use **Undo** in the footer to
   restore a deleted note while Splat is open. Use **Older** and **Newer**
   to find another deletion.
-- Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
-  reads the changes when you return.
-- A read-only note is never changed: Splat keeps your words and says why.
+- Use **Edit in Obsidian** on the file line or under **⋯** on a typed note.
+  Splat tries to save your text first. If a file is read-only, Splat keeps your words.
+  Make the file writable and select **Retry save**.
 - Change a typed entry where you read it. Use the plus buttons below the
   existing values to add a place, group or status. An NPC also has buttons
   for a stat block and home base. Select **Add field** for the other fields
   for this type. Select **Change** beside a value to edit it. Choosing a result saves that
-  field. **Create location** or **Create faction** saves the link and makes
+  field. **Create location** or **Create organization** saves the link and makes
   the new note. **Undo** reverses both changes.
 - Select **Change** beside a status. Press Enter or Ctrl+S in that field, or select
   **Save status**. Escape closes an unchanged field and keeps unfinished
@@ -70,8 +76,9 @@ For example, `in:Ixdoash type:npc reliquary`
 finds NPCs in the city or its districts whose notes match “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
-Remove a filter with its × button. In a Lookup tile, open the filter count
-to remove a filter. Clear all filters before using the search to create a note.
+In World, open **Filter notes** to remove a typed condition under **Edit search**.
+In a Lookup tile, open the filter count to remove a filter. If a plain name has
+no matches in the outline, select **Create note…** to use it for a new note.
 
 ## Arrange notes on a canvas
 
@@ -109,7 +116,9 @@ Start the summary in the first paragraph. Splat shows it in search results and
 on related pages. Each built-in type offers **Tags**, **Aliases**, **Visibility**,
 **Relationships** and an image. Enter the image path within the campaign,
 such as `Art/Watch.png`. Use a semicolon between tags, aliases or named
-relationships. Write `\;` for a semicolon inside a name.
+relationships. Write `\;` for a semicolon inside a name. For a relationship, type
+the role and select **Link a note**. Choose by path when two names match.
+Enter the next role to add another relationship, then save the field.
 
 | Type | Fields for this type | Starter headings |
 | --- | --- | --- |

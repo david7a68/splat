@@ -45,6 +45,28 @@ impl Findings {
         self.pages.range(start..).map(|(_, lines)| lines.as_slice())
     }
 
+    /// Restrict the indexed note matches to their questions, keeping source groups.
+    pub fn matching(&self, index: &ContentIndex, words: &str) -> Self {
+        let mut matches = Self::default();
+        let words = words.trim().to_lowercase();
+        for at in index.search(&words) {
+            let lines = self.on(at);
+            if lines.is_empty() {
+                continue;
+            }
+            let source = index.shown_name(at).to_lowercase().contains(&words);
+            matches.replace(
+                at,
+                lines
+                    .iter()
+                    .filter(|line| source || line.words.to_lowercase().contains(&words))
+                    .cloned()
+                    .collect(),
+            );
+        }
+        matches
+    }
+
     /// First note positions for Previous, the page itself and Next. After its last question
     /// is answered an empty final page falls back to the preceding one.
     pub fn page_starts(&self, start: usize, limit: usize) -> (Option<usize>, usize, Option<usize>) {

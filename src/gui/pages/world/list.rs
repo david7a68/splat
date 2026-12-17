@@ -151,6 +151,7 @@ pub(super) struct ListCache {
     /// The rows by their notes and files (`row_id`), built with the rows.
     index: Rc<kit::RowIndex>,
     state: ListState,
+    create: Option<String>,
     /// The list's keys (`kit::KeyList`): its active row, by the row's note or file.
     keys: kit::KeyList,
 }
@@ -163,6 +164,7 @@ impl Default for ListCache {
             rows: Rc::new(Vec::new()),
             index: Rc::default(),
             state: ListState::new(0, ListAlignment::Top, px(400.0)),
+            create: None,
             keys: kit::KeyList::default(),
         }
     }
@@ -287,6 +289,14 @@ pub(super) fn render(
         let searching = !key.search.trim().is_empty();
         let terms = terms(&key.search);
         let groups = root.app.world_page.list_groups(index);
+        let name = key.search.trim();
+        cache.create = (groups.is_empty()
+            && matches!(layout, Layout::Types | Layout::Places)
+            && key.filter.is_empty()
+            && !name.is_empty()
+            && !name.contains([':', '/', '\\', '[', ']', '#', '"', '|', '?', '*', '<', '>'])
+            && !index.has_file_named(name))
+        .then(|| name.to_owned());
         let mut rows = before;
         if groups.is_empty()
             && (after.is_empty() || searching || !key.filter.is_empty() || layout.stories())
@@ -422,7 +432,7 @@ pub(super) fn render(
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
             "world-stories",
-            ["Journal", "By place"],
+            ["Journal", "Reminders"],
             usize::from(layout == Layout::Reminders),
         )
         .small()
@@ -532,6 +542,18 @@ pub(super) fn render(
                 )
             },
         )
+        .when_some(root.pages.world.list.create.clone(), |column, name| {
+            column.child(kit::button::line([kit::Button::quiet(
+                "world-create-from-search",
+                "Create note…",
+            )
+            .name(format!("Create note “{name}”"))
+            .on_click(super::act(cx, move |root, _, index, _, _| {
+                if root.app.world_page.search().trim() == name {
+                    root.app.world_page.new_from_link(&name, index);
+                }
+            }))]))
+        })
         .child(div().flex_1().min_h_0().child({
             let row_keys = keys.clone();
             keys.measured(
@@ -681,6 +703,19 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     })
 }
 
+pub(super) fn copy_link(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+    if let Some((_, index)) = super::world(root)
+        && let Some(position) = index.position(id)
+    {
+        root.pages.world.list.keys.copy_link(
+            id.to_string().into(),
+            index.link_to(position),
+            window,
+            cx,
+        );
+    }
+}
+
 /// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
 /// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
 /// Lookup on Ctrl+click or a middle click. Its menu also offers Rename and Delete.
@@ -721,18 +756,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     kit::RowAction::CopyLink,
                     "Copy link",
                     move |root: &mut SplatRoot, window, cx| {
-                        let Some((_, index)) = super::world(root) else {
-                            return;
-                        };
-                        if let Some(position) = index.position(id) {
-                            let link = index.link_to(position);
-                            root.pages.world.list.keys.copy_link(
-                                id.to_string().into(),
-                                link,
-                                window,
-                                cx,
-                            );
-                        }
+                        copy_link(root, id, window, cx);
                     },
                 ),
                 kit::RowCommand::keyed(
