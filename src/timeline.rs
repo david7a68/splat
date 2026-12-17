@@ -1547,7 +1547,8 @@ impl Book {
         let drafted = self.drafted == now && (resumed || claim.is_open(drafts));
         if self.draft.is_some() || (self.unsaved() && drafted) {
             claim.unchanged(drafts);
-        } else if self.unsaved() && (self.not_saved() || self.gone()) {
+        } else if self.unsaved() && (self.not_saved() || self.gone() || claim.is_open(drafts)) {
+            // A draft that exists follows the DM's edits until they are written.
             self.story.spell(&self.events, &self.session_links);
             claim.update(
                 drafts,
@@ -2584,6 +2585,17 @@ mod tests {
         assert_eq!(
             restored, notes,
             "until they are written, a restart finds them"
+        );
+        let more = format!("{notes} More.");
+        book.edit_event(&road, |event| event.notes.clone_from(&more));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut book = self::book(dir.path());
+        book.recover(&mut drafts);
+        let restored = &book.events[0].notes;
+        assert_eq!(
+            restored, &more,
+            "an edit of a recovered draft stays drafted"
         );
         book.save();
         assert_eq!(fs::read(&path).unwrap(), saved);
