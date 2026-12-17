@@ -56,14 +56,28 @@ impl Zone {
         grid: &screen::Grid,
         kind: &Kind,
     ) -> Option<screen::TabId> {
-        let (Side::Tab, Kind::Entry(pin)) = (self.side, kind) else {
+        if self.side != Side::Tab {
             return None;
+        }
+        let tabs = self.tile(grid)?.tabs();
+        let tab = match kind {
+            Kind::Entry(pin) => {
+                let index = root.app.lookup.index()?;
+                let Resolved::One(one) = pin.entry.resolve(&index) else {
+                    return None;
+                };
+                tabs.entry(&index, one)?
+            }
+            Kind::Section(section) => {
+                use crate::sessions::HeadingKey;
+                let heading = HeadingKey::of(&section.heading);
+                tabs.as_slice().iter().find(|tab| matches!(tab.kind(),
+                    Kind::Section(other) if other.target == section.target && HeadingKey::of(&other.heading) == heading
+                ))?
+            }
+            _ => return None,
         };
-        let index = root.app.lookup.index()?;
-        let Resolved::One(one) = pin.entry.resolve(&index) else {
-            return None;
-        };
-        Some(self.tile(grid)?.tabs().entry(&index, one)?.id().clone())
+        Some(tab.id().clone())
     }
 
     fn centre(&self, map: &Map) -> (i64, i64) {

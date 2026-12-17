@@ -986,11 +986,17 @@ pub(super) fn current_scene(
     }
     // A new session can start with the same template. Its rolls and folds are its own.
     let id = element(&room.key, &format!("scene-{}", section.scene.session));
+    let mut prose = kit::TileProse::new(id, section.words);
+    if let Some(note) = root.app.sessions.gv_note_of(section.scene.session)
+        && let Some(file) = crate::gui::pages::sessions::note::document(&root.app.campaigns, &note.path)
+    {
+        prose = prose.note(note.label(), file);
+    }
     let text = reader(
         root,
         &room.key,
         Reading::Live(section.scene),
-        kit::TileProse::new(id, section.words),
+        prose,
         section.body,
         cx,
     );
@@ -1083,6 +1089,13 @@ pub(super) fn view(
                     .into_any_element(),
                 ),
                 (false, _) => change_section(root, &room.key, cx),
+            };
+            let action = if draft.is_some() && !root.app.screen.temporary() {
+                let choose = kit::Link::new(at("choose-heading"), "Choose heading…")
+                    .on_click(super::super::settings::section_settings(root, &room.key, cx));
+                Some(kit::wrapping_row().gap_x(theme::L).children(action).child(choose).into_any_element())
+            } else {
+                action
             };
             // The note is there and the heading is not: a wrong reference, so the title line
             // has its warning mark; the body keeps its way to mend it.

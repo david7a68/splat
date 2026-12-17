@@ -150,6 +150,25 @@ impl FormOwner {
         (owner == self).then_some(form)
     }
 
+    /// Leave a refused edit in recovery. Only an explicit choice may discard it.
+    fn escape(self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+        if root.app.page != crate::Page::Screen {
+            return;
+        }
+        let mode = mode(root, window, cx);
+        let refused = match self.current(mode) {
+            Some(Form::Settings(open)) => &open.refused,
+            Some(Form::Rename(open)) => &open.refused,
+            None => return,
+        };
+        if refused.is_some() {
+            mode.close();
+            cx.notify();
+        } else {
+            self.close(root, window, cx);
+        }
+    }
+
     fn close(self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
         if root.app.page == crate::Page::Screen {
             let ground = ground(root, window, cx);
@@ -715,17 +734,13 @@ fn fit_rows(root: &SplatRoot, grid: Option<&screen::Grid>, window: &Window) -> s
         return screen::settings(kept).row_height;
     }
     let room = window.viewport_size().height - theme::Density::Read.row() * 4. - S * 2.;
-    let starter = root.app.screen.fits_window();
-    let rows = if starter {
-        screen::STARTER_ROWS
-    } else {
-        grid.into_iter()
-            .flat_map(|g| g.tiles())
-            .map(|tile| tile.place.end_row())
-            .max()
-            .unwrap_or(0)
-            .max(12)
-    };
+    let occupied = grid.into_iter()
+        .flat_map(|g| g.tiles())
+        .map(|tile| tile.place.end_row())
+        .max()
+        .unwrap_or(0);
+    let starter = occupied <= screen::STARTER_ROWS;
+    let rows = if starter { screen::STARTER_ROWS } else { occupied.max(12) };
     let cell = f32::from((room + L) / rows as f32 - L) as i64;
     RowHeight::new(if starter {
         cell

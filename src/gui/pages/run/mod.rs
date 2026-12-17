@@ -38,7 +38,7 @@ use gpui::{
 };
 
 pub(crate) use keys::{KeySource, key_listener};
-pub(crate) use strip::turn_reminder;
+pub(crate) use strip::{back_label, turn_reminder};
 pub(crate) use strip::{render_strip, strip_height};
 
 /// All conflict links reveal the choices at the start of the right character's card.

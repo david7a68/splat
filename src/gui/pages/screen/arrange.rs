@@ -522,14 +522,23 @@ pub(super) fn band(
             .screen_kept
             .keep_row_height(screen::RowHeight::new(*value));
     }));
-    let done = kit::Button::primary("screen-arrange-done", "Done")
-        .key("Enter")
+    let narrow = grid_width < theme::LIST_MEASURE;
+    let automatic = kit::Button::quiet("screen-row-auto", if narrow { "Auto" } else { "Automatic" })
+        .name("Automatic")
+        .density(Density::Read)
+        .selected(root.app.screen_kept.row_height.is_none())
+        .hint("Fit row height to the window for all campaigns on this computer")
+        .on_click(kit::clicked(cx, |root| root.app.screen_kept.row_height = None));
+    let done = kit::Button::primary("screen-arrange-done", "Done");
+    let done = if grid_width < px(screen::MIN_GRID_WIDTH) { done } else { done.key("Enter") };
+    let done = done
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
     // Reserve the actions, More, the stepper with both labels and the gaps between them.
     // Keep Ctrl+Tab in this scope even when the names move into the grid menu.
     let fixed = add_grid.width(window)
         + add_width
+        + automatic.width(window) + S
         + done.width(window)
         + kit::IconButton::SIZE * 3.0
         + well
@@ -570,13 +579,13 @@ pub(super) fn band(
                 .child(row_height)
                 .child(kit::secondary_text("px")),
         )
+        .child(automatic)
         .child(done)
         .into_any_element();
     (left, right, split)
 }
 
-/// `Add tile`: a tile of `kind` at the grid's first free place, held and committed at once; it
-/// comes into view, and its settings open when its kind has any.
+/// Settings for a new tile hold the grid until Save. Cancel never writes a placeholder.
 pub(super) fn add(
     root: &mut SplatRoot,
     grid: &GridKey,
@@ -591,16 +600,15 @@ pub(super) fn add(
         settings::choose_section(root, settings::SectionFor::NewTile(grid), window, cx);
         return;
     }
+    if matches!(kind, Some(Kind::QuickActions(_))) {
+        settings::add_quick(root, grid, window, cx);
+        return;
+    }
     if let Some(id) = add_to_free_space(root, grid, kind)
         && let Some(crate::screen::View::Grid(shown)) = super::view(root)
         && let Some(key) = shown.tile_key(&id)
     {
         focus(root, &key, window, cx);
-        if let Some(tab) = super::current_tab(root, &key)
-            && let Some(tile) = shown.grid.tile(&id)
-        {
-            settings::open(root, &tab, tile.title().to_string(), window, cx);
-        }
     }
     cx.notify();
 }
@@ -1296,7 +1304,7 @@ pub(super) fn rename_dialog(
                     ),
             )
             .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| owner.close(root, window, cx));
+                let _ = entity.update(cx, |root, cx| owner.escape(root, window, cx));
             })
             .present(window, cx),
     )

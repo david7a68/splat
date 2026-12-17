@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub(in crate::gui::pages::screen) enum Field {
     Name(GridId),
     NewSection(GridId),
+    NewQuick(GridId),
     AddSection(GridId, TileId),
     Tab(GridId, TileId, TabId, SettingsKind),
 }
@@ -20,6 +21,7 @@ impl Field {
         match self {
             Self::Name(grid)
             | Self::NewSection(grid)
+            | Self::NewQuick(grid)
             | Self::AddSection(grid, _)
             | Self::Tab(grid, ..) => grid,
         }
@@ -60,6 +62,10 @@ impl Form {
                 Value::Name(open.pending.draft().clone()),
             ),
             Self::Settings(open) => match &open.draft {
+                Draft::NewQuick { pending, .. } => (
+                    Value::Quick(Vec::new()),
+                    Value::Quick(pending.draft().chosen.as_slice().to_vec()),
+                ),
                 Draft::QuickActions(pending) => (
                     Value::Quick(pending.was()?.held().as_slice().to_vec()),
                     Value::Quick(pending.draft().chosen.as_slice().to_vec()),
@@ -159,6 +165,10 @@ impl State {
             }
             (Form::Settings(open), value) => {
                 match (&mut open.draft, value) {
+                    (Draft::NewQuick { pending, .. }, Value::Quick(actions)) => {
+                        pending.draft_mut().chosen =
+                            QuickActions::from_list(actions.clone()).held().clone();
+                    }
                     (Draft::QuickActions(pending), Value::Quick(actions)) => {
                         // The file still owns the entries past nine.
                         pending.draft_mut().chosen =

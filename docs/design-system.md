@@ -6521,7 +6521,8 @@ separate tiles.
   the pan keys at the horizontal scroll bar. In Arrange a plain wheel moves the grid.
 - An empty grid says `This grid has no tiles. Choose Arrange to add one.` and keeps `Arrange` in the band.
 - Keep a chosen row height on this computer. Otherwise fit the seven starter rows to the
-  window. For a saved grid start at 72 px. Grow the rows when the window can fit the grid
+  window for any layout up to seven rows. Choose `Automatic` to restore this for all campaigns on this computer.
+  For a taller grid start at 72 px. Grow the rows when the window can fit the grid
   through its last occupied row, allowing for at least 12 rows. Use the same height for
   the grid, its preview, the stepper and drag targets. Resizing keeps the selected grid.
 - **Several grids.** The DM screen holds one or more named grids and shows one. The band at the page's
@@ -6611,7 +6612,8 @@ a change it did not see.
   - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. Each kind
     has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`).
     `Add tab` shows the same lines. For Entry, choose a search result by name, type and
-    source. For Section, choose a heading. Cancel and Escape leave the grid as it was.
+    source. For Section, choose a heading. For a new Quick actions tile, choose actions
+    before Save. Saving with none selected creates an empty tile. Cancel and Escape leave the grid as it was.
     Every new tile takes the first free place of its default span in reading order and
     comes into view with the keyboard. `Add tab` puts the choice in the original tile.
   - **Grids.** In Arrange, show grid names as tabs while they fit in the band. Otherwise use
@@ -6802,6 +6804,7 @@ a change it did not see.
   `This tile changed in DM screen.json since you opened it.` and its choices under it, from its text: `Keep
   editing` (a second `Save` replaces that change), then `L`, then `Discard`; when the tile is gone, `This
   tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the file as it was.
+  After a refused save, Escape keeps the local edit for the next opening, including a grid rename.
   The heading picker commits a choice directly. In the full form, require an explicit
   save. A path without a match needs the separate confirmation below.
 
@@ -6887,7 +6890,8 @@ identified, ask the DM to choose a section in the play bar.
   session's note. The tile gets a tab when the DM chooses a heading. **Choose another note…** opens
   the full form for choosing the note or typing a heading. Keep **Change section…**
   in the tab menu. Also show an outline icon beside the title when space permits.
-  For a missing note, open the full form directly.
+  For a missing note, open the full form directly. For a missing heading on an editable note,
+  offer **Choose heading…** beside **Add the heading** to use an existing section.
   In a populated section, **Open note** goes to the session or the note in Lookup.
   Its tooltip identifies a read-only section. If Enter cannot open the editor there,
   the footer says why. Giving the keyboard to any section editor ends that message.
@@ -7009,7 +7013,8 @@ Name a tile by its active tab and the number of other tabs (`Fight +2`). When la
 prefix each with its tile number in reading order. Use that name in grid previews, the map,
 drag targets, swaps and removal controls.
 
-When a tile already holds the entry, its centre offers **Select existing tab**. Show `Already
+Prefer a tab on the same grid with the same entry, or the same note and heading.
+Choose free space to make a second copy. When a tile already holds the pin, its centre offers **Select existing tab**. Show `Already
 pinned` with the grid and tile before confirmation. A drag to the centre offers the same action.
 On the DM screen, reveal the destination tile once, even for an existing tab. When Enter
 confirms a centre choice, give that tile the keyboard.
@@ -7160,7 +7165,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   If the file cannot be read, show a warning, name the file and say to check it and open it
   in Session. If two files claim the session, name both and advise merging the notes and
   keeping one copy in the campaign.
-- A fight's row has `Start fight`, `Resume fight` for its paused run, or `Back to fight` while its run is open.
+- A fight's row has `Start fight`, `Resume fight` for its paused run, or the strip’s return action while its run is open.
+  Use `Back to setup` before combat, `Back to fight` during combat and `Back to results` after it.
   The last fight that may still go on has a row of its own with `Continue fight`. Each is the plan's
   own action and opens the Run page. While the plan cannot start a fight, mark the button with a lock.
   Hover gives the reason. Pressing the button puts the reason in the shared footer. The next
@@ -7200,7 +7206,7 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
 
 - Lead with one line per side giving its count and HP states (`Party 4 · 1 bloodied`).
   Keep turn reminders and name the participants at 0 HP or bloodied. The strip gives
-  the round, turn and next name. Enter or a press on the summary or `Back to fight`
+  the round, turn and next name. Enter or a press on the summary or the strip’s return action
   shows the Run page. With no fight open, offer `Open Encounters`.
 
 ### Quick-action tile and Due tile

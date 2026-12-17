@@ -74,7 +74,7 @@ pub(super) fn view(
         }
     };
     let list = rows_of(root, &room.key, &coming, cx);
-    let run = root.app.encounters.run().map(|run| run.id());
+    let run = root.app.encounters.run().map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
     let key = room.key.clone();
     // All rows use the same placement, even when a shorter verb would fit.
     let below = room.narrow()
@@ -201,7 +201,7 @@ enum Act {
     Continue(PathBuf),
     Resume(PathBuf),
     Start(String),
-    Back,
+    Back(&'static str),
     Join(uuid::Uuid, Arc<crate::encounter_run::RunGroup>),
     Group(String),
     Session,
@@ -213,7 +213,7 @@ impl Act {
             Self::Continue(_) => "Continue fight",
             Self::Resume(_) => crate::encounters::RESUME_FIGHT,
             Self::Start(_) => "Start fight",
-            Self::Back => crate::encounters::BACK_TO_FIGHT,
+            Self::Back(label) => label,
             Self::Join(..) => "Add to fight now",
             Self::Group(_) => "Edit group",
             Self::Session => "Open Session",
@@ -237,7 +237,7 @@ impl Act {
     fn held<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
         match self {
             Self::Continue(_) | Self::Resume(_) | Self::Start(_) => blocked,
-            Self::Back | Self::Join(..) | Self::Group(_) | Self::Session => None,
+            Self::Back(_) | Self::Join(..) | Self::Group(_) | Self::Session => None,
         }
     }
 }
@@ -295,7 +295,7 @@ fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) ->
         Act::Continue(path) => ask(root, key, PlanAct::ContinueFight(path.clone())),
         Act::Resume(path) => ask(root, key, PlanAct::Resume(path.clone())),
         Act::Start(path) => ask(root, key, PlanAct::StartFight(path.clone())),
-        Act::Back => ask(root, key, PlanAct::BackToRun),
+        Act::Back(_) => ask(root, key, PlanAct::BackToRun),
         Act::Join(_, group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
@@ -352,7 +352,9 @@ struct Line {
     hover: Option<String>,
 }
 
-fn line(row: &ComingRow, run: Option<uuid::Uuid>) -> Line {
+type OpenRun = (uuid::Uuid, &'static str);
+
+fn line(row: &ComingRow, run: Option<OpenRun>) -> Line {
     let c = colors();
     match row {
         // A finished fight keeps its result in the text colour.
@@ -363,7 +365,7 @@ fn line(row: &ComingRow, run: Option<uuid::Uuid>) -> Line {
         },
         ComingRow::Fight(row) => {
             let act = match (&row.saved, row.running) {
-                (_, true) => Act::Back,
+                (_, true) => Act::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label)),
                 (Some(saved), false) => Act::Resume(saved.path.clone()),
                 (None, false) => Act::Start(row.path.clone()),
             };
@@ -396,7 +398,7 @@ fn line(row: &ComingRow, run: Option<uuid::Uuid>) -> Line {
         ComingRow::Group(row, group) => Line {
             second: small(row.second()),
             act: if let Some(run) = run.filter(|_| row.joins_fight) {
-                Act::Join(run, group.clone())
+                Act::Join(run.0, group.clone())
             } else {
                 Act::Group(row.path.clone())
             },
@@ -431,7 +433,7 @@ fn line(row: &ComingRow, run: Option<uuid::Uuid>) -> Line {
 /// Row `at` as the tile gives it to the contract: the name (a link while it names one thing)
 /// and the act at its end, the plan row's second line under it.
 fn row(
-    (coming, blocked, run): (&Coming, Option<&str>, Option<uuid::Uuid>),
+    (coming, blocked, run): (&Coming, Option<&str>, Option<OpenRun>),
     (key, below): (&TabKey, bool),
     at: usize,
     controls: &RowControls,

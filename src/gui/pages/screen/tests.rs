@@ -741,7 +741,7 @@ fn current_scene_keeps_rolls_with_their_session() {
     use crate::gui::kit::{markdown, probe};
     use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
     const NOTE: &str = "## Travel\n\n<!-- splat:rolls key=trip dice=1d20 -->\n\n\
-        | d20 | Trip |\n|---|---|\n| 1-10 | Rough. |\n| 11-20 | Clean. |\n";
+        | d20 | Trip |\n|---|---|\n| 1-10 | Rough. |\n| 11-20 | Clean. |\n\n[[#What happened|Log]]\n\n## What happened\n\nWe sailed.\n";
     const LAYOUT: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
         { "id": "book", "col": 0, "row": 0, "cols": 8, "rows": 6, "tabs": [
             { "id": "live", "kind": "current-scene" }] }
@@ -761,6 +761,17 @@ fn current_scene_keeps_rolls_with_their_session() {
         let rolled = result().expect("the first session shows its roll");
         assert!(rolled.contains("17"), "{rolled}");
         shell.capture(&format!("scene-rolls__01-rolled__{}", dims(window)));
+        let path = crate::world::indexed_path(&shell.campaign().path, &session_file(&mut shell));
+        let note_id = crate::world::note_id(&path);
+        shell.click("Prep");
+        new_session(&mut shell, "Tomorrow");
+        shell.click("Return to play");
+        shell.reload_index(Some(note_id));
+        let log = link_named(&mut shell, "book", "Log");
+        shell.click_at(log);
+        assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(note_id), "a local link belongs to the played note");
+        shell.click("Close Lookup");
+        shell.update_and_notify(|root| root.app.sessions.select(Some(first)));
         // Enter cleared the field. Leave a different roll unfinished for the next visit.
         shell.click("Your roll for Trip");
         shell.type_text("12");
@@ -1454,6 +1465,22 @@ fn starter_grid_layout() {
     assert!(views.minimum.1 < views.narrow.1);
     assert!(views.compact.0 < views.desktop.0 && views.compact.1 < views.desktop.1);
     assert!(views.desktop.1 < views.tall.1 && views.tall.0 < views.full_4k.0);
+}
+
+#[test]
+fn automatic_rows_survive_the_first_saved_tab() {
+    for window in [(960., 640.), (1920., 1080.)] {
+        let name = sized("screen-auto", window);
+        let mut shell = at(&name, window);
+        harbour(&mut shell);
+        let before = tile(&mut shell, "Party").size.height;
+        click_in(&mut shell, "current-scene", "Add tab");
+        shell.click(Query::menu("Party"));
+        shell = shell.reopen(&name);
+        shell.expect_index();
+        shell.click("Resume session");
+        assert_eq!(tile_box(&mut shell, "party").size.height, before, "saving a tab must not resize the grid at {window:?}");
+    }
 }
 
 /// Keep Notes docked beside small custom tiles. The log spans all twelve
@@ -2234,7 +2261,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             "with a run open"
         );
         assert_eq!(bare(&rows), plan_rows(&mut shell), "the plan's own rows");
-        shell.expect_unclipped(&format!("Back to fight for {SHRINE}"));
+        shell.expect_unclipped(&format!("Back to setup for {SHRINE}"));
         shell.expect_unclipped(&format!("Add to fight now for {GROUP_GOBLINS}"));
         shell.expect_unclipped(&format!("Add to fight now for {GROUP_RIVALS}"));
         let blocked = shell
@@ -6613,6 +6640,10 @@ fn a_missing_heading_and_the_next_session() {
         "the tile says what is missing, by name: {missing}"
     );
     shell.capture("screen-section-missing__01-no-heading__1920x1080");
+    shell.click_through(&["Choose heading…", "Open threads"]);
+    assert_eq!(session_words(&mut shell), SESSION_WORDS, "choosing another heading changes only the pin");
+    let undo = undo_named(&mut shell, "Undo change to settings");
+    shell.click(&undo);
     shell.click("Add the heading");
     let added = session_words(&mut shell);
     assert!(
@@ -7907,6 +7938,12 @@ fn arrange_mode_grids_tiles_and_row_height() {
         shell.click("Undo pin “Cinder Wolf”");
         assert_eq!(path.read().unwrap(), before);
     }
+    for kind in ["Section", "Quick actions"] {
+        shell.click_through(&["Add tile", kind, "Cancel"]);
+        assert_eq!(path.read().unwrap(), before, "Cancel leaves no {kind} tile");
+    }
+    shell.click_through(&["Add tile", "Quick actions", "Save actions"]);
+    shell.click("Undo add “Quick actions”");
     shell.click_through(&["Add tile", "Section", "What happened"]);
     // Add a Lookup and an empty tile; the grid then blocks a second Lookup.
     for kind in ["Lookup", "Empty tile"] {
@@ -8006,6 +8043,8 @@ fn arrange_mode_grids_tiles_and_row_height() {
         tile(&mut shell, "Party").size.height > before,
         "the rows are taller"
     );
+    shell.click("Automatic");
+    assert_eq!(shell.read_app(|app| app.screen_kept.row_height), None, "Automatic clears the setting for all campaigns");
     // A sync can remove the destination without removing its grid. A search
     // opened for Add tab must never turn into an untargeted Add tile search.
     let one = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
@@ -8173,6 +8212,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "Decrease Row height",
         "id:screen-row-height-well",
         "Increase Row height",
+        "Automatic",
         "Done",
     ] {
         let target = narrow.expect_unclipped(control);
@@ -9448,6 +9488,11 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         shell.capture(&format!("screen-quick__05-settings-changed__{suffix}"));
         let outside = path.read().unwrap();
+        shell.press("escape");
+        shell.settle();
+        click_in(&mut shell, "none", "Tab actions for Quick actions");
+        shell.click("Change actions…");
+        shell.expect_bounds("Keep editing", "Escape keeps the pending conflict");
         shell = shell.reopen(&sized("screen-quick", window));
         shell.expect_index();
         shell.click("Resume session");
@@ -11443,6 +11488,10 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         shell.press("enter");
         assert_eq!(place_of(&mut shell, "left").unwrap().span().cols, 6);
         assert_eq!(place_of(&mut shell, "right").unwrap().span().cols, 6);
+        let pinned = path.read().unwrap();
+        open(&mut shell);
+        shell.press("enter");
+        assert_eq!(path.read().unwrap(), pinned, "Enter reuses the same note and heading");
         shell.click("Undo add “Market”");
         assert_eq!(path.read_to_string().unwrap(), FILE);
         shell.click("Arrange");
