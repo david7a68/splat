@@ -2322,8 +2322,10 @@ While the value is unfinished, ask for a choice before reporting an empty
 search. Show paths for names that match more than one file. Up and Down
 move through the choices. Enter takes a choice. Escape dismisses the choices
 and leaves the search open. A chip removes only its own filter. Wrap the
-chips so their values remain visible. In World, the Lookup tile and the canvas picker,
-keep the count on the button and the removal actions in its menu.
+chips so their values remain visible. In World, put the removal actions for typed
+conditions under **Edit search**. The Filter button counts the separate list filters.
+In the Lookup tile and the canvas picker, keep the count on the button and the
+removal actions in its menu.
 
 A query with filters searches World notes. Require all its filters and its
 free text. Use the current Place and its nested places, the note’s type or
@@ -3409,7 +3411,8 @@ that line only while the file holds what the act wrote, and ends when the entry'
 shows another entry. A failed read or write is the error of the last action, also in the footer: it names the
 file, and the field keeps its words. Keep the words with their campaign and entry. From the first words, keep the displayed
 session and day, even if either is absent. Follow a renamed session by ID. When the
-current stamp changes, offer it explicitly for a manual line or reminder outcome.
+current session or day changes, offer the new stamp for a manual line or reminder
+outcome if a session or day is available.
 A scene keeps its source session. Drafts wait across note and campaign changes. The campaign switch's guard counts them. A restart restores the line for the DM to add.
 When the entry is gone
 (deleted, or another note took its ID), its draft waits for nothing, and the pane's footer says
