@@ -1311,7 +1311,7 @@ impl<V: 'static> Keys<V> {
             .iter()
             .cloned()
             .fold(super::LayerMenu::new(id), super::LayerMenu::item);
-        Some(menu.into_any_element())
+        Some(menu.on_row().into_any_element())
     }
 
     /// The handler of keys typed in the field (`from_field`) or in the list.
@@ -1449,7 +1449,7 @@ impl<V: 'static> Keys<V> {
     }
 
     /// Each row as the list draws it: the page's row, the ring of the active row while the list
-    /// has the keyboard, the row's menu while it is open (under the row), and the pointer's
+    /// has the keyboard, the open menu above or below the row, and the pointer's
     /// gestures: a right-click opens the same menu Shift+F10 does, and a middle click or a
     /// Ctrl+click opens the row's object beside, in Lookup, where it has that command. One
     /// function for every key list, so a list cannot lack them or do them differently.

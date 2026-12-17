@@ -1941,10 +1941,9 @@ fn row_element(
     }
     // Every row stops `XS` before the scroll lane, so its ring never touches the scroll bar; it
     // is `slot` tall, as every row of the tile is.
-    let mut line = div().w_full().h(slot).pr(XS);
+    let mut line = div().relative().w_full().h(slot).pr(XS);
     // The row's menu: a right-click on the row, and Shift+F10 or the Menu key while the row or a
-    // control in it has the keyboard. Its layer is drawn after the line while it is open.
-    let mut menu_layer = None;
+    // control in it has the keyboard.
     let shortcuts = given
         .menu
         .as_ref()
@@ -1985,7 +1984,7 @@ fn row_element(
                 }
                 layer = layer.item(item);
             }
-            menu_layer = Some(layer.into_any_element());
+            line = line.child(layer.on_row());
         }
     }
     let declared = usize::from(parts.asides);
@@ -2091,7 +2090,7 @@ fn row_element(
                         .child(content.w_full().h_auto())
                         .child(actions),
                 );
-                return with_menu(line.on_key_down(keys).child(row), menu_layer);
+                return line.on_key_down(keys).child(row).into_any_element();
             }
             row = row.child(content).child(own_press(action, button.act, cx));
         }
@@ -2099,7 +2098,7 @@ fn row_element(
         None => row = row.child(content),
     }
     if buttons.is_empty() {
-        return with_menu(line.child(row).children(missing), menu_layer);
+        return line.child(row).children(missing).into_any_element();
     }
     let line = if inside {
         let gap = if parts.menu { XS } else { theme::L };
@@ -2143,19 +2142,7 @@ fn row_element(
             }))
             .children(missing)
     };
-    with_menu(line, menu_layer)
-}
-
-/// A row's line with its open menu's layer after it, which opens from there.
-fn with_menu(line: gpui::Div, layer: Option<AnyElement>) -> AnyElement {
-    match layer {
-        Some(layer) => kit::v_flex()
-            .w_full()
-            .child(line)
-            .child(layer)
-            .into_any_element(),
-        None => line.into_any_element(),
-    }
+    line.into_any_element()
 }
 
 /// Up or Down in a tile's rows: focus the next row and bring it into view.

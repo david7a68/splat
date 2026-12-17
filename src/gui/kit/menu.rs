@@ -753,8 +753,8 @@ pub fn layer_for(
 
 /// A menu that opens from code (`open_popup`), such as a run row's right-click menu: what it
 /// asks (`top`) above its items, drawn through `layer_for` and keyed by `items` as every kit
-/// menu is (arrows, Home, End, type-ahead, Enter, Escape, a press outside). Draw it after the
-/// element it belongs to while `is_open(id)`.
+/// menu is (arrows, Home, End, type-ahead, Enter, Escape, a press outside). Use `on_row`
+/// inside a row while `is_open(id)`.
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
@@ -783,6 +783,15 @@ impl LayerMenu {
             .top(at.y)
             .w(HAIRLINE_WIDTH)
             .child(super::layer::in_window(self))
+    }
+
+    /// Add to the row as a child. Use both edges of the row for placement
+    /// without contributing to its height or taking its press.
+    pub(crate) fn on_row(self) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .child(self.on_trigger(div().size_full()))
     }
 
     /// Keep the whole line clear whether the menu fits below it or opens above.

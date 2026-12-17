@@ -713,7 +713,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                             kit::MenuItem::keyed("row-1:skip", "Skip the bite")
                                 .on_click(cx.listener(press("Skip the bite"))),
                         );
-                    column.child(div().relative().child(actions.at(Default::default())))
+                    column.relative().child(actions.on_row())
                 })
         });
     let saved = kit::UndoScope::new("g-saved");

@@ -2176,5 +2176,5 @@ fn row_menu(
             }
         }
     }
-    Some(menu.into_any_element())
+    Some(menu.on_row().into_any_element())
 }
