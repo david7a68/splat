@@ -603,16 +603,12 @@ impl Run {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also().is_empty()
                 || self.takes_half(row)
-                || self.armed().is_some_and(|armed| armed.damage.is_some()))
+                || self.has_save_amount())
             && self.is_target(row)
     }
 
-    /// With one target, typing an exact amount overrides its share of the roll.
     pub fn takes_half(&self, row: usize) -> bool {
         self.page.halved().contains(&row)
-            && (self.armed().is_none()
-                || !self.page.also().is_empty()
-                || self.dock.amount_source == super::rolling::AmountSource::Action)
     }
 
     /// Plain Enter follows Amount's sign. With an action armed and Amount empty, the armed
@@ -885,13 +881,16 @@ impl Run {
             .collect()
     }
 
-    /// A lone save already put its exact share in Amount. Manual damage and
-    /// group rolls keep the full amount there until the command is built.
+    /// Only a lone save rolled here already has its share in Amount.
+    /// A typed total keeps its marks even when another target leaves.
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
         if self.avoids_damage(row) {
             return 0;
         }
-        if self.takes_half(row) && (self.armed().is_none() || !self.page.also().is_empty()) {
+        let exact = self.save_caster().is_some()
+            && self.page.also().is_empty()
+            && self.dock.amount_source == super::rolling::AmountSource::Action;
+        if self.takes_half(row) && !exact {
             amount / 2
         } else {
             amount

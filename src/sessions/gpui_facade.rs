@@ -326,33 +326,8 @@ impl Sessions {
         };
         let text = draft.body.as_str();
         let body = super::without_own_heading(text, note, self.campaign_name());
-        let mut source = text.len() - body.len();
-        let mut lines = body.split_inclusive('\n');
-        let mut start = 0;
-        for shown in excerpt.text.split_inclusive('\n') {
-            let words = shown.trim_end();
-            if !words.is_empty() {
-                let Some(line) = lines.by_ref().find(|line| {
-                    if line.trim_end() == words {
-                        return true;
-                    }
-                    if line.starts_with(words)
-                        && crate::timeline::checks::without_marks(line).trim_end() == words
-                    {
-                        return true;
-                    }
-                    source += line.len();
-                    false
-                }) else {
-                    return;
-                };
-                if (start..start + words.len()).contains(&excerpt.at) {
-                    self.gv_show_in_note(source + (excerpt.at - start));
-                    return;
-                }
-                source += line.len();
-            }
-            start += shown.len();
+        if let Some(at) = super::excerpt_source(body, excerpt) {
+            self.gv_show_in_note(text.len() - body.len() + at);
         }
     }
 

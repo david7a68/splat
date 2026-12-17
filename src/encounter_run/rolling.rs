@@ -396,6 +396,17 @@ impl Run {
 
     /// Amount's words as the DM edited them: the one path for an edit, which ends the offer.
     pub fn edit_amount(&mut self, words: String) {
+        // An edit for one save target replaces its share. Removing a different
+        // target never counts as an edit, so a typed group total keeps its marks.
+        let row = self.page.selected();
+        if self.dock.amount != words
+            && self.page.also().is_empty()
+            && self.takes_half(row)
+            && self.save_caster().is_some()
+            && super::dock::Amount::read(&words).ok().and_then(super::dock::Amount::damage).is_some()
+        {
+            self.page.mark_half(row, false);
+        }
         self.dock.step(Move::Edit(words));
     }
 
@@ -1503,9 +1514,6 @@ impl Run {
 
     pub(super) fn set_share(&mut self, row: usize, half: bool, share: Share) {
         let result = self.target_save(row).result;
-        if self.page.also().is_empty() && self.armed().is_some_and(|a| a.damage.is_some()) {
-            self.dock.step(Move::LoneHalf);
-        }
         self.resolve_save(row, TargetSave { result, share }, half);
     }
 
@@ -1662,8 +1670,7 @@ impl Run {
         })
     }
 
-    /// A single target has its share in Amount. For a group Enter follows the marks,
-    /// including manual choices and unrolled player saves.
+    /// Say where the mark is applied. A typed total can still have one half mark.
     fn save_hint(&self, targets: &[usize], half: bool, dc: i64, total: Option<i64>) -> String {
         let Some(amount) = super::dock::Amount::read(&self.dock.amount)
             .ok()
@@ -1680,6 +1687,9 @@ impl Run {
         let saved = |row: &usize| self.target_save(*row).result.made(dc) == Some(true);
         if let [row] = targets {
             return if self.dock.amount_source != AmountSource::Action {
+                if self.takes_half(*row) {
+                    return format!("Enter deals {} damage (half).", self.damage_share(*row, amount));
+                }
                 "Enter applies Amount to this target."
             } else if self.takes_half(*row) {
                 "Enter applies half damage. Amount already includes it."
@@ -1711,7 +1721,7 @@ impl Run {
     }
 
     /// A DM may enter damage from physical dice instead of rolling in Splat.
-    fn has_save_amount(&self) -> bool {
+    pub(super) fn has_save_amount(&self) -> bool {
         self.save_caster().is_some()
             && (self.armed().is_some_and(|armed| armed.damage.is_some())
                 || (self.dock.amount_source == AmountSource::Typed
@@ -1827,28 +1837,23 @@ impl Run {
         self.refresh_save_damage();
     }
 
-    /// Put the armed save's rolled damage in Amount again, for the targets and the saves as
-    /// they are now. Enter applies Amount as it is to one target and by the half marks to
-    /// several, so a change of targets, of a save or of a mark must not leave an older amount.
+    /// Refresh a rolled amount when the targets, saves or marks change.
     pub(super) fn refresh_save_damage(&mut self) {
         let Some(total) = self.armed().and_then(|armed| armed.damage) else {
             return;
         };
-        // A lone target has its exact share in Amount, including its half.
-        let lone_half =
-            self.page.also().is_empty() && self.page.halved().contains(&self.page.selected());
-        // An Amount that the DM edited since the roll is theirs, the same digits too.
+        let row = self.page.selected();
+        let amount = if !self.page.also().is_empty() {
+            total
+        } else if self.avoids_damage(row) {
+            0
+        } else if self.takes_half(row) {
+            total / 2
+        } else {
+            total
+        };
+        self.dock.step(Move::SaveAmount(amount));
         if self.dock.amount_source == AmountSource::Action {
-            self.dock.step(Move::Amount(
-                if self.page.also().is_empty() && self.avoids_damage(self.page.selected()) {
-                    0
-                } else if lone_half {
-                    total / 2
-                } else {
-                    total
-                }
-                .to_string(),
-            ));
             self.page.focus = Some(FocusTarget::Amount);
         }
     }
@@ -2717,10 +2722,10 @@ mod tests {
                         },
                     );
                     check(
-                        "lone half",
-                        Move::LoneHalf,
+                        "save amount",
+                        Move::SaveAmount(4),
                         DockState {
-                            amount_source: AmountSource::Action,
+                            amount: if rolled { "4".into() } else { before.amount.clone() },
                             ..before.clone()
                         },
                     );
@@ -3197,6 +3202,36 @@ mod tests {
         assert_eq!(health(&run), before);
         assert!(run.takes_half(row));
         assert_eq!(run.dock.amount, "9");
+
+        // One target leaves. The other keeps its half of the physical dice.
+        run.target(others[1], None);
+        assert!(
+            run.targets() == [row]
+                && run.amount() == "9"
+                && run.row_badge(row).as_deref() == Some("Saved · 4 damage (half)")
+                && run.armed_view().unwrap().status.contains("Enter deals 4 damage")
+                && run.target_hint(super::super::Panel::Conditions).is_some_and(|s| s.starts_with("Enter deals 4 damage")),
+            "the survivor keeps half the typed total on the row, card and Conditions panel"
+        );
+        run.toggle_key_row_half();
+        let full = run.row_badge(row);
+        run.toggle_key_row_half();
+        assert_eq!(
+            (full.as_deref(), run.row_badge(row).as_deref()),
+            (Some("Saved · 9 damage"), Some("Saved · 4 damage (half)")),
+            "H switches the survivor to full damage and back without a roll"
+        );
+        run.row_choice(others[1], RowChoice::Save(false));
+        assert_eq!(
+            [row, others[1]].map(|r| run.row_badge(r)),
+            [Some("Saved · 4 damage (half)".into()), Some("Failed · 9 damage".into())],
+            "adding a target back uses the original typed total"
+        );
+        run.target(others[1], None);
+        run.enter();
+        let mut expected = before;
+        expected[row] = (Some(16), 0);
+        assert_eq!(health(&run), expected, "only the survivor takes its four damage");
     }
 
     #[test]
@@ -3275,6 +3310,17 @@ mod tests {
         run.edit_amount("6".into());
         run.target(others[0], None);
         assert_eq!(run.dock.amount, "6", "typed, so not made into 3");
+        run.edit_amount("11".into());
+        run.toggle_key_row_half();
+        let half = run.row_badge(others[1]);
+        run.row_choice(others[1], RowChoice::Share(Share::Full));
+        let full = run.row_badge(others[1]);
+        run.toggle_key_row_half();
+        assert_eq!(
+            (half.as_deref(), full.as_deref(), run.amount(), run.takes_half(others[1])),
+            (Some("Saved · 5 damage (half)"), Some("Saved · 11 damage"), "11", true),
+            "half and full use the edited amount even after an earlier roll"
+        );
         run.dock.step(Move::Amount("12".into()));
         run.target(others[0], None);
         assert_eq!(run.dock.amount, "12");

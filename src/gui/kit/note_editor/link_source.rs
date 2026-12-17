@@ -161,6 +161,13 @@ pub enum NpcAction {
     UndoDiscard(uuid::Uuid),
 }
 
+/// The source found a saved title for a task, or a command for this note.
+/// A saved name never owns an insertion offset.
+pub enum NamePlace {
+    Storyline(std::ops::Range<usize>),
+    Command(&'static crate::world::WorldDefinition),
+}
+
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
 /// campaign as it is now.
 pub trait LinkSource: 'static {
@@ -253,6 +260,15 @@ pub trait LinkSource: 'static {
     }
 
     fn set_entry_name(&self, _: crate::world::WorldType, _: &str, _: &str) {}
+
+    /// Offer a requested name to its editor once. Keep it available for copying
+    /// if the editor cannot identify a safe destination in the current words.
+    fn resume_name(
+        &self,
+        _: &splat_content_ui::note_editor::history::Snapshot,
+        _: &mut dyn FnMut(NamePlace) -> bool,
+    ) {
+    }
 
     /// One card per host, shared by its editors. Closing the layer keeps the card.
     fn held_npc(&self) -> Option<NpcCard> {

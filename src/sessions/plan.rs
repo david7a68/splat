@@ -2342,7 +2342,7 @@ impl Sessions {
         run: Uuid,
     ) -> Result<Option<RewardRow>, String> {
         let Some(at) = reward_event(book, run)? else {
-            return Ok(None);
+            return Err("This fight has no Timeline event. Copy rewards into a session note.".into());
         };
         let event = &book.events()[at];
         let mut sessions = event.sessions().flatten();
@@ -5733,6 +5733,7 @@ mod tests {
         badge.put(
             session,
             4,
+            std::path::Path::new("Session 4.md"),
             vec![splat_session_records::encounters::PlanForm::Links(vec![
                 twins[1].id.to_string(),
             ])]
@@ -7078,6 +7079,20 @@ mod tests {
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
         };
+        let mut history = Book::default();
+        assert!(
+            matches!(
+                page.gv_run_rewards(&mut history, bridge.id),
+                Err(why) if why.contains("no Timeline event")
+            ),
+            "a missing fight event gives a reason instead of asking for a session"
+        );
+        history.record_run(&bridge, None, false);
+        assert!(
+            matches!(page.gv_run_rewards(&mut history, bridge.id), Ok(None)),
+            "a linked fight without a session can still be assigned"
+        );
+
         // A Run press is a press on one saved fight in one session, even if the
         // editor moves to another note before it arrives.
         let other = plan_note(&sessions, 3, "Market", "2026-11-02", "Next week.\n");

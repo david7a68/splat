@@ -4029,7 +4029,7 @@ impl Draw {
                                 link_id.clone(),
                                 ask.clone(),
                                 Some(focus.clone()),
-                                answer.as_ref(),
+                                answer.as_ref().is_some_and(crate::rolls::inspired),
                             );
                         }
                         if reveal {

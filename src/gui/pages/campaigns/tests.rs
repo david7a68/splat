@@ -466,17 +466,28 @@ fn packages_choose_and_discard() {
     // The filled search also has a Clear button in the Tab order.
     shell.press("down tab tab space");
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    let ash = crate::fixtures::module_entry_id("ash_wraith");
     shell.click("Ash Wraith");
     shell.expect_index();
     assert!(
-        shell
-            .read_app(|app| app.campaign_content.selections_changed()
-                && app.lookup.current_id().is_some()),
+        shell.lookup_open()
+            && shell.read_app(|app| app.campaign_content.selections_changed()
+                && app.lookup.current_id() == Some(ash)),
         "a plain press on the name inspects the entry without changing its box"
     );
     shell.press("escape");
     shell.click("Use Ash Wraith");
     assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
+    shell.click("Find an entry in this package");
+    shell.press("down enter");
+    shell.expect_index();
+    assert!(
+        shell.lookup_open()
+            && shell.read_app(|app| !app.campaign_content.selections_changed()
+                && app.lookup.current_id() == Some(ash)),
+        "Enter in package search inspects Ash Wraith without choosing it"
+    );
+    shell.press("escape");
     shell.click("Find an entry in this package");
     shell.press("ctrl-a backspace");
     shell.click("Use Ash Wraith");
@@ -857,7 +868,14 @@ fn campaign_tab_layouts() {
     assert_eq!(choices(&mut shell), [true, true]);
     shell.click("Use spare · Spare");
     assert_eq!(choices(&mut shell), [false, true]);
-    assert!(shell.shows_text("other · Spare"));
+    let edge = shell.expect_bounds("Resize campaign packages column", "the package list edge");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, bounds)| text == "other · Spare" && bounds.left() >= edge.right()),
+        "the heading above entry search identifies the selected folder"
+    );
     shell.click("Save selections");
     let path = shell.home().join("other");
     let add = |name: &str| {
@@ -1646,7 +1664,7 @@ fn packages_review_and_apply() {
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     // Unticked, Apply has nothing to do; ticked again, it has one change.
     shell.click("Old Rod (item): remove; no current entry uses it");
-    shell.click("Open Kept Rod in Library");
+    shell.click(&format!("Open {KEPT} in Library"));
     crate::gui::pages::library::tests::loaded(&mut shell);
     assert!(shell.read_app(|app| app.library.open_name() == Some("Kept Rod")));
     shell.press("alt-left");
@@ -1954,6 +1972,7 @@ fn packages_review_and_apply() {
             ),
         "the unavailable Finish row names the item, its status and its reason"
     );
+    shell.expect_unclipped(&format!("Open {ASH} in Library"));
     shell.capture("campaign-content__21-package-finish-rows__1200x800");
     // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
     shell.click("Apply 1 change");
@@ -2651,6 +2670,14 @@ fn list_formats_campaign() {
         });
         assert!(users.len() > 1);
         let (last, name) = users.last().unwrap();
+        assert_eq!(
+            (*last, name.as_str()),
+            (
+                splat::character::stable_id("visual:encounter:Shrine of Cinders"),
+                "Shrine of Cinders · Encounters/Shrine of Cinders.md"
+            ),
+            "the list of users includes the last encounter with its path"
+        );
         let action = format!("Open {name}");
         shell.expect_unclipped(Query::menu(&action));
         list_capture(shell, size, "06b-needed-users");

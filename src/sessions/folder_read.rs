@@ -516,7 +516,7 @@ impl SessionFolder {
         unreadable.sort();
         self.unreadable = unreadable;
         self.remember_due = true;
-        self.follow_plans();
+        self.follow_plans(folder);
     }
 
     /// The session notes, in the list's order (`order_notes`).
@@ -586,9 +586,8 @@ impl SessionFolder {
         self.planned.revise(|planned| changed(planned.clear()));
     }
 
-    /// Each listed note's plan lines, from its row's file: a note whose lines are the same
-    /// (the same read) changes nothing, and only a changed or gone note is counted again.
-    fn follow_plans(&mut self) {
+    /// Follow plan lines and file moves. Only changed lines or numbers need a recount.
+    fn follow_plans(&mut self, folder: &Path) {
         let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
         self.planned.revise(|planned| {
             let mut any = false;
@@ -599,7 +598,8 @@ impl SessionFolder {
                     ..
                 }) = found
                 {
-                    any |= planned.put(note.id, note.number, plans.clone());
+                    let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
+                    any |= planned.put(note.id, note.number, file, plans.clone());
                 }
             }
             any |= planned.keep_only(|id| {

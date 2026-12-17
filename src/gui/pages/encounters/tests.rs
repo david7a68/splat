@@ -318,13 +318,16 @@ fn encounter_list() {
     // does not. A name that two Ready encounters share names neither, as in the plan.
     let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
     let folder = crate::sessions::folder(&campaign).unwrap();
+    let session_text = |number: u32, id: u128, plan: &str| {
+        format!(
+            "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
+            uuid::Uuid::from_u128(id),
+        )
+    };
     let session = |shell: &mut Shell, number: u32, plan: &str| {
         std::fs::write(
             folder.join(format!("Session {number}.md")),
-            format!(
-                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
-                uuid::Uuid::from_u128(u128::from(number) + 9000),
-            ),
+            session_text(number, u128::from(number) + 9000, plan),
         )
         .unwrap();
         shell.update_app(|app| app.sessions.refresh());
@@ -441,6 +444,45 @@ fn encounter_list() {
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
+    // Save as new can leave two sessions with the same number, date and title.
+    // One lands in the first three links and the other in the menu.
+    let folder = crate::sessions::folder(&shell.campaign()).unwrap();
+    let file = "The long road through the marshes to the ruined temple of the drowned king.md";
+    let other = std::path::Path::new("After the flood").join(file);
+    std::fs::create_dir_all(folder.join("After the flood")).unwrap();
+    for (number, id, path) in [
+        (2, 9002, std::path::Path::new("Session 2.md")),
+        (3, 9003, std::path::Path::new("Session 3.md")),
+        (5, 9005, std::path::Path::new(file)),
+        (5, 9015, other.as_path()),
+    ] {
+        std::fs::write(
+            folder.join(path),
+            session_text(number, id, "- [[Shrine of Cinders]]"),
+        )
+        .unwrap();
+    }
+    shell.update_app(|app| app.sessions.refresh());
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in 4 sessions"],
+        "count both sessions with the same number"
+    );
+    shell.expect_unclipped(format!("Session 5 · {file}").as_str());
+    shell.click("1 more");
+    let item = format!("Session 5 · {}", other.display());
+    shell.expect_unclipped(Query::menu(&item));
+    shell.capture("encounter-build__01i-plan-names__960x640");
+    shell.click(Query::menu(&item));
+    assert_eq!(
+        shell.read_app(|app| (app.page, app.sessions.selected())),
+        (Page::Sessions, Some(uuid::Uuid::from_u128(9015))),
+        "the menu opens the session in the named folder"
+    );
+    shell.press("alt-left");
+    std::fs::rename(folder.join(file), folder.join("Before the flood.md")).unwrap();
+    shell.update_app(|app| app.sessions.refresh());
+    shell.expect_unclipped("Session 5 · Before the flood.md");
     shell.click("Groups");
     shell.press("ctrl-n");
     shell.expect_unclipped("Group name");

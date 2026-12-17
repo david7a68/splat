@@ -340,7 +340,7 @@ impl Recovery {
             })
     }
 
-    fn slow_write(&self) -> bool {
+    pub(crate) fn slow_write(&self) -> bool {
         self.files()
             .any(|file| file.writing.as_ref().is_some_and(|pending| pending.slow))
     }

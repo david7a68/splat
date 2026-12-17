@@ -257,8 +257,8 @@ pub(super) fn pane(
     pane.child(body.child(kit::gap(L)))
 }
 
-/// Keep the same first three sessions as the badge. Build the rest only on request.
-fn plan_links(plans: &Arc<[(u32, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> Div {
+/// Show three links. Build the rest of the controls only when the menu opens.
+fn plan_links(plans: &Arc<[(String, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> Div {
     let visit: kit::OnSelect<uuid::Uuid> =
         Rc::new(cx.listener(|root: &mut SplatRoot, id: &uuid::Uuid, _, cx| {
             root.app.sessions.open(*id);
@@ -273,14 +273,12 @@ fn plan_links(plans: &Arc<[(u32, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> 
         .gap_x(S)
         .pb(S)
         .child(reason("Planned in"));
-    for &(number, id) in plans.iter().take(3) {
+    for (label, id) in plans.iter().take(3) {
         line = line.child(
-            kit::Link::new(
-                ElementId::Name(format!("planned-{id}").into()),
-                format!("Session {number}"),
-            )
-            .small()
-            .on_click(open(id)),
+            kit::Link::new(ElementId::Name(format!("planned-{id}").into()), label.clone())
+                .small()
+                .wrap()
+                .on_click(open(*id)),
         );
     }
     if plans.len() > 3 {
@@ -291,9 +289,8 @@ fn plan_links(plans: &Arc<[(u32, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> 
             kit::MenuButton::new("other-plans", button).items_when_open(move || {
                 plans[3..]
                     .iter()
-                    .map(|&(number, id)| {
-                        kit::MenuItem::keyed(id.to_string(), format!("Session {number}"))
-                            .on_click(open(id))
+                    .map(|(label, id)| {
+                        kit::MenuItem::keyed(id.to_string(), label.clone()).on_click(open(*id))
                     })
                     .collect()
             }),

@@ -336,7 +336,7 @@ impl State {
         }
     }
 
-    /// Keep the viewport, selection and unfinished labels with a renamed board, also on Undo.
+    /// Keep the viewport, selection and unfinished drafts with a renamed board, also on Undo.
     fn renamed(&mut self, old: String) {
         let Some(tab) = self.active.open.remove(&old) else {
             return;
@@ -348,7 +348,7 @@ impl State {
             Rc::unwrap_or_clone(std::mem::take(&mut self.pending))
                 .into_iter()
                 .map(|(mut key, words)| {
-                    if let Input::Arrow { board, .. } = &mut key
+                    if let Input::Rename(board) | Input::Arrow { board, .. } = &mut key
                         && *board == old
                     {
                         board.clone_from(&name);
@@ -404,7 +404,6 @@ impl State {
                     return Err("Choose the canvas to rename again.".into());
                 };
                 tab.board.rename(words)?;
-                self.renamed(name.clone());
             }
             Input::Arrow {
                 board,
@@ -426,7 +425,11 @@ impl State {
                 self.active.viewport.return_to(from);
             }
         }
+        // Retire this command before moving any other drafts to the new name.
         Rc::make_mut(&mut self.pending).remove(&field);
+        if let Input::Rename(name) = field {
+            self.renamed(name);
+        }
         Ok(())
     }
 }
@@ -574,6 +577,13 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
     } else {
         tab.selection = Some(id.to_owned());
         state.reset();
+        if let Some(shown) = root.places.card()
+            && let Some(board) = board(root)
+            && (shown.board != board.name() || shown.id != id)
+        {
+            let selected = card_visit(root, board, id);
+            root.places.visit_card(None, selected);
+        }
         // The temporary view can be looking at a different part of the
         // board. A press on the preview's title or text leaves that view.
         if preview {
@@ -593,6 +603,14 @@ fn go_to(root: &mut SplatRoot, id: &str) {
     }
 }
 
+fn card_visit(root: &SplatRoot, board: &Board, id: &str) -> crate::places::CardVisit {
+    crate::places::CardVisit {
+        board: board.name().to_owned(),
+        id: id.to_owned(),
+        title: title(root, id),
+    }
+}
+
 fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
     if !connect_mode(root)
         && let Some(from) = from.or_else(|| selected(root)).filter(|&id| id != to)
@@ -600,13 +618,9 @@ fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
         && board.card(from).is_some()
         && board.card(to).is_some()
     {
-        let visit = |id: &str| crate::places::CardVisit {
-            board: board.name().to_owned(),
-            id: id.to_owned(),
-            title: title(root, id),
-        };
-        let pair = (visit(from), visit(to));
-        root.places.follow_card(pair.0, pair.1);
+        let source = card_visit(root, board, from);
+        let destination = card_visit(root, board, to);
+        root.places.visit_card(Some(source), destination);
     }
     go_to(root, to);
 }

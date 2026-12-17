@@ -201,6 +201,23 @@ impl ShownGrid {
     }
 }
 
+impl super::Screen {
+    /// The band and the return links use the same names. Number the whole list
+    /// when a name repeats. A grid may itself be named “2 · Table”.
+    pub(crate) fn named_grids(&self) -> impl Iterator<Item = (&Grid, String)> {
+        let mut names = HashSet::new();
+        let number = self.grids().iter().any(|grid| !names.insert(&grid.name));
+        self.grids().iter().enumerate().map(move |(i, grid)| {
+            let label = if number {
+                format!("{} · {}", i + 1, grid.name)
+            } else {
+                grid.name.clone()
+            };
+            (grid, label)
+        })
+    }
+}
+
 impl DmScreen {
     /// What the page shows now, for `campaign`: the empty state while no session is played and
     /// the page does not arrange (`grid` false), the file's fault, or the grid kept as shown
@@ -222,10 +239,6 @@ impl DmScreen {
     /// Preview a destination without changing the window's current grid.
     pub fn preview(&self, campaign: Uuid, at: usize) -> Option<ShownGrid> {
         let screen = self.displayed().ok()?;
-        // When names repeat, number the whole list in shortcut order. A grid may
-        // itself be named “2 · Table”. Keep the original names for editing.
-        let mut names = HashSet::new();
-        let number = screen.grids().iter().any(|grid| !names.insert(&grid.name));
         Some(ShownGrid {
             campaign,
             at,
@@ -233,17 +246,8 @@ impl DmScreen {
             revision: self.revision(),
             grid: screen.grids().get(at)?.clone(),
             grids: screen
-                .grids()
-                .iter()
-                .enumerate()
-                .map(|(i, grid)| {
-                    let label = if number {
-                        format!("{} · {}", i + 1, grid.name)
-                    } else {
-                        grid.name.clone()
-                    };
-                    (grid.id.clone(), label)
-                })
+                .named_grids()
+                .map(|(grid, name)| (grid.id.clone(), name))
                 .collect(),
         })
     }

@@ -284,7 +284,7 @@ Read the part's doc comment and its callers. See
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Omit the preview for a Lookup row already shown in its reader |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Choose Reference for a sheet, Preview for a card or Combat for an expanded action. The reader owns navigation and Find |
-| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) keeps a sheet spell at a fixed width, separates the name from each roll in sheets and readers and marks the open spell. Use `spell_heading` in `spell_reader` above its text | Supply the resolved spell, level and optional roll. Use the reader form of `RollNumber` for separate rolls. Both give d20 rolls the same mode menu |
+| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) keeps a sheet spell at a fixed width, separates the name from each roll in sheets and readers and marks the open spell. Use `spell_heading` in `spell_reader` above its text | Supply the resolved spell, level and optional roll. Use the reader form of `RollNumber` for separate rolls. Both give d20 rolls the same mode menu. Wrap a compact attack button with `roll_link::button` |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button | Which actions to show |
 | Suggest a completion | [`TextField::suggestion_field`](../src/gui/kit/field.rs) keeps a Use button beside the caption and puts more names in a menu | Which names fit and where an exact match opens |
@@ -418,7 +418,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, number)` | `Label: a · b` on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit. An ability score (`Str: 8`) and modifier share one roll button. |
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Use `.compact()` in a 24 px list row to fit the well and both buttons. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Action tile (`action_tile`) | `action_tile::tile(…)` for readers, `compact(…)` for sheet attacks and `spell(…)` for sheet spells. Use `spell_for(…)` for a reference reader with Find and its own focus handles. Use `appearance(highlighted)` for inline rolls and the linked sheet in Run | Show a spell card on hover or keyboard focus until the description opens. Keep roll instructions with the cast numbers. A save with no damage opens the description in Party and the reference reader. Keep it available for targeting in Run. The reader adds Find and its own focus handling. A sheet spell shows its name on up to two lines, then compact facts. Use no icons. Press the name or facts to read. Each effect has its own Roll or Preview roll row. Both targets take Tab, Enter and Space. The open tile has the selected fill and warm left mark. Use `spell_heading(name, level)` for the title band and append any actions. Give `spell_reader(id, heading, words)` a maximum height so only the text scrolls. Reserve the accent edge and stronger name for an armed action or roll preview. |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Use `.in_cell` for a right-aligned stat cell or `.in_reader` for initiative, saves and independent attack and damage rolls in combat. Keep the underline, the reader’s Tab stop and its scroll behaviour. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number or an inline dice link. With `roller` it rolls for that run row, else it previews |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Use `.in_cell` for a right-aligned stat cell or `.in_reader` for initiative, saves and independent attack and damage rolls in combat. Keep the underline, the reader’s Tab stop and its scroll behaviour. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. Use `roll_link::button(button, ask, inspired)` for a compact action. A live sheet passes its participant’s inspiration rule to `roll_link::modes`. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label. For a tree with selectable parents, use `Keys::tree(node, set_open)` and `TreeRow::Fold(…).show(width, depth, row)`. Use `.compact(row, depth)` for inventory. Indent the arrow with the name. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scrollbar. The row receives the width left after the indent, arrow and gap. Keep the same column for siblings, including leaves. |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
@@ -3759,7 +3759,9 @@ a tab with matches when the current tab has none. Escape in the field and Clear 
 and return to the starting tab unless the DM chose a tab during that search.
 The list keeps its scroll position for each tab and search. It draws the rows in view and keeps the
 scroll bar's lane. XP lines up at the right, followed by difficulty or the group count and the menu.
-A ready fight linked from a plan says where, for example `Planned in Sessions 4 and 7`. Link each plan by session ID in the details.
+A ready fight linked from a plan says where, for example `Planned in Sessions 4 and 7`. Link each plan
+by session ID in the details. If two plans share a session number, show the total number of sessions
+in the list. Add the relative file path to each repeated number in the details and the menu.
 
 Select a row anywhere on its name or facts. The Edit button opens the editor.
 Give a Ready row a separate Start fight button. The arrows move the selection by file, past headings,
@@ -4270,8 +4272,9 @@ secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions ca
 For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
 beside the line. Skip that table in `Roll all`.
 Keep the session destination and `Add rewards` together below the actions and above the lists.
-Keep this row for an XP-only fight. For a fight without a session, explain how to assign one in Timeline. One line can call for
-several rolls. Undo counts the actual rolls. Show `No outcome recorded` in Results and History for a blank field. The Log records only the ending round in that case. Keep any typed outcome, including `Undecided`.
+Keep this row for an XP-only fight. When the Timeline event has no session, explain how to assign one.
+If the event is missing, suggest copying the rewards into a session note.
+One line can call for several rolls. Undo counts the actual rolls. Show `No outcome recorded` in Results and History for a blank field. The Log records only the ending round in that case. Keep any typed outcome, including `Undecided`.
 Block Copy when there are no eligible rewards. Keep the clipboard intact.
 `Copy loot` copies what `Add rewards` writes
 (`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and of each standing creature only the
@@ -4788,8 +4791,10 @@ Show the target count and what Enter does once, with the save. Keep them by Amou
 when another panel hides the save.
 `Half on save`
 restores the marks for rolled saves. Say how many successful saves still take full damage.
-For one target, Amount shows its exact share and the DM can type an exact replacement.
-For several targets, Amount is the full amount before each row’s mark. Show the exact result on
+For one target, show its share of a roll in Amount. Typing a replacement clears a half mark. A no-damage ruling stays until the DM changes it.
+For several targets, Amount is the full amount before each row’s mark. If one target remains,
+keep a typed total and show the damage after its mark. H uses the latest number the DM typed.
+Show the exact result on
 each row (`Saved · 1 damage (half)`, `Failed · 3 damage`) and keep it afterward.
 Wait for Apply or Enter to change HP. Applying the damage finishes the save, clears the
 save totals and returns to the caster. Undo of that step arms the
@@ -5909,9 +5914,11 @@ Timeline work.
   Each Create command asks for a name. Enter creates the entry and replaces the command with its
   link. Escape keeps the typed command. Keep each unfinished name with its campaign, note,
   entry type and, for Make storyline, its original task. Resume it on the same command after
-  Escape, an outside press or a restart. **Discard name** clears the field. Recovery never creates
-  a file. Changing a name clears only its validation error. Undo restores the command and removes
-  the unchanged file.
+  Escape, an outside press or a restart. In **Draft saved locally**, distinguish tasks by their
+  block ID or wording and occurrence. Reopen the chosen name at the matching unfinished task
+  or unique command. If that place is missing or ambiguous, offer **Copy name** and keep the draft.
+  **Discard name** clears the field. Recovery never creates a file. Changing a name clears
+  only its validation error. Undo restores the command and removes the unchanged file.
   The list also offers `Generate NPC` (a card
   with `Save NPC`, `Reroll all` and `Discard`) and `Image from a file…`. Enter on the name or Ctrl+S in a card control saves
   the NPC and links it at the command. The image command opens the system file chooser. The chosen images replace the

@@ -587,7 +587,7 @@ impl CampaignContent {
             return;
         };
         let catalogue = &snapshot.catalogue;
-        let document = &mut snapshot.document;
+        let document = &snapshot.document;
         if campaign != document.campaign.id {
             return;
         }
@@ -608,11 +608,8 @@ impl CampaignContent {
         }) {
             return;
         }
-        let label = snapshot
-            .labels
-            .get(&module)
-            .cloned()
-            .unwrap_or_else(|| name.clone());
+        let label = snapshot.label(module);
+        let document = &mut snapshot.document;
         let before = existing.map(|i| (i, document.selections.remove(i)));
         if enabled {
             let at = existing.unwrap_or(document.selections.len());

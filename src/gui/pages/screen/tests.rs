@@ -8609,7 +8609,7 @@ fn tracker_choices_layout() {
     shell.click("Move key 3 up");
     let mut shell = shell.reopen(name);
     shell.expect_index();
-    shell.click_through(&["Draft saved locally", "DM screen · Table · Quick actions"]);
+    shell.click_through(&["Draft saved locally", "DM screen · Table · New quick actions tile"]);
     let path = shell.read_app(|app| app.screen.file().unwrap());
     assert_eq!(
         path.read().unwrap(),
@@ -9223,6 +9223,10 @@ fn trackers_in_the_lookup_tile() {
             &format!("screen-trackers__07a-review__{suffix}"),
         );
         shell.click("Roll Rival Track");
+        assert!(
+            shell.has_text(|words| words.starts_with("Keyring: ")),
+            "the tile rolls for the next rival"
+        );
         crate::gui::pages::trackers::tests::press_in_view(&mut shell, "Take seal: Party");
         shell.click("Show notice");
         expect_focus(&mut shell, "Done: First seal for Party");

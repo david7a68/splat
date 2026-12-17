@@ -1103,7 +1103,10 @@ impl NoteState {
                 .program(window, cx, |model| model.set_managed(managed));
         }
         self.follow(snapshot, window, cx);
-        self.links_given(note_links, cx);
+        self.links_given(note_links.clone(), cx);
+        note_links.resume_name(snapshot, &mut |place| {
+            self.resume_name(&snapshot.words, place, window, cx)
+        });
         let headings = self.keep_folds(snapshot, window, cx);
         // The drawn blocks this frame lays out are those of these words, this seat, this
         // selection and this window.

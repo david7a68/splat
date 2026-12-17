@@ -370,7 +370,7 @@ pub struct ReadyRow {
     pub go_to_run: bool,
     /// `Planned in Session 4`: the sessions whose plan links this encounter (`PlannedIn`).
     pub planned: Option<String>,
-    pub plans: Arc<[(u32, Uuid)]>,
+    pub plans: Arc<[(String, Uuid)]>,
     /// Why `Remove` waits: a saved run of it keeps it (`list::has_saved_run`). The menu shows
     /// `Remove` either way, blocked with this reason.
     pub remove_blocked: Option<&'static str>,

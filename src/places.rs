@@ -119,14 +119,16 @@ pub(crate) struct Places {
 }
 
 impl Places {
-    /// Selection alone does not leave a visit. A card link leaves the
-    /// actual source, even when some other card was selected.
-    pub(crate) fn follow_card(&mut self, from: CardVisit, to: CardVisit) {
+    /// A link leaves its actual source on Back. Ordinary selection updates
+    /// the current card in place, without adding a history entry.
+    pub(crate) fn visit_card(&mut self, from: Option<CardVisit>, to: CardVisit) {
         if let Some(here) = &mut self.here {
-            let mut left = here.clone();
-            left.card = Some(Box::new(from));
-            self.trail.leave(Some(left));
-            self.trail.keep_last(KEPT);
+            if let Some(from) = from {
+                let mut left = here.clone();
+                left.card = Some(Box::new(from));
+                self.trail.leave(Some(left));
+                self.trail.keep_last(KEPT);
+            }
             here.card = Some(Box::new(to));
         }
     }

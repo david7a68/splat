@@ -203,7 +203,7 @@ impl Run {
         let set = self.dock.amount.trim_start().starts_with('=');
         if self.page.also().is_empty() {
             let row = self.page.selected();
-            if self.armed().is_none()
+            if (self.armed().is_none() || panel != super::Panel::Reference)
                 && self.takes_half(row)
                 && let Some(amount) = Amount::read(&self.dock.amount)
                     .ok()

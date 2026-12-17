@@ -1348,6 +1348,7 @@ impl Render for SplatRoot {
         let dialogs = [
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
+            links::saved_name(self, window, cx),
             self.app
                 .copy_dialog
                 .is_some()

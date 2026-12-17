@@ -68,7 +68,7 @@ mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
 pub use link_source::{
-    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteKey, NoteLink,
+    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey, NoteLink,
     NoteLinks, NpcAction, NpcCard,
 };
 use moves::NoteState;

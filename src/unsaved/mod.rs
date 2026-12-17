@@ -1128,9 +1128,11 @@ impl Splat {
     }
 
     pub(crate) fn library_forms(&self) -> Lines {
-        self.pending_forms(true)
+        let mut forms = Rows::new();
+        (register(Editor::Library).forms)(self, true, &mut forms);
+        forms
+            .finish()
             .into_iter()
-            .filter(|(work, _, _)| work.place() == Some("Library"))
             .map(|(work, label, _)| (label.to_owned(), work))
             .collect()
     }

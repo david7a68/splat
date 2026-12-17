@@ -681,7 +681,16 @@ fn world_search_filters_layout() {
                 shell.settle();
                 shell.expect_unclipped(&count(2));
                 shell.expect_no_target("Clear filters", "only one fact is selected");
-                shell.click("Remove filter Type: NPC");
+                shell.click_through(&[
+                    "Remove filter Type: NPC",
+                    "Filter notes",
+                    "Remove filter type:npc",
+                ]);
+                shell.settle();
+                assert!(
+                    shell.read_app(|app| app.world_page.search() == "reliquary"),
+                    "clicking the typed filter keeps the search words"
+                );
                 shell.click_through(&["Clear world search", "Filter notes", "In place…"]);
                 let at = shell.expect_unclipped("Old Gate · Places").center();
                 shell.pointer_batch(vec![crate::gui::harness::pointer::hover(at)]);
@@ -7855,7 +7864,11 @@ fn world_continuity() {
         );
         shell.click("Add thread…");
         shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
-        shell.press("ctrl-s");
+        if width == 1200 {
+            shell.click("Save thread");
+        } else {
+            shell.press("ctrl-s");
+        }
         let added = "Complete Ira will take Esen to the beacon.";
         show(&mut shell, pilot);
         shell.expect_bounds(added, "a new thread appears on both entries");

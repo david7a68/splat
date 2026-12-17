@@ -23,7 +23,7 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{
-    BEST, Made, MadeFile, MadeKind, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
+    BEST, Made, MadeFile, MadeKind, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
@@ -218,6 +218,33 @@ fn commands(typed: &str, block: bool) -> Vec<Command> {
 fn starts_command(words: &str, caret: usize) -> bool {
     let mut before = slice(words, 0..caret).chars().rev();
     before.next() == Some('/') && before.next().is_none_or(char::is_whitespace)
+}
+
+/// The pending slash command immediately before this point.
+fn name_command(before: &str) -> Option<(usize, &str)> {
+    let (_, typed) = before.rsplit('\n').next()?.rsplit_once('/')?;
+    let start = before.len() - typed.len() - 1;
+    (!typed.is_empty() && starts_command(before, start + 1)).then_some((start, typed))
+}
+
+/// A menu choice has no caret. Only replace a single unambiguous command at
+/// a line end. Otherwise offer the name for copying and leave all words alone.
+fn saved_command(words: &str, definition: &'static WorldDefinition) -> Option<Range<usize>> {
+    let mut end = 0;
+    let mut found = None;
+    for line in words.split_inclusive('\n') {
+        end += line.len();
+        let to = end - (line.len() - line.trim_end().len());
+        if let Some((start, typed)) = name_command(&words[..to])
+            && Command::Create(definition).matches(typed)
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(start..to);
+        }
+    }
+    found
 }
 
 /// The words after `[[` while they can still be a name: one line, no `|`, `]]` or `[[`, not too
@@ -705,6 +732,55 @@ impl NoteState {
         self.links_open(stage, range, context, cx);
     }
 
+    pub(super) fn resume_name(
+        &mut self,
+        words: &str,
+        place: NamePlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.note.composing(window, cx) || self.note.read().source() != words {
+            return false;
+        }
+        match place {
+            NamePlace::Storyline(task) => {
+                self.note.program(window, cx, |model| model.jump_to(task.start));
+                self.note.reveal_caret(cx);
+                self.story_title(words, task, cx)
+            }
+            NamePlace::Command(definition) => {
+                let Some(range) = saved_command(words, definition) else {
+                    return false;
+                };
+                let model = self.note.read();
+                let Some(context) = model.link_context_for(&range) else {
+                    return false;
+                };
+                if model.link_around(range.clone()).is_some() {
+                    return false;
+                }
+                self.note.program(window, cx, |model| model.jump_to(range.end));
+                self.note.reveal_caret(cx);
+                let model = self.note.read();
+                if model.source() != words || !model.window().holds(range.start) {
+                    return false;
+                }
+                let range = model.stamp(model.byte(range.start)..model.byte(range.end));
+                self.links_open(
+                    Stage::Create {
+                        definition,
+                        summary: String::new(),
+                        task: String::new(),
+                    },
+                    range,
+                    context,
+                    cx,
+                );
+                true
+            }
+        }
+    }
+
     /// Promote exactly the task words the planner saw. The editor keeps the range
     /// stamped while the title field is open, just like a new note made via Ctrl+K.
     pub(super) fn story_title(
@@ -761,11 +837,7 @@ impl NoteState {
         {
             (Stage::Link, before.len() - typed.len() - 2)
         } else {
-            let (_, typed) = line.rsplit_once('/')?;
-            let start = before.len() - typed.len() - 1;
-            if typed.is_empty() || !starts_command(before, start + 1) {
-                return None;
-            }
+            let (start, typed) = name_command(before)?;
             let links = self.links_source(cx)?;
             let mut drafts = BUILTINS.iter().filter(|definition| {
                 Command::Create(definition).matches(typed)

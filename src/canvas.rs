@@ -87,13 +87,13 @@ struct Document {
 }
 
 impl Document {
-    fn read(root: &Path, path: &str) -> Result<(String, Self), String> {
+    fn source(root: &Path, path: &str) -> Result<String, String> {
         let file = crate::library::note_path(root, path)?;
-        let before =
-            fs::read_to_string(file).map_err(|error| FileFault::read(path, &error).message())?;
-        let document = serde_json::from_str(&before)
-            .map_err(|error| format!("Cannot read {path}. {error}"))?;
-        Ok((before, document))
+        fs::read_to_string(file).map_err(|error| FileFault::read(path, &error).message())
+    }
+
+    fn parse(path: &str, text: &str) -> Result<Self, String> {
+        serde_json::from_str(text).map_err(|error| format!("Cannot read {path}. {error}"))
     }
 
     fn text(&self) -> Result<String, String> {
@@ -130,7 +130,8 @@ pub(crate) fn rename_links(
     };
     for name in names {
         let path = format!("{FOLDER}/{name}.canvas");
-        let edit = Document::read(root, &path).and_then(|(before, mut document)| {
+        let edit = Document::source(root, &path).and_then(|before| {
+            let mut document = Document::parse(&path, &before)?;
             let mut changed = false;
             for node in &mut document.nodes {
                 if references(node, from, id) {
@@ -168,6 +169,34 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
         .collect()
 }
 
+/// Broken JSON can still contain intact file names. Decode each string with the
+/// JSON reader so escaped separators and Unicode count too. A broken string or
+/// a stray escape leaves the reference uncertain, so keep the note.
+fn may_reference(mut text: &str, file: &str, id: Uuid) -> bool {
+    loop {
+        let (plain, rest) = text.split_at(text.find('"').unwrap_or(text.len()));
+        if plain.contains(file)
+            || plain.contains('\\')
+            || plain
+                .split(['{', '}', '[', ']', ':', ','])
+                .any(|part| Uuid::parse_str(part.trim()).ok() == Some(id))
+        {
+            return true;
+        }
+        if rest.is_empty() {
+            return false;
+        }
+        let mut strings = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let Some(Ok(value)) = strings.next() else {
+            return true;
+        };
+        if value == file || Uuid::parse_str(&value).ok() == Some(id) {
+            return true;
+        }
+        text = &rest[strings.byte_offset()..];
+    }
+}
+
 /// A second reference blocks deletion. Only the single, unchanged placement
 /// added with this note may go back in the same batch as the note.
 pub(crate) fn check_removal(
@@ -179,7 +208,12 @@ pub(crate) fn check_removal(
 ) -> Result<Option<Change>, String> {
     let mut restore = None;
     for (path, _) in boards {
-        let (bytes, document) = Document::read(root, path)?;
+        let bytes = Document::source(root, path)?;
+        let document = match Document::parse(path, &bytes) {
+            Ok(document) => document,
+            Err(_) if !may_reference(&bytes, file, id) => continue,
+            Err(why) => return Err(why),
+        };
         let count = document
             .nodes
             .iter()
@@ -778,5 +812,31 @@ mod tests {
                 "Bridge.canvas should report {fault}, got {problem}"
             );
         }
+
+        let id = Uuid::new_v4();
+        let check = |text: &str| {
+            outside::write(&board.path, text).unwrap();
+            let boards = stamps(root.path()).unwrap();
+            check_removal(root.path(), "Places/Élan.md", id, &boards, None)
+        };
+        let by_id = format!(r#"{{"nodes":[{{"splatNoteId":"{id}"}}"#);
+        for (kind, text) in [
+            ("escaped path", r#"{"nodes":[{"file":"Places\/\u00c9lan.md"}"#),
+            ("note ID", by_id.as_str()),
+            ("unfinished string", r#"{"nodes":[{"file":"Places\/\u00"#),
+            ("unquoted path", r#"{"nodes":[{"file":Places/Élan.md}"#),
+        ] {
+            assert!(
+                check(text).is_err_and(|why| why.contains("Bridge.canvas")),
+                "{kind} on an unreadable board must keep the note"
+            );
+        }
+        assert!(
+            matches!(
+                check(r#"{"nodes":[{"file":"Places\/\u00c9tang.md"}"#),
+                Ok(None)
+            ),
+            "an unrelated broken board must allow removal"
+        );
     }
 }

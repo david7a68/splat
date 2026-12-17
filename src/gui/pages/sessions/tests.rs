@@ -3014,6 +3014,7 @@ fn recording_banner_priority() {
     shell.click("Back to recordings");
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
+    let second = shell.selected_session().unwrap();
     record(&mut shell);
     shell.expect_bounds("Retry Session 1", "the retry names its session");
     assert!(shell.has_text(|text| text.contains("Wait, then choose Retry Session 1.")));
@@ -3111,7 +3112,10 @@ fn recording_banner_priority() {
         "the retry must ask before sending anything"
     );
     shell.click("Not now");
-    assert!(shell.read_app(|app| app.sessions.recording()));
+    assert!(
+        shell.read_app(|app| app.sessions.recording()),
+        "declining replacement keeps the other session recording"
+    );
     shell.press("ctrl-shift-r");
     assert_eq!(
         std::fs::read_to_string(&summary).ok().as_deref(),
@@ -3151,6 +3155,33 @@ fn recording_banner_priority() {
     assert_eq!(
         std::fs::read_to_string(&summary).unwrap(),
         "Changed during confirmation."
+    );
+
+    // The other session has no summary. Its retry should complete without opening it.
+    let first = shell.selected_session().unwrap();
+    let pending = shell.update(|root, _, cx| {
+        let app = &mut root.app;
+        app.sessions.open(second);
+        app.sessions.simulate_job(crate::processing::Progress::Asking {
+            pass: crate::processing::Pass::Clean,
+            seconds: 9,
+        });
+        app.sessions
+            .simulate_job_end(Err(crate::processing::CANCELLED.into()));
+        let clip = app.sessions.gv_recording_rows(&app.processing, &app.timeline)[0]
+            .path
+            .clone();
+        app.sessions.open(first);
+        cx.notify();
+        crate::processing::summary_path(&clip)
+    });
+    shell.click("Retry Session 2");
+    assert!(
+        pending.is_file()
+            && !shell.has_target("Retry Session 2")
+            && shell.selected_session() == Some(first)
+            && std::fs::read_to_string(&summary).unwrap() == "Changed during confirmation.",
+        "retry finishes the other session’s clip and leaves the open one alone"
     );
 
     // The processing job outlives its session file. Closing still stops that job.
@@ -7368,10 +7399,13 @@ fn interrupted_entry_names() {
     };
     story(&mut shell);
     shell.type_text("The missing toll");
-    shell.update_app(|app| app.sessions.flush());
-    shell.advance_clock(std::time::Duration::from_secs(3));
-    shell.settle();
-    shell.update_app(|app| app.recovery.finish_writes(true));
+    let checkpoint = |shell: &mut Shell| {
+        shell.update_app(|app| app.sessions.flush());
+        shell.advance_clock(std::time::Duration::from_secs(3));
+        shell.settle();
+        shell.update_app(|app| app.recovery.finish_writes(true));
+    };
+    checkpoint(&mut shell);
     let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
     shell.click("Session");
     if !shell.has_target("Make storyline…") {
@@ -7392,6 +7426,18 @@ fn interrupted_entry_names() {
             && !dir.join("Storylines/The missing toll.md").exists(),
         "both names resume independently without creating either file"
     );
+    shell.press("escape");
+    let original = note_words(&mut shell);
+    checkpoint(&mut shell);
+    shell.click("Draft saved locally");
+    shell.click_starting("Location name · The Three Crows · ");
+    assert!(
+        shell.has_target("Location name")
+            && shell.has_text(|s| s.contains("The Three Crows"))
+            && !location.exists()
+            && note_words(&mut shell) == original,
+        "the menu restores the location name without submitting it"
+    );
     std::fs::create_dir_all(location.parent().unwrap()).unwrap();
     std::fs::write(&location, "Outside").unwrap();
     shell.press("enter");
@@ -7408,6 +7454,63 @@ fn interrupted_entry_names() {
             && !shell.has_text(|s| s.contains("The missing toll")),
         "Discard ends the interrupted task title"
     );
+
+    // Two tasks can have the same proposed title in the same session.
+    shell.press("escape");
+    let tasks = "- [ ] Cross the bridge. ^west\n- [ ] Follow the tide. ^east\n";
+    set_note(&mut shell, tasks);
+    for at in [9, tasks.find("tide").unwrap()] {
+        shell.update(|root, window, cx| page_note_handle(root).set_caret(at, window, cx));
+        shell.settle();
+        shell.click("Make storyline…");
+        shell.type_text("Salt road");
+        shell.press("escape");
+    }
+    checkpoint(&mut shell);
+    let moved = "- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. ^west\n";
+    load_note(&mut shell, moved);
+    shell.click("World");
+    shell.click("Draft saved locally");
+    let west = shell.target_starting("Storyline title · Salt road · ^west · ");
+    let east = shell.target_starting("Storyline title · Salt road · ^east · ");
+    assert_ne!(west, east);
+    shell.click(&west);
+    let file = dir.join("Storylines/Salt road.md");
+    assert!(
+        shell.page() == Page::Sessions
+            && shell.has_target("Storyline title")
+            && shell.has_text(|s| s.contains("Salt road"))
+            && note_words(&mut shell) == moved
+            && !file.exists(),
+        "the menu reopens the selected task after a move without saving"
+    );
+    shell.press("enter");
+    let updated = note_words(&mut shell);
+    assert!(
+        file.exists()
+            && updated.starts_with("- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. [[")
+            && updated.contains("Salt road]] ^west"),
+        "only Enter links the chosen task and keeps its block id"
+    );
+
+    let completed = updated.replacen("- [ ]", "- [x]", 1);
+    set_note(&mut shell, &completed);
+    checkpoint(&mut shell);
+    shell.click("Draft saved locally");
+    assert!(!shell.has_target(&west), "the submitted task left the menu");
+    shell.click(&east);
+    shell.settle();
+    assert!(
+        shell.has_target("Copy name") && !shell.has_target("Storyline title"),
+        "a completed task offers its saved name without a create action"
+    );
+    shell.click("Copy name");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Salt road"));
+    shell.press("escape");
+    assert_eq!(note_words(&mut shell), completed);
+    shell.click("Draft saved locally");
+    assert!(shell.has_target(&east), "copying leaves the other title available");
+    shell.press("escape");
 }
 
 /// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it
@@ -9776,6 +9879,19 @@ fn template_choices_keep_their_own_words() {
     assert_eq!(
         note_words(&mut shell).trim(),
         "# Session 1: The gate\n\n## At dusk\n\nLight the lamps."
+    );
+
+    // A title-only starter can also be used for a session.
+    shell.click("New session");
+    shell.type_text("The watch");
+    shell.click_through(&["Session template", "NPC"]);
+    assert!(shell.has_text(|line| line.contains("Start under “Rumours”")));
+    shell.click("Create session");
+    shell.type_text("A bell rings.");
+    assert_eq!(
+        note_words(&mut shell).trim(),
+        "# The watch\n\n## Rumours\n\nA bell rings.",
+        "the first words follow the previewed prompt below the title"
     );
 }
 

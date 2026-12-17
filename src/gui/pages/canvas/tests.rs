@@ -1068,6 +1068,17 @@ fn canvas_return_after_one_way_jump() {
         );
         shell.press("alt-right");
         shell.expect_unclipped("Card Bridge toll");
+
+        shell.press("alt-left");
+        shell.click("Open Fallow Reach in World");
+        let reading = shell.has_target("More actions for Fallow Reach");
+        shell.press("alt-left");
+        assert!(
+            reading
+                && shell.has_target("Card Fallow Reach")
+                && shell.read(|root| super::selected(root) == Some("reach")),
+            "Back restores the card opened in World after a jump. Session = {session}"
+        );
     }
 }
 
@@ -1120,6 +1131,9 @@ fn canvas_board_actions_keep_notes_and_drafts() {
     shell.choose_menu("More actions for Low water", "Rename canvas…");
     shell.replace_in("Canvas name", "High water");
     shell.press("enter");
+    shell.choose_menu("More actions for High water", "Rename canvas…");
+    shell.replace_in("Canvas name", "Half tide");
+    shell.press("escape");
     shell.click_starting("Undo rename");
     assert_eq!(
         fs::read(dir.join(BOARD)).unwrap(),
@@ -1127,6 +1141,12 @@ fn canvas_board_actions_keep_notes_and_drafts() {
         "Undo brings the original canvas back"
     );
     shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Half tide"),
+        "Undo rename keeps the next proposed name on this canvas"
+    );
     shell.replace_in("Canvas name", "High water");
     shell.press("enter");
     shell.choose_menu("Resume arrow", "Nearby?");

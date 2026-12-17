@@ -68,13 +68,13 @@ pub(super) fn render(
     let (panel, open) = root.app.sessions.gv_left_panel();
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
-    let temporary_list =
-        shown && panel == Panel::List && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let temporary_list = shown && panel == Panel::List && narrow;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
     // At a narrow width, two full-width views are easier to read than two
     // columns in which even a short sentence wraps four times.
-    let stacked = paired && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let stacked = paired && narrow;
     let left = if canvas {
         let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
         kit::EdgeColumn::new(

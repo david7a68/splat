@@ -284,9 +284,16 @@ pub fn link_label(link: &RollLink) -> &str {
 
 /// What a press on this number does, in words, for hover.
 pub fn hint(link: &RollLink) -> String {
-    let mut words = inline_hint(link);
+    with_mode_hint(link, inline_hint(link))
+}
+
+/// An action can arm a player’s attack without rolling its dice.
+pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
     if matches!(link, RollLink::D20 { .. }) {
-        words.push_str(" Right-click or Shift+F10 for more.");
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words.push_str("Right-click or Shift+F10 for more.");
     }
     words
 }

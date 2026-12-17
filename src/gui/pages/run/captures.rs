@@ -270,13 +270,15 @@ fn run_rolls() {
         run.amount().parse::<i64>().unwrap()
     });
     let pending = |shell: &mut Shell| {
-        shell.read_run(|run| (run.targets(), run.amount().to_owned(), run.save_caster()))
+        shell.read_run(|run| (run.targets(), run.page.halved().clone(), run.amount().to_owned(), run.save_caster()))
     };
     let ready = pending(&mut shell);
-    shell.press("c escape");
+    shell.press("c");
+    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions, "C opens Conditions during a save");
+    shell.press("escape");
     assert_eq!(
-        pending(&mut shell),
-        ready,
+        (shell.read_run(|run| run.page.panel()), pending(&mut shell)),
+        (Panel::Reference, ready),
         "leaving Conditions keeps the outstanding save"
     );
     shell.click("Half damage for Cinder Wolf 2");
@@ -342,6 +344,24 @@ fn run_rolls() {
     // 10: a roll made for a player, then the row's menu offers inspiration's reroll of each die.
     select(&mut shell, HERO);
     shell.click("id:run-sheet-pages-Actions");
+    let rule = on_run(&mut shell, |run| {
+        let rule = run.inspiration;
+        run.set_inspiration(Some(splat::content::inspiration::Inspiration::Advantage));
+        rule
+    });
+    let sword = shell.target_starting("Longsword");
+    shell.right_click(&sword);
+    let choice = "Roll with inspiration (advantage)";
+    shell.expect_unclipped(choice);
+    shell.capture("run-rolls__09a-sheet-modes__1200x800");
+    shell.click(choice);
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| (a.actor, a.inspired))),
+        Some((index(&mut shell, HERO), true)),
+        "the sheet menu arms the hero with inspiration"
+    );
+    shell.click("Stop");
+    on_run(&mut shell, |run| run.set_inspiration(rule));
     shell.click_starting("Longsword");
     shell.click(ATTACKER);
     shell.click("Roll for them");
@@ -542,6 +562,17 @@ fn run_rolls() {
     shell.click("Stop");
     select(&mut shell, PLAYER);
     open_lookup(&mut shell);
+    let dagger = shell.target_starting("Dagger");
+    shell.right_click(&dagger);
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("run-rolls__09c-compact-modes__960x640");
+    shell.click("Roll with disadvantage");
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| (a.actor, a.mode))),
+        Some((index(&mut shell, PLAYER), crate::rolls::Mode::Disadvantage)),
+        "the compact menu arms the player beside Lookup"
+    );
+    shell.click("Stop");
     shell.click_starting("Dagger");
     shell.click(ATTACKER);
     shell.expect_unclipped("Roll for them");

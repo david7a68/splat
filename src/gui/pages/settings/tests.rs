@@ -1264,6 +1264,7 @@ fn recording_tab() {
 #[test]
 fn recording_services_fit_the_page() {
     use crate::credentials::KeySlot;
+    use crate::processing::settings::view::Setting;
     let mut comparisons = Vec::new();
     for (w, h) in [
         (960, 640),
@@ -1424,6 +1425,12 @@ fn recording_services_fit_the_page() {
         shell.capture(&format!("settings-recording__08-saved-key__{w}x{h}"));
         shell.click("Speech model needed");
         shell.expect_unclipped("Speech model");
+        shell.insert_text("whisper");
+        assert!(
+            shell.read_app(|app| app.processing.setting(Setting::SpeechModel) == "whisper"),
+            "Speech model needed gives the model field the keyboard"
+        );
+        shell.press("ctrl-z");
         shell.type_in("Transcript and summary API key", "second");
         let unsaved = shell.shows_text("Replacement key not saved.")
             && !shell.shows_text("Saved on this computer.");

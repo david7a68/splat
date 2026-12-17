@@ -1714,6 +1714,28 @@ fn words_to_read(body: &str) -> String {
     super::without_empty_sections(&crate::timeline::checks::without_marks(body))
 }
 
+/// Travel marks leave line breaks intact. Count the original bytes before
+/// the retained line so marks and empty headings both stay in the draft.
+fn excerpt_source(body: &str, excerpt: &crate::lookup::panel_view::Excerpt) -> Option<usize> {
+    let words = timeline::checks::without_marks(body);
+    let mut selected = None;
+    let shown = super::read_sections(&words, |number, range| {
+        if range.contains(&excerpt.at) {
+            selected = Some((number, range.start));
+        }
+    });
+    if shown != excerpt.text.as_ref() {
+        return None;
+    }
+    let (number, start) = selected?;
+    let mut lines = body.split_inclusive('\n');
+    let before: usize = lines.by_ref().take(number).map(str::len).sum();
+    let line = lines.next()?;
+    // Only a trailing mark leaves the selected column unchanged.
+    let visible = shown.get(start..)?.lines().next()?;
+    line.starts_with(visible).then_some(before + (excerpt.at - start))
+}
+
 #[cfg(test)]
 fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
     links_for_event(body, book, None)
@@ -3163,9 +3185,8 @@ impl Sessions {
     }
 
     /// The link to a session's note, `[[Session 1]]`, as a Log line's stamp names it.
-    pub(super) fn link_to(&self, session: Uuid) -> Option<String> {
-        let note = self.notes.iter().find(|note| note.id == session)?;
-        Some(log_link(&note.link()))
+    pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {
+        self.gv_note_of(session).map(|note| log_link(&note.link()))
     }
 
     /// Resolve only the sessions that the readers need, using the shared index of note IDs.
@@ -3174,9 +3195,7 @@ impl Sessions {
             return;
         };
         for reader in readers {
-            reader.relink_log_sessions(campaign, self.notes_revision, |id| {
-                self.gv_note_of(id).map(|note| log_link(&note.link()))
-            });
+            reader.relink_log_sessions(campaign, self.notes_revision, |id| self.link_to(id));
         }
     }
 
@@ -9224,6 +9243,22 @@ mod tests {
         let rendered = crate::world::with_links(&raw, &Default::default());
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
+
+        let body = "## Ambush\n\n## Ambush\n\nWait at the ford.\n";
+        let excerpt = crate::lookup::panel_view::Excerpt {
+            text: words_to_read(body).into(),
+            at: "## ".len(),
+        };
+        assert_eq!(
+            excerpt_source(body, &excerpt),
+            body.rfind("Ambush"),
+            "the jump skips the empty heading with the same name"
+        );
+        assert_eq!(
+            excerpt_source("## Ambush\n\nA new plan.\n", &excerpt),
+            None,
+            "a changed passage cannot receive the old jump"
+        );
     }
 
     /// W14's one test for the session being played. Its callers are the Log stamp
@@ -9314,6 +9349,17 @@ mod tests {
             assert_eq!(sessions.played_session(), expected, "{case}");
             sessions.party_bar = None;
             if current.is_some() && played {
+                // Start with a cold index. Repeated draws share the first lookup.
+                sessions.ids.forget();
+                let scans = NOTE_SCANS.get();
+                for _ in 0..3 {
+                    assert_eq!(sessions.current_link(), link, "{case}: repeated Log stamp");
+                }
+                assert_eq!(
+                    NOTE_SCANS.get() - scans,
+                    1,
+                    "{case}: repeated Log stamps share one session index"
+                );
                 sessions.run_open = false;
                 sessions.follow_fight(&Book::default());
                 sessions.gv_stop_recording(&StateContext::new());

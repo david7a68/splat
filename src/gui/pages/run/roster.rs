@@ -241,12 +241,10 @@ fn half_mark(
     let c = colors();
     let p = &run.state().participants[index];
     let half = run.takes_half(index);
-    let action = if run.page.also().is_empty() && !half {
-        "Press for half the roll, rounded down"
-    } else if half {
+    let action = if half {
         "Half damage, rounded down. Press for full damage"
     } else {
-        "Full damage. Press for half damage, rounded down"
+        "Press for half damage, rounded down"
     };
     let key_hint = if run.page.lookup_open() { "" } else { " (H)" };
     let key = p.key.clone();

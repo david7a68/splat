@@ -842,11 +842,7 @@ impl TemplateText {
     fn new(source: String) -> Self {
         let body = body_of(&source);
         let found = headings(body);
-        let start = found
-            .iter()
-            .next()
-            .filter(|h| h.level == 1 && h.words.contains("{{title}}"))
-            .map_or(0, |h| h.lines.end);
+        let start = after_title(&found, |text| text.contains("{{title}}"));
         let prompt = first_prompt(&found, start);
         let mut sections = found.iter().filter(|h| h.lines.start >= start);
         let mut names = sections
@@ -1537,6 +1533,21 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     }
 }
 
+/// A template may use just the title as its first heading. Skip that line
+/// when choosing a prompt, even if all the sections under it are empty.
+fn after_title(found: &Headings<'_>, is_title: impl FnOnce(&str) -> bool) -> usize {
+    let body = found.body();
+    found
+        .iter()
+        .next()
+        .filter(|h| {
+            h.level == 1
+                && body[..h.lines.start].trim().is_empty()
+                && is_title(&body[h.text.clone()])
+        })
+        .map_or(0, |h| h.lines.end)
+}
+
 fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
     let plan = found.section(PLAN).map(|section| section.heading.start);
     empty_sections(found)
@@ -1549,7 +1560,10 @@ fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
 /// prompt. A custom template may have only prose, or just the session title.
 fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
     let body = found.body();
-    let start = body.len() - without_own_heading(body, note, campaign).len();
+    let start = template_header(body, note, campaign).map_or_else(
+        || after_title(found, |text| text == note.title.trim()),
+        |header| header.content,
+    );
     if let Some(prompt) = first_prompt(found, start) {
         return fresh_line_at(body, prompt.end);
     }
@@ -1673,12 +1687,18 @@ pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
+    read_sections(text, |_, _| {})
+}
+
+/// Report each retained line's source number and its byte range in the reader.
+/// Matching the text again could land on an identical heading omitted here.
+fn read_sections(text: &str, mut kept: impl FnMut(usize, Range<usize>)) -> String {
     let found = headings(text);
     let mut cut = empty_sections(&found).into_iter().peekable();
     let mut shown = String::with_capacity(text.len());
     let mut at = 0;
     let mut blank = true;
-    for line in text.split_inclusive('\n') {
+    for (number, line) in text.split_inclusive('\n').enumerate() {
         let start = at;
         at += line.len();
         while cut.peek().is_some_and(|range| range.end <= start) {
@@ -1691,7 +1711,9 @@ pub fn without_empty_sections(text: &str) -> String {
             continue;
         }
         if !(blank && is_blank) {
+            let from = shown.len();
             shown.push_str(line);
+            kept(number, from..shown.len());
             shown.push('\n');
         }
         blank = is_blank;

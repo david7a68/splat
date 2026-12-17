@@ -1,5 +1,6 @@
 use crate::encounter_run::SavedRunInfo;
 use splat_content::content::links::fold;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// The group IDs in tonight's note. Arrivals shares one version until the note or files change.
@@ -328,6 +329,13 @@ impl PlanNames {
 type SessionKey = (u32, Uuid);
 type SessionCounts<K> = std::collections::HashMap<String, std::collections::BTreeMap<K, usize>>;
 
+#[derive(Clone, Debug)]
+struct PlanSource {
+    number: u32,
+    file: PathBuf,
+    forms: std::sync::Arc<[PlanForm]>,
+}
+
 /// Which sessions plan each fight, kept for each session note: a note's fight lines
 /// (`PlanForm::may_plan`), by the folded names they link. The session folder puts a
 /// note's lines when its file changed and takes them out when the note goes (`put`, `keep_only`),
@@ -336,8 +344,8 @@ type SessionCounts<K> = std::collections::HashMap<String, std::collections::BTre
 /// none, and a task line counts only when it starts with the link to a fight or a group.
 #[derive(Clone, Debug, Default)]
 pub struct PlannedIn {
-    /// Each note's number and fight lines, as last put.
-    notes: std::collections::HashMap<Uuid, (u32, std::sync::Arc<[PlanForm]>)>,
+    /// A relative path distinguishes sessions that share a number.
+    notes: std::collections::HashMap<Uuid, PlanSource>,
     /// A name that a list line links, or that a task line starts with: its sessions, with the
     /// count of such lines.
     direct: SessionCounts<SessionKey>,
@@ -347,17 +355,33 @@ pub struct PlannedIn {
 
 impl PlannedIn {
     /// Note `note` (session `number`) holds the lines `forms` now. Whether that changed anything.
-    pub fn put(&mut self, note: Uuid, number: u32, forms: std::sync::Arc<[PlanForm]>) -> bool {
-        if self
-            .notes
-            .get(&note)
-            .is_some_and(|(was, lines)| *was == number && *lines == forms)
+    pub fn put(
+        &mut self,
+        note: Uuid,
+        number: u32,
+        file: &Path,
+        forms: std::sync::Arc<[PlanForm]>,
+    ) -> bool {
+        if let Some(was) = self.notes.get_mut(&note)
+            && was.number == number
+            && was.forms == forms
         {
-            return false;
+            if was.file == file {
+                return false;
+            }
+            was.file = file.to_owned();
+            return true;
         }
         self.take_out(note);
         self.count((number, note), &forms, 1);
-        self.notes.insert(note, (number, forms));
+        self.notes.insert(
+            note,
+            PlanSource {
+                number,
+                file: file.to_owned(),
+                forms,
+            },
+        );
         true
     }
 
@@ -378,8 +402,8 @@ impl PlannedIn {
     }
 
     fn take_out(&mut self, note: Uuid) {
-        if let Some((number, forms)) = self.notes.remove(&note) {
-            self.count((number, note), &forms, -1);
+        if let Some(source) = self.notes.remove(&note) {
+            self.count((source.number, note), &source.forms, -1);
         }
     }
 
@@ -465,7 +489,7 @@ impl PlannedIn {
         name: &str,
         path: &str,
         names: &PlanNames,
-    ) -> (Option<String>, Vec<(u32, Uuid)>) {
+    ) -> (Option<String>, Vec<(String, Uuid)>) {
         let id = fight.to_string();
         let stem = path
             .rsplit('/')
@@ -479,9 +503,26 @@ impl PlannedIn {
             .collect();
         links.sort_unstable();
         links.dedup();
-        let mut numbers: Vec<_> = links.iter().map(|(number, _)| *number).collect();
-        numbers.dedup();
-        (planned_words(&numbers), links)
+        let mut numbers = Vec::with_capacity(links.len());
+        let mut destinations = Vec::with_capacity(links.len());
+        for group in links.chunk_by(|a, b| a.0 == b.0) {
+            let number = group[0].0;
+            numbers.push(number);
+            for &(_, id) in group {
+                let label = if group.len() == 1 {
+                    format!("Session {number}")
+                } else {
+                    format!("Session {number} · {}", self.notes[&id].file.display())
+                };
+                destinations.push((label, id));
+            }
+        }
+        let words = if numbers.len() == destinations.len() {
+            planned_words(&numbers)
+        } else {
+            Some(format!("Planned in {} sessions", destinations.len()))
+        };
+        (words, destinations)
     }
 }
 

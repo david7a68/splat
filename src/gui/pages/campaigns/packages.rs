@@ -481,7 +481,7 @@ fn review_row(
                 line = line.child(
                     Button::quiet(("content-review-open", at), "Open in Library")
                         .density(Density::Read)
-                        .name(format!("Open {} in Library", row.name))
+                        .name(format!("Open {path} in Library"))
                         .blocked(root.app.library.page_locked())
                         .on_click(cx.listener(move |root, _, _, cx| {
                             let app = &mut root.app;

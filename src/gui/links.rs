@@ -14,11 +14,11 @@ use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
 use crate::world::{UnmakeError, WorldType};
-use gpui::{App, Context, WeakEntity};
-use kit::note_editor::{NpcAction, NpcCard};
+use gpui::{App, Context, ParentElement as _, WeakEntity, Window};
+use kit::note_editor::{NamePlace, NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
-use splat_content_ui::note_editor::history::BodyRevision;
+use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use splat_content_ui::npc_generator::Generated;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -48,14 +48,32 @@ type NameKey = (Host, WorldType, String);
 struct Drafts {
     cards: Rc<RefCell<BTreeMap<Host, Card>>>,
     names: Rc<RefCell<BTreeMap<NameKey, String>>>,
+    request: Rc<RefCell<Option<NameRequest>>>,
+}
+
+/// A menu choice lasts one draw. If no editor can take it, offer the original
+/// words without creating a note or guessing a new place for the link.
+enum NameRequest {
+    Open(NameKey),
+    Copy(NameKey, Option<kit::Copied<()>>),
+}
+
+fn task_line(task: &str) -> Option<(usize, &str)> {
+    let (prior, line) = task.split_once(' ')?;
+    Some((prior.parse().ok()?, line))
+}
+
+pub(super) struct HeldDraft {
+    pub host: Host,
+    pub label: String,
+    pub name: Option<(WorldType, String)>,
 }
 
 #[derive(Default)]
 pub(crate) struct EditorDrafts(BTreeMap<Uuid, Drafts>, splat_content::recovery::Editor);
 
 impl EditorDrafts {
-    pub(crate) fn held(&self, campaign: Uuid) -> Vec<(Host, &'static str, String)> {
-        use splat_content::recovery::key;
+    pub(super) fn held(&self, campaign: Uuid) -> Vec<HeldDraft> {
         let Some(local) = self.0.get(&campaign) else {
             return Vec::new();
         };
@@ -63,18 +81,40 @@ impl EditorDrafts {
         let npcs = cards.iter().filter_map(|(host, card)| {
             let Card::Held(card) = card else { return None };
             let npc = card.draft.borrow();
-            Some((
-                host.clone(),
-                key::SLASH_NPCS,
-                format!("NPC · {}", npc.current().name),
-            ))
+            Some(HeldDraft {
+                host: host.clone(),
+                label: format!("NPC · {}", npc.current().name),
+                name: None,
+            })
         });
         let names = local.names.borrow();
-        npcs.chain(names.iter().map(|((host, kind, _), name)| {
-            let label = kind.definition().map_or("Note name", |def| def.prompt);
-            (host.clone(), key::ENTRY_NAMES, format!("{label} · {name}"))
+        npcs.chain(names.iter().map(|((host, kind, task), name)| {
+            let prompt = kind.definition().map_or("Note name", |def| def.prompt);
+            let mut label = format!("{prompt} · {name}");
+            if let Some((prior, line)) = task_line(task) {
+                let text = line.split_once("] ").map_or(line, |(_, text)| text);
+                label.push_str(&format!(" · {text}"));
+                if prior > 0 {
+                    label.push_str(&format!(" ({})", prior.saturating_add(1)));
+                }
+            } else if !task.is_empty() {
+                label.push_str(&format!(" · {task}"));
+            }
+            HeldDraft {
+                host: host.clone(),
+                label,
+                name: Some((kind.clone(), task.clone())),
+            }
         }))
         .collect()
+    }
+
+    pub(super) fn request_name(&self, campaign: Uuid, key: NameKey) {
+        if let Some(local) = self.0.get(&campaign)
+            && local.names.borrow().contains_key(&key)
+        {
+            local.request.replace(Some(NameRequest::Open(key)));
+        }
     }
 
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
@@ -113,6 +153,90 @@ impl EditorDrafts {
             .collect();
         draft.changes(drafts, !held.is_empty(), || held);
     }
+}
+
+/// Look up the task only on a menu choice. A block id follows edits and moves,
+/// but a duplicate is unsafe. Without an id, match the stored occurrence of
+/// the identical line. Apply the same eligibility checks as Make storyline.
+fn saved_task(snapshot: &Snapshot, task: &str) -> Option<std::ops::Range<usize>> {
+    let words = &snapshot.words;
+    let lines = words.split_inclusive('\n').scan(0, |start, line| {
+        let at = *start;
+        *start += line.len();
+        Some((at, line.trim_end()))
+    });
+    let at = if let Some((prior, saved)) = task_line(task) {
+        lines.filter(|(_, line)| *line == saved).nth(prior)?.0
+    } else {
+        let mut matches = lines.filter_map(|(at, line)| {
+            let id = splat_content_ui::note_draft::headings::block_id_start(line)?;
+            (&line[id..] == task).then_some(at)
+        });
+        let at = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        at
+    };
+    crate::sessions::thread_at(&snapshot.headings(), at)
+}
+
+/// The page draws its editors after the root assembles the page. Wait until
+/// that draw ends before deciding that the task, command or note is unavailable.
+pub(super) fn saved_name(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::AnyElement> {
+    let campaign = root.app.campaigns.active_id()?;
+    let local = root.pages.editor_drafts.0.get(&campaign)?;
+    let pending = &local.request;
+    let (name, copied) = match pending.borrow().as_ref()? {
+        NameRequest::Open(key) => {
+            let key = key.clone();
+            let pending = pending.clone();
+            window.on_next_frame(move |window, _| {
+                let mut request = pending.borrow_mut();
+                if matches!(request.as_ref(), Some(NameRequest::Open(current)) if *current == key) {
+                    *request = Some(NameRequest::Copy(key, None));
+                    window.refresh();
+                }
+            });
+            return None;
+        }
+        NameRequest::Copy(key, copied) => (
+            local.names.borrow().get(key)?.clone(),
+            copied.as_ref().and_then(kit::Copied::owner).is_some(),
+        ),
+    };
+    let close = pending.clone();
+    let escape = pending.clone();
+    let pending = pending.clone();
+    Some(
+        kit::Dialog::new("saved-entry-name", "Saved name")
+            .child(kit::help(
+                "Splat could not find where to put this link. You can copy the name. It stays in your drafts.",
+            ))
+            .child(kit::body_text(name.clone()))
+            .action(
+                kit::Button::secondary("close-saved-name", "Close").on_click(kit::clicked(cx, move |_| {
+                    close.take();
+                })),
+            )
+            .action(
+                kit::Button::primary("copy-saved-name", "Copy name").copied(copied)
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        if let Some(NameRequest::Copy(_, receipt)) = pending.borrow_mut().as_mut() {
+                            *receipt = Some(kit::Copied::write((), name.clone(), window, cx));
+                        }
+                    })),
+            )
+            .on_escape(move |window, _| {
+                escape.take();
+                window.refresh();
+            })
+            .present(window, cx),
+    )
 }
 
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
@@ -832,6 +956,30 @@ impl kit::LinkSource for CampaignLinks {
                 }),
             }),
         })
+    }
+
+    fn resume_name(&self, snapshot: &Snapshot, open: &mut dyn FnMut(NamePlace) -> bool) {
+        let Some((host, drafts)) = &self.owner else {
+            return;
+        };
+        let mut request = drafts.request.borrow_mut();
+        let Some(NameRequest::Open(key)) = request.as_ref() else {
+            return;
+        };
+        let (owner, kind, task) = key;
+        if owner != host || !drafts.names.borrow().contains_key(key) {
+            return;
+        }
+        let place = if task.is_empty() {
+            kind.definition().map(NamePlace::Command)
+        } else if *kind == WorldType::STORYLINE {
+            saved_task(snapshot, task).map(NamePlace::Storyline)
+        } else {
+            None
+        };
+        if place.is_some_and(open) {
+            *request = None;
+        }
     }
 
     fn entry_name(&self, kind: WorldType, task: &str) -> Option<String> {

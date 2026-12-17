@@ -312,7 +312,7 @@ fn status_slot(
             .sole_saved_form()
             .is_some_and(|form| form.unsaved(app))
         {
-            if state.word == "Saving draft" {
+            if app.recovery.slow_write() {
                 information = information.child(kit::status(&status).pl(XS));
             } else {
                 information =

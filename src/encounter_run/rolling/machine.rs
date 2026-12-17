@@ -75,7 +75,7 @@ pub(in crate::encounter_run) enum Move<'a> {
         total: i64,
         kinds: &'a [(i64, Option<String>)],
     },
-    LoneHalf,
+    SaveAmount(i64),
     Resume {
         armed: Armed,
         saves: BTreeMap<usize, TargetSave>,
@@ -278,7 +278,12 @@ impl Dock {
                     a.kinds = kinds.to_vec();
                 }
             }
-            Move::LoneHalf => dock.amount_source = AmountSource::Action,
+            Move::SaveAmount(amount) => {
+                // A change of targets or marks may refresh only our own roll.
+                if dock.amount_source == AmountSource::Action {
+                    dock.amount = amount.to_string();
+                }
+            }
             Move::Resume {
                 armed,
                 saves,

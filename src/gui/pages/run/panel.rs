@@ -761,7 +761,7 @@ fn sheet(
         roller: Some(index),
         actions: (page == 1).then(|| {
             let spells = crate::gui::pages::party::sheet::entries(root, record, 2);
-            tile_list(run, index, &spells, cx)
+            tile_list(run, index, &spells)
         }),
     };
     column
@@ -777,7 +777,6 @@ fn tile_list(
     run: &Run,
     index: usize,
     spells: &[splat_party::party::SheetEntry],
-    cx: &mut Context<SplatRoot>,
 ) -> (usize, AnyElement) {
     let c = colors();
     let chips = run.chips(index);
@@ -801,6 +800,7 @@ fn tile_list(
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let style = kit::action_tile::appearance(marked);
+        let ask = chip_ask(&chip, index, &name);
         let tile = div()
             .id(id.clone())
             .role(gpui::Role::Button)
@@ -833,7 +833,14 @@ fn tile_list(
             )
             .child(kit::secondary_text(detail.clone()))
             .children(facts.clone().map(kit::secondary_text))
-            .on_click(chip_click(cx, &chip, index, &name));
+            .on_click(kit::roll_link::press(ask.clone(), None));
+        let tile = kit::roll_link::modes(
+            tile.relative(),
+            id.clone(),
+            ask,
+            None,
+            run.can_buy_advantage(index),
+        );
         let tile = kit::target(tile, chip.label);
         let name = rolls::link_label(&chip.link);
         column = if let Some(display) = spell_for[at] {
@@ -845,11 +852,14 @@ fn tile_list(
                 kit::spell::Preview {
                     action: kit::spell::Action::Target,
                     roll: Some(detail),
-                    hint: String::new(),
+                    hint: rolls::with_mode_hint(&chip.link, String::new()),
                 },
             ))
         } else {
-            let tile = kit::WithTooltip::with_tooltip(tile, chip.text);
+            let tile = kit::WithTooltip::with_tooltip(
+                tile,
+                rolls::with_mode_hint(&chip.link, chip.text),
+            );
             column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
         };
     }
@@ -869,32 +879,17 @@ fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
     }
 }
 
-/// A sheet action uses the actor and spell occurrence of the tile or compact chip that was pressed.
-fn chip_click(
-    cx: &mut Context<SplatRoot>,
-    chip: &rolls::Chip,
-    row: usize,
-    entry: &str,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let link = chip.link.clone();
-    let occurrence = chip.spell_occurrence;
-    let entry = entry.to_owned();
-    cx.listener(move |root, event: &ClickEvent, window, cx| {
-        kit::link_card::followed(window, cx);
-        let keys = event.modifiers();
-        if let Some(run) = root.app.encounters.run_mut() {
-            run.roll_link(Ask {
-                intent: rolls::Intent::Action,
-                mode: Mode::from_held(&link, keys.shift, keys.secondary(cx)),
-                link: link.clone(),
-                occurrence,
-                roller: Some(row),
-                entry: rolls::RollSource::text(&entry),
-                inspired: false,
-            });
-        }
-        cx.notify();
-    })
+/// Capture the participant and spell occurrence before a different reader draws.
+fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
+    Ask {
+        roller: Some(row),
+        ..Ask::action(
+            None,
+            &rolls::RollSource::text(entry),
+            chip.link.clone(),
+            chip.spell_occurrence,
+        )
+    }
 }
 
 /// A roll has the same place on a sheet and a stat block. Save hints have two
@@ -1019,8 +1014,12 @@ pub(super) fn compact_actions(
             .actions
             .iter()
             .any(|(_, action)| *action == rolls::ArmedAction::RollForThem);
-        if (armed.actions.len() == 1 || player_target) && run.hit_offer().is_none() {
-            let hint = if !run.amount().trim().is_empty() {
+        let has_amount = !run.amount().trim().is_empty();
+        if (armed.actions.len() == 1 || player_target)
+            && run.hit_offer().is_none()
+            && !(has_amount && run.save_caster().is_some())
+        {
+            let hint = if has_amount {
                 "Enter applies Amount."
             } else if player_target {
                 "Type the damage."
@@ -1115,21 +1114,18 @@ pub(super) fn compact_actions(
         }
     }
     for (at, chip) in chips.iter().take(shown).enumerate() {
-        // Framed: a press rolls.
-        line = line.child(
-            action(
-                ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into()),
-                chip,
-            )
-            .hint(chip.text.clone())
-            .on_click(chip_click(cx, chip, row, &actor.name)),
-        );
+        let id = ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into());
+        line = line.child(kit::roll_link::button(
+            action(id, chip).hint(rolls::with_mode_hint(&chip.link, chip.text.clone())),
+            chip_ask(chip, row, &actor.name),
+            run.can_buy_advantage(row),
+        ));
     }
     if shown < chips.len() {
         let mut menu = kit::MenuButton::new(("run-compact-menu", row), more(chips.len() - shown));
         for (at, chip) in chips.iter().enumerate().skip(shown) {
             let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
-                .on_click(chip_click(cx, chip, row, &actor.name));
+                .on_click(kit::roll_link::press(chip_ask(chip, row, &actor.name), None));
             if at < 9 {
                 item = item.key(format!("Ctrl+{}", at + 1));
             }

@@ -335,8 +335,9 @@ pub struct Removal {
     /// This removal's own identity: a new removal, even of the same event, has another.
     action: u64,
     index: usize,
-    /// The event that was before it, which it goes back after.
+    /// Its predecessor in story order, including rows waiting for Undo.
     after: Option<String>,
+    /// The next visible row, in case an outside edit removes the predecessor.
     before: Option<String>,
     event: Event,
     /// Its name where it was.
@@ -2836,12 +2837,34 @@ impl Book {
         self.remove_linked(id, Vec::new(), false);
     }
 
+    /// A gap can hold several deleted neighbours. On Delete follow them forward to
+    /// remember the immediate predecessor. On Undo follow them back to a visible row.
+    /// A refused Undo can still have a result after sync put the row back.
+    fn through_removed<'a>(
+        &'a self,
+        mut at: Option<&'a str>,
+        link: impl Fn(&'a Removal) -> (Option<&'a str>, Option<&'a str>),
+    ) -> Option<&'a str> {
+        let mut links: std::collections::HashMap<_, _> = self
+            .removals()
+            .filter(|gone| self.position(&gone.event.id).is_none())
+            .map(link)
+            .collect();
+        while let Some(next) = links.remove(&at) {
+            at = next;
+        }
+        at
+    }
+
     pub fn remove_linked(&mut self, id: &str, mentions: Vec<(Uuid, String)>, reopen: bool) {
-        if let Some(index) = self.events.iter().position(|event| event.id == id) {
-            let label = self.events[index].label(day_numbers(&self.events)[index]);
-            let after = index
-                .checked_sub(1)
-                .map(|before| self.events[before].id.clone());
+        if let Some(index) = self.position(id) {
+            let label = self.events[index].label(self.shape().days()[index]);
+            let previous = index.checked_sub(1).map(|at| self.events[at].id.as_str());
+            let after = self
+                .through_removed(previous, |gone| {
+                    (gone.after.as_deref(), Some(gone.event.id.as_str()))
+                })
+                .map(str::to_owned);
             let event = self.events.remove(index);
             self.touch();
             let removal = Removal {
@@ -2901,31 +2924,17 @@ impl Book {
             .undo_or_refuse(ticket, |_| Self::can_put_back(current))
             .ok()?;
         removal.row.restore(self, &id);
-        let at = match &removal.after {
+        let previous = self.through_removed(removal.after.as_deref(), |gone| {
+            (Some(gone.event.id.as_str()), gone.after.as_deref())
+        });
+        let at = match previous {
             None => 0,
             Some(after) => self
-                .events
-                .iter()
-                .position(|event| event.id == *after)
+                .position(after)
                 .map(|at| at + 1)
-                .or_else(|| {
-                    removal
-                        .before
-                        .as_deref()
-                        .and_then(|next| self.position(next))
-                })
+                .or_else(|| removal.before.as_deref().and_then(|next| self.position(next)))
                 .unwrap_or_else(|| removal.index.min(self.events.len())),
         };
-        // A later deletion in the same gap can once again follow this event.
-        self.results.removal.source_changed(|later| {
-            if later.file == removal.file
-                && later.action > removal.action
-                && later.after == removal.after
-            {
-                later.after = Some(id.clone());
-            }
-            true
-        });
         self.events.insert(at, removal.event);
         self.touch();
         Some(id)
@@ -5117,6 +5126,35 @@ mod tests {
             before,
             "both rows return in order"
         );
+
+        // Of five rows, delete the middle one and then both its neighbours.
+        // Restoring any one of them must leave room for either of the others.
+        saved.add(Kind::Travel, two);
+        saved.add(Kind::Travel, two);
+        saved.save();
+        let order = saved.story_order();
+        let original = fs::read(&path).unwrap();
+        for restore in [[2, 1, 3], [3, 2, 1], [1, 3, 2]] {
+            for at in [2, 1, 3] {
+                saved.remove(&order[at]);
+            }
+            saved.save();
+            for at in restore {
+                let ticket = saved
+                    .results
+                    .removal
+                    .get(&saved.of_event(&order[at]))
+                    .unwrap()
+                    .ticket_for_caller_test();
+                saved.undo_remove(ticket);
+                saved.save();
+            }
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                original,
+                "Undo restores story order across deleted neighbours: {restore:?}"
+            );
+        }
 
         // A second removal before the first Undo reaches disk must still own the original.
         let text =

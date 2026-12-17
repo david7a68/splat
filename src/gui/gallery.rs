@@ -733,6 +733,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         }),
         None,
     );
+    let dagger = splat::content::dice_text::RollLink::d20(
+        splat::content::dice_text::D20::Attack,
+        5,
+        "Dagger",
+    );
     let lists = div()
         .w(px(200.0))
         .flex_none()
@@ -783,6 +788,16 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .score("16"),
                 ),
         )
+        .child(kit::roll_link::button(
+            kit::Button::secondary("g-attack", "Dagger +5").hint(crate::rolls::hint(&dagger)),
+            crate::rolls::Ask::action(
+                None,
+                &crate::rolls::RollSource::text("Scout"),
+                dagger,
+                None,
+            ),
+            false,
+        ))
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
         .child(kit::text(Type::Heading, c.text, "Level 6").mb(theme::XS))
         .child(spell)

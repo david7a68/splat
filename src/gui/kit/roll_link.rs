@@ -175,9 +175,22 @@ pub(crate) fn bind(
     keyboard: Option<gpui::FocusHandle>,
     ctx: Option<&StateContext>,
 ) -> gpui::Stateful<gpui::Div> {
-    let click = ask.clone();
-    let control = keyboard.clone();
-    let element = element.on_click(move |_, window, cx| {
+    let element = element.on_click(press(ask.clone(), keyboard.clone()));
+    modes(
+        element.relative(),
+        owner,
+        ask,
+        keyboard,
+        ctx.is_some_and(rolls::inspired),
+    )
+}
+
+/// The ordinary press on a roll, including a choice in an overflow menu.
+pub(crate) fn press(
+    click: rolls::Ask,
+    control: Option<gpui::FocusHandle>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
         super::link_card::followed(window, cx);
         if let Some(host) = cx.try_global::<Host>() {
             if let Some(key) = &control {
@@ -189,25 +202,33 @@ pub(crate) fn bind(
             ask.send(&host.0);
             window.refresh();
         }
-    });
-    if !matches!(ask.link, RollLink::D20 { .. }) {
-        return element;
     }
-    modes(element.relative(), owner, ask, keyboard, ctx)
 }
 
-/// Inline links already own their primary press and absolute position.
-pub(super) fn modes(
-    element: gpui::Stateful<gpui::Div>,
+/// The button retains its own Tab stop and press. Anchor the menu outside its clipped label.
+pub(crate) fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> gpui::Div {
+    let owner = button.element_id().clone();
+    let button = button.on_click(press(ask.clone(), None));
+    let host = super::v_flex().relative().flex_none().child(button);
+    modes(host, owner, ask, None, inspired)
+}
+
+/// Inline links own their primary press and position. Live actions also know
+/// whether their participant can spend inspiration while Lookup is drawn.
+pub(crate) fn modes<E: InteractiveElement + ParentElement>(
+    element: E,
     owner: ElementId,
     ask: rolls::Ask,
     keyboard: Option<gpui::FocusHandle>,
-    ctx: Option<&StateContext>,
-) -> gpui::Stateful<gpui::Div> {
+    inspired: bool,
+) -> E {
+    if !matches!(ask.link, RollLink::D20 { .. }) {
+        return element;
+    }
     let id = ElementId::NamedChild(std::sync::Arc::new(owner), "roll-modes".into());
     let pointer = id.clone();
     let keys = id.clone();
-    let inspired = ask.roller.is_some() && ctx.is_some_and(rolls::inspired);
+    let inspired = ask.roller.is_some() && inspired;
     element
         .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
             super::menu::open_popup(pointer.clone(), window, cx);

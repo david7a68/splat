@@ -137,15 +137,7 @@ impl Splat {
                 }),
             ));
         }
-        for (grid, field, work) in pages.screen.draft_fields(campaign) {
-            let name = self
-                .screen
-                .screen()
-                .ok()
-                .and_then(|screen| screen.grids().iter().find(|item| &item.id == grid))
-                .map_or(grid.0.as_str(), |item| item.name.as_str());
-            rows.push((format!("DM screen · {name} · {field}"), work));
-        }
+        rows.extend(pages.screen.draft_fields(campaign, &self.screen));
         let index = self.lookup.index();
         let entry_name = |id| {
             index.as_ref().and_then(|index| {
@@ -171,7 +163,10 @@ impl Splat {
                 }),
             ));
         }
-        for (host, key, draft) in pages.editor_drafts.held(campaign) {
+        for held in pages.editor_drafts.held(campaign) {
+            let host = held.host;
+            let draft = held.label;
+            let key = if held.name.is_some() { key::ENTRY_NAMES } else { key::SLASH_NPCS };
             let (place, name) = match &host {
                 Host::Session(id) => ("Session", id.map(&mut session_name).unwrap_or_default()),
                 Host::Template(path) => (
@@ -206,6 +201,14 @@ impl Splat {
                 label,
                 CloseWork::local(place, key, move |root| {
                     let app = &mut root.app;
+                    if let Some((kind, task)) = &held.name {
+                        root.pages.editor_drafts.request_name(
+                            campaign,
+                            (host.clone(), kind.clone(), task.clone()),
+                        );
+                        app.lookup.close();
+                        app.sessions.notes_open = false;
+                    }
                     app.page = match &host {
                         Host::Session(id) => {
                             if let Some(id) = id {

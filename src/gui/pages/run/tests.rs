@@ -282,6 +282,8 @@ fn encounter_run_live() {
         "Space adds the row, H halves it"
     );
     shell.press("9 c down space");
+    let owner = participant(&mut shell, &row_name).shown_name();
+    assert!(shell.shows_text(&format!("Conditions for {owner}")), "the heading names the keyboard row");
     let deafened = participant(&mut shell, &row_name)
         .conditions
         .iter()
@@ -330,9 +332,9 @@ fn encounter_run_live() {
     };
     let (on, here) = row_state(&mut shell);
     shell.press("shift-c");
-    assert_eq!(row_state(&mut shell), (!on, here));
+    assert_eq!(row_state(&mut shell), (!on, here), "Shift+C changes the keyboard row");
     shell.press("shift-c shift-a");
-    assert_eq!(row_state(&mut shell), (on, !here));
+    assert_eq!(row_state(&mut shell), (on, !here), "Shift+A changes the keyboard row");
     shell.press("shift-a");
     assert_eq!(row_state(&mut shell), (on, here));
     shell.click("Ember Cultist");
@@ -2968,11 +2970,21 @@ fn run_correct_sync_editor() {
     shell.press("escape");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
     crate::gui::pages::party::tests::tab_to_entry(&mut shell, &attack.label);
+    shell.press("shift-f10");
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.press("escape");
+    assert!(
+        shell.read_run(|run| run.armed().is_none()),
+        "closing the sheet menu leaves the attack idle"
+    );
     shell.press("space");
-    assert!(shell.read_run(|run| {
-        run.armed_view()
-            .is_some_and(|view| view.link == attack.link)
-    }));
+    assert!(
+        shell.read_run(|run| {
+            run.armed_view()
+                .is_some_and(|view| view.link == attack.link)
+        }),
+        "Space still arms the focused sheet attack after Escape"
+    );
     shell.capture("party-from-run__03-attack-armed__1200x1600");
     shell.press("escape");
     shell.click("id:run-sheet-pages-Overview");

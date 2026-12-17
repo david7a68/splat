@@ -1184,6 +1184,10 @@ fn trackers_at_the_smallest_window() {
     expect_focus(&mut shell, "Roll Rival Track");
     shell.press("enter");
     assert!(shell.has_text(|words| words.starts_with("Old Guard: ")));
+    assert!(
+        shell.has_text(|words| words.starts_with("Keyring: ")),
+        "Enter rolls for the next rival"
+    );
     shell.capture("trackers__04-rolled__960x640");
     // The control and its place also survive a switch well below the first notice.
     press_in_view(&mut shell, "Crowd loves it");
