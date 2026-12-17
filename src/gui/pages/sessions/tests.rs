@@ -3905,22 +3905,18 @@ fn list_toggle_key_and_button() {
             && shows(&mut shell, &twin("Session 70 (copy).md")),
         "#1092: two notes with one label and date each show their file"
     );
-    // #1092: a frame where nothing changed makes no list, and makes only the rows in view: the
-    // rows of ten more frames, over a settled run of the same frames.
-    let made = |shell: &mut Shell, frames: u32| {
-        crate::sessions::page::gpui_facade::LIST_MADE.with(|made| made.set((0, 0)));
-        shell.frame_cost(frames);
-        crate::sessions::page::gpui_facade::LIST_MADE.with(std::cell::Cell::get)
-    };
-    let (one, eleven) = (made(&mut shell, 1), made(&mut shell, 11));
+    // #1092: a frame where nothing changed makes no list and only the rows in view.
+    let made = &crate::sessions::page::gpui_facade::LIST_MADE;
+    made.set((0, 0));
+    let (before, after) = shell.sample_frames(10, || made.get());
     let list = shell.bounds("id:session-list-keys").expect("the list");
     let in_view = (f32::from(list.size.height) / 44.0).ceil() as usize + 1;
     assert_eq!(
-        (one.0, eleven.0),
+        (before.0, after.0),
         (0, 0),
         "a quiet frame makes no list model"
     );
-    let per_frame = (eleven.1 - one.1) / 10;
+    let per_frame = (after.1 - before.1) / 10;
     assert!(
         per_frame > 0 && per_frame <= in_view && in_view < 30,
         "a quiet frame makes the rows in view ({per_frame} rows, {in_view} fit), not all 63"

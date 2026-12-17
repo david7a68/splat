@@ -1650,15 +1650,26 @@ impl Shell {
         );
     }
 
-    /// The mean time of `frames` whole frames with nothing changed (the root's render, layout,
-    /// prepaint and paint): what a frame costs while the DM only looks.
-    pub(crate) fn frame_cost(&mut self, frames: u32) -> Duration {
+    /// Settling can draw extra frames. Take both samples around exactly the requested draws.
+    pub(crate) fn sample_frames<T>(&mut self, frames: u32, sample: impl Fn() -> T) -> (T, T) {
         self.settle();
-        let started = std::time::Instant::now();
+        let before = sample();
         for _ in 0..frames {
             self.draw();
         }
-        started.elapsed() / frames.max(1)
+        (before, sample())
+    }
+
+    pub(crate) fn frame_work(&mut self, frames: u32, count: impl Fn() -> usize) -> usize {
+        let (before, after) = self.sample_frames(frames, count);
+        after - before
+    }
+
+    /// The mean time of `frames` whole frames with nothing changed (the root's render, layout,
+    /// prepaint and paint): what a frame costs while the DM only looks.
+    pub(crate) fn frame_cost(&mut self, frames: u32) -> Duration {
+        let (start, end) = self.sample_frames(frames, std::time::Instant::now);
+        (end - start) / frames.max(1)
     }
 
     pub(crate) fn index_generation(&mut self) -> Option<u64> {

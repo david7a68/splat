@@ -3748,13 +3748,7 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
             }));
             cx.notify();
         });
-        // `frame_cost` settles first: the difference of two runs is 20 frames.
-        let before = calls.get();
-        shell.frame_cost(10);
-        let ten = calls.get() - before;
-        shell.frame_cost(30);
-        let thirty = calls.get() - before - ten;
-        let per_frame = (thirty - ten) / 20;
+        let per_frame = shell.frame_work(20, || calls.get()) / 20;
         let in_view = super::kit::probe::find_all("quiet row").len();
         assert!(in_view > 5, "the column shows rows: {in_view}");
         assert_eq!(
@@ -3801,14 +3795,8 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
         }));
         cx.notify();
     });
-    // `frame_cost` settles first: the difference of two runs is 20 frames.
     let per_frame = |shell: &mut Shell| {
-        let count = || super::kit::messages::MADE.with(std::cell::Cell::get);
-        let before = count();
-        shell.frame_cost(10);
-        let ten = count() - before;
-        shell.frame_cost(30);
-        (count() - before - 2 * ten) / 20
+        shell.frame_work(20, || super::kit::messages::MADE.with(std::cell::Cell::get)) / 20
     };
     let shows = |words: &str| !super::kit::probe::find_all(words).is_empty();
     let closed = per_frame(&mut shell);

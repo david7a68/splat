@@ -8160,14 +8160,8 @@ fn a_quiet_frame_does_nothing() {
                 crate::gui::kit::markdown::ROWS_MEASURED.get(),
             )
         };
-        let frames = |shell: &mut Shell, frames: u32| {
-            let before = counts();
-            shell.frame_cost(frames);
-            let after = counts();
-            (after.0 - before.0, after.1 - before.1)
-        };
-        let (two, one) = (frames(shell, 2), frames(shell, 1));
-        let quiet = (two.0 - one.0, two.1 - one.1);
+        let (before, after) = shell.sample_frames(1, counts);
+        let quiet = (after.0 - before.0, after.1 - before.1);
         let placed = crate::gui::kit::markdown::LAST_PLACED
             .with(|last| last.borrow().as_ref().map(|placed| placed.rows.len()))
             .expect("the note was placed");
@@ -10012,13 +10006,7 @@ fn a_hold_over_a_long_table(shell: &mut Shell) {
         shell.mouse(Move, to, Default::default());
         assert!(shell.inspect(|cx| pair.note.model(cx, |m| m.holding())));
         let count = || super::TINT_VISITS.get();
-        let before = count();
-        shell.frame_cost(2);
-        let two = count() - before;
-        let before = count();
-        shell.frame_cost(1);
-        let one = count() - before;
-        counts.push(two - one);
+        counts.push(shell.frame_work(1, count));
         shell.mouse(Up, to, Default::default());
         let before = count();
         shell.frame_cost(2);
@@ -10093,15 +10081,7 @@ fn a_long_range_tints_only_built_rows(shell: &mut Shell) {
     shell.mouse(Move, to, gpui::Modifiers::shift());
     let before = pair.note_selection(shell);
     assert!(before.start == 0 && before.end >= 100_000, "{before:?}");
-    let measure = |shell: &mut Shell| {
-        let count = || super::TINT_VISITS.get();
-        let before = count();
-        shell.frame_cost(2);
-        let two = count() - before;
-        let before = count();
-        shell.frame_cost(1);
-        two - (count() - before)
-    };
+    let measure = |shell: &mut Shell| shell.frame_work(1, || super::TINT_VISITS.get());
     let held = measure(shell);
     assert!(held > 0 && held < 300, "{held} hits per still frame");
     shell.mouse(Up, to, gpui::Modifiers::shift());

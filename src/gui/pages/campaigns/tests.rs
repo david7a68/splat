@@ -1991,10 +1991,9 @@ fn packages_review_and_apply() {
     assert_eq!((rows.len(), apply.as_str()), (17, "Apply 16 changes"));
     let wordings = || crate::campaign_content::view::REVIEW_WORDINGS.get();
     let built = || super::packages::REVIEW_ROWS_BUILT.get();
-    let (worded, made) = (wordings(), built());
-    shell.frame_cost(5);
+    let worded = wordings();
+    let per_frame = shell.frame_work(5, built) / 5;
     assert_eq!(wordings(), worded, "quiet frames word no row");
-    let per_frame = (built() - made) / 5;
     assert!(
         per_frame > 0 && per_frame < rows.len(),
         "a frame builds only the rows in view: {per_frame} of {}",

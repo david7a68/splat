@@ -243,10 +243,8 @@ fn encounter_list() {
     // A quiet frame of the ledger makes only the blocks in view, measures no row, lists no
     // block and makes no session link, at 600 rows and at 1,200 (after the renames below).
     let quiet = |shell: &mut Shell| {
-        shell.settle();
-        work();
-        shell.frame_cost(1);
-        work()
+        // Reading the counters resets them.
+        shell.sample_frames(2, work).1
     };
     shell.press("escape");
     let small_frame = quiet(&mut shell);
@@ -1199,10 +1197,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // draws, for its line, and no more: two removals cost twice what one does, never a search
     // of the others for each.
     let looked = |shell: &mut Shell| {
-        shell.settle();
-        let before = crate::design::results::projection_work().looked;
-        shell.frame_cost(5);
-        crate::design::results::projection_work().looked - before
+        shell.frame_work(6, || crate::design::results::projection_work().looked)
     };
     let one = looked(&mut shell);
     // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
