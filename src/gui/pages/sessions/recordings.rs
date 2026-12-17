@@ -42,8 +42,10 @@ pub(super) fn preview_button(
         .density(Density::Read)
         .fit()
         .on_click(kit::clicked(cx, move |root| {
-            let app = &root.app;
-            let (_, words) = app.sessions.processing_context(session, &app.timeline);
+            let app = &mut root.app;
+            let Some((_, words)) = app.sessions.processing_context(session, &app.timeline) else {
+                return;
+            };
             let source = if app.sessions.selected() == Some(session) {
                 "Current draft and events"
             } else {

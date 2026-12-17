@@ -7892,7 +7892,10 @@ the service address. Say processing can take several minutes and the DM can keep
 For Process and retries, name the raw transcript, any saved unchecked first pass and the recorded
 session’s details sent to the text service. Name the source of the notes. Preview notes and events
 shows the current draft for the selected session or the saved file for another session, with the
-same events and exclusion of Secrets and clues as processing. With a complete transcript, say audio is not sent
+same events and exclusion of Secrets and clues as processing. Check the session ID in the saved
+file each time the DM previews or processes it. If the file is missing, unreadable or belongs to
+another session, name the file, keep Retry available and send nothing.
+With a complete transcript, say audio is not sent
 again. Skip the speech service checks and key lookup for this job.
 With a partial transcript, name the remaining audio parts, starting with the first unsent part.
 With no transcript, describe sending the full audio. When the speech model accepts a prompt, disclose

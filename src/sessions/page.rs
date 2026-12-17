@@ -855,6 +855,7 @@ struct Retry {
     audio: processing::AudioPlan,
     summary: bool,
     label: String,
+    note_problem: Option<String>,
 }
 
 impl Retry {
@@ -862,6 +863,7 @@ impl Retry {
         Self {
             audio: processing::AudioPlan::read(&path),
             summary: processing::summary_path(&path).exists(),
+            note_problem: None,
             label: session.map_or_else(
                 || "Retry earlier session".to_owned(),
                 |session| format!("Retry {session}"),
@@ -4907,28 +4909,66 @@ impl Sessions {
         });
     }
 
-    /// The preview and the job use exactly the same source, including unsaved notes.
-    pub fn processing_context(&self, session: Uuid, book: &Book) -> (String, String) {
+    /// The preview and the job read the same source anew on each press. A retry can
+    /// be on another page, where the session footer cannot show the refusal.
+    pub fn processing_context(&mut self, session: Uuid, book: &Book) -> Option<(String, String)> {
+        let input = self.read_processing_context(session, book);
+        if let Some(retry) = self
+            .alerts
+            .iter_mut()
+            .filter(|alert| alert.session == session)
+            .find_map(|alert| alert.retry.as_mut())
+        {
+            retry.note_problem = input.as_ref().err().cloned();
+        }
+        if let Err(reason) = &input
+            && self.recordings_here(session)
+        {
+            self.say(Tone::Warning, reason.clone(), Some(session));
+        }
+        input.ok()
+    }
+
+    fn read_processing_context(
+        &mut self,
+        session: Uuid,
+        book: &Book,
+    ) -> Result<(String, String), String> {
         let note = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let events = recorded_events(book, session);
-        let body = if self.selected == Some(session) {
-            self.draft
-                .as_ref()
-                .map_or_else(String::new, |draft| draft.body.as_str().to_owned())
-        } else {
-            self.notes
-                .iter()
-                .find(|note| note.id == session)
-                .and_then(|note| fs::read_to_string(&note.path).ok())
-                .map(|text| body_of(&text).to_owned())
-                .unwrap_or_default()
+            .note_places()
+            .get(&session)
+            .copied()
+            .map(|at| &self.notes[at]);
+        let unavailable = || {
+            let name = note
+                .map(|note| note.path.as_path())
+                .or_else(|| self.folder_read.last_path(session))
+                .map_or_else(|| "the session note".to_owned(), super::path_name);
+            format!("Splat cannot open {name}. Check the session folder and try again.")
         };
-        let context = recording_context(&note, &body, &events);
-        (note, context)
+        let saved;
+        let (label, body) = if self.selected == Some(session) {
+            let draft = self
+                .draft
+                .as_ref()
+                .filter(|draft| draft.owner() == Some(session))
+                .ok_or_else(unavailable)?;
+            let label = note.map_or_else(|| super::path_name(&draft.path), Note::label);
+            (label, draft.body.as_str())
+        } else {
+            let note = note.ok_or_else(unavailable)?;
+            saved = fs::read_to_string(&note.path)
+                .map_err(splat_content::file_fault::on_read(&note.path))?;
+            if super::note_identity(&note.path, &saved) != Some(session) {
+                return Err(format!(
+                    "{} no longer belongs to this session. Restore the note and try again.",
+                    super::path_name(&note.path)
+                ));
+            }
+            (note.label(), body_of(&saved))
+        };
+        let context = recording_context(&label, body, &recorded_events(book, session));
+        Ok((label, context))
     }
 
     fn review_replacement(&mut self, session: Uuid, recording: &Path) {
@@ -4962,7 +5002,9 @@ impl Sessions {
             self.review_replacement(session, recording);
             return;
         }
-        let (note, context) = self.processing_context(session, book);
+        let Some((note, context)) = self.processing_context(session, book) else {
+            return;
+        };
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
         self.processed_session = None;

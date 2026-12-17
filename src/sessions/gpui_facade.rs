@@ -1428,6 +1428,15 @@ impl Sessions {
                     super::recording_recovery(missing_input)
                 };
                 format!("{} {recovery}", alert.words)
+            } else if let Some(problem) = alert
+                .retry
+                .as_ref()
+                .and_then(|retry| retry.note_problem.as_ref())
+            {
+                format!(
+                    "{} {problem} Nothing was sent.",
+                    crate::processing::without_retry_advice(&alert.words)
+                )
             } else {
                 alert.words.clone()
             };

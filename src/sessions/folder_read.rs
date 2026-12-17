@@ -524,6 +524,11 @@ impl SessionFolder {
         &self.notes
     }
 
+    /// For naming a missing note after a scan has removed its row.
+    pub(super) fn last_path(&self, id: Uuid) -> Option<&Path> {
+        self.known.paths.get(&id).map(PathBuf::as_path)
+    }
+
     /// The listed sessions whose label, date or note words hold every run of letters and digits
     /// of `search` (each inside one word), as a set of ids; any file of a session counts. `None`
     /// when `search` has no letters or digits. It reads the index, not the notes: its cost

@@ -1701,14 +1701,20 @@ thread_local! {
     static LAST_CONTEXT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The last request submitted to the test worker, even if it could not write its results.
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_simulated_context() -> Option<String> {
+    LAST_CONTEXT.take()
+}
+
 /// No service in a test build: fixed words, written where the real ones go.
 #[cfg(any(test, feature = "test-support"))]
 fn start_simulated(request: Request, approved: AudioPlan) -> Job {
+    LAST_CONTEXT.set(Some(request.context.clone()));
     let (tx, messages) = mpsc::channel();
     // The same writes as a real run, each while its file holds what the job read at its start.
     let write = || -> Result<Option<String>, String> {
         let (_, mut outputs) = processing_files(&request, approved)?;
-        LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
         Transcript {
             parts_done: 1,
             parts: 1,

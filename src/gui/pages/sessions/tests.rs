@@ -2670,8 +2670,11 @@ fn session_recording_states() {
     assert_eq!(recordings.len(), 1);
     assert!(recordings[0].path.starts_with(storage));
     assert!(
-        shell.read_app(|app| {
-            let (_, context) = app.sessions.processing_context(session, &app.timeline);
+        shell.update_app(|app| {
+            let (_, context) = app
+                .sessions
+                .processing_context(session, &app.timeline)
+                .expect("the open draft supplies the processing context");
             context.contains("Keep this draft.") && !context.contains("Written in Obsidian.")
         }),
         "the preview and job keep using the open draft in a conflict"
@@ -3021,6 +3024,7 @@ fn recording_banner_priority() {
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
     let second = shell.selected_session().unwrap();
+    let second_note = session_file(&mut shell);
     record(&mut shell);
     shell.expect_bounds("Retry Session 1", "the retry names its session");
     assert!(shell.has_text(|text| text.contains("Wait, then choose Retry Session 1.")));
@@ -3184,7 +3188,62 @@ fn recording_banner_priority() {
         cx.notify();
         crate::processing::summary_path(&clip)
     });
+    // Sync replaces the note after the retry banner has drawn. Neither a different
+    // session at the old path nor a missing file can supply the request.
+    let saved = std::fs::read_to_string(&second_note).unwrap();
+    let name = second_note.file_name().unwrap().to_string_lossy();
+    let other = format!("---\nsession_id: {first}\n---\n\nAnother session’s words.\n");
+    std::fs::write(&second_note, other).unwrap();
+    let _ = crate::processing::take_simulated_context();
     shell.click("Retry Session 2");
+    assert_eq!(
+        crate::processing::take_simulated_context(),
+        None,
+        "a replacement note must not reach the worker"
+    );
+    assert!(
+        shell
+            .has_text(|words| words.contains(&format!("{name} no longer belongs to this session"))),
+        "the retry names the replaced note"
+    );
+    shell.capture("recording-banner-priority__03-note-replaced__1200x800");
+    shell.click("id:retry-preview-0");
+    assert!(
+        !shell.has_text(|words| words.contains("Another session’s words.")),
+        "the preview must not show the replacement note"
+    );
+    std::fs::remove_file(&second_note).unwrap();
+    shell.click("Retry Session 2");
+    assert_eq!(
+        crate::processing::take_simulated_context(),
+        None,
+        "a missing note must not start an empty request"
+    );
+    assert!(
+        shell.has_text(|words| words.contains(&format!("cannot find {name}"))),
+        "the retry names the missing note"
+    );
+    shell.capture("recording-banner-priority__04-note-missing__1200x800");
+    // A folder scan can remove the session from the list while Retry stays on screen.
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    shell.click("Retry Session 2");
+    assert!(
+        shell.has_text(|words| words.contains(&format!("cannot open {name}"))),
+        "the retry keeps the last known path after a scan"
+    );
+    std::fs::write(&second_note, &saved).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    std::fs::write(
+        &second_note,
+        format!("{saved}\n## Return\nThe ferryman is back.\n"),
+    )
+    .unwrap();
+    shell.click("Retry Session 2");
+    assert!(
+        crate::processing::take_simulated_context()
+            .is_some_and(|words| words.contains("The ferryman is back.")),
+        "retry reads the restored note again"
+    );
     assert!(
         pending.is_file()
             && !shell.has_target("Retry Session 2")
