@@ -56,14 +56,8 @@ fn search(shell: &mut Shell, words: &str) {
 
 /// Open the list row whose words start with `start`.
 fn open_row(shell: &mut Shell, start: &str) {
-    let row =
-        crate::gui::kit::probe::unique_name(|name| name.starts_with(start)).unwrap_or_else(|| {
-            panic!(
-                "no row starts with {start:?} in {:?}: {:?}",
-                shell.read_app(|app| app.library.section()),
-                names_starting("")
-            )
-        });
+    let row = crate::gui::kit::probe::unique_name(|name| name.starts_with(start))
+        .unwrap_or_else(|| panic!("no row starts with {start:?}"));
     shell.click(&row);
 }
 
@@ -2464,6 +2458,12 @@ fn creature_filter() {
     assert!(shell.has_target("Remove filter Type: Aberration"));
     assert!(shell.shows_text("“Wolf” is outside these results."));
     shell.capture("creature-filter__01b-open-wolf__1200x800");
+    reload(&mut shell);
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Wolf"),
+        "a reload keeps the linked exception"
+    );
     shell.press("alt-left");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Aboleth"));
     assert_eq!(shell.read_app(|app| app.library.filter()), before);
@@ -4621,7 +4621,6 @@ fn library_navigation() {
     );
     // A link in the spell to a heading of its own is in the file on screen: the copy with its id
     // and path is no choice, and the spell jumps to the heading.
-    shell.click_starting("All kinds ");
     open_row(&mut shell, "Ashfall · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
     let own = shell.expect_bounds(
@@ -6437,6 +6436,8 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     scope(&mut shell, "Ashen Marches");
     let scroll = shell.read(|root| root.pages.library.reader_scroll.clone());
     let press = |shell: &mut Shell| {
+        // The last link went to Rules. This search needs the spell again.
+        shell.click_starting("All kinds ");
         search(shell, "Ashfall");
         open_row(shell, "Ashfall · ");
         let at = shell.expect_bounds(Query::link("Find beacon"), "the heading link");

@@ -240,7 +240,7 @@ pub(crate) struct OpenNote {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum OpenedBy {
+pub(super) enum OpenedBy {
     Preview,
     Selection,
     /// A link or creation may show one entry outside the current filters.
@@ -587,13 +587,22 @@ impl Library {
         }
     }
 
+    /// Carry the file and its selection through the gap between catalogues.
+    pub(super) fn remember_selection(&mut self) {
+        self.reselect = match self.open_after_load.take() {
+            Some(file) => Some((file, OpenedBy::Link)),
+            None => self
+                .open_file_id()
+                .zip(self.open_note.map(|open| open.from)),
+        };
+    }
+
     /// A load: the open note is note `at` of the new notes (None: its file is gone). Who opened
     /// it stays.
     pub(crate) fn reopen(&mut self, at: Option<usize>) {
-        let previous = self.open_note;
         self.set_open(at);
-        if let (Some(open), Some(previous)) = (&mut self.open_note, previous) {
-            open.from = previous.from;
+        if let (Some(open), Some((_, from))) = (&mut self.open_note, self.reselect.take()) {
+            open.from = from;
         }
     }
 

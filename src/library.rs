@@ -393,7 +393,7 @@ pub struct Library {
     new_error: Option<PageError>,
     focus_package_name: bool,
     source: bool,
-    reselect: Option<FileId>,
+    reselect: Option<(FileId, model::OpenedBy)>,
     /// The file the next load opens in place of the open one: an entry an Undo put back.
     open_after_load: Option<FileId>,
     pub copy: Option<crate::content_workspace::CopySource>,
@@ -1905,7 +1905,7 @@ impl Library {
     /// Read the Library again from disk.
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.cancel_link_check();
-        self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
+        self.remember_selection();
         self.body_search = Default::default();
         self.invalidate();
         self.set_open(None);
@@ -1942,7 +1942,7 @@ impl Library {
         let reselected = self
             .reselect
             .as_ref()
-            .and_then(|(owner, path)| loaded.file(*owner, path));
+            .and_then(|((owner, path), _)| loaded.file(*owner, path));
         if let Some(i) = reselected {
             let _ = self.draft.replace(loaded.notes[i].text.as_str());
             self.list_move = Some(model::ListMove::Reveal);
@@ -1957,13 +1957,18 @@ impl Library {
         self.loaded = Some(loaded);
         // The open note, in the new notes' layout.
         self.reopen(reselected);
-        // Try again can make the file readable. Follow it out of
-        // Cannot be read before the list chooses a different file.
+        // A repair may finish while Edit Markdown is open. Follow the file
+        // into its new section without switching modes or clearing the query.
         if self.section == Section::Unreadable
             && let Some(at) = reselected
-            && self.reading().is_some()
+            && let Some(entry) = self
+                .loaded
+                .as_ref()
+                .and_then(|l| l.notes[at].entry.as_ref())
         {
-            self.open_entry(at);
+            self.section = Section::for_entry(entry);
+            self.unreadable_kind = None;
+            self.followed_entry();
         }
         self.invalidate();
         if let Some((campaign, package, error)) = self.package_choice_failure.take()
@@ -7919,7 +7924,7 @@ mod tests {
             ..Default::default()
         };
         library.open_entry(1);
-        library.reselect = library.open_file_id();
+        library.remember_selection();
         library.loaded = None;
         library.set_open(None);
         let (send, receive) = mpsc::channel();
