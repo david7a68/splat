@@ -1569,7 +1569,11 @@ pub(super) fn review_draft(
                                 .flex_none()
                                 .child(kit::secondary_text(label.clone())),
                         )
-                        .child(kit::text(theme::Type::Small, c.text, words.clone()))
+                        .child(
+                            kit::text(theme::Type::Small, c.text, words.clone())
+                                .flex_1()
+                                .min_w_0(),
+                        )
                 }),
             ));
         }
