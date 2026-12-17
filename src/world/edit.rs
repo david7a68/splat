@@ -1799,23 +1799,17 @@ mod tests {
         let (_dir, _campaign, index, id, file) = unread_group_note();
         let item = &index.items[index.position(id).unwrap()];
         let mut reader = Reader::default();
-        let mut reads = 0;
-        reader.refresh_group_fault(item, 1, || {
-            reads += 1;
-            Some(file.clone())
-        });
-        assert_eq!(reads, 1);
-        reader.refresh_group_fault(item, 1, || {
-            panic!("unchanged render must not prepare or read the source")
-        });
-        assert_eq!(reads, 1);
-        reader.refresh_group_fault(item, 2, || {
-            reads += 1;
-            Some(file.clone())
-        });
+        let mut reads = Vec::new();
+        for (call, generation) in [1, 1, 2].into_iter().enumerate() {
+            reader.refresh_group_fault(item, generation, || {
+                reads.push(call);
+                Some(file.clone())
+            });
+        }
         assert_eq!(
-            reads, 2,
-            "a new index generation invalidates the source lookup"
+            reads,
+            [0, 2],
+            "only the first call of each generation reads"
         );
         assert_eq!(
             reader

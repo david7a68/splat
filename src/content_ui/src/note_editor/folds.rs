@@ -38,7 +38,8 @@ pub fn folds_checked() -> usize {
 
 /// A heading of `headings` (the heading at `at` of `Headings::as_slice`) as a fold takes it:
 /// its line or lines, without the line ending of the last, and the words under it.
-fn section(headings: &Headings, words: &str, at: usize) -> (Range<usize>, Range<usize>) {
+fn section(headings: &Headings<'_>, at: usize) -> (Range<usize>, Range<usize>) {
+    let words = headings.body();
     let lines = headings.as_slice()[at].lines.clone();
     let line_end = if words[..lines.end].ends_with('\n') {
         lines.end - 1
@@ -159,7 +160,7 @@ impl NoteFolds {
                     CHECKS.with(|checks| checks.set(checks.get() + 1));
                     headings
                         .starting_at(fold.line.start)
-                        .map(|at| section(&headings, &now.words, at))
+                        .map(|at| section(&headings, at))
                         .is_some_and(|(line, body)| line == fold.line && body == fold.body)
                 });
             }
@@ -167,7 +168,7 @@ impl NoteFolds {
                 let mut seen: HashMap<u64, u32> = HashMap::new();
                 let mut found: HashMap<LineKey, usize> = HashMap::new();
                 for (at, heading) in headings.as_slice().iter().enumerate() {
-                    let (line, _) = section(&headings, &now.words, at);
+                    let (line, _) = section(&headings, at);
                     let title = hash_of(&now.words[line]);
                     let nth = seen.entry(title).or_default();
                     found.insert((title, *nth), at);
@@ -178,7 +179,7 @@ impl NoteFolds {
                     let Some(&at) = found.get(&fold.key) else {
                         return false;
                     };
-                    let (line, body) = section(&headings, &now.words, at);
+                    let (line, body) = section(&headings, at);
                     if now.words.get(body.clone()).map(hash_of) != Some(fold.hid) {
                         return false;
                     }
@@ -216,14 +217,14 @@ impl NoteFolds {
         let Some(at) = headings.starting_at(line) else {
             return false;
         };
-        let (line, body) = section(&headings, &now.words, at);
+        let (line, body) = section(&headings, at);
         let words = &now.words;
         if words[body.clone()].trim().is_empty() {
             return false;
         }
         let title = hash_of(&words[line.clone()]);
         let nth = (0..at)
-            .filter(|before| hash_of(&words[section(&headings, words, *before).0]) == title)
+            .filter(|before| hash_of(&words[section(&headings, *before).0]) == title)
             .count() as u32;
         let place = self
             .folds

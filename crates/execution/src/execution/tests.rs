@@ -2,6 +2,19 @@ use super::*;
 fn engine(faces: Vec<u32>) -> Engine {
     Engine::new(&builtin::entries().unwrap(), Random::controlled(faces)).unwrap()
 }
+// Change the authored step before the engine compiles the profile.
+fn engine_with_step(
+    faces: Vec<u32>,
+    name: &str,
+    action: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Engine {
+    let mut entries = builtin::entries().unwrap();
+    let entry = entries.iter_mut().find(|entry| entry.name == name).unwrap();
+    let actions = entry.fields.get_mut("splat_actions").unwrap();
+    edit(&mut actions[action]["steps"][0]);
+    Engine::new(&entries, Random::controlled(faces)).unwrap()
+}
 fn request(actor: &str, definition: &str, action: &str, targets: &[&str]) -> Use {
     let mut r = Use::new(actor, definition, action, targets);
     for t in targets {
@@ -282,14 +295,9 @@ fn duplicate_nested_step_and_unknown_nested_field_are_rejected() {
 }
 #[test]
 fn temporary_hp_absorbs_damage_and_skeleton_vulnerability_doubles_bludgeoning() {
-    let mut e = engine(vec![12, 2]);
-    let d = e.definitions.get_mut("dnd2024:creatures/guard").unwrap();
-    d.actions.get_mut("spear").unwrap().steps[0]
-        .on_hit
-        .as_mut()
-        .unwrap()
-        .damage[0]
-        .kind = "bludgeoning".into();
+    let mut e = engine_with_step(vec![12, 2], "Guard", "spear", |step| {
+        step["on_hit"]["damage"][0]["type"] = "bludgeoning".into();
+    });
     e.add_actor("guard", "dnd2024:creatures/guard").unwrap();
     e.add_actor("skeleton", "dnd2024:creatures/skeleton")
         .unwrap();
@@ -319,6 +327,16 @@ fn negative_spellcasting_modifier_and_healing_cap_are_applied() {
 #[test]
 fn all_required_mechanics_and_numeric_parameter_types_are_checked() {
     let entry = profile("Guard");
+    let mut spell = profile("Inflict Wounds");
+    spell.fields.insert(
+        "splat_creature".into(),
+        entry.fields["splat_creature"].clone(),
+    );
+    assert_eq!(
+        compile(&spell).unwrap_err(),
+        "Only a creature can have a creature block"
+    );
+
     let mut bad = entry.clone();
     bad.fields.insert(
         "splat_requires_mechanics".into(),
@@ -442,21 +460,15 @@ fn supplied_save_is_used_instead_of_ability_calculation() {
 
     // Exercise only the existing save operation, not the unimplemented dragon
     // actions. The test grant changes Inflict Wounds to a Wisdom save.
-    let mut e = engine(vec![10, 2, 2, 2]);
+    let mut e = engine_with_step(vec![10, 2, 2, 2], "Inflict Wounds", "cast", |step| {
+        step["ability"] = "wisdom".into();
+    });
     caster(&mut e);
     e.definitions
         .get_mut("dnd2024:creatures/black_bear")
         .unwrap()
         .stats
         .extend(stats);
-    e.definitions
-        .get_mut("dnd2024:spells/inflict_wounds")
-        .unwrap()
-        .actions
-        .get_mut("cast")
-        .unwrap()
-        .steps[0]
-        .ability = Some("wisdom".into());
     e.add_actor("target", "dnd2024:creatures/black_bear")
         .unwrap();
     let r = slot_spell("dnd2024:spells/inflict_wounds", &["target"]);

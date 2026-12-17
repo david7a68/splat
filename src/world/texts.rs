@@ -734,7 +734,7 @@ impl Texts {
         id: Uuid,
     ) -> Option<(
         crate::note_editor::history::Snapshot,
-        std::sync::Arc<crate::note_draft::headings::Headings>,
+        crate::note_draft::headings::SharedHeadings,
     )> {
         self.store
             .borrow_mut()

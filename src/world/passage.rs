@@ -67,16 +67,14 @@ impl Passage {
                 let headings = snapshot.headings();
                 let key = LinkHeading::of_link(words);
                 if let LinkHeading::Block(id) = &key {
-                    return headings
-                        .blocks(&snapshot.words, 0..snapshot.words.len())
-                        .find_map(|block| {
-                            let Kind::Words(line) = block.kind else {
-                                return None;
-                            };
-                            let start = block_id_start(line)?;
-                            (line[start + 1..].trim() == id)
-                                .then_some(block.lines.start..block.lines.start + start)
-                        });
+                    return headings.blocks(0..snapshot.words.len()).find_map(|block| {
+                        let Kind::Words(line) = block.kind else {
+                            return None;
+                        };
+                        let start = block_id_start(line)?;
+                        (line[start + 1..].trim() == id)
+                            .then_some(block.lines.start..block.lines.start + start)
+                    });
                 }
                 headings
                     .iter()

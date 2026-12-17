@@ -54,7 +54,8 @@ pub struct Event {
 }
 #[derive(Clone)]
 pub struct Engine {
-    pub definitions: Map<Definition>,
+    // Only compile can supply the definitions an action executes against.
+    definitions: Map<Definition>,
     pub actors: Map<Actor>,
     pub events: Vec<Event>,
     pub current: Option<String>,
@@ -551,22 +552,29 @@ impl Engine {
             if ctx.operations > 1000 {
                 return Err("Resolution operation limit reached".into());
             }
-            if step.operation == "splat:repeat" {
-                let count = eval(step.count.as_ref().unwrap(), &ctx.request.bindings)?;
-                if !(0..=100).contains(&count) {
-                    return Err("Repeat count out of bounds".into());
+            let (key, binding, effect) = match step {
+                Step::Repeat { count, steps } => {
+                    let count = eval(count, &ctx.request.bindings)?;
+                    if !(0..=100).contains(&count) {
+                        return Err("Repeat count out of bounds".into());
+                    }
+                    for _ in 0..count {
+                        self.steps(steps, ctx)?;
+                    }
+                    continue;
                 }
-                for _ in 0..count {
-                    self.steps(step.steps.as_ref().unwrap(), ctx)?;
-                }
-                continue;
-            }
-            for target in &ctx.request.targets[step.target.as_ref().unwrap()] {
+                Step::Target {
+                    key,
+                    target,
+                    effect,
+                } => (key, target, effect),
+            };
+            for target in &ctx.request.targets[binding] {
                 if self.actors[target].hp == 0 {
                     continue;
                 } // A previous Multiattack resolution can kill it.
-                match step.operation.as_str() {
-                    "dnd2024:attack" => {
+                match effect {
+                    Effect::Attack { roll, damage } => {
                         ctx.attack_index += 1;
                         let facts = &ctx.request.facts[target];
                         let has_advantage = facts
@@ -577,8 +585,7 @@ impl Engine {
                             .ok_or("Attack disadvantage state is unknown")?
                             || facts.range == Some(RangeBand::Long);
                         let advantage = i8::from(has_advantage) - i8::from(has_disadvantage);
-                        let roll_name = step.roll.as_ref().unwrap();
-                        let (_, modifier) = &ctx.dice[roll_name];
+                        let (_, modifier) = &ctx.dice[roll];
                         let natural = self.d20(advantage)?;
                         let total = natural
                             .checked_add(*modifier)
@@ -588,25 +595,22 @@ impl Engine {
                                 .value;
                         let critical = natural == 20;
                         let hit = natural != 1 && (critical || total >= ac);
-                        self.log(ctx.use_id,&ctx.request.actor,Some(target),"attack",serde_json::json!({"step":step.key,"natural":natural,"total":total,"armor_class":ac,"hit":hit,"critical":critical,"advantage":advantage}));
+                        self.log(ctx.use_id,&ctx.request.actor,Some(target),"attack",serde_json::json!({"step":key,"natural":natural,"total":total,"armor_class":ac,"hit":hit,"critical":critical,"advantage":advantage}));
                         if hit {
-                            self.damage(
-                                &step.on_hit.as_ref().unwrap().damage,
-                                target,
-                                critical,
-                                1,
-                                1,
-                                ctx,
-                            )?;
+                            self.damage(damage, target, critical, 1, 1, ctx)?;
                         }
                     }
-                    "dnd2024:save_damage" => {
+                    Effect::SaveDamage {
+                        ability,
+                        dc,
+                        scale,
+                        damage,
+                    } => {
                         // A use-scoped area roll is evaluated once and reused for every target.
-                        let dc = eval(step.dc.as_ref().unwrap(), &ctx.request.bindings)?;
+                        let dc = eval(dc, &ctx.request.bindings)?;
                         let advantage = ctx.request.facts[target]
                             .save_advantage
                             .ok_or("Saving throw advantage state is unknown")?;
-                        let ability = step.ability.as_ref().unwrap();
                         let d = &self.definitions[&self.actors[target].definition];
                         let modifier = d
                             .stats
@@ -616,10 +620,9 @@ impl Engine {
                         let natural = self.d20(advantage)?;
                         let total = natural.checked_add(modifier).ok_or("Save total overflow")?;
                         let success = total >= dc;
-                        self.log(ctx.use_id,&ctx.request.actor,Some(target),"save",serde_json::json!({"step":step.key,"ability":ability,"natural":natural,"total":total,"dc":dc,"success":success}));
-                        let scale = &step.success.as_ref().unwrap().damage_scale;
+                        self.log(ctx.use_id,&ctx.request.actor,Some(target),"save",serde_json::json!({"step":key,"ability":ability,"natural":natural,"total":total,"dc":dc,"success":success}));
                         self.damage(
-                            step.damage.as_ref().unwrap(),
+                            damage,
                             target,
                             false,
                             if success { scale.numerator } else { 1 },
@@ -627,10 +630,8 @@ impl Engine {
                             ctx,
                         )?;
                     }
-                    "dnd2024:heal" => {
-                        let amount = self
-                            .amount(step.amount.as_ref().unwrap(), target, false, ctx)?
-                            .max(0);
+                    Effect::Heal { amount } => {
+                        let amount = self.amount(amount, target, false, ctx)?.max(0);
                         let a = self.actors.get_mut(target).unwrap();
                         let restored = amount.min(a.max_hp - a.hp);
                         a.hp += restored;
@@ -642,7 +643,6 @@ impl Engine {
                             serde_json::json!({"rolled":amount,"restored":restored}),
                         );
                     }
-                    _ => return Err("Unregistered operation".into()),
                 }
             }
         }

@@ -106,25 +106,25 @@ impl State {
         notes: crate::design::memo::Revision,
         query: &str,
         jump: Option<uuid::Uuid>,
-    ) -> (&WrittenView, &Found) {
+    ) -> (&gpui::ScrollHandle, Option<&kit::markdown::Excerpt>, &Found) {
         if self
             .written
             .as_ref()
-            .is_none_or(|view| view.place != note.place)
+            .is_some_and(|view| view.place != note.place)
         {
-            self.written = Some(WrittenView {
-                place: note.place.clone(),
-                scroll: super::world::reader::recent(
-                    &mut self.written_scrolls,
-                    note.place.clone(),
-                    32,
-                    gpui::ScrollHandle::new,
-                ),
-                found: Default::default(),
-                excerpt: None,
-            });
+            self.written = None;
         }
-        let view = self.written.as_mut().expect("made above");
+        let view = self.written.get_or_insert_with(|| WrittenView {
+            place: note.place.clone(),
+            scroll: super::world::reader::recent(
+                &mut self.written_scrolls,
+                note.place.clone(),
+                32,
+                gpui::ScrollHandle::new,
+            ),
+            found: Default::default(),
+            excerpt: None,
+        });
         if view
             .found
             .get(notes)
@@ -179,9 +179,7 @@ impl State {
                 .clone()
                 .map(|range| kit::markdown::Excerpt::new(id, range, &view.scroll));
         }
-        let view = self.written.as_ref().expect("made above");
-        let found = view.found.get(notes).expect("made above");
-        (view, found)
+        (&view.scroll, view.excerpt.as_ref(), found)
     }
 }
 

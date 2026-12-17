@@ -33,13 +33,13 @@ pub struct Threads {
 
 fn open(body: &str) -> (&'static str, Vec<Thread>) {
     let found = headings(body);
-    let heading = carry::threads_heading(body, &found);
-    let Some(section) = found.section(body, heading) else {
+    let heading = carry::threads_heading(&found);
+    let Some(section) = found.section(heading) else {
         return (heading, Vec::new());
     };
     let comments = Commented::of(body);
     let lines = found
-        .blocks(body, section.words)
+        .blocks(section.words)
         .filter_map(|block| {
             let Kind::Words(line) = block.kind else {
                 return None;

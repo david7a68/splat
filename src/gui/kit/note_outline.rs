@@ -23,7 +23,7 @@ pub(crate) fn button(
 
 /// Build on demand. The caller validates the note and its revision on activation.
 pub(crate) fn choices(
-    headings: &Headings,
+    headings: &Headings<'_>,
     jump: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Vec<MenuItem> {
     let order = HeadingOrder::new(headings);
@@ -45,7 +45,7 @@ pub(crate) struct HeadingOrder {
 }
 
 impl HeadingOrder {
-    pub(crate) fn new(headings: &Headings) -> Self {
+    pub(crate) fn new(headings: &Headings<'_>) -> Self {
         let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
         let mut occurrences = Vec::with_capacity(headings.as_slice().len());
         for (at, heading) in headings.iter().enumerate() {

@@ -7,7 +7,7 @@ use crate::gui::{
     theme::{self, Density, L, S, Type, XS, colors},
 };
 use crate::sessions::{
-    self, HeadingKey, Headings,
+    self, HeadingKey, SharedHeadings,
     page::play::{Resume, Section},
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
@@ -112,7 +112,7 @@ struct Outline {
     order: HeadingOrder,
     earlier: Vec<Option<usize>>,
     words: Arc<str>,
-    headings: Arc<Headings>,
+    headings: SharedHeadings,
 }
 impl Outline {
     fn new(session: Uuid, s: &Snapshot) -> Self {
@@ -313,7 +313,7 @@ pub(super) fn jump_to_heading(
     root.app.sessions.gv_cancel_note_jump();
     editor.follow(&s, window, cx);
     let heading = &headings.as_slice()[at];
-    if let Some(empty) = sessions::empty_sections(&s.words, &headings)
+    if let Some(empty) = sessions::empty_sections(&headings)
         .into_iter()
         .find(|range| range.start == heading.lines.start)
     {
@@ -503,7 +503,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                         return false;
                     };
                     s.revision == base
-                        && sessions::thread_at(&s.words, &h, note.caret(cx))
+                        && sessions::thread_at(&h, note.caret(cx))
                             .is_some_and(|range| note.story_title(&s.words, range, window, cx))
                 });
                 root.pages.sessions.planner.error =

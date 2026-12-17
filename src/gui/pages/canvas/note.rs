@@ -194,7 +194,7 @@ pub(super) fn render(
                 {
                     reader::SUMMARY_LINE
                 } else {
-                    let next = sessions::empty_sections(&view.words, &view.snapshot.headings())
+                    let next = sessions::empty_sections(&view.snapshot.headings())
                         .first()
                         .map_or(view.words.len(), |prompt| prompt.end);
                     sessions::fresh_line_at(&view.words, next)

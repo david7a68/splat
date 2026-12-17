@@ -1210,7 +1210,7 @@ fn written(
         }),
         crate::lookup::WrittenIn::Event(_) => None,
     };
-    let (view, found) = pages.lookup.written_view(
+    let (scroll, excerpt, found) = pages.lookup.written_view(
         note,
         app.lookup.written_revision(),
         query,
@@ -1257,8 +1257,8 @@ fn written(
         kit::markdown::Markdown::new(("lookup-written-text", at), text)
             .document(document)
             .find(&find)
-            .jump_in(&view.scroll)
-            .excerpt(view.excerpt.as_ref())
+            .jump_in(scroll)
+            .excerpt(excerpt)
             .when(
                 matches!(note.place, crate::lookup::WrittenIn::Session(_)),
                 |reader| reader.read_note().spelling(Default::default()),
@@ -1267,7 +1267,7 @@ fn written(
     );
     kit::Pane::new(("lookup-written", at))
         .flush()
-        .scroll_ruled(&view.scroll)
+        .scroll_ruled(scroll)
         .find_in_header(&find)
         .child(column.pr(S).child(kit::markdown::select::end()))
         .into_any_element()

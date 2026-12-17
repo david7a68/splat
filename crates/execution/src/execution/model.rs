@@ -55,7 +55,7 @@ pub struct Equipment {
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Action {
+pub struct Action<S = Step> {
     pub name: String,
     pub activation: Activation,
     #[serde(default)]
@@ -65,7 +65,7 @@ pub struct Action {
     pub costs: Vec<Cost>,
     #[serde(default)]
     pub rolls: Map<RollDef>,
-    pub steps: Vec<Step>,
+    pub steps: Vec<S>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,24 +139,56 @@ pub struct DynamicDice {
     pub sides: u32,
     pub add: Value,
 }
-#[derive(Clone, Debug, Deserialize)]
+// Only the note reader handles optional operation fields. A compiled step carries
+// the operands for exactly one operation.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Step {
-    pub key: String,
-    pub operation: String,
-    pub target: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    pub roll: Option<String>,
-    pub on_hit: Option<Hit>,
-    pub ability: Option<String>,
-    pub dc: Option<Value>,
-    pub damage: Option<Vec<Damage>>,
-    pub success: Option<Success>,
-    pub amount: Option<Value>,
-    pub count: Option<Value>,
-    pub steps: Option<Vec<Step>>,
+struct RawStep {
+    key: String,
+    operation: String,
+    target: Option<String>,
+    kind: Option<String>,
+    roll: Option<String>,
+    on_hit: Option<Hit>,
+    ability: Option<String>,
+    dc: Option<Value>,
+    damage: Option<Vec<Damage>>,
+    success: Option<Success>,
+    amount: Option<Value>,
+    count: Option<Value>,
+    steps: Option<Vec<RawStep>>,
 }
+
+#[derive(Clone, Debug)]
+pub enum Step {
+    Repeat {
+        count: Value,
+        steps: Vec<Step>,
+    },
+    Target {
+        key: String,
+        target: String,
+        effect: Effect,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum Effect {
+    Attack {
+        roll: String,
+        damage: Vec<Damage>,
+    },
+    SaveDamage {
+        ability: String,
+        dc: Value,
+        scale: Scale,
+        damage: Vec<Damage>,
+    },
+    Heal {
+        amount: Value,
+    },
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hit {
@@ -256,7 +288,7 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
     if !["creature", "spell", "item"].contains(&entry.kind.as_str()) {
         return Err(format!("{} is not an executable definition", entry.name));
     }
-    let d = Definition {
+    let mut d = Definition {
         entry: entry.clone(),
         stats: read(entry, "splat_stats")?.unwrap_or_default(),
         creature: read(entry, "splat_creature")?,
@@ -266,8 +298,9 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         spell: read(entry, "splat_spell")?,
         item: read(entry, "splat_item")?,
         parameters: read(entry, "splat_parameters")?.unwrap_or_default(),
-        actions: read(entry, "splat_actions")?.unwrap_or_default(),
+        actions: Map::new(),
     };
+    let actions: Map<Action<RawStep>> = read(entry, "splat_actions")?.unwrap_or_default();
     if !entry.inventory.is_empty() {
         return Err("Authored inventories are not instantiated by this proof executor".into());
     }
@@ -290,6 +323,8 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         if d.stats["max_hp"].value <= 0 {
             return Err("max_hp must be positive".into());
         }
+    } else if d.creature.is_some() {
+        return Err("Only a creature can have a creature block".into());
     }
     if let Some(spell) = &d.spell
         && (!(0..=9).contains(&spell.level)
@@ -390,11 +425,12 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
             return Err(format!("Stat {key} exceeds proof numeric limit"));
         }
     }
-    if d.actions.is_empty() {
+    if actions.is_empty() {
         return Err("No supported executable actions".into());
     }
-    for (key, a) in &d.actions {
-        validate_action(key, a, &d.parameters)?;
+    for (key, action) in actions {
+        let action = compile_action(&key, action, &d.parameters)?;
+        d.actions.insert(key, action);
     }
     Ok(d)
 }
@@ -477,7 +513,11 @@ pub fn expression(
     }
     Err("Unsupported expression shape".into())
 }
-fn validate_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result<(), String> {
+fn compile_action(
+    key: &str,
+    a: Action<RawStep>,
+    parameters: &Map<Parameter>,
+) -> Result<Action, String> {
     if !["action", "bonus_action"].contains(&a.activation.economy.as_str())
         || a.activation.timing != "on_turn"
         || a.activation.cost_at != "commit"
@@ -574,13 +614,24 @@ fn validate_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result
             expression(modifier, parameters, false, &a.rolls)?;
         }
     }
-    let mut keys = std::collections::BTreeSet::new();
-    fn check_steps(
-        steps: &[Step],
-        a: &Action,
+    fn compile_steps(
+        steps: Vec<RawStep>,
+        targets: &Map<Target>,
+        rolls: &Map<RollDef>,
         params: &Map<Parameter>,
         keys: &mut std::collections::BTreeSet<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Step>, String> {
+        let damage = |components: Vec<Damage>| -> Result<Vec<Damage>, String> {
+            if components.is_empty() {
+                return Err("Empty damage components".into());
+            }
+            for d in &components {
+                damage_type(&d.kind)?;
+                expression(&d.amount, params, true, rolls)?;
+            }
+            Ok(components)
+        };
+        let mut compiled = Vec::with_capacity(steps.len());
         for s in steps {
             if !keys.insert(s.key.clone()) {
                 return Err(format!("Duplicate step {}", s.key));
@@ -598,33 +649,31 @@ fn validate_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result
                 {
                     return Err("Unexpected repeat fields".into());
                 }
-                expression(
-                    s.count.as_ref().ok_or("Repeat count missing")?,
-                    params,
-                    false,
-                    &a.rolls,
-                )?;
-                check_steps(
-                    s.steps.as_deref().ok_or("Repeat steps missing")?,
-                    a,
+                let count = s.count.ok_or("Repeat count missing")?;
+                expression(&count, params, false, rolls)?;
+                let steps = compile_steps(
+                    s.steps.ok_or("Repeat steps missing")?,
+                    targets,
+                    rolls,
                     params,
                     keys,
                 )?;
+                compiled.push(Step::Repeat { count, steps });
                 continue;
             }
             if s.count.is_some() || s.steps.is_some() {
                 return Err("Unexpected nested steps".into());
             }
-            if !s.target.as_ref().is_some_and(|t| a.targets.contains_key(t)) {
-                return Err("Unknown target binding".into());
-            }
-            let damage = match s.operation.as_str() {
+            let target = s
+                .target
+                .filter(|t| targets.contains_key(t))
+                .ok_or("Unknown target binding")?;
+            let effect = match s.operation.as_str() {
                 "dnd2024:attack" => {
                     if !matches!(
                         s.kind.as_deref(),
                         Some("melee_weapon" | "ranged_weapon" | "ranged_spell")
-                    ) || !s.roll.as_ref().is_some_and(|r| a.rolls.contains_key(r))
-                        || s.ability.is_some()
+                    ) || s.ability.is_some()
                         || s.dc.is_some()
                         || s.damage.is_some()
                         || s.success.is_some()
@@ -632,45 +681,40 @@ fn validate_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result
                     {
                         return Err("Invalid attack step".into());
                     }
-                    let r = &a.rolls[s.roll.as_ref().unwrap()];
+                    let roll = s.roll.ok_or("Invalid attack step")?;
+                    let r = rolls.get(&roll).ok_or("Invalid attack step")?;
                     if r.expression.as_deref() != Some("1d20") || r.scope != "attack" {
                         return Err("Attack needs attack-scoped 1d20".into());
                     }
-                    &s.on_hit.as_ref().ok_or("Missing on_hit")?.damage
+                    Effect::Attack {
+                        roll,
+                        damage: damage(s.on_hit.ok_or("Missing on_hit")?.damage)?,
+                    }
                 }
                 "dnd2024:save_damage" => {
-                    if !matches!(
-                        s.ability.as_deref(),
-                        Some(
-                            "strength"
-                                | "dexterity"
-                                | "constitution"
-                                | "intelligence"
-                                | "wisdom"
-                                | "charisma"
-                        )
-                    ) || s.kind.is_some()
+                    if s.kind.is_some()
                         || s.roll.is_some()
                         || s.on_hit.is_some()
                         || s.amount.is_some()
                     {
                         return Err("Invalid saving throw step".into());
                     }
-                    expression(
-                        s.dc.as_ref().ok_or("Missing save DC")?,
-                        params,
-                        false,
-                        &a.rolls,
-                    )?;
-                    let scale = &s
-                        .success
-                        .as_ref()
-                        .ok_or("Missing save success rule")?
-                        .damage_scale;
+                    let ability = s
+                        .ability
+                        .filter(|name| splat_content::combat::ABILITIES.contains(&name.as_str()))
+                        .ok_or("Invalid saving throw step")?;
+                    let dc = s.dc.ok_or("Missing save DC")?;
+                    expression(&dc, params, false, rolls)?;
+                    let scale = s.success.ok_or("Missing save success rule")?.damage_scale;
                     if ![(0, 1), (1, 2)].contains(&(scale.numerator, scale.denominator)) {
                         return Err("Unsupported save damage scale".into());
                     }
-                    s.damage.as_ref().ok_or("Missing save damage")?
+                    Effect::SaveDamage {
+                        ability,
+                        dc,
+                        scale,
+                        damage: damage(s.damage.ok_or("Missing save damage")?)?,
+                    }
                 }
                 "dnd2024:heal" => {
                     if s.kind.is_some()
@@ -683,28 +727,36 @@ fn validate_action(key: &str, a: &Action, parameters: &Map<Parameter>) -> Result
                     {
                         return Err("Unexpected healing fields".into());
                     }
-                    expression(
-                        s.amount.as_ref().ok_or("Missing healing amount")?,
-                        params,
-                        true,
-                        &a.rolls,
-                    )?;
-                    continue;
+                    let amount = s.amount.ok_or("Missing healing amount")?;
+                    expression(&amount, params, true, rolls)?;
+                    Effect::Heal { amount }
                 }
                 _ => return Err(format!("Unsupported operation {}", s.operation)),
             };
-            if damage.is_empty() {
-                return Err("Empty damage components".into());
-            }
-            for d in damage {
-                damage_type(&d.kind)?;
-                expression(&d.amount, params, true, &a.rolls)?;
-            }
+            compiled.push(Step::Target {
+                key: s.key,
+                target,
+                effect,
+            });
         }
-        Ok(())
+        Ok(compiled)
     }
-    // Bound recursion also gets a runtime operation limit.
-    check_steps(&a.steps, a, parameters, &mut keys)
+    let steps = compile_steps(
+        a.steps,
+        &a.targets,
+        &a.rolls,
+        parameters,
+        &mut std::collections::BTreeSet::new(),
+    )?;
+    Ok(Action {
+        name: a.name,
+        activation: a.activation,
+        requirements: a.requirements,
+        targets: a.targets,
+        costs: a.costs,
+        rolls: a.rolls,
+        steps,
+    })
 }
 #[derive(Debug, Serialize)]
 pub struct Capability {

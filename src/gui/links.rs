@@ -495,7 +495,7 @@ pub(crate) fn anchors(body: &str) -> Vec<String> {
     };
     let outline = headings(body);
     let titles = outline.iter().map(|item| link_heading_words(&item.words));
-    let blocks = outline.blocks(body, 0..body.len()).filter_map(|block| {
+    let blocks = outline.blocks(0..body.len()).filter_map(|block| {
         let Kind::Words(line) = block.kind else {
             return None;
         };
