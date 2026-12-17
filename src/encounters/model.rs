@@ -337,6 +337,7 @@ impl Encounters {
 
 /// An In progress row: a paused run, or the open one.
 pub struct RunRow {
+    pub target: super::RunTarget,
     pub path: PathBuf,
     pub name: String,
     /// Its second line; it starts with the run icon unless the run is open.
@@ -531,6 +532,7 @@ pub struct History {
 }
 
 pub struct PastRow {
+    pub target: super::RunTarget,
     pub id: Option<Uuid>,
     pub path: PathBuf,
     pub name: String,
@@ -981,6 +983,7 @@ fn in_progress_rows(
             let open = live.is_some_and(|live| live.id == run.id);
             let template = templates.of(run);
             RunRow {
+                target: run.target(),
                 path: run.path.clone(),
                 name: run.encounter.clone(),
                 detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
@@ -1180,6 +1183,7 @@ fn history_view(
                             read_run(read.summary, blocked.filter(|_| !here), not_last)
                         });
                     PastRow {
+                        target: run.target(),
                         id: run.id,
                         path: run.path.clone(),
                         name: run.encounter.clone(),

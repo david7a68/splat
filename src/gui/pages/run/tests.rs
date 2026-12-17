@@ -1594,6 +1594,8 @@ fn run_end_undo_and_close() {
         shell.shows_text(&xp),
         "the ended view shows its XP line: {xp}"
     );
+    shell.click("Copy rewards");
+    assert_eq!(shell.clipboard_text(), Some(xp), "copy an XP-only ending");
     shell.click("Undo: end fight");
     assert_eq!(
         shell.read_run(|run| run.state().phase.clone()),
@@ -2262,7 +2264,24 @@ fn run_loot_history_layout() {
         },
         |shell| {
             shell.expect_unclipped("Copy rewards");
-            shell.expect_unclipped("Selected encounter pane").size
+            let size = shell.expect_unclipped("Selected encounter pane").size;
+            let event = shell.read_app(|app| {
+                app.timeline
+                    .events()
+                    .iter()
+                    .find(|e| e.title == "Sunken Vault")
+                    .unwrap()
+                    .id
+                    .clone()
+            });
+            shell.scroll_into_view("Open in Timeline");
+            shell.click("Open in Timeline");
+            assert_eq!(
+                shell.read_app(|app| app.timeline_page.selected.clone()),
+                Some(event),
+                "open the unassigned fight's own event"
+            );
+            size
         },
     );
     assert!(
@@ -2336,8 +2355,12 @@ fn run_loot_by_keyboard_beside_lookup() {
         assert!(
             loot_only.contains("120 gp")
                 && !loot_only.contains("XP ")
-                && shell.shows_text("Recorded · No XP. XP differs from the fight."),
+                && shell.shows_text("Recorded · No XP"),
             "the XP choice controls the award and stays visible"
+        );
+        assert!(
+            !shell.shows_text("Recorded · No XP. XP differs from the fight."),
+            "omitting XP is deliberate"
         );
         shell.click("Undo add rewards");
         assert!(shell.lookup_open());

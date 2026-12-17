@@ -124,7 +124,7 @@ mod plan_order;
 pub mod play;
 #[path = "threads.rs"]
 pub mod threads;
-pub use plan::{FIGHT_SEARCH_FROM, RewardRow, RewardStatus, RoadFight, RunRewards};
+pub use plan::{FIGHT_SEARCH_FROM, RewardOffer, RewardRow, RewardStatus, RoadFight, RunRewards};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -1244,7 +1244,7 @@ pub struct Sessions {
         PathBuf,
         std::collections::HashMap<String, design::results::Position>,
     >,
-    deleted_run: design::Results<kept::Page, kept::DeletedRun>,
+    pub deleted_run: crate::encounter_run::RunDeletions,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
@@ -1263,8 +1263,8 @@ pub struct Sessions {
     >,
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
-    plan_notice_state: Option<plan::PlanWitness>,
-    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, Option<u64>)>,
+    deletion_folder: Option<kept::Page>,
+    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, design::memo::Revision)>,
     plan_rulings: design::results::FooterIndex<(PathBuf, Option<Uuid>)>,
     /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
@@ -1519,8 +1519,9 @@ pub struct Sessions {
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
-    /// An ended run to go on with (`Continue fight`), by its file.
-    pub wants_continue: Option<PathBuf>,
+    /// Resume and Continue must recheck the displayed file at dispatch.
+    pub wants_resume: Option<crate::encounter_run::RunTarget>,
+    pub wants_continue: Option<crate::encounter_run::RunTarget>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
     /// Where a link in an embedded note goes when opened in Lookup.
@@ -2764,7 +2765,7 @@ impl Sessions {
         // The page's notices and link updates are the old campaign's, of every session folder it
         // had (review A item 3): the switch ends them all, not only the open folder's.
         self.notices = design::Results::new();
-        self.plan_notice_state = None;
+        self.deletion_folder = None;
         self.link_updates = design::Results::new();
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
@@ -2774,7 +2775,7 @@ impl Sessions {
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
-        self.deleted_run = design::Results::new();
+        self.deleted_run = Default::default();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();

@@ -7,8 +7,8 @@ use crate::{
     design::{
         self, Tone,
         outcome::{
-            Choice, Fault as MessageFault, FaultMessage, KeptLine, KeptOutcome, MessageChoice,
-            Messages, Notice, Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
+            Choice, Fault as MessageFault, FaultMessage, KeptLine, MessageChoice, Messages, Notice,
+            Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
         },
     },
     encounters::PlanFight,
@@ -26,38 +26,6 @@ use crate::{
 use splat::content::links::same_name;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
-
-/// What the plan's results were issued over: the session folder whose results they are, and
-/// the note's words and the timeline's events just after the act. The next edit of either ends
-/// that folder's results.
-pub(super) struct PlanWitness {
-    page: kept::Page,
-    body: Arc<str>,
-    body_revision: Option<splat_content_ui::note_editor::history::BodyRevision>,
-    events: Vec<timeline::Event>,
-    book_revision: design::memo::Revision,
-}
-
-impl PlanWitness {
-    /// An edit and its Undo can leave the same words or events before the next draw.
-    /// Compare each changed input once, then remember the revision that matched.
-    fn matches(&mut self, draft: &crate::sessions::Draft, book: &Book) -> bool {
-        let body = draft.body.revision();
-        if self.body_revision != Some(body) && !draft.body.same_words(&self.body) {
-            return false;
-        }
-        let revision = book.revision();
-        if self.book_revision != revision {
-            splat_session_records::walks::walked(book.events().len());
-            if book.events() != self.events {
-                return false;
-            }
-            self.book_revision = revision;
-        }
-        self.body_revision = Some(body);
-        true
-    }
-}
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
 /// ruling and the fights in its session) and the saved-run facts' (which of them keep their HP).
@@ -309,16 +277,18 @@ fn unlink(body: &str, link: &crate::sessions::PlanLink) -> String {
     out
 }
 
-/// A played event's unfinished saved run, unless it is the open run.
+/// Prefer an unfinished save for Resume. Keep the ended row for rewards in
+/// the same pass. Both actions check for duplicates before using the file.
 pub(super) fn planned_event_run<'a>(
     event: &crate::timeline::Event,
     plan: &Plan<'a>,
     running: bool,
 ) -> Option<&'a crate::encounter_run::SavedRunInfo> {
-    event
-        .run
-        .filter(|_| !running)
-        .and_then(|run| plan.saved_runs.unfinished_with_id(run))
+    event.run.filter(|_| !running).and_then(|run| {
+        plan.saved_runs
+            .with_id(run)
+            .min_by_key(|row| row.standing == crate::encounter_run::Standing::Ended)
+    })
 }
 
 /// Why a played fight's summary cannot show: its run folder's cause (R41, in Encounters' words
@@ -1999,7 +1969,7 @@ fn undo_refusal(fault: &RewardsFault) -> &'static str {
 /// What the DM pressed for a played fight: `Add rewards`, or `Undo rewards`, by its event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RewardsAct {
-    Add(String, Uuid),
+    Add(RewardOffer),
     Undo(String),
 }
 
@@ -2049,7 +2019,8 @@ pub(super) struct Rewards {
     /// A fight can span game nights. The DM chooses before adding to one of them.
     destination: Option<(Uuid, Uuid)>,
     choices: Option<RewardDestinations>,
-    without_xp: std::collections::BTreeSet<RewardsOwner>,
+    xp: BTreeMap<RewardsOwner, bool>,
+    default_xp: design::results::FooterIndex<(Uuid, u64, Option<u64>), bool>,
     /// The exact undo record lives in the draft. Only a saved record can leave the editor.
     parked: BTreeMap<Uuid, crate::sessions::Draft>,
     done: BTreeMap<RewardsOwner, RewardsDone>,
@@ -2139,7 +2110,6 @@ impl Rewards {
         {
             return;
         }
-        let fights = played_fights(book);
         let mut ended = Vec::new();
         self.done.retain(|owner, done| {
             let holds =
@@ -2155,14 +2125,8 @@ impl Rewards {
         self.seen = Some(RewardsSeen {
             revision: draft.revision(),
             listed: crate::sessions::listed_loot(&draft.body),
-            tonight: crate::sessions::xp_in_note(&draft.body, &|id| fights.contains(id)),
+            tonight: crate::sessions::xp_in_note(&draft.body, &|id| is_played(book, id)),
         });
-    }
-
-    pub(super) fn listed(&self, event: &str) -> bool {
-        self.seen
-            .as_ref()
-            .is_some_and(|seen| seen.listed.contains_key(event))
     }
 
     /// The note's rewards results and its fault, in the plan's message footer, each naming its
@@ -2245,26 +2209,33 @@ fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
     block
 }
 
-/// The words of an `Add rewards` result for its XP choice, from the newest block before it.
-fn rewards_choice(with_xp: Option<bool>, xp: u64) -> String {
-    match with_xp {
-        Some(true) => format!(
-            "{}, as in your last rewards.",
-            crate::difficulty::xp_words(xp)
-        ),
-        Some(false) => "No XP, as in your last rewards.".to_owned(),
-        None => "XP line added. Delete it in the note to leave XP out from now on.".to_owned(),
-    }
+fn is_played(book: &Book, id: &str) -> bool {
+    book.position(id)
+        .is_some_and(|at| book.events()[at].run.is_some())
 }
 
-/// The Timeline IDs of the fights that were played: a reference to another event is not a
-/// rewards block.
-fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
-    book.events()
-        .iter()
-        .filter(|event| event.run.is_some())
-        .map(|event| event.id.clone())
-        .collect()
+/// Everything the DM reviewed before adding this award.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RewardOffer {
+    owner: RewardsOwner,
+    pub run: Uuid,
+    pub include_xp: bool,
+    pub file: Option<crate::encounter_run::RunTarget>,
+    review: Option<Arc<crate::sessions::RecordedRewards>>,
+}
+
+impl RewardOffer {
+    pub fn note(&self) -> Uuid {
+        self.owner.note
+    }
+
+    pub fn review(&self) -> Option<String> {
+        let record = self.review.as_ref()?;
+        let item = record.loot.first()?;
+        Some(format!(
+            "Check “{item}” in the note. Add rewards only if this list is not an award."
+        ))
+    }
 }
 
 /// The ended fight uses the same result as the plan. The press carries its displayed owner
@@ -2272,11 +2243,9 @@ fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
 pub struct RunRewards {
     pub session: String,
     pub recorded: Option<Arc<crate::sessions::RecordedRewards>>,
-    pub include_xp: bool,
+    pub offer: Box<RewardOffer>,
     pub status: RewardStatus,
     pub notice: Option<String>,
-    owner: RewardsOwner,
-    pub run: Uuid,
     undo: Option<Box<design::outcome::plain::PlainLine<()>>>,
 }
 
@@ -2289,7 +2258,7 @@ pub enum RewardStatus {
 
 impl RunRewards {
     pub fn note(&self) -> Uuid {
-        self.owner.note
+        self.offer.note()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -2342,12 +2311,68 @@ impl Sessions {
                 note,
                 event: book.events()[at].id.clone(),
             };
-            if include {
-                self.rewards.without_xp.remove(&owner);
-            } else {
-                self.rewards.without_xp.insert(owner);
-            }
+            self.rewards.xp.insert(owner, include);
         }
+    }
+
+    fn offer(
+        &self,
+        owner: RewardsOwner,
+        run: Uuid,
+        book: &Book,
+        review: Option<Arc<crate::sessions::RecordedRewards>>,
+    ) -> RewardOffer {
+        let include_xp = self.rewards.xp.get(&owner).copied().unwrap_or_else(|| {
+            let note = owner.note;
+            let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
+            let key = (
+                note,
+                self.folder_read.words_revision(),
+                draft.map(|d| d.revision()),
+            );
+            *self.rewards.default_xp.get(book.shape_revision(), key, || {
+                let text = draft
+                    .map(|d| d.body.as_str())
+                    .or_else(|| self.folder_read.body_of(note));
+                crate::sessions::rewards_with_xp([text], &|id| is_played(book, id))
+                    .or_else(|| self.folder_read.prior_xp(note, book))
+                    .unwrap_or(true)
+            })
+        });
+        RewardOffer {
+            owner,
+            run,
+            include_xp,
+            file: None,
+            review,
+        }
+    }
+
+    pub(super) fn plan_offer(
+        &self,
+        note: Uuid,
+        event: &str,
+        run: Uuid,
+        book: &Book,
+    ) -> Option<RewardOffer> {
+        let record = self
+            .rewards
+            .seen
+            .as_ref()
+            .and_then(|seen| seen.listed.get(event))
+            .cloned();
+        if record.as_ref().is_some_and(|record| !record.review) {
+            return None;
+        }
+        Some(self.offer(
+            RewardsOwner {
+                note,
+                event: event.into(),
+            },
+            run,
+            book,
+            record,
+        ))
     }
 
     pub fn gv_choose_reward_session(&mut self, run: Uuid, note: Uuid) {
@@ -2387,7 +2412,9 @@ impl Sessions {
                 target = Some(id);
             }
             let in_note = match self.draft.as_ref().filter(|_| self.selected == Some(id)) {
-                Some(draft) => crate::sessions::listed_references(&draft.body).contains(&event.id),
+                Some(draft) => crate::sessions::listed_loot(&draft.body)
+                    .get(&event.id)
+                    .is_some_and(|record| !record.review),
                 None => self.folder_read.lists_event(id, &event.id) == Some(true),
             };
             if in_note {
@@ -2462,6 +2489,8 @@ impl Sessions {
                 .get(&owner.event)
                 .cloned()
         };
+        let review = recorded.as_ref().filter(|r| r.review).cloned();
+        let recorded = recorded.filter(|r| !r.review);
         let listed = recorded.is_some();
         let notice = self
             .rewards
@@ -2496,7 +2525,7 @@ impl Sessions {
         Ok(Some(RewardRow::Ready(
             RunRewards {
                 recorded,
-                include_xp: !self.rewards.without_xp.contains(&owner),
+                offer: Box::new(self.offer(owner, run, book, review)),
                 status: if !listed {
                     RewardStatus::Available
                 } else if editor.is_some_and(|d| d.is_waiting()) {
@@ -2506,8 +2535,6 @@ impl Sessions {
                 },
                 session,
                 notice,
-                owner,
-                run,
                 undo,
             },
             choices,
@@ -2520,8 +2547,9 @@ impl Sessions {
         book: &mut Book,
         directory: Option<&Path>,
         expected: Option<&splat_session_records::rewards::Rewards>,
+        saved: &crate::saved_runs::SavedRuns,
     ) {
-        let owner = &shown.owner;
+        let owner = &shown.offer.owner;
         if shown.status != RewardStatus::Available {
             if let Some(press) = shown.undo.as_ref().and_then(|line| line.press_undo())
                 && let Some(ticket) = press.ticket
@@ -2529,13 +2557,7 @@ impl Sessions {
                 self.undo_rewards(ticket, owner);
             }
         } else {
-            self.add_fight_rewards(
-                owner,
-                shown.run,
-                book,
-                directory,
-                RewardFrom::Fight(expected, shown.include_xp),
-            );
+            self.add_fight_rewards(&shown.offer, book, directory, saved, expected);
         }
     }
 
@@ -2564,12 +2586,14 @@ impl Sessions {
 
     fn add_fight_rewards(
         &mut self,
-        owner: &RewardsOwner,
-        run: Uuid,
+        offer: &RewardOffer,
         book: &mut Book,
         directory: Option<&Path>,
-        origin: RewardFrom<'_>,
+        saved: &crate::saved_runs::SavedRuns,
+        expected: Option<&splat_session_records::rewards::Rewards>,
     ) {
+        let owner = &offer.owner;
+        let run = offer.run;
         // A pending edit elsewhere can pin an old Timeline in memory after a sync.
         // A matching event in that old copy is not proof of the current destination.
         let current = book.read_if_changed();
@@ -2597,20 +2621,26 @@ impl Sessions {
         let read = || {
             let directory = directory.ok_or_else(blocked)?;
             let campaign = self.campaign.as_ref().ok_or_else(blocked)?.id;
-            let path = crate::encounter_run::find_run_typed(directory, campaign, run).map_err(
-                |fault| match fault {
+            let path = saved
+                .recheck(directory, campaign, run)
+                .map_err(|fault| match fault {
                     crate::encounter_run::FindRunFault::Folder(folder) => {
                         (folder.message(), folder.severity())
                     }
-                    crate::encounter_run::FindRunFault::File(_) => blocked(),
-                },
-            )?;
-            splat_session_records::rewards::rewards(&path, campaign, run).map_err(|_| blocked())
+                    crate::encounter_run::FindRunFault::File(why) => {
+                        (format!("{REWARDS_BLOCKED} {why}"), Severity::NeedsFixing)
+                    }
+                })?;
+            splat_session_records::rewards::checked_rewards(
+                &path,
+                campaign,
+                run,
+                offer.file.as_ref(),
+            )
+            .map_err(|why| (format!("{REWARDS_BLOCKED} {why}"), Severity::NeedsFixing))
         };
         let found = match read() {
-            Ok(found) if !matches!(origin, RewardFrom::Fight(Some(shown), _) if *shown != found) => {
-                found
-            }
+            Ok(found) if expected.is_none_or(|shown| *shown == found) => found,
             Ok(_) => {
                 self.reward_fault(
                     owner,
@@ -2629,11 +2659,11 @@ impl Sessions {
         self.write_rewards(
             owner,
             Some(RewardAdd {
-                origin,
+                offer,
+                from_plan: expected.is_none(),
                 found,
                 reference,
                 fight,
-                book,
             }),
         );
     }
@@ -2657,10 +2687,6 @@ impl Sessions {
             self.refresh();
             return;
         };
-        let earlier = add
-            .as_ref()
-            .filter(|add| matches!(add.origin, RewardFrom::Plan))
-            .and_then(|add| self.folder_read.prior_xp(note, add.book));
         if let Some(draft) = self.draft.as_mut().filter(|_| self.selected == Some(note)) {
             if draft.path != file.path && !draft.follow_rewards(&file) {
                 self.reward_fault(
@@ -2670,7 +2696,7 @@ impl Sessions {
                 );
                 return;
             }
-            if let Some(byte) = self.rewards.apply(owner, draft, add, earlier, true) {
+            if let Some(byte) = self.rewards.apply(owner, draft, add, true) {
                 self.caret_to_show = draft.body.place_now(byte..byte).map(|place| (note, place));
             }
             return;
@@ -2686,7 +2712,7 @@ impl Sessions {
         // A failed offscreen act is never queued for later. Only the editor can own
         // a pending write. Its predecessor's Undo still holds if no byte changed.
         let before = draft.record_now().map(|_| draft.clone());
-        self.rewards.apply(owner, &mut draft, add, earlier, false);
+        self.rewards.apply(owner, &mut draft, add, false);
         if !draft.is_waiting() {
             self.rewards.park(note, draft);
         } else if let Some(before) = before {
@@ -2698,17 +2724,12 @@ impl Sessions {
     }
 }
 
-enum RewardFrom<'a> {
-    Plan,
-    Fight(Option<&'a splat_session_records::rewards::Rewards>, bool),
-}
-
 struct RewardAdd<'a> {
-    origin: RewardFrom<'a>,
+    offer: &'a RewardOffer,
+    from_plan: bool,
     found: splat_session_records::rewards::Rewards,
     reference: String,
     fight: String,
-    book: &'a Book,
 }
 
 impl Rewards {
@@ -2717,7 +2738,6 @@ impl Rewards {
         owner: &RewardsOwner,
         draft: &mut crate::sessions::Draft,
         add: Option<RewardAdd<'_>>,
-        earlier: Option<bool>,
         selected: bool,
     ) -> Option<usize> {
         let note = owner.note;
@@ -2732,11 +2752,11 @@ impl Rewards {
             ));
         };
         let Some(RewardAdd {
-            origin,
+            offer,
+            from_plan,
             found,
             reference,
             fight,
-            book,
         }) = add
         else {
             let fight = &self.done.get(owner)?.fight;
@@ -2769,24 +2789,18 @@ impl Rewards {
         let mut listed = false;
         let result = draft.add_rewards(note, |text| {
             // Put there on disk a moment ago: the row then says `In notes`.
-            if crate::sessions::listed_references(text).contains(event) {
+            if let Some(record) = crate::sessions::listed_loot(text).get(event)
+                && (!record.review || offer.review.as_ref() != Some(record))
+            {
                 listed = true;
                 return None;
             }
-            let with_xp = match origin {
-                RewardFrom::Fight(_, include) => Some(include),
-                RewardFrom::Plan => crate::sessions::rewards_with_xp([Some(text)], &|id| {
-                    book.position(id)
-                        .is_some_and(|at| book.events()[at].run.is_some())
-                })
-                .or(earlier),
-            };
-            let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
+            let xp_shown = offer.include_xp.then_some(xp.as_str());
             let written = crate::sessions::RewardsBlock {
                 id: event.clone(),
                 block: rewards_block(&reference, xp_shown, &found.loot),
             };
-            made = Some((written.clone(), with_xp));
+            made = Some(written.clone());
             Some(written)
         });
         if listed {
@@ -2811,21 +2825,19 @@ impl Rewards {
             }
             report(draft, why);
         }
-        let (written, with_xp) = made?;
+        let written = made?;
         let byte = at + written.block.len() - 1;
-        let has_xp = with_xp != Some(false);
+        let has_xp = offer.include_xp;
         let ticket = self.marks.record_ticketed(RewardsMark(owner.clone()));
         self.done.insert(
             owner.clone(),
             RewardsDone {
                 ticket,
                 written,
-                choice: match origin {
-                    RewardFrom::Fight(_, true) => {
-                        format!("{}.", crate::difficulty::xp_words(xp_sum))
-                    }
-                    RewardFrom::Fight(_, false) => "XP left out.".into(),
-                    RewardFrom::Plan => rewards_choice(with_xp, xp_sum),
+                choice: if has_xp {
+                    format!("{}.", crate::difficulty::xp_words(xp_sum))
+                } else {
+                    "XP left out.".into()
                 },
                 with_xp: has_xp,
                 not_rolled: found.not_rolled,
@@ -2833,7 +2845,7 @@ impl Rewards {
                 fight,
             },
         );
-        matches!(origin, RewardFrom::Plan).then_some(byte)
+        from_plan.then_some(byte)
     }
 }
 
@@ -3938,13 +3950,14 @@ impl Sessions {
                 self.undo_rewards(ticket, &RewardsOwner { note, event })
             }
             (RewardsAct::Undo(_), None) => {}
-            (RewardsAct::Add(event, run), _) => self.add_fight_rewards(
-                &RewardsOwner { note, event },
-                run,
+            (RewardsAct::Add(offer), _) if offer.note() == note => self.add_fight_rewards(
+                &offer,
                 book,
                 plan.run_directory.as_deref(),
-                RewardFrom::Plan,
+                plan.saved_runs,
+                None,
             ),
+            (RewardsAct::Add(_), _) => {}
         }
     }
 
@@ -4255,95 +4268,43 @@ impl Sessions {
         }
     }
 
-    /// End the result in the folder that issued it, even if another folder is open now.
-    pub(super) fn end_plan_results_after_edits(&mut self, book: &Book) {
-        if let Some(witness) = &mut self.plan_notice_state
-            && self
-                .draft
-                .as_ref()
-                .is_none_or(|draft| !witness.matches(draft, book))
+    /// Detach from a previous folder. The host supplies the campaign's
+    /// store when opening a plan. Editing a note never changes a run file.
+    pub(super) fn follow_deletion_folder(&mut self) {
+        if self
+            .deletion_folder
+            .as_ref()
+            .is_some_and(|page| *page != self.page())
         {
-            self.deleted_run.owner_changed(&witness.page);
-            self.plan_notice_state = None;
+            self.deleted_run = Default::default();
+            self.deletion_folder = None;
         }
     }
 
-    /// The deletion's result. While it shows, it replaces the result of the removal action it
-    /// follows, when that removal is of this run's own event.
     fn record_deleted_run(
         &mut self,
         book: &Book,
         deleted: crate::encounter_run::DeletedRun,
         run: Option<Uuid>,
     ) {
-        let replaces = removal_replaced_by(book, run);
-        let page = self.page();
-        let draft = self.draft.as_ref();
-        self.plan_notice_state = Some(PlanWitness {
-            page: page.clone(),
-            body: draft.map(|draft| draft.body.shared()).unwrap_or_default(),
-            body_revision: draft.map(|draft| draft.body.revision()),
-            events: book.events().to_vec(),
-            book_revision: book.revision(),
-        });
-        self.deleted_run.record(kept::DeletedRun {
-            page,
-            deleted,
-            replaces,
-        });
-        self.wants_runs_refresh = true;
-    }
-
-    /// One step, one result: decided each draw from the two live results. The book's removal
-    /// result hides only while the deletion result that followed that same removal action
-    /// shows. A new removal, even of the same event, is another action and shows.
-    fn superseded_removal(&self) -> Option<u64> {
+        self.deletion_folder = Some(self.page());
         self.deleted_run
-            .get(&self.page())
-            .and_then(|run| run.value().replaces)
+            .record(deleted, removal_replaced_by(book, run));
+        self.wants_runs_refresh = true;
     }
 
     #[cfg(test)]
     fn removal_superseded(&self, book: &Book) -> bool {
         book.removals()
             .next()
-            .is_some_and(|gone| Some(gone.action()) == self.superseded_removal())
+            .is_some_and(|gone| self.deleted_run.replaces(gone.action()))
     }
 
     fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
-        match self
-            .deleted_run
-            .undo_by(ticket, |run| run.deleted.restore())
-        {
-            Ok((run, _)) => {
-                if let Some(witness) = &self.plan_notice_state
-                    && witness.page == run.page
-                {
-                    self.plan_notice_state = None;
-                }
-                self.wants_runs_refresh = true;
-            }
+        match self.deleted_run.undo(ticket) {
+            Ok(()) => self.wants_runs_refresh = true,
             Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
             Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    fn deleted_run_message<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-    ) {
-        if let Some(shown) = self.deleted_run.get(&self.page()) {
-            messages.kept(shown.outcome(frame, |run| {
-                let undo = UndoStep::of(Verb::Delete, "run")
-                    .pressed_as(pressed(FooterAct::UndoDeletedRun));
-                let words = as_sentence(&run.deleted.message());
-                if run.deleted.unsent.is_empty() {
-                    Said::new(words).undo(undo).into()
-                } else {
-                    KeptOutcome::Fault(FaultMessage::new(&PlanFault::Check(words)), undo)
-                }
-            }));
         }
     }
 
@@ -4359,7 +4320,10 @@ impl Sessions {
         plan: &Plan<'_>,
         planned: &[(String, bool)],
     ) {
-        self.deleted_run_message(frame, messages);
+        self.deleted_run.visible(frame, |shown| {
+            messages
+                .kept(shown.outcome(frame, |run| run.outcome(pressed(FooterAct::UndoDeletedRun))));
+        });
         // The newest Add result of an event of this session (the book ends one at the next act
         // on its event, or when the file changes it): its kept line, made again only when the
         // store, the book or the saved-run facts changed.
@@ -4389,7 +4353,7 @@ impl Sessions {
         {
             messages.kept(line);
         }
-        let replaced = self.superseded_removal();
+        let replaced = self.deleted_run.revision();
         let deleted = &book.results.removal;
         let rows = self.plan_removals.get(
             deleted.revision(),
@@ -4399,7 +4363,7 @@ impl Sessions {
                     .positions(&book.file().0)
                     .filter(|(_, shown)| {
                         shown.value().event().is_in(session)
-                            && Some(shown.value().action()) != replaced
+                            && !self.deleted_run.replaces(shown.value().action())
                     })
                     .map(|(position, _)| position)
                     .collect()
@@ -5471,7 +5435,7 @@ mod tests {
         book.events_mut()[0].run = Some(run);
         book.remove(&first);
         // The plan's Delete the saved run: the file goes, its result keeps the run's id, and
-        // the plan's edit witness is taken after the step.
+        // the file owns its Undo.
         let delete = |sessions: &mut Sessions, book: &Book, id: Option<Uuid>| {
             let path = folder.path().join("run.json");
             fs::write(&path, "{}").unwrap();
@@ -5490,13 +5454,12 @@ mod tests {
         let mut sessions = Sessions::default();
         // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
         // ticket.
-        let owner = sessions.page();
+        let owner = folder.path().join("run.json");
         let ticket = |sessions: &Sessions| {
             sessions
                 .deleted_run
-                .get(&owner)
+                .ticket(&owner)
                 .expect("the deletion is in the plan's store")
-                .ticket_for_caller_test()
         };
         let undo = |sessions: &mut Sessions, ticket| {
             sessions.undo_deleted_run(ticket);
@@ -5521,7 +5484,7 @@ mod tests {
         // Undo on Timeline ends the removal, and the plan sees the edit.
         delete(&mut sessions, &book, Some(run));
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        sessions.end_plan_results_after_edits(&book);
+        sessions.follow_deletion_folder();
         assert!(!sessions.removal_superseded(&book));
         // Removing the same event again is a new step: its result shows (path 1).
         book.remove(&first);
@@ -5534,7 +5497,7 @@ mod tests {
         assert!(!sessions.removal_superseded(&book));
         // Re-check of PR 245: with a note open, Timeline's Undo remove and a new removal of the
         // same event both happen before the plan draws again. The note and the events then
-        // equal the plan's witness, so its cleanup keeps the deletion result; the new removal
+        // equal their previous state. The deletion result stays and the new removal
         // still shows its message and Undo remove, because it is a different action.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         let note = folder.path().join("note.md");
@@ -5545,9 +5508,9 @@ mod tests {
         assert!(sessions.removal_superseded(&book));
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.remove(&first);
-        sessions.end_plan_results_after_edits(&book);
+        sessions.follow_deletion_folder();
         assert!(
-            sessions.deleted_run.get(&owner).is_some(),
+            sessions.deleted_run.ticket(&owner).is_some(),
             "the plan's cleanup sees no edit, so the deletion result stays"
         );
         assert!(book.removed().is_some());
@@ -5566,12 +5529,46 @@ mod tests {
         delete(&mut sessions, &book, Some(run));
         undo(&mut sessions, a_again);
         assert!(
-            !run_file.exists() && sessions.deleted_run.get(&owner).is_some(),
+            !run_file.exists() && sessions.deleted_run.ticket(&owner).is_some(),
             "a press on A's line leaves B alone"
         );
         let b = ticket(&sessions);
         undo(&mut sessions, b);
         assert!(run_file.exists(), "B's line puts B's run back");
+        delete(&mut sessions, &book, Some(run));
+        let second = folder.path().join("second.json");
+        fs::write(&second, "Other fight").unwrap();
+        let info = crate::encounter_run::SavedRunInfo {
+            seen: Some(splat_campaign::file_batch::Print::of(b"Other fight")),
+            ..crate::encounter_run::SavedRunInfo::fixture(
+                &second,
+                "Second",
+                crate::encounter_run::Standing::Ended,
+            )
+        };
+        sessions.delete_plan_run(&info, &book);
+        sessions
+            .draft
+            .as_mut()
+            .unwrap()
+            .body
+            .own(|body| body.push_str("A new clue."));
+        sessions.follow_deletion_folder();
+        undo_last(&mut sessions);
+        assert_eq!(
+            fs::read(&run_file).unwrap(),
+            b"{}",
+            "Plan restores the first run after prose and a second deletion"
+        );
+        assert!(!second.exists(), "Plan leaves the second run deleted");
+        fs::write(&second, "Synced").unwrap();
+        let ticket_b = sessions.deleted_run.ticket(&second).unwrap();
+        undo(&mut sessions, ticket_b);
+        assert_eq!(
+            fs::read(&second).unwrap(),
+            b"Synced",
+            "a replacement survives Undo"
+        );
         // Review A item 3: a deletion in folder A, then the session folder changes to B and
         // another note opens there. The edit ends the deletion as folder A's result, so back in
         // A no Undo delete comes back.
@@ -5579,10 +5576,10 @@ mod tests {
         let a = sessions.folder.clone();
         sessions.folder = Some(folder.path().join("B"));
         sessions.draft = None;
-        sessions.end_plan_results_after_edits(&book);
+        sessions.follow_deletion_folder();
         sessions.folder = a;
         assert!(
-            sessions.deleted_run.get(&owner).is_none(),
+            sessions.deleted_run.ticket(&owner).is_none(),
             "A's deletion result ended with A's edit"
         );
         // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
@@ -6881,9 +6878,13 @@ mod tests {
             .expect("the row offers its paused run");
         assert_eq!(path, saved.path, "the run by its ID, not the other run");
         with_bare_plan(&runs, revisions.revision(), None, |plan| {
-            page.gv_plan_act(PlanAct::Resume(path), &mut book, plan, None, &ctx);
+            page.gv_plan_act(PlanAct::Resume(saved.target()), &mut book, plan, None, &ctx);
         });
-        assert_eq!(page.wants_saved_run.as_ref(), Some(&saved.path));
+        assert_eq!(
+            page.wants_resume,
+            Some(saved.target()),
+            "resume the displayed fight"
+        );
         runs[1].standing = Standing::Ended;
         revisions.revise(|_| crate::design::memo::Changed::Yes);
         let revision = revisions.revision();
@@ -7157,7 +7158,16 @@ mod tests {
         // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
         // An Add whose write failed and whose retry wrote it has an Undo that works too.
         let add_rewards = |page: &mut Sessions, book: &mut Book, event: &str, run| {
-            page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
+            let offer = page.offer(
+                RewardsOwner {
+                    note: note.id,
+                    event: event.into(),
+                },
+                run,
+                book,
+                None,
+            );
+            page.do_rewards_act((RewardsAct::Add(offer), None), book, &plan);
         };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
             page.gv_plan_footer(&PaneFrame::new(), book, &plan, None)
@@ -7192,8 +7202,57 @@ mod tests {
         };
         let path = crate::encounter_run::find_run(&runs, campaign, bridge.id).unwrap();
         let expected = splat_session_records::rewards::rewards(&path, campaign, bridge.id).unwrap();
+        // A sync leaves a paused copy with this ended run's ID. Both list
+        // orders must refuse the row's command and keep both files intact.
+        {
+            use crate::sessions::page::gpui_facade::PlanAct;
+            use splat_encounters_ui::encounter_run::Run;
+            let twin = runs.join("paused.json");
+            let original = fs::read(&path).unwrap();
+            let mut paused: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            paused["state"]["phase"] = "Running".into();
+            let paused = paused.to_string();
+            fs::write(&twin, &paused).unwrap();
+            let mut rows =
+                [&path, &twin].map(|file| Run::open(file, campaign).unwrap().live_info().unwrap());
+            let ctx = crate::state_context::StateContext::new();
+            for reversed in [false, true] {
+                if reversed {
+                    rows.reverse();
+                }
+                let saved = crate::saved_runs::SavedRuns::new(rows.to_vec());
+                let plan = Plan {
+                    saved_runs: &saved,
+                    run_directory: Some(runs.clone()),
+                    ..Plan::empty(still)
+                };
+                let row =
+                    planned_event_run(&book.events()[book.position(&a).unwrap()], &plan, false)
+                        .unwrap();
+                page.gv_plan_act(
+                    PlanAct::DeleteRun(row.target()),
+                    &mut book,
+                    &plan,
+                    None,
+                    &ctx,
+                );
+                assert!(
+                    page.rename_problem
+                        .take()
+                        .unwrap_or_default()
+                        .contains("Several files"),
+                    "Plan names the duplicate, reversed={reversed}"
+                );
+                assert_eq!(
+                    (fs::read(&path).unwrap(), fs::read_to_string(&twin).unwrap()),
+                    (original.clone(), paused.clone()),
+                    "both copies survive, reversed={reversed}"
+                );
+            }
+            fs::remove_file(twin).unwrap();
+        }
         let press = |page: &mut Sessions, book: &mut Book, shown: &RunRewards| {
-            page.gv_press_run_rewards(shown, book, Some(&runs), Some(&expected));
+            page.gv_press_run_rewards(shown, book, Some(&runs), Some(&expected), plan.saved_runs);
         };
         let add = show(&mut page, &mut book);
         assert_eq!(add.status, RewardStatus::Available);
@@ -7264,7 +7323,13 @@ mod tests {
         fs::rename(&duplicate, runs.join("second.old")).unwrap();
         fs::rename(&path, &duplicate).unwrap();
         let changed = splat_session_records::rewards::Rewards::default();
-        page.gv_press_run_rewards(&add, &mut book, Some(&runs), Some(&changed));
+        page.gv_press_run_rewards(
+            &add,
+            &mut book,
+            Some(&runs),
+            Some(&changed),
+            plan.saved_runs,
+        );
         assert_eq!(read(), before_probe, "never record stale treasure");
         fs::rename(&duplicate, &path).unwrap();
         book.edit_event(&a, |event| {
@@ -7333,6 +7398,42 @@ mod tests {
         press(&mut page, &mut book, &repaired);
         assert_eq!(read(), before_probe);
         page.select(Some(note.id));
+
+        // History chooses no XP after another award with XP. The plan adds it,
+        // History undoes it, then the plan makes the opposite choice.
+        let prior = before_probe.replace(
+            "## Loot and rewards\n",
+            &format!("## Loot and rewards\n\n{block_b}"),
+        );
+        fs::write(&note.path, &prior).unwrap();
+        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+        page.gv_set_reward_xp(bridge.id, note.id, false, &mut book);
+        page.rewards.see(page.draft.as_ref(), page.selected, &book);
+        let offer = page.plan_offer(note.id, &a, bridge.id, &book).unwrap();
+        page.do_rewards_act((RewardsAct::Add(offer), None), &mut book, &plan);
+        assert!(
+            read().contains(&format!("- [[Timeline#^{a}|Bridge]]\n  - 30 gp")),
+            "Plan respects the XP choice from History"
+        );
+        let undo = show(&mut page, &mut book);
+        press(&mut page, &mut book, &undo);
+        assert_eq!(read(), prior, "History undoes only the new award");
+        let prior = prior.replace(
+            &block_b,
+            &format!("- [[Timeline#^{b}|Shrine]]\n  - Iron key\n"),
+        );
+        fs::write(&note.path, &prior).unwrap();
+        page.draft = Some(Draft::open(&note.path, note.id).unwrap());
+        page.gv_set_reward_xp(bridge.id, note.id, true, &mut book);
+        let offer = show(&mut page, &mut book);
+        press(&mut page, &mut book, &offer);
+        assert!(
+            read().contains(&block_a),
+            "History respects the XP choice over a loot-only default"
+        );
+        let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
+        page.gv_plan_press(undo, &mut book, &plan);
+        assert_eq!(read(), prior, "Plan undoes only the new award");
 
         let compact = before_probe.replace(
             "## Loot and rewards\n\n## Open threads",

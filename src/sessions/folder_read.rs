@@ -689,7 +689,15 @@ impl SessionFolder {
 
     /// Only a list item that starts with the event counts as recorded rewards.
     pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
-        Some(self.event_loot(id)?.contains_key(event))
+        Some(
+            self.event_loot(id)?
+                .get(event)
+                .is_some_and(|record| !record.review),
+        )
+    }
+
+    pub(super) fn body_of(&self, note: Uuid) -> Option<&str> {
+        self.lookup_body(self.row_path(note)?)
     }
 
     pub(super) fn event_loot(&self, id: Uuid) -> Option<&super::ListedLoot> {
@@ -804,6 +812,7 @@ fn found_in(
                 labels: timeline_labels(&body),
                 awards: blocks
                     .iter()
+                    .filter(|block| !block.review)
                     .map(|block| (block.id.to_owned(), block.xp.is_some()))
                     .collect(),
                 listed: super::listed_blocks(blocks),

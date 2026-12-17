@@ -2252,8 +2252,8 @@ pub struct EventRow {
     pub saved_fight: Option<String>,
     /// An ended fight's run, whose rewards the row offers.
     pub ended: Option<Uuid>,
-    /// Its rewards are in the note.
-    pub listed: bool,
+    /// The displayed award, unless already recorded.
+    pub offer: Option<Box<super::RewardOffer>>,
     /// The note links it (`In notes`).
     pub linked: bool,
     /// `Add to notes`: the link it adds.
@@ -2507,7 +2507,7 @@ fn many_row(
 pub struct ContinueRow {
     pub name: String,
     pub second: String,
-    pub run: PathBuf,
+    pub run: crate::encounter_run::RunTarget,
     /// The run's id.
     pub id: Uuid,
     /// The encounter the run came from, by its id, while the campaign has it: the row's name
@@ -2638,10 +2638,10 @@ pub enum PlanAct {
     RemoveEvent(String),
     AddToNotes(String, String),
     StartFight(String),
-    Resume(PathBuf),
+    Resume(crate::encounter_run::RunTarget),
     /// `Continue fight` on the fight played last: its ended run, by its file, goes on.
-    ContinueFight(PathBuf),
-    DeleteRun(Uuid),
+    ContinueFight(crate::encounter_run::RunTarget),
+    DeleteRun(crate::encounter_run::RunTarget),
     RemoveFight(PlanPosition, String),
     EditEncounter(Uuid),
     RemoveGroup(PlanPosition, String),
@@ -2649,7 +2649,7 @@ pub enum PlanAct {
     AddToFight(Uuid),
     OnScene(PlanPosition, SceneCommand),
     ShowChanges(bool),
-    AddRewards(String, Uuid),
+    AddRewards(super::RewardOffer),
     BackToRun,
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
@@ -2692,7 +2692,7 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> PlanView {
         let session = self.selected;
-        self.end_plan_results_after_edits(book);
+        self.follow_deletion_folder();
         self.scenes.end_what_changed(self.draft.as_ref());
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
@@ -2721,7 +2721,10 @@ impl Sessions {
             let label = event.label(day);
             let open = self.open_event.as_ref() == Some(&event.id);
             let running = event.run.is_some() && event.run == plan.open_run;
-            let saved = super::plan::planned_event_run(event, plan, running).cloned();
+            let file = super::plan::planned_event_run(event, plan, running);
+            let saved = file
+                .filter(|row| row.standing == crate::encounter_run::Standing::Unfinished)
+                .cloned();
             let ended = event.run.filter(|_| !running && saved.is_none());
             let saved_fight = event
                 .run
@@ -2780,7 +2783,11 @@ impl Sessions {
                 saved,
                 saved_fight,
                 ended,
-                listed: self.rewards.listed(&event.id),
+                offer: ended.zip(session).and_then(|(run, note)| {
+                    let mut offer = self.plan_offer(note, &event.id, run, book)?;
+                    offer.file = file.map(|row| row.target());
+                    Some(Box::new(offer))
+                }),
                 linked: projection.linked.contains(&event.id),
                 reference: (!running && event.run.is_none())
                     .then(|| crate::timeline::reference(event, day)),
@@ -3173,7 +3180,7 @@ impl Sessions {
                         ComingRow::Continue(ContinueRow {
                             name: event.title.clone(),
                             second: crate::timeline::played_fight_line(event, false, true),
-                            run: saved.path.clone(),
+                            run: saved.target(),
                             id: run,
                             encounter: saved.source.filter(|source| {
                                 index.is_some_and(|index| {
@@ -3468,11 +3475,17 @@ impl Sessions {
                 }
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
-            PlanAct::Resume(path) => self.wants_saved_run = Some(path),
-            PlanAct::ContinueFight(path) => self.wants_continue = Some(path),
-            PlanAct::DeleteRun(id) => {
-                if let Some(saved) = plan.saved_runs.with_id(id).next() {
-                    self.delete_plan_run(&saved.clone(), book);
+            PlanAct::Resume(target) => self.wants_resume = Some(target),
+            PlanAct::ContinueFight(target) => self.wants_continue = Some(target),
+            PlanAct::DeleteRun(target) => {
+                if target.id.is_some() && target.id == plan.open_run {
+                    self.rename_problem = Some("Close this fight first.".into());
+                } else if let Some(campaign) = &self.campaign {
+                    match target.verify(plan.saved_runs, plan.run_directory.as_deref(), campaign.id)
+                    {
+                        Ok(row) => self.delete_plan_run(row, book),
+                        Err(why) => self.rename_problem = Some(why),
+                    }
                 }
             }
             PlanAct::Move(plan_move) => self.move_plan_row(book, plan_move),
@@ -3530,8 +3543,8 @@ impl Sessions {
                 };
                 self.scene_act(act, session);
             }
-            PlanAct::AddRewards(event, run) => {
-                self.do_rewards_act((RewardsAct::Add(event, run), None), book, plan);
+            PlanAct::AddRewards(offer) => {
+                self.do_rewards_act((RewardsAct::Add(offer), None), book, plan);
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),

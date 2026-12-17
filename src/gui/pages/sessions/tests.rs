@@ -1169,6 +1169,38 @@ fn session_notes_small_window() {
 }
 
 #[test]
+fn plan_rewards_layout() {
+    let views = crate::gui::harness::layout(
+        "plan-rewards",
+        Seed::Plain,
+        |shell| {
+            shell.click("Session");
+            expect_fights(shell);
+            let last = shell.read_app(|app| {
+                app.sessions
+                    .gv_notes()
+                    .iter()
+                    .find(|note| note.label().contains(crate::fixtures::PLAIN_LAST))
+                    .unwrap()
+                    .id
+            });
+            shell.update_and_notify(|root| root.app.sessions.gv_choose(last));
+            shell.click("Plan");
+        },
+        |shell| {
+            for fight in [crate::fixtures::PLAIN_OLDER, crate::fixtures::PLAIN_PLAYED] {
+                shell.expect_unclipped(&format!("Include XP: {fight}"));
+            }
+            shell.expect_unclipped("Note text").size
+        },
+    );
+    assert!(
+        views.tall.height > views.desktop.height,
+        "a taller window leaves more of the session note in view"
+    );
+}
+
+#[test]
 fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
@@ -1615,6 +1647,70 @@ fn plain_evening_small_window() {
     shell.click("Session");
     expect_fights(&mut shell);
     shell.capture("plain-evening__01-session-tonight__960x640");
+}
+
+#[test]
+fn a_sync_after_resuming_from_plan_stops_both_deletes() {
+    use splat_encounters_ui::encounters::ListAction;
+    use std::fs;
+    let mut shell = Shell::new("plan-resume-sync", Seed::Campaign);
+    new_session_on_page(&mut shell, TITLE);
+    shell.click_through(&[
+        "Plan",
+        "Add a fight",
+        "Bridge Ambush",
+        "Resume fight: Bridge Ambush",
+    ]);
+    let path = shell.read_run(|run| run.path().unwrap().to_owned());
+    shell.click("Pause fight");
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    shell.click("Session");
+    if !shell.has_target("Add a fight") {
+        shell.click("Plan");
+    }
+    shell.click("More actions for Bridge Ambush");
+    let target = shell.read_app(|app| app.encounters.saved_files().at(&path).unwrap().target());
+    let original = fs::read(&path).unwrap();
+    let copy = path.with_file_name("sync copy.json");
+    fs::write(&copy, &original).unwrap();
+    shell.click("Delete the saved run");
+    assert!(
+        shell.has_text(|words| words.contains("Several files")),
+        "Plan explains the restored duplicate"
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "Plan keeps the resumed fight"
+    );
+    assert_eq!(
+        fs::read(&copy).unwrap(),
+        original,
+        "Plan keeps the restored copy"
+    );
+    // Dispatch the other host's command with the same row that was on screen before sync.
+    let why = shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().unwrap();
+        app.encounters
+            .list_act(ListAction::Delete(target), &active, &app.campaigns);
+        app.encounters.take_refusal().unwrap_or_default()
+    });
+    assert!(
+        why.contains("Several files"),
+        "Encounters explains the restored duplicate"
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        original,
+        "Encounters keeps the resumed fight"
+    );
+    assert_eq!(
+        fs::read(&copy).unwrap(),
+        original,
+        "Encounters keeps the restored copy"
+    );
 }
 
 #[test]

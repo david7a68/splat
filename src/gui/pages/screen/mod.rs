@@ -1097,7 +1097,7 @@ pub(super) fn resume_button(
                 ),
         );
     }
-    let path = run.path.clone();
+    let target = run.target();
     Some(
         kit::Button::primary_when(
             primary,
@@ -1109,7 +1109,7 @@ pub(super) fn resume_button(
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
         .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.wants_saved_run = Some(path.clone());
+            root.app.sessions.wants_resume = Some(target.clone());
         })),
     )
 }

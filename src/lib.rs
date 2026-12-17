@@ -1539,6 +1539,7 @@ impl Splat {
             }
             let asked = self.sessions.wants_fight.is_some()
                 || self.sessions.wants_saved_run.is_some()
+                || self.sessions.wants_resume.is_some()
                 || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
@@ -1547,8 +1548,19 @@ impl Splat {
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
             }
-            if let Some(path) = self.sessions.wants_continue.take() {
-                self.encounters.continue_saved_run(&path, campaign);
+            if let Some(target) = self.sessions.wants_resume.take() {
+                self.encounters.list_act(
+                    encounters::ListAction::Resume(target),
+                    campaign,
+                    &self.campaigns,
+                );
+            }
+            if let Some(target) = self.sessions.wants_continue.take() {
+                self.encounters.list_act(
+                    encounters::ListAction::ContinueFight(target),
+                    campaign,
+                    &self.campaigns,
+                );
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);

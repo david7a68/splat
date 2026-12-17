@@ -247,6 +247,7 @@ pub(crate) fn with_plan<R>(
 ) -> Option<R> {
     let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
+    app.sessions.deleted_run = app.encounters.deleted_run.clone();
     let kept = app.encounters.plan_kept();
     let (fights, groups, fight_of_run) = (&kept.fights, &kept.groups, &kept.fight_of_run);
     let fights_revision = app.encounters.plan_fights_revision();

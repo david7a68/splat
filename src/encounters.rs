@@ -340,6 +340,7 @@ mod run_settings_view;
 mod runs;
 #[path = "encounters/settings_drafts.rs"]
 mod settings_drafts;
+use crate::encounter_run::{RunDeletions, RunTarget};
 #[cfg(any(test, feature = "test-support"))]
 pub use runs::{ledger_rows_walked, rows_walked};
 pub use splat_session_records::saved_runs::SavedRuns;
@@ -3806,14 +3807,13 @@ impl design::results::Kept for EditorMark {
 }
 
 /// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
-/// owned by the state that holds its data (`discarded`, `discarded_group`, `deleted_run`,
+/// owned by the state that holds its data (`discarded`, `discarded_group`,
 /// `removed`) and ends with it (FI1, FJ4). Its footer order is issued when its action is done
 /// (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
     Discarded,
     GroupDiscarded,
-    RunDeleted,
     /// One removed group or encounter: each removed note is its own object, with its own Undo,
     /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
     Removed(Removal),
@@ -3936,9 +3936,6 @@ fn discard_outcome<A>(name: String, gone: bool, undo: A) -> design::outcome::Kep
 enum EncounterFault {
     /// An act failed: the system's or the check's words.
     Failed(String),
-    /// A deleted run had changes that never reached D&D Beyond: the result says so, in the
-    /// warning tone, and keeps its Undo.
-    RunDeletedUnsent(String),
     /// R41: the campaign's run folder is not there, cannot be read, or is not set: the DM
     /// chooses another. Its words and tone come from the fault.
     RunFolder(crate::encounter_run::RunFolderFault),
@@ -4076,8 +4073,7 @@ impl design::outcome::Fault for EncounterFault {
             Self::Failed(_) => design::outcome::Severity::NotSaved,
             Self::FileFlag(_, Tone::Error) => design::outcome::Severity::CannotRead,
             Self::RunFolder(fault) => fault.severity(),
-            Self::RunDeletedUnsent(_)
-            | Self::SeparationFailed(_)
+            Self::SeparationFailed(_)
             | Self::FileWarning(_)
             | Self::RunsLeft(_)
             | Self::FileFlag(..)
@@ -4097,8 +4093,6 @@ impl design::outcome::Fault for EncounterFault {
         match self {
             Self::Failed(words) => design::outcome::Sentence::outside(words.as_str())
                 .unwrap_or(crate::sentence!("The act did not work.")),
-            Self::RunDeletedUnsent(words) => design::outcome::Sentence::outside(words.as_str())
-                .unwrap_or(crate::sentence!("The fight was deleted.")),
             Self::RunFolder(fault) => design::outcome::Sentence::outside(fault.message().as_str())
                 .unwrap_or(crate::sentence!("Splat cannot list the run folder.")),
             Self::SeparationFailed(words) => design::outcome::Sentence::outside(words.as_str())
@@ -4152,6 +4146,7 @@ pub enum FooterPress {
     Undo,
     /// The Undo of a removed group or encounter (`removals`).
     UndoRemoval,
+    UndoDeletedRun,
     /// The Undo of the encounter draft's own result (`editor_results`).
     UndoEditor,
     ChooseFolder,
@@ -4473,8 +4468,7 @@ pub struct Encounters {
     run_folder_focus: bool,
     /// Where the party stands after the last fight of the session being played.
     pub carry: Option<crate::encounter_run::Carry>,
-    /// The saved run `Delete` last removed, for one step of undo.
-    deleted_run: Option<crate::encounter_run::DeletedRun>,
+    pub deleted_run: RunDeletions,
     /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
     /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
     /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
@@ -4496,7 +4490,7 @@ pub struct Encounters {
     separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
-    kept_seen: Option<(design::memo::Revision, [bool; 10], std::path::PathBuf)>,
+    kept_seen: Option<(design::memo::Revision, [bool; 9], std::path::PathBuf)>,
     /// Each kept result's owner and order, recorded when its action is done (`stamp_kept`); the
     /// footers show them newest first. The store itself lives as long as the page; a result
     /// leaves it when its data goes (`kept_results`): a full reload (`reload`) keeps the store
@@ -4552,11 +4546,11 @@ pub struct Story<'a> {
 /// What the DM asked for from a row of the list. One press in a frame, so one of these.
 #[derive(Clone, Debug)]
 pub enum ListAction {
-    Resume(std::path::PathBuf),
+    Resume(RunTarget),
     ReadHistory(std::path::PathBuf),
-    ContinueFight(std::path::PathBuf),
+    ContinueFight(RunTarget),
     BackToRun,
-    Delete(std::path::PathBuf),
+    Delete(RunTarget),
     Edit(String),
     /// Return the played encounter to Ready in place.
     KeepReady(Uuid),
@@ -4746,7 +4740,7 @@ impl Encounters {
             wants_run_folder: false,
             run_folder_focus: false,
             carry: None,
-            deleted_run: None,
+            deleted_run: RunDeletions::default(),
             removed: BTreeMap::new(),
             duplicated: BTreeMap::new(),
             kept_ready: BTreeMap::new(),
@@ -5267,6 +5261,24 @@ impl Encounters {
             .map(|d| d.name.clone())
             .or_else(|| self.group_draft.as_ref().map(GroupDraft::name))
     }
+    pub fn saved_files(&self) -> &SavedRuns {
+        self.snapshot
+            .as_ref()
+            .map_or(SavedRuns::none(), |snapshot| &snapshot.runs)
+    }
+
+    fn checked_run(
+        &self,
+        target: &RunTarget,
+        active: &Campaign,
+    ) -> Result<&crate::encounter_run::SavedRunInfo, String> {
+        target.verify(
+            self.saved_files(),
+            self.run_directory(active).as_deref(),
+            active.id,
+        )
+    }
+
     /// The saved runs as they stand, with their index, for the Session plan and the Timeline:
     /// each holds it until the saved runs change, and looks runs up in it (issue #1041).
     pub fn saved_runs(&self) -> splat_session_records::saved_runs::SavedRuns {
@@ -6212,7 +6224,13 @@ impl Encounters {
             self.settings = settings_drafts::SettingsDrafts::default();
         }
         // Its path can be out of date after this, so undo could put it where nothing lists it.
-        self.deleted_run = None;
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|old| old.id != campaign.id || old.path != campaign.path)
+        {
+            self.deleted_run = RunDeletions::default();
+        }
         self.removed.clear();
         self.duplicated.clear();
         self.kept_ready.clear();
@@ -6571,6 +6589,11 @@ impl Encounters {
         }
         if keep_names && let Some(old) = &self.snapshot {
             snapshot.keep_known_names(old);
+        }
+        if self.snapshot.as_ref().is_some_and(|old| {
+            old.saved_options.folder.as_str() != snapshot.saved_options.folder.as_str()
+        }) {
+            self.deleted_run = RunDeletions::default();
         }
         self.settings.read(&snapshot.saved_options);
     }
@@ -7143,7 +7166,6 @@ impl Encounters {
                 self.discarded_creature.is_some(),
                 !page && self.creature_undo_ready(),
             ),
-            (KeptResult::RunDeleted, self.deleted_run.is_some(), page),
             (KeptResult::Saved, self.message.is_some(), page),
             // Only Rules and runs shows it (`run_settings`).
             (
@@ -7225,7 +7247,7 @@ impl Encounters {
         reason = "the run’s and the save’s words are kept as words"
     )]
     fn kept_outcome(&self, kind: KeptResult) -> design::outcome::KeptOutcome<FooterPress> {
-        use design::outcome::{KeptOutcome, Said, Sentence, UndoStep, Verb};
+        use design::outcome::{Said, Sentence, UndoStep, Verb};
         let discard = |name, gone| discard_outcome(name, gone, FooterPress::Undo);
         match kind {
             KeptResult::Discarded => self.discarded.as_ref().map_or_else(
@@ -7236,25 +7258,6 @@ impl Encounters {
                 || discard(String::new(), false),
                 |draft| discard(draft.name(), draft.file_gone()),
             ),
-            KeptResult::RunDeleted => {
-                let undo = UndoStep::of(Verb::Delete, "run").pressed_as(FooterPress::Undo);
-                match &self.deleted_run {
-                    Some(deleted) if !deleted.unsent.is_empty() => KeptOutcome::Fault(
-                        design::outcome::FaultMessage::new(&EncounterFault::RunDeletedUnsent(
-                            deleted.message(),
-                        )),
-                        undo,
-                    ),
-                    deleted => Said::new(
-                        deleted
-                            .as_ref()
-                            .and_then(|deleted| Sentence::outside(deleted.message()))
-                            .unwrap_or(crate::sentence!("Run deleted.")),
-                    )
-                    .undo(undo)
-                    .into(),
-                }
-            }
             // V6: a finished change has the success tone. Its name tells two removals' Undos
             // apart.
             KeptResult::Ready(id) => {
@@ -7362,6 +7365,11 @@ impl Encounters {
         messages: &mut design::outcome::Messages<'f, FooterPress>,
         frame: &'f design::outcome::PaneFrame,
     ) {
+        self.deleted_run.visible(frame, |shown| {
+            messages.kept(shown.outcome(frame, |deleted| {
+                deleted.outcome(FooterPress::UndoDeletedRun)
+            }));
+        });
         let kinds = self.kept_results(true);
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
@@ -7671,6 +7679,16 @@ impl Encounters {
         };
         match press.id {
             FooterPress::Undo => self.undo_by_ticket(ticket, Some((active, modules))),
+            FooterPress::UndoDeletedRun => match self.deleted_run.undo(ticket) {
+                Ok(()) => {
+                    self.error = None;
+                    self.read_runs_again(active);
+                }
+                Err(design::results::ByTicket::Failed(error)) => {
+                    self.fail(format!("The fight did not come back: {error}"))
+                }
+                Err(design::results::ByTicket::Gone) => {}
+            },
             FooterPress::UndoRemoval => self.undo_removal(ticket, Some((active, modules))),
             FooterPress::UndoSeparation => self.undo_separation(ctx, ticket, active),
             FooterPress::UndoPackageChoice => self.undo_package_choice(active, campaigns, ticket),
@@ -7971,25 +7989,6 @@ impl Encounters {
                 self.message = None;
                 self.error = None;
                 true
-            }
-            KeptResult::RunDeleted => {
-                let Some(deleted) = &self.deleted_run else {
-                    return false;
-                };
-                match deleted.restore() {
-                    Ok(()) => {
-                        self.deleted_run = None;
-                        self.error = None;
-                        if let Some((active, _)) = campaign {
-                            self.read_runs_again(active);
-                        }
-                        true
-                    }
-                    Err(error) => {
-                        self.fail(format!("The fight did not come back: {error}"));
-                        false
-                    }
-                }
             }
             KeptResult::Ready(id) => {
                 let (Some(kept), Some((active, modules))) = (self.kept_ready.get(&id), campaign)
@@ -8398,8 +8397,14 @@ impl Encounters {
                 self.remove_note(active, campaigns, &shown, "encounter");
             }
             ListAction::Duplicate(shown) => self.duplicate(active, campaigns, &shown),
-            ListAction::Resume(path) => self.open_saved_run(&path, active),
-            ListAction::ContinueFight(path) => self.continue_saved_run(&path, active),
+            ListAction::Resume(target) => match self.checked_run(&target, active) {
+                Ok(_) => self.open_saved_run(&target.path, active),
+                Err(why) => self.fail(why),
+            },
+            ListAction::ContinueFight(target) => match self.checked_run(&target, active) {
+                Ok(_) => self.continue_saved_run(&target.path, active),
+                Err(why) => self.fail(why),
+            },
             ListAction::ReadHistory(path) => {
                 if self
                     .history_read
@@ -8411,30 +8416,21 @@ impl Encounters {
                     self.open_saved_run(&path, active);
                 }
             }
-            ListAction::Delete(path) => {
-                if self
-                    .run
-                    .as_ref()
-                    .and_then(|run| run.path())
-                    .is_some_and(|open| open == path)
-                {
+            ListAction::Delete(target) => {
+                if self.run.as_ref().and_then(|run| run.path()) == Some(&target.path) {
                     self.fail("Close this fight before deleting its save.".to_owned());
                     return;
                 }
-                let deleted = self
-                    .snapshot
-                    .as_ref()
-                    .and_then(|s| s.runs.at(&path))
-                    .map(crate::encounter_run::DeletedRun::delete);
-                match deleted {
-                    Some(Ok(deleted)) => {
-                        self.deleted_run = Some(deleted);
-                        self.stamp_kept(KeptResult::RunDeleted);
+                match self
+                    .checked_run(&target, active)
+                    .and_then(crate::encounter_run::DeletedRun::delete)
+                {
+                    Ok(deleted) => {
+                        self.deleted_run.record(deleted, None);
                         self.error = None;
                         self.read_runs_again(active);
                     }
-                    Some(Err(e)) => self.fail(e),
-                    None => {}
+                    Err(e) => self.fail(e),
                 }
             }
             ListAction::KeepReady(id) => {
@@ -9622,12 +9618,46 @@ mod tests {
         // 3. Undo of a deleted paused fight puts it back on disk; an older read keeps it listed.
         let (_dir, active) = temp_campaign(campaign);
         let (path, id) = paused_run(&active, "Wolf den");
+        let (other, _) = paused_run(&active, "The gate");
         let mut held = Page::on(&active);
+        let target = held.page.saved_files().at(&path).unwrap().target();
+        let original = std::fs::read(&path).unwrap();
+        let twin = path.with_file_name("sync copy.json");
+        std::fs::write(&twin, &original).unwrap();
         held.page
-            .list_act(ListAction::Delete(path.clone()), &active, &held.campaigns);
+            .list_act(ListAction::Delete(target.clone()), &active, &held.campaigns);
+        assert!(
+            held.page
+                .take_refusal()
+                .unwrap_or_default()
+                .contains("Several files"),
+            "a late duplicate refuses deletion in Encounters"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original,
+            "keep the displayed file"
+        );
+        std::fs::remove_file(twin).unwrap();
+        held.page
+            .list_act(ListAction::Delete(target), &active, &held.campaigns);
         assert!(!path.exists(), "the save is deleted");
+        let other_target = held.page.saved_files().at(&other).unwrap().target();
+        held.page
+            .list_act(ListAction::Delete(other_target), &active, &held.campaigns);
         held.hold_a_read();
-        held.page.deleted_run.as_ref().unwrap().restore().unwrap();
+        let ticket = held
+            .page
+            .deleted_run
+            .ticket(&path)
+            .expect("another deletion keeps the first Undo");
+        held.page.deleted_run.undo(ticket).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            original,
+            "Undo restores the first file exactly"
+        );
+        assert!(!other.exists(), "Undo leaves the other run deleted");
         held.page.read_runs_again(&active);
         assert_eq!(
             held.standing(id),

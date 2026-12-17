@@ -408,21 +408,6 @@ impl Kept for LinkUpdate {
     }
 }
 
-/// The deleted run replaces its event's removal result while both still stand.
-pub(super) struct DeletedRun {
-    pub page: Page,
-    pub deleted: crate::encounter_run::DeletedRun,
-    pub replaces: Option<u64>,
-}
-
-impl Kept for DeletedRun {
-    type Owner = Page;
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Page {
-        self.page.clone()
-    }
-}
-
 /// A refused act on a session note (a scene act, Carry over, their Undo), as its line says it:
 /// the refusal's words, and the severity of its tone (R41: an unreadable note is an error).
 pub(super) struct RefusalFault<'a>(pub &'a crate::design::results::Refusal);

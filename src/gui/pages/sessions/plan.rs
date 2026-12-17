@@ -1204,7 +1204,7 @@ fn event_row(
         saved,
         saved_fight,
         ended,
-        listed,
+        offer,
         linked,
         reference,
         rolls,
@@ -1249,6 +1249,12 @@ fn event_row(
         } else if !summary.is_empty() {
             line = line.child(small(summary.clone()));
         }
+        if let Some(review) = offer
+            .as_deref()
+            .and_then(crate::sessions::page::RewardOffer::review)
+        {
+            line = line.child(small(review));
+        }
         if let Some(status) = restores {
             if !summary.is_empty() || !facts.is_empty() {
                 line = line.child(small("·"));
@@ -1267,11 +1273,11 @@ fn event_row(
                     .on_click(on(cx, PlanAct::StartFight(path))),
             );
         }
-        if let Some(run) = saved.id {
+        if saved.id.is_some() {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
                     .removal()
-                    .on_click(on(cx, PlanAct::DeleteRun(run))),
+                    .on_click(on(cx, PlanAct::DeleteRun(saved.target()))),
             );
         }
         items.push(
@@ -1288,7 +1294,7 @@ fn event_row(
             .icon(icons::RUN)
             .name(format!("{}: {label}", crate::encounters::RESUME_FIGHT))
             .density(Density::Read)
-            .on_click(on(cx, PlanAct::Resume(saved.path.clone())))
+            .on_click(on(cx, PlanAct::Resume(saved.target())))
             .into_any_element(),
         );
         actions.push(row_menu(
@@ -1300,16 +1306,23 @@ fn event_row(
             cx,
         ));
     } else {
-        if let Some(run) = ended {
-            actions.push(if listed {
-                in_notes()
+        if ended.is_some() {
+            if let Some(offer) = offer {
+                actions.push(
+                    crate::gui::pages::run::xp_choice(id(format!("plan-xp-{event}")), &offer, cx)
+                        .name(format!("Include XP: {label}"))
+                        .into_any_element(),
+                );
+                actions.push(
+                    kit::Button::quiet(id(format!("plan-rewards-{event}")), "Add rewards")
+                        .name(format!("Add rewards: {label}"))
+                        .density(Density::Read)
+                        .on_click(on(cx, PlanAct::AddRewards(*offer)))
+                        .into_any_element(),
+                );
             } else {
-                kit::Button::quiet(id(format!("plan-rewards-{event}")), "Add rewards")
-                    .name(format!("Add rewards: {label}"))
-                    .density(Density::Read)
-                    .on_click(on(cx, PlanAct::AddRewards(event.clone(), run)))
-                    .into_any_element()
-            });
+                actions.push(in_notes());
+            }
         }
         let mut items = Vec::new();
         if let Some(link) = reference {
@@ -1689,12 +1702,12 @@ fn fight_row(
                 .blocked(blocked.clone())
                 .on_click(on(cx, PlanAct::StartFight(path.clone()))),
         );
-        if let Some(run) = saved.id {
+        if saved.id.is_some() {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
                     .removal()
                     .blocked(blocked.clone())
-                    .on_click(on(cx, PlanAct::DeleteRun(run))),
+                    .on_click(on(cx, PlanAct::DeleteRun(saved.target()))),
             );
         }
     }
@@ -1714,7 +1727,7 @@ fn fight_row(
         let (words, act_now) = match &saved {
             Some(saved) => (
                 crate::encounters::RESUME_FIGHT,
-                PlanAct::Resume(saved.path.clone()),
+                PlanAct::Resume(saved.target()),
             ),
             None => ("Start fight", PlanAct::StartFight(path.clone())),
         };

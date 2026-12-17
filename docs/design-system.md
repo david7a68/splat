@@ -4512,10 +4512,11 @@ secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions ca
 For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
 beside the line. Skip that table in `Roll all`.
 Keep the session destination and `Add rewards` together below the actions and above the lists.
-Keep this row for an XP-only fight. When the Timeline event has no session, explain how to assign one.
+Keep this row and `Copy rewards` for an XP-only fight. When the Timeline event has no session,
+`Open in Timeline` opens that event to assign it.
 If the event is missing, suggest copying the rewards into a session note.
 One line can call for several rolls. Undo counts the actual rolls. Show `No outcome recorded` in Results and History for a blank field. The Log records only the ending round in that case. Keep any typed outcome, including `Undecided`.
-Block Copy when there are no eligible rewards. Keep the clipboard intact.
+Block Copy loot when there is no eligible loot. Keep the clipboard intact.
 `Copy loot` copies what `Add rewards` writes
 (`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and of each standing creature only the
 results of the lines the DM rolled. Mark each included roll. Explain that the creature keeps its other items and unrolled lines.
@@ -6393,10 +6394,9 @@ the `Loot and rewards` section (`sessions::section`; the heading `## Loot and re
 that has none): a list line with the fight's
 Timeline reference, then an XP line and the loot lines: the encounter's, each downed creature's and each standing
 creature's that the DM rolled, a roll's
-results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. For an award from the plan, the
-newest rewards block that Splat can read, in this note and then in each earlier note, newest first, says whether
-the new one has an XP line; with no block, or a note that cannot be read before one, it has one, and the result
-says how to stop it: `XP line added. Delete it in the note to leave XP out from now on.` The XP comes from `Scale::weigh`; a creature at 0 HP whose XP is not known is named on the
+results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. Plan, History and Run show the same `Include XP` choice for the fight and
+destination. Until the DM chooses, use the newest known award in the note or an earlier note.
+Include XP when there is no award or a newer note is unreadable. The XP comes from `Scale::weigh`; a creature at 0 HP whose XP is not known is named on the
 line, and its amount is left out of every sum. The result is in the plan's message footer, newest first, and names the
 fight: `Rewards for “<fight>” added under Loot and rewards.`, the XP choice, `XP tonight: <sum> for <n> fights.` from the note as it stands, and the
 loot rolls not made and the awards not known. The result is kept by the note's ID and the fight, and shows while
@@ -6411,9 +6411,11 @@ line, an event-link update), a reload or Overwrite. After that, `Undo rewards` w
 Undo go. An Add whose save failed waits in the draft; the later save that writes it is the Add's own write, so
 its Undo still works. The act reads its new words again before it writes,
 and writes only when they hold the fight's one block under the heading; else it writes nothing and the footer says
-why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A link alone on the first line of a list item with XP or loot below it counts anywhere in the note,
-including a callout. A bare link without children counts only in Loot and rewards. A story bullet with
-more words after the link leaves Add rewards available. A recorded fight says
+why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A fight link with an XP item counts anywhere, including a callout.
+Inside Loot and rewards, count a bare link or a link with loot below it, even when the DM extends the title.
+Elsewhere, show a nested list without XP for review. It may be a story or moved loot. Show the first
+item and let the DM add a separate award without changing the list. Do not infer an XP default from it.
+A recorded fight says
 `In notes` (`design::status`, `icons::OK`, `document.saved`) in the action's place, in muted words in the opened
 row, or as the last line of the row's menu. Splat reads the note's Markdown blocks: text in a code fence is never
 a heading and never a block. Scroll the note to the block after adding rewards. A run that cannot be read blocks the act
@@ -6426,9 +6428,8 @@ Only `Add rewards` writes there. Run and History leave the active session, the c
 words in place. Stop if the event, session file or saved fight cannot be
 identified, or the saved rewards differ from those in the open fight.
 
-In Run and History offer Include XP, checked by default for each fight and destination.
 Show `In notes` for the existing block, including after a restart. Show the XP recorded in the
-note, including an omitted or adjusted award. Report any difference from the fight without changing the note.
+note, including an omitted or adjusted award. Report a changed XP line. An omitted line says `No XP`.
 In History show the saved XP and loot, including pending rolls, with Copy rewards and a link to the session.
 With Undo add rewards focused, Ctrl+Z and Space undo the award alone. Rolling loot
 again leaves that block alone. Before Add rewards, say how many loot lines it will mark as not
@@ -6552,6 +6553,10 @@ Ambush” and its result stay.` The book owns that message and its `Undo remove 
 and they belong to the removed event. Name and link the session notes that still mention it.
 Opening a note, changing sessions, editing a different event and deleting another event leave this
 Undo available. Do not restore a duplicate event or a second copy of a linked run. Explain a refusal.
+Encounters and the plan share a named Undo for each deleted run file in this campaign.
+Unrelated edits and deletions keep it. Undo restores the exact bytes and refuses to replace a new file.
+Check the displayed path, run ID and file contents before deleting a run. If several files have
+that ID, name them and leave them alone.
 On the plan, deleting the saved run replaces that event's removal message while the run result
 is available. Timeline still offers Undo. Restore the event after its previous neighbour.
 The book keeps one result per file and event for Add, a move, a rest ruling, a change of Kind

@@ -219,7 +219,7 @@ impl LedgerColumn {
                     None => row
                         .blocked
                         .is_none()
-                        .then(|| ListAction::Resume(row.path.clone())),
+                        .then(|| ListAction::Resume(row.target.clone())),
                 };
                 (enter, run_items(row))
             }
@@ -768,7 +768,7 @@ fn run_items(row: &RunRow) -> Vec<RowItem> {
         items.push(
             RowItem::new(
                 "Delete the saved fight",
-                ListAction::Delete(row.path.clone()),
+                ListAction::Delete(row.target.clone()),
             )
             .blocked(blocked)
             .removes(),
@@ -871,7 +871,7 @@ fn past_more(row: &PastRow) -> Vec<RowItem> {
     items.push(
         RowItem::new(
             "Delete the saved fight",
-            ListAction::Delete(row.path.clone()),
+            ListAction::Delete(row.target.clone()),
         )
         .blocked(row.delete_blocked)
         .removes(),
@@ -1473,7 +1473,7 @@ fn resume(row: &RunRow, id: &'static str, cx: &mut Context<SplatRoot>) -> AnyEle
         )
         .icon(icons::RUN)
         .blocked(row.blocked)
-        .on_click(act(cx, ListAction::Resume(row.path.clone())))
+        .on_click(act(cx, ListAction::Resume(row.target.clone())))
         .into_any_element(),
     }
 }

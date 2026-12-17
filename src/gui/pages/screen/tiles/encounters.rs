@@ -36,7 +36,6 @@ use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -202,8 +201,8 @@ fn coming(root: &mut SplatRoot) -> Option<(Revised<Arc<Coming>>, Option<String>)
 
 /// Only a button can change a fight. Its words and availability follow its action.
 enum Act {
-    Continue(PathBuf),
-    Resume(PathBuf),
+    Continue(crate::encounter_run::RunTarget),
+    Resume(crate::encounter_run::RunTarget),
     Start(String),
     Back(&'static str),
     Join(uuid::Uuid, Arc<crate::encounter_run::RunGroup>),
@@ -372,7 +371,7 @@ fn line(row: &ComingRow, run: Option<OpenRun>) -> Line {
                 (_, true) => {
                     Act::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label))
                 }
-                (Some(saved), false) => Act::Resume(saved.path.clone()),
+                (Some(saved), false) => Act::Resume(saved.target()),
                 (None, false) => Act::Start(row.path.clone()),
             };
             let second = match row.second(false) {
