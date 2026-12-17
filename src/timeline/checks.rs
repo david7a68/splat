@@ -780,6 +780,10 @@ enum Taken {
 }
 
 impl LengthDraft {
+    pub fn journeys(&self) -> impl Iterator<Item = &str> {
+        self.lines.keys().map(String::as_str)
+    }
+
     /// The words in view for this event: the typed ones while it has a draft.
     pub fn pending(&self, id: &str) -> bool {
         self.lines.contains_key(id)

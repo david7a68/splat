@@ -2107,15 +2107,12 @@ fn missing_note_words(moved_to: Option<String>) -> String {
     )
 }
 
-/// Round 30 `note-conflict-cross-page-banner` (SM2) and review F4 of PR 400: a session note's
-/// warning stands in the bottom banner on every page, so it names its note, not `This file`,
-/// which beside another page's own file is a wrong picture. `name` is the note's (`note_name`);
-/// a template's warning has none and keeps its words. Each cause keeps its words and its tone.
-fn owned_words(name: Option<&str>, words: &str) -> String {
-    let Some(name) = name else {
+/// The banner can appear beside another editor. Identify the template or note
+/// in each warning, keeping the underlying cause.
+fn owned_words(subject: Option<&str>, words: &str) -> String {
+    let Some(subject) = subject else {
         return words.to_owned();
     };
-    let subject = format!("The note of {name}");
     if let Some(rest) = words
         .strip_prefix("This note ")
         .or_else(|| words.strip_prefix("This file "))
@@ -4516,8 +4513,11 @@ impl Sessions {
     /// A switch releases both drafts. Wait for even the first autosave, since a
     /// file can change under the draft before that save reaches the disk.
     pub fn holds_campaign(&self) -> bool {
-        self.has_unsent_forms()
-            || self.folder_unsaved()
+        self.has_unsent_forms() || self.holds_files()
+    }
+
+    pub fn holds_files(&self) -> bool {
+        self.folder_unsaved()
             || self.has_unsaved_words()
             || self
                 .template_draft
@@ -4527,26 +4527,27 @@ impl Sessions {
 
     /// List forms ahead of the editors behind them. Keep editing can then show the
     /// first item without ever clearing a form with work in it.
-    pub fn close_items(&self) -> Vec<(String, CloseWork)> {
+    pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
         let mut items = Vec::new();
         let forms = self.unsent_forms();
         if let Some(form) = forms.session {
-            items.push((form.close_line(), CloseWork::Form));
+            items.push((form.close_line(), CloseWork::Form, None));
         }
         items.extend(
             self.other_forms
                 .iter()
-                .map(|form| (form.close_line(), CloseWork::Form)),
+                .map(|form| (form.close_line(), CloseWork::Form, None)),
         );
         if forms.template.is_some() {
             items.push((
                 "The new template is not made yet.".to_owned(),
                 CloseWork::NewTemplate,
+                None,
             ));
         }
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let mut line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
+            let line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
                 format!("“{name}” needs a retry.")
             } else if matches!(item, CloseWork::Note) {
                 let label = self.note_name().unwrap_or_else(|| name.to_string());
@@ -4554,25 +4555,30 @@ impl Sessions {
             } else {
                 format!("Template “{name}” is not saved.")
             };
-            match &draft.state {
+            let remedy = match &draft.state {
                 DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
-                    let error = draft.problem().unwrap_or_default();
-                    line.push(' ');
-                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(&error));
+                    draft.problem().map(|error| {
+                        error
+                            .strip_prefix("Not saved. ")
+                            .unwrap_or(&error)
+                            .to_owned()
+                    })
                 }
                 DraftState::Conflict { .. } => {
-                    line.push_str(" The file changed on disk. Compare both copies before saving.")
+                    Some("The file changed on disk. Compare both copies before saving.".to_owned())
                 }
-                DraftState::Missing { .. } => line
-                    .push_str(" The file moved or disappeared. Choose where to save your draft."),
-                _ => {}
-            }
-            items.push((line, item));
+                DraftState::Missing { .. } => Some(
+                    "The file moved or disappeared. Choose where to save your draft.".to_owned(),
+                ),
+                _ => None,
+            };
+            items.push((line, item, remedy));
         }
         if forms.scene {
             items.push((
                 "The new scene is not added to the plan yet.".to_owned(),
                 CloseWork::Scene,
+                None,
             ));
         }
         items

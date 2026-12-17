@@ -24,6 +24,7 @@ pub(crate) struct Recovery {
     owner: Option<(Uuid, PathBuf)>,
     pub next: f64,
     pub ready: (bool, bool),
+    pub at_risk: Vec<(String, crate::unsaved::CloseWork)>,
 }
 
 struct Write {
@@ -65,19 +66,6 @@ struct PendingWrite {
 pub(crate) const NOT_SAVED: &str = "Draft not saved";
 pub(crate) const NOT_READ: &str = "Draft not read";
 
-enum Problem {
-    Read(String),
-    Write(String),
-}
-
-impl Problem {
-    fn words(&self) -> &str {
-        match self {
-            Self::Read(reason) | Self::Write(reason) => reason,
-        }
-    }
-}
-
 pub(crate) struct DraftFault<'a> {
     pub campaign: bool,
     pub writing: bool,
@@ -91,14 +79,16 @@ pub(crate) struct File {
     pub drafts: Drafts,
     writing: Option<PendingWrite>,
     receipt: Receipt,
-    error: Option<Problem>,
+    read_error: Option<String>,
+    write_error: Option<String>,
 }
 
 impl File {
     pub(crate) fn failure(&self) -> Option<(&str, bool)> {
-        self.error
-            .as_ref()
-            .map(|error| (error.words(), self.writing.is_some()))
+        self.write_error
+            .as_deref()
+            .or(self.read_error.as_deref())
+            .map(|error| (error, self.writing.is_some()))
     }
 
     fn read(store: &Store, campaign: Option<Uuid>) -> Option<Self> {
@@ -109,7 +99,8 @@ impl File {
             drafts: Drafts::new(campaign),
             writing: None,
             receipt: Receipt::Empty,
-            error: None,
+            read_error: None,
+            write_error: None,
         };
         match fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
@@ -119,28 +110,24 @@ impl File {
                     file.before = Some(bytes);
                 }
                 _ => {
-                    file.error = Some(Problem::Read(format!(
-                        "Could not read drafts in {}.",
-                        file.path.display()
-                    )))
+                    file.read_error =
+                        Some(format!("Could not read drafts in {}.", file.path.display()))
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                file.error = Some(Problem::Read(splat_content::file_fault::on_read(
-                    &file.path,
-                )(e)))
-            }
+            Err(e) => file.read_error = Some(splat_content::file_fault::on_read(&file.path)(e)),
         }
         Some(file)
     }
 
     fn accept(&mut self, result: Write) {
         self.before = result.baseline;
-        self.error = result.error.map(Problem::Write);
-        if self.error.is_some() {
+        self.write_error = result.error;
+        if self.write_error.is_some() {
             self.drafts.retry();
         } else {
+            // A checked create succeeds only after an unreadable file was moved aside.
+            self.read_error = None;
             self.receipt = result.receipt;
         }
         self.writing = None;
@@ -148,11 +135,8 @@ impl File {
     }
 
     fn check_entries(&mut self) {
-        if self.drafts.invalid() && self.error.is_none() {
-            self.error = Some(Problem::Read(format!(
-                "Check the drafts in {}.",
-                self.path.display()
-            )));
+        if self.drafts.invalid() && self.read_error.is_none() {
+            self.read_error = Some(format!("Check the drafts in {}.", self.path.display()));
         }
     }
 
@@ -171,10 +155,7 @@ impl File {
         } else {
             self.writing = None;
             self.drafts.retry();
-            self.error = Some(Problem::Write(format!(
-                "Could not save drafts in {}.",
-                self.path.display()
-            )));
+            self.write_error = Some(format!("Could not save drafts in {}.", self.path.display()));
         }
     }
 
@@ -194,16 +175,16 @@ impl File {
             // The editor saved its file after the first local write failed.
             self.drafts.saved();
             self.receipt = Receipt::Empty;
-            self.error = None;
+            self.write_error = None;
             return;
         }
         let bytes = match serde_json::to_vec(&self.drafts) {
             Ok(bytes) => bytes,
             Err(e) => {
-                self.error = Some(Problem::Write(format!(
+                self.write_error = Some(format!(
                     "Could not save drafts in {}. {e}",
                     self.path.display()
-                )));
+                ));
                 return;
             }
         };
@@ -258,8 +239,29 @@ impl Recovery {
 
     pub fn campaign_saved(&self) -> bool {
         self.campaign.as_ref().is_some_and(|file| {
-            file.error.is_none() && file.writing.is_none() && !file.drafts.changed()
+            file.failure().is_none() && file.writing.is_none() && !file.drafts.changed()
         })
+    }
+
+    /// A local receipt can go stale between the last write and the decision
+    /// to leave. Check the bytes only at that decision, never on a frame.
+    pub fn confirm_campaign_copy(&mut self) -> bool {
+        let Some(file) = &mut self.campaign else {
+            return false;
+        };
+        if file
+            .before
+            .as_deref()
+            .is_some_and(|bytes| fs::read(&file.path).as_deref().ok() != Some(bytes))
+        {
+            file.write_error = Some(format!(
+                "The draft file changed outside Splat. Check {}.",
+                file.path.display()
+            ));
+            file.drafts.retry();
+            return false;
+        }
+        self.campaign_saved()
     }
 
     pub fn would_lose_campaign(&self) -> bool {
@@ -291,34 +293,34 @@ impl Recovery {
     }
 
     pub fn errors(&self) -> impl Iterator<Item = &str> {
-        self.files()
-            .filter_map(|file| file.error.as_ref().map(Problem::words))
+        self.files().flat_map(|file| {
+            file.write_error
+                .iter()
+                .chain(&file.read_error)
+                .map(String::as_str)
+        })
     }
 
     pub fn faults(&self) -> impl Iterator<Item = DraftFault<'_>> {
         self.files().filter_map(|file| {
-            let error = file.error.as_ref()?;
+            let (error, _) = file.failure()?;
             Some(DraftFault {
                 campaign: file.drafts.campaign().is_some(),
-                writing: matches!(error, Problem::Write(_)),
+                writing: file.write_error.is_some(),
                 path: &file.path,
-                reason: error.words(),
+                reason: error,
             })
         })
     }
 
     fn write_failed(&self) -> bool {
-        self.files()
-            .any(|file| matches!(file.error, Some(Problem::Write(_))))
+        self.files().any(|file| file.write_error.is_some())
     }
 
     pub fn advice(&self) -> &'static str {
         if !self.write_failed() {
             "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
-        } else if self
-            .files()
-            .any(|file| matches!(file.error, Some(Problem::Read(_))))
-        {
+        } else if self.files().any(|file| file.read_error.is_some()) {
             "Keep Splat open. Save your edits or copy them elsewhere while Splat retries. Keep a copy of the unreadable file and check its contents and permissions."
         } else {
             "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the local draft automatically."
@@ -457,7 +459,7 @@ mod tests {
         file.save(Some(&StateContext::new()));
         other(&mut file.drafts).0.resolved(&mut file.drafts);
         file.save(None);
-        assert!(file.error.is_none());
+        assert!(file.failure().is_none());
         assert!(File::read(&store, b).unwrap().drafts.is_empty());
         let mut window = Recovery::default();
         window.open(&store, Some(&campaign));
@@ -490,7 +492,7 @@ mod tests {
             .0
             .update(&mut mixed.drafts, "more words");
         mixed.save(None);
-        assert!(mixed.error.is_some());
+        assert!(mixed.failure().is_some());
         let mut intact = File::read(&store, a).unwrap();
         assert_eq!(
             intact
@@ -506,7 +508,18 @@ mod tests {
             .0
             .update(&mut reopened.drafts, "new words");
         reopened.save(None);
-        assert!(reopened.error.is_some() && reopened.drafts.changed());
+        assert!(reopened.failure().is_some() && reopened.drafts.changed());
+        let mut unread = File::read(&store, a).unwrap();
+        first(&mut unread.drafts)
+            .0
+            .update(&mut unread.drafts, "local edit");
+        unread.save(None);
+        window.campaign = Some(unread);
+        assert!(window.advice().contains("unreadable file"));
+        let unread = window.campaign.as_mut().unwrap();
+        first(&mut unread.drafts).0.resolved(&mut unread.drafts);
+        unread.save(None);
+        assert_eq!(window.status().unwrap().word, NOT_READ);
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "outside");
     }
 }

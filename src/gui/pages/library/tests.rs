@@ -610,8 +610,17 @@ fn library_conflict_layout() {
         |shell| {
             shell.expect_unclipped("Copy my draft");
             shell.expect_unclipped("Overwrite with my draft");
-            shell.expect_unclipped("Reload and lose my draft");
-            shell.expect_unclipped("Library file comparison").size
+            shell.expect_unclipped("Use disk version");
+            let room = shell.expect_unclipped("Library file comparison").size;
+            shell.click("Copy change · Your draft");
+            shell.click("Use disk version");
+            loaded(shell);
+            shell.click("Markdown editor");
+            shell.press("ctrl-end ctrl-v");
+            let source = shell.library_draft();
+            assert!(source.contains("Edited elsewhere.") && source.contains(SECOND_WORDS.trim()));
+            assert_eq!(source.matches("splat_id:").count(), 1);
+            room
         },
     );
     assert!(sizes.minimum.height < sizes.narrow.height && sizes.desktop.height < sizes.tall.height);
@@ -709,6 +718,27 @@ fn library_author() {
     );
     shell.expect_bounds("No line", "a missing line is named");
     shell.capture("library-author__06-save-conflict__1200x800");
+    assert!(shell.shows_text("Change 1 of 2"));
+    shell.click("Previous difference");
+    assert!(shell.shows_text("Change 2 of 2"));
+    let target = shell.expect_unclipped("Copy change · Your draft");
+    assert!(
+        (0..40).any(|_| {
+            shell.press("tab");
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| target.contains(&focus.center()))
+        }),
+        "the keyboard reaches the change"
+    );
+    shell.press("enter");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        shell.library_draft().lines().last()
+    );
+    shell.click("Next difference");
+    assert!(shell.shows_text("Change 1 of 2"));
+    shell.click("Copy change · In the file now");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Edited elsewhere."));
     shell.click("Copy my draft");
     assert_eq!(
         shell.expect_unclipped("Copied"),
@@ -720,9 +750,9 @@ fn library_author() {
         Some(shell.library_draft().as_str())
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
-    assert!(shell.has_target("Reload and lose my draft"));
-    // Reload and lose my draft: the file wins, and Discard's Undo gives the draft back.
-    shell.click("Reload and lose my draft");
+    assert!(shell.has_target("Use disk version"));
+    // Use disk version keeps the file. Undo brings the draft back.
+    shell.click("Use disk version");
     loaded(&mut shell);
     assert!(!shell.read_app(|app| app.library.disk_changed()));
     let draft = |shell: &mut Shell| shell.library_draft();
@@ -746,7 +776,7 @@ fn library_author() {
     shell.type_text(THIRD_WORDS);
     let edited = std::fs::read_to_string(&file).unwrap() + "\nEdited again.\n";
     std::fs::write(&file, edited).unwrap();
-    shell.click_through(&["id:library-save", "Overwrite with my draft"]);
+    shell.click_through(&["id:library-save", "Overwrite with my draft", "Replace file"]);
     loaded(&mut shell);
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(
@@ -3518,7 +3548,7 @@ fn package_rename() {
     loaded(&mut shell);
     let save_moved = "Save my draft to Moved/Ash Exposure.md";
     assert!(
-        shell.has_target(save_moved) && shell.has_target("Reload and lose my draft"),
+        shell.has_target(save_moved) && shell.has_target("Use disk version"),
         "the two ways on: {:?}",
         names_starting("Save")
     );
@@ -3536,7 +3566,7 @@ fn package_rename() {
         before_save, outside,
         "the move warning preserves the outside edit until Save"
     );
-    shell.click(save_moved);
+    shell.click_through(&[save_moved, "Replace file"]);
     loaded(&mut shell);
     assert!(!old.exists());
     let saved = std::fs::read_to_string(&moved).unwrap();
@@ -3735,6 +3765,13 @@ fn package_delete_entry() {
     open_row(&mut shell, "Ash Exposure · ");
     shell.click("Edit Markdown");
     append(&mut shell, "The draft survives a deleted file.\n");
+    std::fs::write(&rules, [0xff]).unwrap();
+    shell.focus_window_again();
+    loaded(&mut shell);
+    shell.expect_unclipped("Try again");
+    shell.click("Copy my draft");
+    assert_eq!(shell.clipboard_text(), Some(shell.library_draft()));
+    assert_eq!(std::fs::read(&rules).unwrap(), [0xff]);
     std::fs::remove_file(&rules).unwrap();
     shell.focus_window_again();
     loaded(&mut shell);
@@ -3744,6 +3781,12 @@ fn package_delete_entry() {
         names_starting("Save")
     );
     shell.capture("package-delete-entry__09-draft-file-deleted-on-disk__1200x800");
+    shell.click("Copy my draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(shell.library_draft().as_str())
+    );
+    assert!(!rules.exists());
     // 10: Save my draft again writes the file back.
     shell.click("Save my draft again");
     loaded(&mut shell);
@@ -4290,13 +4333,13 @@ fn package_file_changed() {
             &mut shell,
             "Cinder Wolf changed on disk. Your draft is safe until you choose."
         ) && shell.has_target("Overwrite with my draft")
-            && shell.has_target("Reload and lose my draft"),
+            && shell.has_target("Use disk version"),
         "{:?}",
         names_starting("Overwrite")
     );
     shell.capture("package-file-changed__04-package-draft-changed-on-disk__1200x800");
-    // 05: Reload and lose my draft takes the disk's version, with an Undo.
-    shell.click("Reload and lose my draft");
+    // 05: Use disk version leaves Undo for the original draft.
+    shell.click("Use disk version");
     loaded(&mut shell);
     if shell.library_source_open() {
         shell.click("Read");

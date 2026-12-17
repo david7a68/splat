@@ -1078,6 +1078,7 @@ fn repair(
                     "world-conflict-reload".into(),
                 ),
                 view.text.clone(),
+                kit::outcome::DraftRisk::Write,
                 cx,
                 |root, campaign, _, choice| {
                     let texts = root.app.world_notes.texts();
@@ -1196,19 +1197,21 @@ fn repair(
         .into_any_element()
 }
 
-/// A disk conflict's message and its two choices: keep the draft, or reload and lose it.
+/// Copy and resolve a changed World file, including a repair or a field edit.
 pub(super) fn conflict_message(
     words: impl Into<SharedString>,
     (copy, overwrite, reload): (gpui::ElementId, gpui::ElementId, gpui::ElementId),
     draft: impl Into<SharedString>,
+    risk: kit::outcome::DraftRisk,
     cx: &mut Context<SplatRoot>,
     choose: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, DiskConflictChoice) + 'static,
 ) -> kit::Message {
     kit::Message::new(kit::Tone::Warning, words)
         .copy_draft(copy, draft)
         .draft_choices(
-            (overwrite, "Overwrite with my draft"),
-            (reload, "Reload and lose my draft"),
+            (overwrite, crate::design::OVERWRITE_DRAFT),
+            (reload, crate::design::RELOAD_DRAFT),
+            risk,
             cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
                 if let Some((campaign, index)) = super::world(root) {
                     let choice = match choice {
@@ -1315,6 +1318,7 @@ pub(super) fn review_draft(
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            kit::outcome::DraftRisk::Undo,
             cx,
             move |root, campaign, index, choice| {
                 if let Some(at) = index.position(id)

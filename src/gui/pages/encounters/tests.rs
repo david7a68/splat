@@ -4615,8 +4615,13 @@ fn a_changed_file_shows_the_draft_beside_it() {
         "Save found the change on disk"
     );
     assert!(shell.has_target("Overwrite with my draft"));
-    assert!(shell.has_target("Reload and lose my draft"));
+    assert!(shell.has_target("Use disk version"));
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
+    shell.click("Copy my draft");
+    assert_eq!(
+        shell.clipboard_text(),
+        shell.read_app(|app| app.encounters.encounter_disk().map(|view| view.draft))
+    );
     assert!(!shell.shows_text("In the file now"));
     shell.click("Compare source text");
     assert!(shell.shows_text("This includes differences in spacing and formatting."));
@@ -4632,7 +4637,7 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     assert!(shell.shows_text("An outside edit."));
     shell.capture("encounter-build__16b-compare-source__1200x800");
-    shell.click("Overwrite with my draft");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert!(shell.read_app(|app| app.encounters.encounter_disk().is_none()));
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));

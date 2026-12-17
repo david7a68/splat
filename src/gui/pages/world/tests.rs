@@ -2130,10 +2130,7 @@ fn world_edit_round_trip() {
     std::fs::write(&path, &outside).unwrap();
     shell.reload_index(None);
     shell.press("ctrl-s");
-    shell.expect_bounds(
-        "Reload and lose my draft",
-        "a disk edit waits for the DM's choice",
-    );
+    shell.expect_bounds("Use disk version", "a disk edit waits for the DM's choice");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         outside,
@@ -2149,17 +2146,17 @@ fn world_edit_round_trip() {
         "Ctrl+S writes nothing under the choices"
     );
     shell.expect_bounds(
-        "Reload and lose my draft",
+        "Use disk version",
         "the choices stay until the DM picks one",
     );
     std::fs::write(&path, &outside).unwrap();
-    shell.click("Reload and lose my draft");
+    shell.click("Use disk version");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         outside,
         "Reload writes nothing"
     );
-    assert!(!shell.has_target("Reload and lose my draft"));
+    assert!(!shell.has_target("Use disk version"));
     let undo = |name| undo_words(crate::design::outcome::Verb::Reload, name);
     shell.reload_index(Some(faction));
     shell.expect_no_target(
@@ -2180,7 +2177,7 @@ fn world_edit_round_trip() {
         .replace("awake", "asleep");
     std::fs::write(&other_path, &sleeping).unwrap();
     shell.press("ctrl-s");
-    shell.click("Reload and lose my draft");
+    shell.click("Use disk version");
     shell.expect_unclipped(&undo("Ash"));
     shell.update_app(|app| app.world_page.press_note(faction));
     shell.click(&undo("Ashfall Faction"));
@@ -2506,8 +2503,8 @@ fn world_text_conflict_layout() {
         },
         |shell| {
             let copy = shell.expect_unclipped("Copy my draft");
-            let reload = shell.expect_unclipped("Reload and lose my draft");
-            shell.expect_unclipped("Overwrite with my draft");
+            shell.expect_unclipped("Use disk version");
+            let overwrite = shell.expect_unclipped("Overwrite with my draft");
             shell.click_through(&["More actions for Iselle", "Edit in Obsidian"]);
             shell.settle();
             assert!(
@@ -2521,7 +2518,7 @@ fn world_text_conflict_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
-            reload.bottom() - copy.top()
+            overwrite.bottom() - copy.top()
         },
     );
     assert!(
@@ -2859,7 +2856,7 @@ fn world_text_is_written_where_it_is_read() {
         "4: nothing written"
     );
     assert!(
-        shell.has_target("Overwrite with my draft") && shell.has_target("Reload and lose my draft"),
+        shell.has_target("Overwrite with my draft") && shell.has_target("Use disk version"),
         "4: the choice shows"
     );
     shell.capture("world-text__01-text-changed-on-disk__1200x800");
@@ -2916,7 +2913,7 @@ fn world_text_is_written_where_it_is_read() {
     let again = outside.replace("Theirs.", "Theirs again.");
     std::fs::write(&path, &again).unwrap();
     shell.press("ctrl-s");
-    shell.click("Reload and lose my draft");
+    shell.click("Use disk version");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         again,
@@ -6272,7 +6269,7 @@ fn world_note_deleted() {
         let outside = std::fs::read_to_string(&file).unwrap() + "Theirs.\n";
         std::fs::write(&file, outside).unwrap();
         shell.press("ctrl-s");
-        shell.click("Reload and lose my draft");
+        shell.click("Use disk version");
     }
     shell.update_app(move |app| app.world_page.press_note(tide));
     shell.click(&undo_words(verb, "Tidekeeper"));
@@ -6403,7 +6400,7 @@ fn world_part_of_safety() {
     recover(&mut shell, Some("ready"));
     write(&unread);
     shell.click("Apply draft");
-    assert!(shell.has_target("Reload and lose my draft"));
+    assert!(shell.has_target("Use disk version"));
     // The save reads the note again, so its list row names the unread list, not the old
     // missing group; the choice still waits.
     shell.wait_until("the row says 1 value not read", |_| {
@@ -6413,7 +6410,7 @@ fn world_part_of_safety() {
                 && !name.contains("Group not found")
         })
     });
-    assert!(shell.has_target("Reload and lose my draft"));
+    assert!(shell.has_target("Use disk version"));
     shell.capture("world-part-of-safety__05-group-draft-disk-conflict__1200x800");
     shell.click("Overwrite with my draft");
     let saved = std::fs::read_to_string(&path).unwrap();

@@ -1,18 +1,15 @@
-//! A draft beside the file it would replace (`design::grouped_draft_comparison`): a summary line
-//! (`3 lines differ · Under the heading “Rook”`) with `Next difference` while there is more than
-//! one change, the two columns' headings, then the two texts aligned line by line (equal lines
-//! side by side, a line on one side only facing a hatched `No line`), each differing row on the
-//! selection fill with an accent edge. It opens on the first change, and `Next difference` moves
-//! from change to change (a run of differing lines is one change), wrapping to the first.
+//! Compare aligned text and copy one group of changed lines from either side.
+//! Previous and Next wrap. The selected group owns the count, accent and clipboard actions.
 //!
 //! The alignment (`design::aligned`) is kept under the part's id and made
 //! again only when either text changes; the rows are a measured virtual list, so a long note
 //! costs a frame no more than a short one.
 use super::WithTooltip as _;
-use super::button::Button;
 use super::text::{label, text};
+use super::{Copied, IconButton};
 use crate::design::{Aligned, aligned};
-use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::icons;
+use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
@@ -87,6 +84,7 @@ struct Kept {
     /// The change shown (a row), and whether the list still has to scroll to it.
     current: Option<usize>,
     summary: SharedString,
+    copied: Option<Copied<(usize, usize)>>,
     scroll: bool,
     /// The list's room in the last frame: a new room shows the change again.
     room: Option<gpui::Size<Pixels>>,
@@ -105,6 +103,7 @@ impl Kept {
             compare,
             current,
             summary: summary(&aligned, current).into(),
+            copied: None,
             aligned,
             list,
             scroll: true,
@@ -119,16 +118,20 @@ impl Kept {
     }
 }
 
-/// The change after `current`, wrapping to the first.
-fn next_change(groups: &[usize], current: Option<usize>) -> Option<usize> {
-    let first = *groups.first()?;
-    Some(
-        groups
-            .iter()
-            .copied()
-            .find(|&line| line > current.unwrap_or(first))
-            .unwrap_or(first),
-    )
+/// Navigation uses the same group boundaries as the counter and the copy buttons.
+fn next_change(groups: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
+    let at = groups.binary_search(&current?).ok()?;
+    let step = if back { groups.len() - 1 } else { 1 };
+    Some(groups[(at + step) % groups.len()])
+}
+
+fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
+    aligned.rows[start..]
+        .iter()
+        .take_while(|row| row.differs)
+        .filter_map(|row| row.sides[side].as_deref())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The count, and the heading the change is under (the last `#` line of the draft's side at or
@@ -181,40 +184,80 @@ impl RenderOnce for DraftComparison {
                 });
             }
         });
-        let mut line = wrapping_row()
-            .gap(S)
-            .min_h(Density::Read.control())
-            .child(super::target(
-                super::secondary_text(summary.clone()),
-                summary,
-            ));
-        if aligned.groups.len() > 1 {
-            let kept = state.clone();
-            line = line.child(
-                Button::quiet(
-                    ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "next".into()),
-                    "Next difference",
-                )
-                .density(Density::Read)
-                .on_click(move |_, _, cx| {
-                    kept.update(cx, |kept, cx| {
-                        kept.show_change(next_change(&kept.aligned.groups, kept.current));
+        let kept = state.read(cx);
+        let current = kept.current;
+        let copied = kept.copied.as_ref().and_then(Copied::owner).copied();
+        let child = |name: &'static str| {
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
+        };
+        let mut line = flex_row().gap(S).min_h(Density::Read.control());
+        if let Some(start) = current
+            && aligned.groups.len() > 1
+            && let Ok(at) = aligned.groups.binary_search(&start)
+        {
+            let step = |back| {
+                let state = state.clone();
+                let (id, icon, name) = if back {
+                    ("previous", icons::PREVIOUS, "Previous difference")
+                } else {
+                    ("next", icons::NEXT, "Next difference")
+                };
+                IconButton::new(child(id), icon, name).on_click(move |_, _, cx| {
+                    state.update(cx, |kept, cx| {
+                        kept.show_change(next_change(&kept.aligned.groups, kept.current, back));
                         cx.notify();
                     });
-                }),
-            );
+                })
+            };
+            line = line
+                .child(step(true))
+                .child(super::secondary_text(format!(
+                    "Change {} of {}",
+                    at + 1,
+                    aligned.groups.len()
+                )))
+                .child(step(false));
         }
-        let headings = flex_row()
-            .gap(S)
-            .pr(SCROLL_BAR_WIDTH)
-            .child(div().flex_1().min_w_0().child(super::target(
-                label(self.headings[0].clone(), 0),
-                self.headings[0].clone(),
-            )))
-            .child(div().flex_1().min_w_0().child(super::target(
-                label(self.headings[1].clone(), 0),
-                self.headings[1].clone(),
-            )));
+        let line = line.child(super::target(
+            super::secondary_text(summary.clone())
+                .truncate()
+                .flex_1()
+                .min_w_0()
+                .id(child("summary"))
+                .with_tooltip(summary.clone()),
+            summary,
+        ));
+        let mut headings = flex_row().gap(S).pr(SCROLL_BAR_WIDTH);
+        for (side, heading) in self.headings.into_iter().enumerate() {
+            let mut column = flex_row().flex_1().min_w_0().gap(XS).child(super::target(
+                label(heading.clone(), 0).flex_1().min_w_0(),
+                heading.clone(),
+            ));
+            if let Some(start) = current
+                && aligned.rows[start].sides[side].is_some()
+            {
+                let rows = aligned.clone();
+                let state = state.clone();
+                let done = copied == Some((start, side));
+                column = column.child(
+                    IconButton::new(
+                        child(if side == 0 { "copy-draft" } else { "copy-disk" }),
+                        if done { icons::OK } else { icons::COPY },
+                        format!("Copy change · {heading}"),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let receipt = Copied::write(
+                            (start, side),
+                            change_text(&rows, start, side),
+                            window,
+                            cx,
+                        );
+                        state.update(cx, |kept, _| kept.copied = Some(receipt));
+                    }),
+                );
+            }
+            headings = headings.child(column);
+        }
         let rows = aligned.clone();
         // The room after the rows: prose keeps three lines of the texts in view at the end;
         // source, one line.
@@ -226,7 +269,7 @@ impl RenderOnce for DraftComparison {
         let body = super::virtual_list::measured_column(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
             &list,
-            move |at, _, _| row(&rows, at, ty, after),
+            move |at, _, _| row(&rows, at, current, ty, after),
         );
         v_flex()
             .size_full()
@@ -245,7 +288,13 @@ impl RenderOnce for DraftComparison {
 
 /// One aligned row: the two sides, each on the selection fill with an accent edge when they
 /// differ, a missing line hatched.
-fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElement {
+fn row(
+    aligned: &Aligned,
+    at: usize,
+    current: Option<usize>,
+    ty: Type,
+    after: Pixels,
+) -> gpui::AnyElement {
     let c = colors();
     let Some(row) = aligned.rows.get(at) else {
         return div().h(after).into_any_element();
@@ -257,7 +306,7 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
             .min_w_0()
             .min_h(ty.line_px())
             .bg(if differs { c.selected } else { c.page })
-            .when(differs, |cell| {
+            .when(current == Some(at), |cell| {
                 cell.border_l(HAIRLINE_WIDTH).border_color(c.accent)
             })
             .pl(M)
@@ -313,14 +362,35 @@ mod tests {
     #[test]
     fn next_change_moves_through_the_groups_and_wraps() {
         let groups = [1, 4, 9];
-        assert_eq!(next_change(&groups, Some(1)), Some(4));
-        assert_eq!(next_change(&groups, Some(4)), Some(9));
+        assert_eq!(next_change(&groups, Some(1), false), Some(4));
+        assert_eq!(next_change(&groups, Some(4), false), Some(9));
         assert_eq!(
-            next_change(&groups, Some(9)),
+            next_change(&groups, Some(9), false),
             Some(1),
             "after the last, the first"
         );
-        assert_eq!(next_change(&[], None), None);
+        assert_eq!(next_change(&[], None, false), None);
+        assert_eq!(next_change(&groups, Some(1), true), Some(9));
+        assert_eq!(next_change(&groups, Some(9), true), Some(4));
+        let changes = aligned([
+            "# Watch
+one
+two
+# Watch
+three",
+            "# Watch
+first
+second
+# Watch
+last",
+        ]);
+        assert_eq!(changes.groups, [1, 4]);
+        assert_eq!(
+            change_text(&changes, 1, 0),
+            "one
+two"
+        );
+        assert_eq!(change_text(&changes, 4, 1), "last");
     }
 
     #[test]

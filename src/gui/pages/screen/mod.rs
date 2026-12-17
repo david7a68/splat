@@ -70,6 +70,7 @@ pub(crate) struct Loaded {
     rehearsing: bool,
     /// A control in any live reader can undo this task until the draft changes.
     task: Option<splat_content_ui::note_editor::history::BodyRevision>,
+    resume: Option<settings::Field>,
 }
 
 impl Loaded {
@@ -85,6 +86,7 @@ impl Loaded {
             edits: Default::default(),
             rehearsing: false,
             task: None,
+            resume: None,
         }
     }
 }
@@ -374,6 +376,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             .at(&ground, &root.app.screen)
             .go(screen::Move::Read, &root.app.screen);
     }
+    State::open_draft(root, window, cx);
 }
 
 /// What the page shows now: the one decision that drawing and the keys both take. The grid

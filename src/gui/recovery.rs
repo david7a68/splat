@@ -69,7 +69,13 @@ impl SplatRoot {
     /// allow that move must reach the old campaign file before its pages reset.
     pub(crate) fn can_leave_campaign(&mut self) -> bool {
         self.checkpoint();
-        !self.app.recovery.would_lose_campaign()
+        let recovery = &mut self.app.recovery;
+        !recovery.would_lose_campaign()
+            && (recovery
+                .campaign
+                .as_ref()
+                .is_none_or(|file| file.drafts.is_empty())
+                || recovery.confirm_campaign_copy())
     }
 
     pub(super) fn poll_drafts(&mut self) {
@@ -78,6 +84,9 @@ impl SplatRoot {
             &self.app.ui_store,
             self.app.campaigns.active_campaign().as_ref(),
         );
+        if changed {
+            self.app.library.release_forms();
+        }
         let ready = (
             self.app.library.loaded() && !self.app.library.loading(),
             self.app.encounters.loaded(),
@@ -113,5 +122,14 @@ impl SplatRoot {
         {
             file.save(background.then_some(ctx));
         }
+        let failed = app
+            .recovery
+            .files()
+            .any(|file| file.failure().is_some() && file.drafts.changed());
+        app.recovery.at_risk = if failed {
+            app.local_drafts(pages, true)
+        } else {
+            Vec::new()
+        };
     }
 }

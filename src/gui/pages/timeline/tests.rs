@@ -654,8 +654,8 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     )
     .unwrap();
     shell.press("ctrl-s");
-    let safe = shell.expect_unclipped("Keep file and reload");
-    let replace = shell.expect_unclipped("Replace file with my timeline…");
+    let safe = shell.expect_unclipped("Use disk version");
+    let replace = shell.expect_unclipped("Overwrite with my draft…");
     assert!(safe.top() < replace.top() || safe.left() < replace.left());
     assert!(shell.has_text(|words| words.contains("You can undo the reload.")));
     // The rail says it in words its column holds (as `Notes changed`); the hover has them all.
@@ -688,14 +688,12 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     );
     // The outside edit lands just before the click. It must not become the
     // baseline of the Overwrite the DM pressed on the previous comparison.
-    shell.click("Replace file with my timeline…");
+    shell.click("Overwrite with my draft…");
     assert!(shell.has_text(|words| words.contains("You cannot undo this.")));
     shell.click("Cancel");
     assert!(shell.read_app(|app| app.timeline.conflict()));
-    shell.click("Replace file with my timeline…");
-    let at = shell
-        .expect_unclipped("Replace file with my timeline")
-        .center();
+    shell.click("Overwrite with my draft…");
+    let at = shell.expect_unclipped("Overwrite with my draft").center();
     let now = fs::read_to_string(&path).unwrap();
     let ford = now.replace("Rest by the river", "Rest by the ford");
     assert_ne!(now, ford);
@@ -711,13 +709,10 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     );
     let (approved, _) = texts(&mut shell).unwrap();
     shell.expect_no_target(
-        "Replace file with my timeline",
+        "Overwrite with my draft",
         "a changed file requires fresh confirmation",
     );
-    shell.click_through(&[
-        "Replace file with my timeline…",
-        "Replace file with my timeline",
-    ]);
+    shell.click_through(&["Overwrite with my draft…", "Overwrite with my draft"]);
     assert_eq!(fs::read_to_string(&path).unwrap(), approved);
     assert!(!shell.read_app(|app| app.timeline.unsaved()));
 }

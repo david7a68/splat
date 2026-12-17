@@ -123,6 +123,19 @@ impl super::State {
             })
     }
 
+    pub(crate) fn thread_drafts(&self, campaign: Uuid) -> impl Iterator<Item = (Uuid, Uuid)> {
+        self.threads
+            .drafts
+            .keys()
+            .filter_map(move |&(owner, entry, session)| {
+                (owner == campaign).then_some((entry, session))
+            })
+    }
+
+    pub(crate) fn focus_thread(&mut self, campaign: Uuid, entry: Uuid, session: Uuid) {
+        self.threads.focus = Some((campaign, entry, session));
+    }
+
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
         let fields = &mut self.threads.drafts;
         let (draft, draft_work) = drafts.claim::<Vec<(Uuid, Uuid, String)>>(

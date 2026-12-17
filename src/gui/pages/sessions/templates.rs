@@ -231,7 +231,8 @@ fn editor(
             let path = Rc::<std::path::Path>::from(path);
             let edited = path.clone();
             let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
-            kit::NoteEditor::new(
+            let revision = now.revision;
+            let editor = kit::NoteEditor::new(
                 id,
                 now,
                 crate::gui::links::note_links(
@@ -269,7 +270,15 @@ fn editor(
                     .ok()
                     .flatten()
             })
-            .into_any_element()
+            .into_any_element();
+            super::note::with_comparison(
+                root,
+                editor,
+                &handle,
+                revision,
+                super::note::CompareIn::Template,
+                cx,
+            )
         } else if let Some(body) = template.built_in {
             let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", c.document.read_only);
             line = line

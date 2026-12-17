@@ -1,6 +1,6 @@
 //! A draft whose file changed on disk: in the editor's place, its
-//! facts as warnings, the choices after the last one (`Overwrite with my draft`, then the red
-//! one), what differs part by part, then the draft beside the file.
+//! facts as warnings, the choices after the last one, what differs part by part,
+//! then the draft beside the file.
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div};
@@ -23,17 +23,26 @@ pub(super) fn view(
         block = block.child(kit::Message::new(kit::Tone::Warning, fact.clone()));
     }
     block = block.child(
-        kit::Message::new(kit::Tone::Warning, disk.last.clone()).draft_choices(
-            (
-                ElementId::Name(format!("{id}-keep").into()),
-                disk.keep.clone(),
+        kit::Message::new(kit::Tone::Warning, disk.last.clone())
+            .copy_draft(format!("{id}-copy"), disk.draft.clone())
+            .draft_choices(
+                (
+                    ElementId::Name(format!("{id}-keep").into()),
+                    disk.keep.clone(),
+                ),
+                (
+                    ElementId::Name(format!("{id}-lose").into()),
+                    disk.lose.clone(),
+                ),
+                if disk.disk.is_none() {
+                    kit::outcome::DraftRisk::Missing
+                } else if disk.reload_loses_draft {
+                    kit::outcome::DraftRisk::Both
+                } else {
+                    kit::outcome::DraftRisk::Write
+                },
+                choose,
             ),
-            (
-                ElementId::Name(format!("{id}-lose").into()),
-                disk.lose.clone(),
-            ),
-            choose,
-        ),
     );
     if !disk.differences.is_empty() {
         let mut parts = kit::v_flex()

@@ -382,7 +382,7 @@ impl DiskView {
         match &self.change {
             DiskChange::Unreadable(_) => "Try again".to_owned(),
             DiskChange::Moved { path, .. } => format!("Save my draft to {path}"),
-            DiskChange::Changed(_) => "Overwrite with my draft".to_owned(),
+            DiskChange::Changed(_) => crate::design::OVERWRITE_DRAFT.to_owned(),
             DiskChange::Missing => "Save my draft again".to_owned(),
         }
     }
@@ -390,7 +390,7 @@ impl DiskView {
     pub fn lose(&self) -> &'static str {
         match self.change {
             DiskChange::Missing => "Close entry and lose draft",
-            _ => "Reload and lose my draft",
+            _ => crate::design::RELOAD_DRAFT,
         }
     }
 

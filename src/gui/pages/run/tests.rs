@@ -1638,6 +1638,28 @@ fn run_end_undo_and_close() {
         }),
         "Back to fight restores the DM note and Enter starts another"
     );
+    blocked.update_and_notify(|root| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.note_fields
+            .insert(run.state().participants[1].key.clone(), "Other".into());
+    });
+    let second = blocked.read_run(|run| run.state().participants[1].shown_name());
+    blocked.show_page(crate::Page::Timeline);
+    blocked.press("ctrl-q");
+    blocked.expect_unclipped(&format!("Fight · DM note for {participant}"));
+    blocked.expect_no_target("Keep drafts and close", "the local write failed");
+    blocked.capture("run-pause-draft__02-quit__1200x800");
+    blocked.click(&format!("Fight · DM note for {second}"));
+    blocked.press("end");
+    blocked.type_text(" note");
+    assert!(
+        blocked.read_run(|run| {
+            let people = &run.state().participants;
+            run.note_fields[&people[0].key] == "Next line"
+                && run.note_fields[&people[1].key] == "Other note"
+        }),
+        "quit returns to the chosen participant’s field"
+    );
     blocked.click_through(&["Pause fight", "Pause and lose changes"]);
     assert!(!blocked.read_app(|app| app.encounters.has_run()));
 

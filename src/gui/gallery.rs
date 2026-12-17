@@ -605,20 +605,43 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::hp::readout(Some(30), Some(30), Type::Small))
                 .child(kit::hp::readout(Some(12), Some(30), Type::Small)),
         )
-        // Too narrow for both choices on one line: the one that loses data wraps to the text.
+        // A wrapped destructive choice still starts at the message text.
         .child(
             div().w(px(320.0)).child(
-                kit::Message::new(kit::Tone::Warning, "Mira changed on disk.")
+                kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
                     .action(
-                        kit::Button::secondary("g-narrow-keep", "Keep my draft")
-                            .on_click(kit::clicked(cx, show("Keep my draft"))),
+                        kit::Button::secondary("g-narrow-keep", "Keep editing")
+                            .on_click(kit::clicked(cx, show("Keep editing"))),
                     )
                     .action(
-                        kit::Button::destructive("g-narrow-lose", "Reload and lose my draft")
-                            .on_click(kit::clicked(cx, show("Reload and lose my draft"))),
+                        kit::Button::destructive("g-narrow-lose", "Close and discard changes")
+                            .on_click(kit::clicked(cx, show("Close and discard changes"))),
                     ),
             ),
         )
+        // A narrow conflict wraps the choices to the text edge.
+        .child(
+            div().w(px(320.0)).child(
+                kit::Message::new(kit::Tone::Warning, "Mira changed on disk.")
+                    .copy_draft("g-narrow-copy", "Mira stays in the village.")
+                    .draft_choices(
+                        ("g-overwrite", crate::design::OVERWRITE_DRAFT),
+                        ("g-reload", crate::design::RELOAD_DRAFT),
+                        kit::outcome::DraftRisk::Write,
+                        kit::on_edit(cx, |root, choice| {
+                            root.gallery_mut().record(match choice {
+                                crate::design::DraftChoice::Keep => crate::design::OVERWRITE_DRAFT,
+                                crate::design::DraftChoice::Discard => crate::design::RELOAD_DRAFT,
+                            });
+                        }),
+                    ),
+            ),
+        )
+        .child(div().h(theme::XXL * 4.).child(kit::DraftComparison::new(
+            "g-comparison",
+            "Mira\nBridge\nDawn",
+            "Ira\nBridge\nDusk",
+        )))
         .child(
             row()
                 .child(kit::status(&kit::Status::new(

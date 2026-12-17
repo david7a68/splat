@@ -1492,13 +1492,15 @@ fn the_switcher_changes_the_campaign() {
         [false, true, false, true, false, true],
         "the campaign switch waits for each unsent session field"
     );
-    shell.click("id:active-campaign");
-    shell.click("Close campaign");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&["id:active-campaign", "Close campaign"]);
+    assert_eq!(shell.read_app(|app| app.campaigns.active_id()), None);
+    shell.click_through(&["id:active-campaign", "Quiet Harbor"]);
     assert_eq!(
-        shell.read(|root| root.app.campaigns.active_campaign().map(|c| c.name)),
-        after
+        shell.read_app(|app| app.campaigns.active_id()),
+        Some(original)
     );
-    shell.press("escape");
+    shell.click("Template draft");
     assert_eq!(
         shell.read(|root| root.app.sessions.gv_new_template_name().map(str::to_owned)),
         Some("Winter".to_owned())
@@ -1515,6 +1517,27 @@ fn the_switcher_changes_the_campaign() {
     shell.press("escape");
     assert!(!shell.read_app(|app| app.library.forms().0));
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
+    shell.update_and_notify(|root| root.checkpoint());
+    let local = shell.read_app(|app| app.ui_store.draft_path(Some(original)).unwrap());
+    let saved_forms = std::fs::read(&local).unwrap();
+    std::fs::write(&local, "Changed outside Splat").unwrap();
+    shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
+    assert_eq!(
+        shell.campaign().id,
+        original,
+        "the local copy is no longer safe"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&local).unwrap(),
+        "Changed outside Splat"
+    );
+    std::fs::write(&local, saved_forms).unwrap();
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
+    assert_eq!(shell.campaign().id, destination);
+    assert!(!shell.read_app(|app| app.library.package_draft() || app.party.by_hand.dirty()));
+    shell.click_through(&["id:active-campaign", "Quiet Harbor"]);
+    assert_eq!(shell.campaign().id, original);
     shell.click("Character draft");
     assert_eq!(shell.page(), Page::Party);
     assert_eq!(
@@ -1522,7 +1545,10 @@ fn the_switcher_changes_the_campaign() {
         "Taryn"
     );
     shell.click("id:party-hand-discard");
-    assert!(shell.read_app(|app| app.blocked_switch().unwrap().contains("package")));
+    assert!(
+        !locked(&mut shell),
+        "the saved package belongs to Quiet Harbor"
+    );
     shell.click("Package draft");
     assert_eq!(shell.page(), Page::Library);
     assert_eq!(
@@ -1676,7 +1702,7 @@ fn the_kit_parts_work() {
         (lose.top() - keep.top()).abs() < px(1.0) && lose.left() - keep.right() == super::theme::L,
         "on one line, L before the destructive choice: {keep:?} {lose:?}"
     );
-    let text = shell.expect_bounds("Mira changed on disk.", "the narrow message's words");
+    let text = shell.expect_bounds("Mira has unsaved changes.", "the narrow message's words");
     let keep = frame(&mut shell, "id:g-narrow-keep");
     let lose = frame(&mut shell, "id:g-narrow-lose");
     assert!(

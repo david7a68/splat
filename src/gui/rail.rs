@@ -312,7 +312,12 @@ fn status_slot(
             .sole_saved_form()
             .is_some_and(|form| form.unsaved(app))
         {
-            information = information.child(kit::status(&status).pl(XS));
+            if state.word == "Saving draft" {
+                information = information.child(kit::status(&status).pl(XS));
+            } else {
+                information =
+                    information.child(draft_links::saved_drafts(root, status, window, cx));
+            }
         }
     }
     if matches!(root.state_retry, Some(super::StateRetry::Repeated(_))) {

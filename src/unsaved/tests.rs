@@ -292,6 +292,19 @@ fn unfinished_work_follows_its_editor() {
         );
     }
 
+    // When the local file fails, page-owned edits need the same return paths on quit.
+    let mut blocked = Shell::new("unfinished-grid", Seed::Campaign);
+    blocked.block_campaign_drafts();
+    edit(Editor::Screen, &mut blocked);
+    blocked.show_page(crate::Page::Timeline);
+    edit(Editor::Trackers, &mut blocked);
+    blocked.press("ctrl-q");
+    blocked.expect_unclipped("Trackers · Changes left unchecked");
+    blocked.click_starting("DM screen · ");
+    blocked.expect_unclipped("id:screen-rename-name");
+    blocked.press("ctrl-a ctrl-c");
+    assert_eq!(blocked.clipboard_text().as_deref(), Some("Winter"));
+
     // Open these in a different order from the prompts and links.
     let mut shell = Shell::new("unfinished-together", Seed::Campaign);
     let library = edit(Editor::Library, &mut shell);
