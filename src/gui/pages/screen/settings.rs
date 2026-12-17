@@ -5,7 +5,7 @@
 //! which writes only while the tile is as held, so the result and its Undo are the page's. When
 //! the tile changed since (a sync), the dialog stays open and says so, with `Keep editing` (the
 //! hold now holds the tile as it is, so a second Save replaces those settings) and `Discard`;
-//! when the tile is gone, only `Discard`. `Cancel` and Escape discard the local edit. An
+//! when the tile is gone, only `Discard`. Escape preserves a refused edit. An
 //! interruption keeps it for the next time this same form opens. Only Save changes the file.
 use super::{Form, FormOwner, arrange, tabs, tile, tiles};
 use crate::gui::theme::{Density, Type, colors};
@@ -28,7 +28,9 @@ fn shown(root: &SplatRoot) -> Option<&Open> {
     }
 }
 
-#[derive(Clone, Copy, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub(super) enum SettingsKind {
     Section,
     QuickActions,
@@ -54,6 +56,10 @@ impl SettingsKind {
 enum Draft {
     Section(SectionDraft, SectionForm),
     QuickActions(SettingsDraft<QuickActions, tiles::quick::Draft>),
+    NewQuick {
+        pending: Pending<GridKey, tiles::quick::Draft>,
+        id: TileId,
+    },
 }
 
 enum SectionDraft {
@@ -133,6 +139,7 @@ pub(super) fn draft(root: &SplatRoot) -> Option<DraftRef<'_>> {
     Some(match &shown(root)?.draft {
         Draft::Section(draft, _) => DraftRef::Section(draft.settings()),
         Draft::QuickActions(draft) => DraftRef::QuickActions(draft.draft()),
+        Draft::NewQuick { pending, .. } => DraftRef::QuickActions(pending.draft()),
     })
 }
 
@@ -150,6 +157,7 @@ fn draft_mut<'r>(
     Some(match &mut open.draft {
         Draft::Section(draft, _) => DraftMut::Section(draft.settings_mut()),
         Draft::QuickActions(draft) => DraftMut::QuickActions(draft.draft_mut()),
+        Draft::NewQuick { pending, .. } => DraftMut::QuickActions(pending.draft_mut()),
     })
 }
 
@@ -193,7 +201,7 @@ pub(crate) struct Open {
     field: Field,
     pub(super) owner: FormOwner,
     draft: Draft,
-    refused: Option<Reason>,
+    pub(super) refused: Option<Reason>,
 }
 
 impl Open {
@@ -365,6 +373,29 @@ pub(super) fn section_settings(
     })
 }
 
+pub(super) fn add_quick(
+    root: &mut SplatRoot,
+    grid: &GridKey,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some(pending) = root.app.screen.pending(grid.clone(), |_| {
+        Some(tiles::quick::Draft::of(&QuickActions::default()))
+    }) else {
+        return;
+    };
+    let id = TileId(crate::hermetic::new_uuid().to_string());
+    show(
+        root,
+        Field::NewQuick(grid.grid().clone()),
+        "Quick actions".into(),
+        Draft::NewQuick { pending, id },
+        window,
+        cx,
+    );
+    cx.notify();
+}
+
 pub(super) fn quick_button(
     root: &SplatRoot,
     tab: &TabKey,
@@ -462,11 +493,12 @@ pub(super) fn dialog(
     let open = shown(root)?;
     let (title, save_name) = match &open.draft {
         Draft::QuickActions(_) => ("Change actions".to_owned(), "Save actions"),
+        Draft::NewQuick { .. } => ("Add quick actions".to_owned(), "Save actions"),
         Draft::Section(_, _) => (format!("{CHANGE_SECTION} · {}", open.title), "Save section"),
     };
     let refused = open.refused.clone();
     let thing = match open.draft {
-        Draft::Section(SectionDraft::NewTile { .. }, _) => "grid",
+        Draft::Section(SectionDraft::NewTile { .. }, _) | Draft::NewQuick { .. } => "grid",
         _ => "tile",
     };
     let owner = open.owner;
@@ -485,6 +517,7 @@ pub(super) fn dialog(
     } else {
         None
     };
+    let quick_actions = matches!(draft(root), Some(DraftRef::QuickActions(_)));
     let picking = picker.is_some();
     let waits = if picking {
         None
@@ -503,7 +536,13 @@ pub(super) fn dialog(
         }
         dialog
     } else {
-        kit::Dialog::new("screen-settings", title).child(tiles::settings_form(root, window, cx)?)
+        let dialog = kit::Dialog::new("screen-settings", title);
+        let dialog = if quick_actions {
+            dialog.wide(crate::gui::theme::FORM_WIDTH * 2.0)
+        } else {
+            dialog
+        };
+        dialog.child(tiles::settings_form(root, window, cx)?)
     };
     if let Some(settings) = inline {
         let (list, _) = section_choices(root, &settings, owner, window, cx);
@@ -598,7 +637,7 @@ pub(super) fn dialog(
                         open.show_section(SectionForm::Settings);
                         cx.notify();
                     } else {
-                        owner.close(root, window, cx)
+                        owner.escape(root, window, cx)
                     }
                 });
             })
@@ -812,7 +851,7 @@ fn save(
         return;
     }
     let added = match &open.draft {
-        Draft::Section(SectionDraft::NewTile { id, .. }, _) => {
+        Draft::Section(SectionDraft::NewTile { id, .. }, _) | Draft::NewQuick { id, .. } => {
             Some((open.grid().clone(), id.clone()))
         }
         _ => None,
@@ -828,6 +867,14 @@ fn save(
                 return;
             };
             result
+        }
+        (Draft::NewQuick { pending, id }, None, _) => {
+            let kind = Kind::QuickActions(pending.draft().settings());
+            let Some(grid) = pending.was() else { return };
+            let tile = Tile::new(id.clone(), grid.first_free(kind.spec().default), kind);
+            root.app
+                .screen
+                .commit_pending(pending, OnGrid::AddTile(tile))
         }
         (Draft::QuickActions(draft), None, _) => {
             let settings = draft.draft().settings();

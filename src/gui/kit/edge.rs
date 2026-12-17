@@ -182,9 +182,20 @@ impl EdgeColumn {
     /// The width this column draws at in `room` (the room of its side of the window, the column
     /// included): the DM's width when they dragged it, else its natural width, inside its range.
     pub fn width(&self, room: Pixels, cx: &App) -> Pixels {
+        self.fit(column_width(self.key, cx).map_or(self.natural, px), room)
+    }
+
+    fn fit(&self, wanted: Pixels, room: Pixels) -> Pixels {
         let (min, max) = self.bounds(room);
-        let chosen = column_width(self.key, cx).map_or(self.natural, px);
-        chosen.clamp(min, max.max(min)).min(room).round()
+        wanted.clamp(min, max.max(min)).min(room).round()
+    }
+
+    fn resize(&self, wanted: Pixels, room: Pixels, window: &mut Window, cx: &mut App) {
+        let width = self.fit(wanted, room);
+        if width != self.width(room, cx) {
+            set_column_width(self.key, Some(width.into()), cx);
+            window.refresh();
+        }
     }
 
     /// The natural width again: the DM's width is forgotten. Home on the splitter and a
@@ -231,10 +242,7 @@ impl EdgeColumn {
                     Side::Left => pointer - start.left(),
                     Side::Right => start.right() - pointer,
                 };
-                let (min, max) = column.bounds(room);
-                let width = wanted.clamp(min, max.max(min)).min(room).round();
-                set_column_width(column.key, Some(f32::from(width)), cx);
-                window.refresh();
+                column.resize(wanted, room, window, cx);
             })
             .child(super::layer::room_start(px(0.0)))
             // The column is a pane for F6 (`kit::pane_step::column`).
@@ -301,6 +309,7 @@ fn splitter(
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
+        .tooltip(super::tooltip::tip(super::panes::KEY_HELP.into()))
         .map(|band| {
             let drag = EdgeDrag {
                 key,
@@ -323,12 +332,8 @@ fn splitter(
                 }
                 _ => return,
             };
-            let (min, max) = keys.bounds(room);
-            let now = keys.width(room, cx);
-            let next = (now + step).clamp(min, max.max(min)).min(room);
-            set_column_width(keys.key, Some(f32::from(next)), cx);
+            keys.resize(keys.width(room, cx) + step, room, window, cx);
             cx.stop_propagation();
-            window.refresh();
         })
         .child(
             div()

@@ -17,9 +17,9 @@ pub enum Action {
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Read => "Read spell",
-            Self::PreviewRoll => "Preview roll",
-            Self::Target => "Choose a target",
+            Self::Read => "Press the name to read the spell.",
+            Self::PreviewRoll => "Press to preview this roll.",
+            Self::Target => "Press to choose a target.",
         }
     }
 }

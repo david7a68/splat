@@ -15,6 +15,11 @@
 use serde_yaml_ng::{Mapping, Value};
 use std::path::{Path, PathBuf};
 
+/// A new template starts with one of these headings. A custom World type can
+/// share a template with sessions.
+pub const SESSION_TITLE: &str = "# Session {{number}}: {{title}}";
+pub const WORLD_TITLE: &str = "# {{title}}";
+
 /// The folder of a campaign's templates, in its session folder.
 pub fn folder(sessions: &Path) -> PathBuf {
     sessions.join(crate::session_notes::TEMPLATES)
@@ -24,10 +29,10 @@ pub fn folder(sessions: &Path) -> PathBuf {
 pub struct Stored {
     pub name: String,
     pub path: PathBuf,
-    pub body: String,
+    pub body: Result<String, String>,
 }
 
-/// The store's templates, in no order. A file that cannot be read is left out.
+/// The store's templates, in no order. An unreadable file still owns its name.
 pub fn stored(sessions: &Path) -> Vec<Stored> {
     std::fs::read_dir(folder(sessions))
         .into_iter()
@@ -38,7 +43,8 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
             let path = file.path();
             Some(Stored {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
-                body: std::fs::read_to_string(&path).ok()?,
+                body: std::fs::read_to_string(&path)
+                    .map_err(splat_content::file_fault::on_read(&path)),
                 path,
             })
         })
@@ -253,6 +259,18 @@ fn format(words: &str, day: Option<Date>, time: Option<(u32, u32)>) -> Option<St
         out.push_str(&written);
     }
     Some(out)
+}
+
+/// Adapt only the default heading at the start of the body, before filling any names.
+pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
+    let body = crate::session_notes::split_note(&template)
+        .map_or(template.as_str(), |(_, body)| body)
+        .trim_start_matches(['\r', '\n']);
+    if body.lines().next() == Some(SESSION_TITLE) {
+        let start = template.len() - body.len();
+        template.replace_range(start..start + SESSION_TITLE.len(), WORLD_TITLE);
+    }
+    fill(&template, &Values::now(title, stamp))
 }
 
 /// The template with its names filled. A name it does not know, or a format that needs what is

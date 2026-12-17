@@ -241,7 +241,9 @@ fn no_note_in_play_routes_to_the_rules() {
     if !shell.trackers_open() {
         shell.press("ctrl-t");
     }
-    shell.click(MAKE_HOUSE_RULE);
+    shell.press("ctrl-t ctrl-t");
+    expect_focus(&mut shell, MAKE_HOUSE_RULE);
+    shell.press("enter");
     assert!(
         shell.read(|root| root.app.trackers.in_play()),
         "the new note is in play"
@@ -285,6 +287,7 @@ fn no_note_in_play_routes_to_the_rules() {
     shell.settle();
     shell.expect_bounds("Good deed", "Trackers shows the example tracker");
     shell.capture("trackers__00b-made-a-house-rule__1200x800");
+    shell.expect_unclipped("Edit rule");
     // Its Undo takes back both writes, to the bytes: the note goes, and `Campaign.md` is as it
     // was.
     shell.click("Undo add house rule note");
@@ -333,9 +336,42 @@ fn no_note_in_play_routes_to_the_rules() {
         MAKE_HOUSE_RULE,
         "with a note to turn on, the empty state shows its route",
     );
-    shell.click(RULES_ROUTE);
+    shell.press("ctrl-t ctrl-t");
+    expect_focus(&mut shell, RULES_ROUTE);
+    shell.press("enter");
     assert_eq!(shell.page(), crate::Page::Campaign);
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::RunSettings));
+}
+
+#[test]
+fn edit_the_new_rule_and_return_to_trackers() {
+    let mut shell = Shell::new("trackers-edit", Seed::Campaign);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.press("ctrl-t");
+    shell.click(crate::trackers::view::MAKE_HOUSE_RULE);
+    shell.click("Edit rule");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    assert!(
+        shell.library_source_open(),
+        "Edit rule opens the new note's source"
+    );
+    let changed = shell
+        .library_draft()
+        .replace("Good deed", "Help a stranger");
+    shell.update_app(move |app| app.library.edit_draft(&changed));
+    shell.press("ctrl-s");
+    if !shell.trackers_open() {
+        shell.press("ctrl-t");
+    }
+    shell.wait_until("the edited action returned to Trackers", |root| {
+        root.app.trackers.rules.trackers.iter().any(|tracker| {
+            tracker
+                .def
+                .as_ref()
+                .is_ok_and(|def| def.quick.iter().any(|q| q.label == "Help a stranger"))
+        })
+    });
+    shell.expect_unclipped("Help a stranger");
 }
 
 fn campaign_id(shell: &mut Shell) -> uuid::Uuid {
@@ -911,11 +947,64 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("Open note");
             assert!(shell.shows_text("Tournament has no trackers or day marks."));
             let scheduled = change(
-                "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n",
+                "> day_marks:\n>   market: {name: Market, every: 30, from: 2, say: Market.}\n>   oath: {name: Oath, at: 1, say: Oath.}\n",
             );
             shell.outside_change_of("Tournament.md", scheduled.as_bytes(), |root| {
-                root.app.trackers.rules.day_marks.len() == 1
+                root.app.trackers.rules.day_marks.len() == 2
             });
+            shell.update_and_notify(|root| {
+                root.app.timeline.add(crate::timeline::Kind::Day, None);
+                root.app.timeline.save();
+            });
+            shell.click("Done: Oath, Day 1");
+            assert!(
+                shell.shows_text("Day 1 · Done"),
+                "the completed day keeps its outcome"
+            );
+            let size = shell.size();
+            shell.capture(&format!(
+                "tracker-dates__done__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.width == px(960.) && size.height == px(640.) {
+                let road = shell.update(|root, _, cx| {
+                    let timeline = &mut root.app.timeline;
+                    let id = timeline.add(crate::timeline::Kind::Travel, None);
+                    timeline.event_mut(&id).unwrap().duration = "61 days".into();
+                    timeline.touch();
+                    timeline.save();
+                    cx.notify();
+                    id
+                });
+                shell.settle();
+                shell.click("id:trackers-due-market-day-32-more");
+                shell.expect_unclipped("Dismiss 2 days of Market");
+                shell.capture("tracker-dates__series__960x640");
+                shell.press("escape");
+                // The 30,001st Market cannot fit in a single ledger action.
+                shell.update_and_notify(|root| {
+                    let timeline = &mut root.app.timeline;
+                    timeline.event_mut(&road).unwrap().duration = "900031 days".into();
+                    timeline.touch();
+                    timeline.save();
+                });
+                shell.expect_unclipped("History of Market");
+                assert_eq!(
+                    (
+                        shell.has_text(|line| line.contains("Some notices may be missing")),
+                        shell.has_text(|line| line.contains("Next on Day")),
+                    ),
+                    (true, false),
+                    "warn about withheld days and do not forecast a later Market"
+                );
+                shell.update_and_notify(|root| {
+                    root.app.timeline.remove(&road);
+                    root.app.timeline.save();
+                });
+            }
+            shell.click("Undo: Oath, Day 1 done");
+            shell.click("Find a tracker");
             assert!(
                 shell.shows_text("Next on Day 32"),
                 "future day marks show their schedule"
@@ -970,7 +1059,7 @@ fn tracker_panel_layout() {
             shell.expect_unclipped("History of Rations");
             let first = shell.expect_unclipped("Set value: Rations");
             let warning = shell
-                .text_bounds(|words| words.contains("bad:"))
+                .text_bounds(|words| words.contains("In Tournament, set start to a whole number"))
                 .expect("inline invalid tracker");
             let last = shell.expect_unclipped("Set value: Water");
             assert!(
@@ -979,10 +1068,7 @@ fn tracker_panel_layout() {
                     && warning.bottom() <= last.top(),
                 "the warning stays between its neighbours"
             );
-            assert!(
-                shell
-                    .has_text(|words| words.contains("In Tournament, set start to a whole number"))
-            );
+            shell.expect_unclipped("Open note");
             assert!(!shell.has_text(|words| words.contains("untagged enum")));
             let old_query = shell.lookup_query();
             shell.click("Find a tracker");
@@ -1033,12 +1119,58 @@ fn tracker_panel_layout() {
             shell.click("Undo delete Resupply: Rations +1, Water +1");
             assert_eq!(value(shell, "food", None), 5);
             assert_eq!(value(shell, "good", None), 3);
+            shell.press("ctrl-t");
+            shell.click("Open note");
+            assert!(
+                !shell.trackers_open()
+                    && shell.lookup_entry_name().as_deref() == Some("Tournament"),
+                "Open note leaves the panel on the source rule"
+            );
+            let note = shell.read_app(|app| {
+                app.campaigns
+                    .active_campaign()
+                    .unwrap()
+                    .path
+                    .join("Tournament.md")
+            });
+            let fixed = fs::read_to_string(note)
+                .unwrap()
+                .replace("start: wrong", "start: 5");
+            shell.outside_change_of("Tournament.md", fixed.as_bytes(), |root| {
+                root.app.trackers.rules.def("bad").is_some()
+            });
+            shell.press("ctrl-t");
+            shell.expect_unclipped("Set value: Gold");
             panel
         },
     );
     assert!(sizes.minimum.height < sizes.narrow.height);
     assert!(sizes.compact.height < sizes.desktop.height);
     assert!(sizes.desktop.height < sizes.full_4k.height);
+}
+
+/// A roll made after play belongs to the Bell, but not to the earlier press.
+/// Keep the same confirmation in the panel, the grid and the Lookup tile.
+pub(crate) fn check_later_roll(shell: &mut Shell, capture: &str) {
+    shell.update_and_notify(|root| {
+        let t = &mut root.app.trackers;
+        let played = t.played.take();
+        t.roll_notice(
+            &t.state.due[0].clone(),
+            "rival_track",
+            &t.asker(crate::trackers::view::AskedIn::Trackers),
+        );
+        t.played = played;
+        t.test_settle();
+    });
+    shell.click("Undo: Cistern or Sands and 1 related entry…");
+    assert!(
+        shell.has_text(|words| words.contains("on Rival Track for Old Guard")),
+        "hidden dependent roll"
+    );
+    shell.expect_unclipped("Undo together");
+    shell.capture(capture);
+    shell.click("Cancel");
 }
 
 /// The panel at the smallest window, with the race in play.
@@ -1054,6 +1186,7 @@ fn trackers_at_the_smallest_window() {
     shell.click("Cistern or Sands");
     assert_eq!(shell.due_count(), 1);
     shell.capture("trackers__03-trackers-a-notice__960x640");
+    check_later_roll(&mut shell, "trackers__03a-review__960x640");
     let menu = shell.expect_unclipped("More result actions");
     let notice = shell.expect_unclipped("Show notice");
     assert!(
@@ -1067,6 +1200,10 @@ fn trackers_at_the_smallest_window() {
     expect_focus(&mut shell, "Roll Rival Track");
     shell.press("enter");
     assert!(shell.has_text(|words| words.starts_with("Old Guard: ")));
+    assert!(
+        shell.has_text(|words| words.starts_with("Keyring: ")),
+        "Enter rolls for the next rival"
+    );
     shell.capture("trackers__04-rolled__960x640");
     // The control and its place also survive a switch well below the first notice.
     press_in_view(&mut shell, "Crowd loves it");

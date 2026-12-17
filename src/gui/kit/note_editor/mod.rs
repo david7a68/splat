@@ -68,8 +68,8 @@ mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
 pub use link_source::{
-    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NewImage, NewNote, NoteKey, NoteLink,
-    NoteLinks, NpcAction, NpcCard,
+    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey,
+    NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use moves::NoteState;
 #[cfg(test)]
@@ -778,8 +778,8 @@ impl RenderOnce for NoteEditor {
         let held = state.clone();
         let held_entry = state.clone();
         let passage = state.clone();
-        let style_hint = (focused && menu.is_none())
-            .then(|| state.read(cx).style_hint(cx))
+        let caret_hint = (focused && menu.is_none())
+            .then(|| state.read(cx).caret_hint(cx))
             .flatten()
             .map(|(label, at)| {
                 let width = super::measure::width(window, Type::Small, label) + S;
@@ -826,7 +826,7 @@ impl RenderOnce for NoteEditor {
                 area.children(state.read(cx).link_hints(cx))
             })
             .children(after)
-            .children(style_hint)
+            .children(caret_hint)
             .children(menu)
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
@@ -936,7 +936,13 @@ impl RenderOnce for NoteEditor {
                 replace.in_editor(&editing, true, window, cx)
             });
         // The link picker, while it is open, under the place it opened at.
-        frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
+        frame = frame.children(moves::link_layer(
+            &state,
+            &self.id,
+            matches!(self.height, Height::Rows(_)),
+            window,
+            cx,
+        ));
         // Reserve space at the foot of this editor only. The scroll viewport
         // still reveals each match, including the first and last lines.
         let frame = if !matches!(self.local_bar, SearchBar::External) {

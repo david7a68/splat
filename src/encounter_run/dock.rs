@@ -140,7 +140,7 @@ impl Act {
     /// This act by this amount on one row.
     pub(super) fn command(self, run: &Run, index: usize, amount: i64) -> Command {
         match self {
-            Self::Damage => Command::Damage(index, amount),
+            Self::Damage => Command::Damage(index, run.damage_share(index, amount)),
             Self::Heal => Command::Heal(index, amount),
             Self::TempHp => Command::TempHp(index, amount),
             Self::SetHp => Command::Health(index, Some(amount), run.fight.rows()[index].max_hp),
@@ -168,6 +168,13 @@ impl Run {
                 self.page.focus = Some(FocusTarget::Amount);
             }
             Ok((act, amount)) => {
+                if act == Act::Damage
+                    && let Some(reason) = self.pending_save()
+                {
+                    self.dock.step(Move::Refuse(reason));
+                    self.page.focus = Some(FocusTarget::Amount);
+                    return;
+                }
                 let command = self.amount_command(amount, act);
                 if let Err(reason) = self.apply(command) {
                     self.dock.step(Move::Refuse(reason));
@@ -190,19 +197,24 @@ impl Run {
             .map(|(_, reason)| reason.as_str())
     }
 
-    /// A number the DM typed can precede the choice of targets. A roll belongs to
-    /// the targets it was made for. Beside Lookup a click starts a fresh number.
-    pub(super) fn changed_targets(&mut self) {
-        self.dock.step(Move::TargetsChanged {
-            lookup_open: self.page.lookup_open(),
-        });
-    }
-
     /// Only the reference card and its compact version already show the armed
     /// action. The other panels need the full instruction beside Amount.
     pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
         let set = self.dock.amount.trim_start().starts_with('=');
         if self.page.also().is_empty() {
+            let row = self.page.selected();
+            if (self.armed().is_none() || panel != super::Panel::Reference)
+                && self.takes_half(row)
+                && let Some(amount) = Amount::read(&self.dock.amount)
+                    .ok()
+                    .and_then(Amount::damage)
+            {
+                let name = self.fight.rows()[row].shown_name();
+                return Some(format!(
+                    "Enter deals {} damage to {name}.",
+                    self.damage_share(row, amount)
+                ));
+            }
             return set.then(|| "Enter sets current HP.".to_owned());
         }
         let count = self.page.also().len() + 1;
@@ -390,6 +402,30 @@ mod tests {
             run.dock.amount.is_empty(),
             "offered damage belonged to the first row"
         );
+        // Switch the primary row, then add it back. Neither the side panel
+        // nor which row was removed changes the other row’s share.
+        for notes in [false, true] {
+            run.page.beside(true, notes, true);
+            run.select(0);
+            run.edit_amount("9".into());
+            run.toggle_target(1);
+            let key = run.fight.rows()[1].key.clone();
+            run.toggle_half(&key);
+            run.toggle_target(0);
+            let lone = match run.amount_command(9, Act::Damage) {
+                super::Command::Damage(row, amount) => Some((row, amount)),
+                _ => None,
+            };
+            run.toggle_target(0);
+            assert!(
+                lone == Some((1, 4))
+                    && run.amount() == "9"
+                    && run.takes_half(1)
+                    && !run.takes_half(0),
+                "split beside a panel, notes={notes}: {lone:?}, {}",
+                run.amount()
+            );
+        }
         run.edit_amount("5".into());
         run.page.beside(true, false, false);
         run.select(1);

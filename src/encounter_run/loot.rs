@@ -75,6 +75,7 @@ pub enum LootLine<'a> {
 #[derive(Default)]
 pub struct PendingLoot {
     pub ready: Vec<LootPick>,
+    pub rolls: usize,
     pub blocked: usize,
 }
 
@@ -192,6 +193,7 @@ impl Run {
                     if pick.problem().is_some() {
                         pending.blocked += 1;
                     } else {
+                        pending.rolls += pick.times as usize;
                         pending.ready.push(pick);
                     }
                 }

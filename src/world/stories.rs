@@ -53,6 +53,11 @@ pub struct Reminder {
 }
 
 impl Reminder {
+    /// A move in the source preserves the selection. A write still checks its range.
+    pub fn same_prompt(&self, other: &Self) -> bool {
+        self.original == other.original
+    }
+
     pub fn describe(&self) -> String {
         format!("{} · {}", sessions::plain_links(&self.link), self.words)
     }
@@ -162,7 +167,7 @@ pub fn cues(index: &ContentIndex, at: usize) -> impl Iterator<Item = Cue> + '_ {
         )
 }
 
-/// One decision per reminder, shared by the journal, By place and live scenes.
+/// One decision per reminder, shared by the journal, Reminders and live scenes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Destination {
     Note(usize),

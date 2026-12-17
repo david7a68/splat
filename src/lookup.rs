@@ -1940,7 +1940,7 @@ impl ContentIndex {
             if private {
                 CAMPAIGN_OWNER.to_owned()
             } else {
-                catalogue.package_name(owner)
+                catalogue.package_label(owner)
             }
         };
         let builtin = catalogue.modules.first().map(|module| module.id);
@@ -3007,7 +3007,7 @@ impl ContentIndex {
             return None;
         }
         let wanted = format!("{name} [condition]");
-        self.items.iter().position(|item| item.lower == wanted)
+        self.by_lower.get(&wanted)?.first().copied()
     }
 
     /// The campaign's tables for the NPC generator, from its world notes and entries. Paths
@@ -4670,9 +4670,12 @@ impl view::Links for ContentIndex {
         let index = self.position_of(reference)?;
         Some((index, self.items[index].entry.name.clone()))
     }
-    fn find_spell(&self, reference: &Reference) -> Option<(usize, String)> {
-        self.find(reference)
-            .filter(|(index, _)| self.items[*index].entry.kind == "spell")
+    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
+        let files = match reference {
+            Reference::Id(id) => self.files_with_id(*id),
+            Reference::Key(key) => self.files_with_key(key),
+        };
+        view::unique_spell(self, files.iter().copied())
     }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
         self.spells
@@ -4817,6 +4820,8 @@ pub enum SearchFocus {
     Keep,
     /// With its words selected, so typing replaces them (Ctrl+K).
     Selected,
+    /// Enter accepted the first match while it was still loading.
+    Reader,
 }
 
 /// What the page leaves Lookup this frame: the one answer of `pages::screen::lookup_host`,
@@ -4843,6 +4848,7 @@ enum HistoryOwner {
 enum WaitingFor {
     Id(Uuid),
     Search,
+    AcceptSearch,
     Link(card::PendingLink, LinkVisit),
 }
 
@@ -4852,6 +4858,8 @@ enum WaitingFor {
 enum View {
     #[default]
     Lookup,
+    /// A compact Run temporarily needed the panel's room.
+    Interrupted,
     TrackersOverLookup,
     TrackersFromClosed,
 }
@@ -4909,13 +4917,10 @@ pub struct Lookup {
     show_all: bool,
     selected: Option<Selection>,
     highlight: Option<usize>,
-    /// An arrow key moved the highlight to its row, and the field still has its words: the
-    /// highlighted row has the keyboard (its card, `kit::link_card`).
-    arrowed: bool,
     /// An entry the DM asked to see in the Library.
-    pub open_in_library: Option<Entry>,
+    pub open_in_library: Option<(Entry, EntryFile)>,
     /// A note or an event the DM asked to see where it lives.
-    pub open_written: Option<WrittenIn>,
+    pub open_written: Option<(WrittenIn, Option<panel_view::Excerpt>)>,
     /// A draft there means this entry cannot open there yet. Reading here still works.
     pub library_draft: bool,
     campaign: Option<Campaign>,
@@ -5183,7 +5188,6 @@ impl Lookup {
             show_all: false,
             selected: None,
             highlight: None,
-            arrowed: false,
             open_in_library: None,
             open_written: None,
             library_draft: false,
@@ -5310,6 +5314,7 @@ impl Lookup {
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
                             self.index = Some(Arc::new(index));
+                            self.check_passage();
                             self.restart_search();
                             self.error = None;
                             // A read started before New or Save may finish just as the
@@ -5525,9 +5530,13 @@ impl Lookup {
 
     /// Ctrl+K and the rail both select Lookup's search, including over Trackers.
     pub fn take_keyboard(&mut self) {
+        let resume = self.view == View::Interrupted;
         self.leave_trackers();
         self.typed_shown = false;
         self.focus_search = SearchFocus::Selected;
+        if resume {
+            return;
+        }
         if self.current.is_none() || !self.query.is_empty() {
             self.open_results();
         } else {
@@ -5557,21 +5566,19 @@ impl Lookup {
                 self.open = true;
                 self.view = View::TrackersFromClosed;
             }
-            (Place::Panel | Place::Tile, View::Lookup) => self.view = View::TrackersOverLookup,
+            (Place::Panel | Place::Tile, View::Lookup | View::Interrupted) => {
+                self.view = View::TrackersOverLookup
+            }
         }
         self.focus_search = SearchFocus::Keep;
         self.transition(Transition::View);
     }
 
-    /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
-    /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
+    /// A view change cancels navigation. Only a campaign change retires campaign data.
     fn transition(&mut self, to: Transition) {
         self.tracker_focus = None;
         match to {
-            Transition::View => {
-                self.cancel_pending_navigation();
-                self.held.card_closed();
-            }
+            Transition::View => self.cancel_pending_navigation(),
             Transition::Campaign(campaign) => {
                 self.held.campaign_changed(campaign);
                 if self.scope.is_some() {
@@ -5613,12 +5620,22 @@ impl Lookup {
 
     /// Arrange previews the selected view while neither live host is drawn.
     pub fn tracker_view(&self) -> bool {
-        self.view != View::Lookup
+        matches!(
+            self.view,
+            View::TrackersFromClosed | View::TrackersOverLookup
+        )
     }
 
     /// The DM opened something in Lookup, so the panel shows it.
     fn leave_trackers(&mut self) {
         self.view = View::Lookup;
+    }
+
+    pub fn make_room_for_run(&mut self) {
+        self.close();
+        if self.place() == Place::Closed {
+            self.view = View::Interrupted;
+        }
     }
 
     pub fn close(&mut self) {
@@ -5718,8 +5735,8 @@ impl Lookup {
                     self.show_now(Landing::Entry(at));
                 }
             }
-            Some(WaitingFor::Search) if self.drawn() => {
-                self.waiting_for = Some(WaitingFor::Search);
+            Some(search @ (WaitingFor::Search | WaitingFor::AcceptSearch)) if self.drawn() => {
+                self.waiting_for = Some(search);
                 self.refresh_matches();
             }
             Some(WaitingFor::Link(link, visit)) if self.drawn() => {
@@ -5863,11 +5880,66 @@ impl Lookup {
                 .and_then(|i| i.campaign.as_ref())
                 .map(|c| c.id);
             self.passage = self.visits.jump(campaign, id);
+            self.check_passage();
         }
     }
 
     pub fn passage(&self) -> u64 {
         self.passage
+    }
+
+    /// A block link can travel to World but cannot name a pinned section.
+    fn section_heading(&self) -> Option<&str> {
+        self.target
+            .as_ref()?
+            .heading()
+            .filter(|words| !words.starts_with('^'))
+    }
+
+    /// Resolve a link's spelling once per jump or revision. A removed section
+    /// leaves the file readable but cannot be handed on.
+    fn check_passage(&mut self) {
+        use crate::note_draft::headings::LinkHeading;
+        let Some(heading) = self.section_heading() else {
+            return;
+        };
+        let Some((index, mut file)) = self.index.as_ref().zip(self.reading_file()) else {
+            self.target = None;
+            return;
+        };
+        if index.at_entry_file(&file).is_ok() {
+            return;
+        }
+        let key = LinkHeading::of_link(heading);
+        self.target = self.current.and_then(|at| {
+            let item = index.items.get(at)?;
+            if !item.in_world() {
+                return None;
+            }
+            let words = world::headings(&item.entry.body)
+                .into_iter()
+                .find(|words| LinkHeading::heading(words) == key)?;
+            file.heading = Some(words.clone());
+            index
+                .at_entry_file(&file)
+                .ok()
+                .map(|_| world::Passage::Heading(words))
+        });
+    }
+
+    /// Unlike a file identity for history, a transfer carries the selected section.
+    pub fn reading_file(&self) -> Option<EntryFile> {
+        let mut file = self.current_file()?;
+        file.heading = self.section_heading().map(str::to_owned);
+        Some(file)
+    }
+
+    /// Jumping to a section can move the whole note’s actions out of view.
+    pub fn reading_section(&self) -> Option<EntryFile> {
+        self.section_heading()?;
+        let file = self.reading_file()?;
+        (matches!(self.showing(), Showing::Entry(_)) && file.folder == Folder::Campaign)
+            .then_some(file)
     }
 
     /// Keep the chosen passage after the one-shot request landed in Lookup.
@@ -6060,6 +6132,7 @@ impl Lookup {
                 self.visits.restore(campaign, id, self.passage);
             }
             self.target = visit.target;
+            self.check_passage();
             self.selected = visit.selected;
             self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
             let query = self
@@ -6096,7 +6169,6 @@ impl Lookup {
     fn land(&mut self, landing: Landing) {
         self.passage = 0;
         self.target = None;
-        self.cancel_pending_navigation();
         self.selected = None;
         self.highlight = None;
         self.reader.drop_choice();
@@ -6119,7 +6191,10 @@ impl Lookup {
                 self.generated_shown = false;
                 self.transition(Transition::View);
             }
-            Landing::Card => self.generated_shown = true,
+            Landing::Card => {
+                self.cancel_pending_navigation();
+                self.generated_shown = true;
+            }
         }
     }
 
@@ -6199,6 +6274,12 @@ impl Lookup {
 
     /// The open action's words for the entry on show: where a press takes it.
     pub fn open_action_label(&self) -> Option<&'static str> {
+        if let Showing::Written(at) = self.showing() {
+            return Some(match self.written.get(at)?.place {
+                WrittenIn::Session(_) => "Open this session",
+                WrittenIn::Event(_) => "Open on the timeline",
+            });
+        }
         let index = self.index.as_ref()?;
         let current = self.open_target(index)?;
         Some(
@@ -9855,14 +9936,14 @@ mod tests {
         let mut session = written("Beacon", "Another watch");
         session.place = WrittenIn::Session(Uuid::from_u128(9));
         lookup.set_written(vec![session, written("Beacon", "West gate")]);
-        lookup.press_open(&open);
+        lookup.press_open(&open, None);
         assert_eq!(
             lookup.open_written.take(),
-            Some(WrittenIn::Event(String::new())),
+            Some((WrittenIn::Event(String::new()), None)),
             "the press follows the event past a namesake"
         );
         lookup.set_query("another watch");
-        lookup.press_open(&open);
+        lookup.press_open(&open, None);
         assert_eq!(
             lookup.open_written, None,
             "an old reader button cannot open a different note"
@@ -10352,6 +10433,39 @@ mod tests {
                     "Old Mill"
                 );
                 panel.set_query("wheel");
+                panel.accept_search();
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    (
+                        panel.match_count() > 1,
+                        panel.results_shown(),
+                        panel.take_focus_search()
+                    ),
+                    (true, false, SearchFocus::Reader),
+                    "Enter waits for the new reader and folds the matching rows"
+                );
+                panel.set_query("old mill");
+                panel.accept_search();
+                panel.set_query("smugglers");
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    (panel.results_shown(), panel.take_focus_search()),
+                    (true, SearchFocus::Keep),
+                    "replacement cancels Enter"
+                );
+                panel.set_query("old mill");
+                panel.accept_search();
+                assert!(panel.cancel_accept());
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    panel.take_focus_search(),
+                    SearchFocus::Keep,
+                    "Escape cancels Enter"
+                );
+                panel.set_query("wheel");
                 assert!(panel.search_pending() && !panel.results_shown());
                 panel.navigate(at + 1);
                 panel.wait_for_load();
@@ -10368,6 +10482,7 @@ mod tests {
                 panel.finish_search();
                 assert_eq!(panel.current, Some(at));
                 panel.set_query("zzzxqnomatch");
+                panel.accept_search();
                 assert!(panel.search_pending());
                 panel.show();
                 panel.close();
@@ -10384,6 +10499,7 @@ mod tests {
                 panel.finish_search();
                 assert!(panel.current.is_none());
                 panel.set_query("zzzxqnomatch");
+                panel.accept_search();
                 panel.wait_for_load();
                 panel.finish_search();
                 assert!(panel.results_shown() && panel.match_count() == 0);
@@ -11232,6 +11348,31 @@ mod tests {
                 .at_entry_file(&file(Folder::Campaign, "Gate.md", Some("Gone")))
                 .is_err_and(|why| why.contains("Gone")),
             "a heading that is gone says so"
+        );
+        let mut lookup = Lookup {
+            index: Some(Arc::new(index)),
+            campaign: Some(campaign.clone()),
+            ..Default::default()
+        };
+        lookup.set_query("Floodgate");
+        let target = lookup.reader_target().expect("the matching section");
+        lookup.press_open(&target, None);
+        let (_, opened) = lookup.open_in_library.take().expect("Open in World");
+        assert_eq!(opened, file(Folder::Campaign, "Gate.md", Some("Floodgate")));
+        lookup.clear_search();
+        std::fs::write(campaign.path.join("Gate.md"), "# Gate\n\nRust.\n").unwrap();
+        lookup.index = Some(Arc::new(
+            ContentIndex::load(&modules, Some(&campaign)).unwrap(),
+        ));
+        lookup.go(Step::Back);
+        assert_eq!(
+            lookup.reading_file(),
+            Some(file(Folder::Campaign, "Gate.md", None))
+        );
+        lookup.press_open(&target, None);
+        assert!(
+            lookup.open_in_library.is_none(),
+            "a stale press cannot transfer the lost section"
         );
     }
 

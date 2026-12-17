@@ -206,7 +206,7 @@ pub struct Store {
     baseline: Option<Vec<u8>>,
     loaded: bool,
     /// The last completed settings write, including Undo. A refusal leaves it alone.
-    pub(crate) warning: Option<String>,
+    pub(crate) warning: Option<(String, Vec<PathBuf>)>,
 }
 
 impl Store {
@@ -286,7 +286,7 @@ impl Store {
             before: Some(written.to_vec()),
             after: Some(before.to_vec()),
         };
-        self.warning = crate::file_batch::apply(&[change]).done()?;
+        self.write(&[change])?;
         self.baseline = Some(before.to_vec());
         Ok(data)
     }
@@ -294,6 +294,35 @@ impl Store {
     #[cfg(any(test, feature = "test-support"))]
     pub fn save(&mut self, data: &UserData) -> Result<(), String> {
         self.save_with(data, Vec::new())
+    }
+
+    fn write(&mut self, changes: &[crate::file_batch::Change]) -> Result<(), String> {
+        self.warning = crate::file_batch::apply(changes).done()?.map(|words| {
+            let folders = changes
+                .iter()
+                .filter_map(|change| change.path.parent().map(PathBuf::from))
+                .collect();
+            (words, folders)
+        });
+        Ok(())
+    }
+
+    /// The rename succeeded. Retry only the missing directory sync, never the action
+    /// that wrote the files. An outside edit is still a reason to reload.
+    pub(crate) fn retry_save(&mut self, data: &UserData) {
+        let checked = self.check_save(data);
+        if let Some((words, folders)) = &mut self.warning {
+            if let Err(error) = checked.and_then(|()| {
+                folders.iter().try_for_each(|folder| {
+                    crate::file_batch::sync_folder(folder)
+                        .map_err(|error| crate::file_batch::unsynced_words(folder, &error))
+                })
+            }) {
+                *words = error;
+            } else {
+                self.warning = None;
+            }
+        }
     }
 
     pub(crate) fn save_with(
@@ -312,7 +341,7 @@ impl Store {
             before: self.baseline.clone(),
             after: Some(bytes.clone()),
         });
-        self.warning = crate::file_batch::apply(&changes).done()?;
+        self.write(&changes)?;
         self.baseline = Some(bytes);
         Ok(())
     }
@@ -454,6 +483,24 @@ mod tests {
         let mut store = Store::at(path.clone());
         assert!(store.load().unwrap().campaigns.is_empty());
         fs::write(&path, "external edit").unwrap();
+        assert!(store.save(&UserData::default()).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "external edit");
+
+        let path = dir.path().join("retry.json");
+        let mut store = Store::at(path.clone());
+        store.load().unwrap();
+        crate::file_batch::fail_folder_sync(true);
+        store.save(&UserData::default()).unwrap();
+        crate::file_batch::fail_folder_sync(false);
+        fs::write(&path, "external edit").unwrap();
+        store.retry_save(&UserData::default());
+        assert!(
+            store
+                .warning
+                .as_ref()
+                .is_some_and(|(words, _)| words.contains("changed outside")),
+            "retry must report an outside edit"
+        );
         assert!(store.save(&UserData::default()).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "external edit");
     }

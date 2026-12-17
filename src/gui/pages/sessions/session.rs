@@ -68,11 +68,13 @@ pub(super) fn render(
     let (panel, open) = root.app.sessions.gv_left_panel();
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
+    let narrow = width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let temporary_list = shown && panel == Panel::List && narrow;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
     // At a narrow width, two full-width views are easier to read than two
     // columns in which even a short sentence wraps four times.
-    let stacked = paired && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let stacked = paired && narrow;
     let left = if canvas {
         let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
         kit::EdgeColumn::new(
@@ -123,7 +125,10 @@ pub(super) fn render(
         .unwrap_or_default();
         kit::FoldHeading::new("draft-events", "Plan", expanded)
             .child(kit::text::group_label("Plan", count))
-            .on_toggle(cx.listener(|root, _, _, cx| {
+            .on_toggle(cx.listener(move |root, _, _, cx| {
+                if temporary_list && !expanded {
+                    root.app.sessions.gv_hide_panel();
+                }
                 root.app.sessions.toggle_agenda();
                 cx.notify();
             }))
@@ -175,7 +180,7 @@ pub(super) fn render(
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Canvas => crate::gui::pages::canvas::render(root, content_width, window, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
-            Panel::List => super::list::render(root, content_width, cx),
+            Panel::List => super::list::render(root, content_width, temporary_list, cx),
         };
         if stacked {
             upper = Some(div().flex_1().min_h_0().child(content));
@@ -431,6 +436,17 @@ pub(super) fn record_control(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     match control {
+        RecordControl::Finishing { restart } => kit::h_flex()
+            .gap(S)
+            .min_w_0()
+            .children(record_line(root, window, false, cx))
+            .children(restart.then(|| {
+                kit::Button::secondary("session-cancel-restart", "Cancel restart").on_click(
+                    kit::clicked(cx, |root| {
+                        root.app.sessions.gv_stop_recording(&root.ctx);
+                    }),
+                )
+            })),
         RecordControl::Stop { name } => {
             let live = record_line(root, window, false, cx);
             kit::h_flex().gap(S).min_w_0().children(live).child(
@@ -575,6 +591,23 @@ pub(super) fn record_line(
                         cx.notify();
                     })),
             );
+            if root
+                .app
+                .processing
+                .tool()
+                .is_some_and(|tool| tool.can_choose_input())
+            {
+                message = message.action(
+                    kit::Button::quiet("record-change-input", "Change input")
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            kit::menu::close_open_popup(window, cx);
+                            root.app.sessions.gv_ask_to_record();
+                            root.app.sessions.gv_choose_recording_input();
+                            cx.notify();
+                        })),
+                );
+            }
             if play_this_one {
                 message = message.action(
                     kit::Button::secondary("record-play-this-one", "Play this one")

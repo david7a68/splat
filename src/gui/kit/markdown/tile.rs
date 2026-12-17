@@ -75,7 +75,14 @@ impl TileProse {
         Self(self.0.find(handle))
     }
 
-    /// A read-only window on a note or session draft.
+    pub(crate) fn on_task_press(
+        self,
+        act: impl Fn(super::TaskAct, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self(self.0.on_task_press(act))
+    }
+
+    /// A window on a note or session draft.
     pub(crate) fn section(
         self,
         body: Range<usize>,

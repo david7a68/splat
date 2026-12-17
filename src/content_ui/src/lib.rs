@@ -15,6 +15,8 @@ pub mod auth;
 mod body_search;
 #[path = "../../campaigns.rs"]
 pub mod campaigns;
+#[path = "../../canvas.rs"]
+pub mod canvas;
 #[path = "../../content_workspace.rs"]
 pub mod content_workspace;
 #[path = "../../copy_dialog.rs"]

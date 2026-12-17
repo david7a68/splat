@@ -69,9 +69,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   or **Create by type** for a World entry. **Another type…** lets you find
   or enter a custom type. **Event** creates a World history
   note and leaves the play Timeline unchanged.
-  Select a card’s text to edit the note. Drag its title to move the card.
-  With the keyboard, focus the title. Use the arrow keys to move the card,
-  press Enter to edit it and press Escape to return to the title.
+  Click a word on a card to edit there. Drag its title or focus the title
+  and use the arrow keys to move the card. Press Enter on the title to
+  return to the last place you edited on that card, or to start at the top
+  on your first visit. Press Escape to return to the title.
   Drag empty space to pan. Use **Overview** to see the layout or **Cards**
   to find a card by name. You can open a card in World and press Alt+Left
   to return to your draft.
@@ -194,12 +195,12 @@ Hidden comments stay in the note. To copy the Markdown as text, switch to
 Drag an image or a Library or Lookup entry into the note. The caret shows
 where to drop it. A drop keeps selected words. A paste replaces them.
 
-Use **Headings** to check the word count or jump to a section. Choosing an
-empty section from **Headings** or **Outline** puts the caret below
+Use **Sections** to check the word count or jump to a section. Choosing an
+empty section from **Sections** or **Outline** puts the caret below
 its heading. Splat adds any missing blank lines around your first words
 when you type. To rename a heading, click its words. Empty sections stay
 visible during prep. In play, Splat can hide unused sections. Choose one
-from **Headings** to write in it or use **Source** to see them all.
+from **Sections** to write in it or use **Source** to see them all.
 
 If **Plan** shows every line under **Plan for tonight**, the
 editor hides that section. When you close **Plan**, the note
@@ -220,14 +221,16 @@ The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
 it. A pause of 1.5 seconds starts a new Undo step. Splat also breaks long
 stretches of typing into smaller steps. Press **Ctrl+Shift+Z** to redo a step.
 
-Press **Ctrl+F** to find text. Press **Enter** to see the next match.
+Press **Ctrl+F** to find text or **Ctrl+H** to replace it. Select words on
+one line first to start with those words. Press **Enter** in **Find** to
+see the next match.
 Press **Ctrl+Enter** to start writing at the match or **Escape** to return
 to your earlier position. Under **Find options**, turn on **Whole word**
 and **Match case** to find `Ash` without matching `ash` or `Ashford`.
 These choices also apply to replacements until you close Find.
 
-Press **Ctrl+H** to find and replace text. Type what you want to find, press
-**Tab** and type the replacement. In **Replace with**, press **Enter** to
+Choose **Replace** if the replacement field is hidden. Type what you want
+to find, press **Tab** and type the replacement. In **Replace with**, press **Enter** to
 replace one match or **Ctrl+Alt+Enter** to replace all editable matches.
 Leave **Replace with** empty to delete the matched words. **Shift+Tab**
 takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
@@ -320,10 +323,12 @@ in the old folder. They drop out of view when Splat opens the new folder.
 
 Type `[[` and a name, or select words and press Ctrl+K. Press Enter to accept
 the highlighted row. If names tie, use the arrow keys to choose a file.
-When the name you type appears only in the text of other notes, Enter creates
-a plain note. You can still choose one of the other notes.
+If a name you type matches only the text of other notes, Enter creates a
+plain note. You can still choose one of the other notes. If you started
+with selected words that match only text, choose a row or change the search.
+Press Ctrl+K at an unfinished `[[` link to resume it.
 
-Choose **Create by type** to make an NPC, location or another type of note.
+Choose **Create by type…** to make an NPC, location or another type of note.
 Search the types without typing the name again. Set **Place** if needed. Check the destination
 and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
 before you move the caret to follow the new link.
@@ -335,7 +340,8 @@ entry, World note or heading. To create a World entry, type `/npc`, `/location`,
 `/organization`, `/event` or `/storyline`. Press Enter, type the name and press
 Enter again. The link replaces the command. **Undo add** removes the new
 note and restores the command if the file and link are unchanged.
-Escape closes the command without inserting a link.
+Escape closes the command without inserting a link. Press Ctrl+K at the
+command to resume a name you started.
 
 To roll a character, choose **Generate NPC** and then **Save NPC**.
 Type `/gen` and press Enter in the same note to resume the NPC draft.
@@ -362,7 +368,7 @@ in place too.
 
 - Open an event in the plan to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new plan event starts closed
-  and uses its kind as its title. A new Timeline event opens with **Title** focused.
+  and shows its current kind until you give it a title. A new Timeline event opens with **Title** focused.
 - In **Where**, type a place or select a suggestion. Press **Ctrl+Z** to undo
   the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
 - After you change **Kind** or **Session**, use **Undo change to Kind** or
@@ -372,54 +378,68 @@ in place too.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3`. Use the arrow keys and Enter to open a result.
+  date such as `Day 3` to see only that day. A match in Notes shows the matching
+  line. Choose **Unassigned** to find events without a session. Use the arrow
+  keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
   Timeline while the event and the order are unchanged. A Day shows only its start time.
 - For **Travel**, choose a table under **Encounter checks**. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change
   to encounter checks. This includes picking a table and choosing **No checks**.
-- Use **Next entry** to choose a session for the next Timeline entry. After you
-  add it, the picker returns to the session in play or the suggested session.
-  This choice leaves play alone. If your filters hid the new event, choose
+  If you have no tables, open a table in World and choose **Add to roll tables**.
+  If a roll links to an encounter or group, use **Assign session** to choose a
+  session for the journey. Then you can plan the encounter without rolling again.
+- Use **Add to** to file manual entries in another session or choose **No session**.
+  This choice lasts until you leave Timeline or reset it with **Use playing session**
+  or the suggested session link. Play stays in the same session. If your filters hid the new event, choose
   **Restore filters** to return to the previous list. Combat adds its own event when it begins.
   If you edit that event, undoing **Begin combat** clears its result and keeps
   your edits and links. **Redo** puts the result back on the same event.
+- Use **Record fight** for a manual record. To plan a fight, use the session plan.
+  A fight linked to combat keeps its kind. Choose **Add long rest after fight**
+  to record a separate rest. You can then choose **Count for starting HP**.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.
   You can still use it after editing another event’s location.
 - Use **Copy link** in the event menu, or press **Ctrl+C** on its row. Only Splat
   can follow a Day link. Paste a reference such as
-  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the notes
+  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the session notes
   that link to the event. After a rename, **Update N links** updates
-  aliases that still use the old title. The event offers one Undo
-  until the next note or event edit, or until you leave Timeline.
+  aliases that still use the old title. You can follow a link, return and
+  choose **Undo link update**. Splat checks the notes before restoring them.
+- **Delete event** lists the session notes that still link to the event. You can
+  open each one. **Undo remove** restores that event, even after another deletion.
 
 ## Resolve a changed or missing file
 
-When a note or Timeline file changes on disk during an edit, Splat compares
-your draft with the disk version. Use **Next difference** to move between
-groups of changed lines.
+When a file changes on disk while you edit it, Splat keeps your draft.
+If several groups of lines changed, use **Previous difference** and
+**Next difference** to move between them. You can copy one change from
+either side of the comparison.
 
-- On **Session** and in the **Notes** panel, keep writing in **Local draft**
-  below the two versions. Splat keeps your edits there until you choose. You
-  can still record. Resolve the conflict before opening another session.
-  Typing closes the comparison to make room for your draft. Use **Compare changes**
-  to see the two versions again. If you close the panel, the warning stays at
-  the bottom of the window.
+- On **Session** and in the **Notes** panel, keep writing in **Local draft**.
+  Select **Compare changes** to see both versions. Typing marks the comparison
+  **Out of date**. Select **Refresh comparison** to see your latest words.
+  When the comparison is current, **Hide comparison** makes room for the
+  editor. You can still record.
+  The warning stays at the bottom of the window when you close the panel.
+  Resolve the conflict before opening another session.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
-  - **Overwrite with my draft** saves your edits. **Undo overwrite** restores
-    the previous file if it has not changed again and keeps your local draft.
-  - **Reload and lose my draft** opens the disk version. **Undo reload**
-    brings your draft back before you edit or switch notes. If the versions still conflict, Splat asks you
-    to choose again before it saves.
-- For Timeline, use **Overwrite with my timeline** or **Reload and lose my
-  timeline**. If the file changes before Overwrite, Splat shows the new
-  comparison. Review it and choose again. **Undo reload Timeline.md** brings back your draft and keeps
-  unrelated changes on disk. If the edits still conflict, choose which to keep
-  again. After a repair, Splat reads the file again and applies the open fight's
+  - **Use disk version** opens the file. **Undo reload** brings your draft
+    back. If the versions still conflict, Splat asks you to choose again
+    before it saves.
+  - **Overwrite with my draft** saves your latest edits. **Undo overwrite**
+    restores the previous file if it has not changed again and keeps your
+    local draft.
+- On Timeline, **Use disk version** reloads the file. **Undo reload Timeline.md**
+  restores your draft and keeps unrelated changes on disk. If the edits
+  still conflict, choose again. To replace the file, select **Overwrite with
+  my draft…** and confirm. You cannot undo this write. If either version
+  changes before you confirm, review the new comparison and choose again.
+  After a repair, Splat reads the file again and applies the open fight's
   latest result.
 
 Timeline saves preserve unknown properties and fields and comments outside the
@@ -427,7 +447,7 @@ event list. Saving may remove comments inside the rewritten list. See
 [Timeline's file format](obsidian-file-layouts.md#timeline).
 
 A moved draft can save at its new path. If you copy a session file, choose
-**Make `filename` a separate entry**. If a session or run folder is gone, choose its
+**Make `filename` a separate session**. If a session or run folder is gone, choose its
 folder before creating more files.
 
 ## Record and process a session

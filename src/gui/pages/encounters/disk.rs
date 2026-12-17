@@ -1,6 +1,6 @@
 //! A draft whose file changed on disk: in the editor's place, its
-//! facts as warnings, the choices after the last one (`Overwrite with my draft`, then the red
-//! one), what differs part by part, then the draft beside the file.
+//! facts as warnings, the choices after the last one, what differs part by part,
+//! then the draft beside the file.
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div};
@@ -23,17 +23,26 @@ pub(super) fn view(
         block = block.child(kit::Message::new(kit::Tone::Warning, fact.clone()));
     }
     block = block.child(
-        kit::Message::new(kit::Tone::Warning, disk.last.clone()).draft_choices(
-            (
-                ElementId::Name(format!("{id}-keep").into()),
-                disk.keep.clone(),
+        kit::Message::new(kit::Tone::Warning, disk.last.clone())
+            .copy_draft(format!("{id}-copy"), disk.draft.clone())
+            .draft_choices(
+                (
+                    ElementId::Name(format!("{id}-keep").into()),
+                    disk.keep.clone(),
+                ),
+                (
+                    ElementId::Name(format!("{id}-lose").into()),
+                    disk.lose.clone(),
+                ),
+                if disk.disk.is_none() {
+                    kit::outcome::DraftRisk::Missing
+                } else if disk.reload_loses_draft {
+                    kit::outcome::DraftRisk::Both
+                } else {
+                    kit::outcome::DraftRisk::Write
+                },
+                choose,
             ),
-            (
-                ElementId::Name(format!("{id}-lose").into()),
-                disk.lose.clone(),
-            ),
-            choose,
-        ),
     );
     if !disk.differences.is_empty() {
         let mut parts = kit::v_flex()
@@ -58,6 +67,13 @@ pub(super) fn view(
         block = block.child(parts);
     }
     if let Some((_, text)) = &disk.disk {
+        let comparison = kit::DraftComparison::new(
+            ElementId::Name(format!("{id}-comparison").into()),
+            disk.draft.clone(),
+            text.clone(),
+        )
+        .compare_with(DiskView::compare)
+        .source();
         block = block.child(
             kit::QuietSection::new(
                 ElementId::Name(format!("{id}-source").into()),
@@ -66,17 +82,15 @@ pub(super) fn view(
             .child(kit::help(
                 "This includes differences in spacing and formatting.",
             ))
-            .child(
-                div().h(Density::Read.row() * 9.0).child(
-                    kit::DraftComparison::new(
-                        ElementId::Name(format!("{id}-comparison").into()),
-                        disk.draft.clone(),
-                        text.clone(),
-                    )
-                    .compare_with(DiskView::compare)
-                    .source(),
-                ),
-            ),
+            .children_when_open(move |window, _| {
+                // Leave room for the warning, choices, summary and disclosure.
+                let reserve = Density::Read.row() * 9.0;
+                let height = (window.viewport_size().height - reserve).max(reserve);
+                vec![
+                    kit::target(div().h(height).child(comparison), "Encounter comparison")
+                        .into_any_element(),
+                ]
+            }),
         );
     }
     kit::scroll_column(id, block).into_any_element()

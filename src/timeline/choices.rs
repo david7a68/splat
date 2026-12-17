@@ -16,22 +16,48 @@ thread_local! {
     pub static LABELS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The session filter can also select events without a session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Session {
+    Named(Uuid),
+    Unassigned,
+}
+
+impl Session {
+    pub fn id(self) -> Option<Uuid> {
+        match self {
+            Self::Named(id) => Some(id),
+            Self::Unassigned => None,
+        }
+    }
+
+    pub fn includes(self, event: &Event) -> bool {
+        event.is_in(self.id())
+    }
+}
+
 /// The sessions, for the Timeline's session pickers: each listed note's id, label and file,
 /// its path from the session folder whole (`North/Arrival.md`), so two of one label in two
 /// folders show two details.
-pub fn sessions<'a>(notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>) -> ChoiceList<Uuid> {
-    ChoiceList::new(notes.into_iter().map(|(id, path, label)| {
+pub fn sessions<'a>(
+    notes: impl IntoIterator<Item = (Uuid, &'a Path, String)>,
+) -> ChoiceList<Session> {
+    let mut notes = notes.into_iter().peekable();
+    let unassigned = notes
+        .peek()
+        .map(|_| (Session::Unassigned, "Unassigned".to_owned(), None));
+    ChoiceList::new(unassigned.into_iter().chain(notes.map(|(id, path, label)| {
         let file = path
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        (id, label, Some(file))
-    }))
+        (Session::Named(id), label, Some(file))
+    })))
 }
 
 /// The events for Place after, in story order. Each day comes from the book's clock.
-pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> ChoiceList<String> {
+pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String> {
     ChoiceList::new(
         book.events()
             .iter()
@@ -41,14 +67,17 @@ pub fn events(book: &Book, sessions: &ChoiceList<Uuid>) -> ChoiceList<String> {
 }
 
 /// Event `event`'s words in Place after: its label, its day and its session's short label.
-pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Uuid>) -> String {
+pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> String {
     #[cfg(any(test, feature = "test-support"))]
     LABELS_MADE.with(|count| count.set(count.get() + 1));
     let mut label = event.label(day);
     if event.kind != Kind::Day && day > 0 {
         label.push_str(&format!(" · Day {day}"));
     }
-    if let Some(session) = event.own_session().and_then(|id| sessions.get(&id)) {
+    if let Some(session) = event
+        .own_session()
+        .and_then(|id| sessions.get(&Session::Named(id)))
+    {
         label.push_str(&format!(
             " · {}",
             super::page::short_session(&session.words)
@@ -79,7 +108,9 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            [north, south].map(|id| sessions.get(&id).and_then(|row| row.detail.clone())),
+            [north, south].map(|id| sessions
+                .get(&Session::Named(id))
+                .and_then(|row| row.detail.clone())),
             [
                 Some(ChoiceDetail::File("North/Arrival.md".to_owned())),
                 Some(ChoiceDetail::File("South/Arrival.md".to_owned()))

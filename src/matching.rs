@@ -79,8 +79,8 @@ impl Needle {
         }
     }
 
-    /// Non-overlapping matches in the displayed text `text[within]`. Boundaries belong to
-    /// that text. When ignoring case, a character that expands must still match as a whole.
+    /// Non-overlapping matches in `text[within]`. Check word boundaries in the full
+    /// text. When ignoring case, a character that expands must still match as a whole.
     pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         let (Some(hay), false) = (text.get(within.clone()), self.words.is_empty()) else {
@@ -95,10 +95,11 @@ impl Needle {
             let (Some(first), Some(last)) = (byte(start), byte(end)) else {
                 return false;
             };
-            if self.options.whole_word && !whole_words_at(hay, first..last) {
+            let range = within.start + first..within.start + last;
+            if self.options.whole_word && !whole_words_at(text, range.clone()) {
                 return false;
             }
-            found.push(within.start + first..within.start + last);
+            found.push(range);
             true
         };
         let mut from = 0;

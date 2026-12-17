@@ -1560,8 +1560,9 @@ fn typed_text(
     id: Uuid,
     name: &str,
     kind: &WorldType,
+    has_details: bool,
 ) -> Result<String, String> {
-    use crate::note_template::{Values, fill, named, note_from};
+    use crate::note_template::{fill_world, named, note_from};
     // The session folder as the index finds it (`ContentIndex::load`).
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
@@ -1572,11 +1573,12 @@ fn typed_text(
             frontmatter(id, name, kind)?,
             new_body(name),
             kind.definition()
+                .filter(|_| !(has_details && *kind == WorldType::NPC))
                 .map_or("", |definition| definition.sections)
         ));
     };
     let stamp = crate::hermetic::local_stamp();
-    let mut filled = fill(&template.body, &Values::now(name, &stamp));
+    let mut filled = fill_world(template.body?, name, &stamp);
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
     let titled = body
@@ -2194,6 +2196,18 @@ pub fn unmake(
     made: &MadeNote,
     texts: &texts::Texts,
 ) -> Result<Option<String>, UnmakeError> {
+    let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
+    crate::canvas::check_removal(&campaign.path, &made.relative, made.id, &boards, None)
+        .map_err(UnmakeError::Retry)?;
+    unmake_checked(campaign, made, texts, None)
+}
+
+fn unmake_checked(
+    campaign: &Campaign,
+    made: &MadeNote,
+    texts: &texts::Texts,
+    placement: Option<batch::Change>,
+) -> Result<Option<String>, UnmakeError> {
     texts
         .guard_rename(campaign.id, made.id)
         .map_err(UnmakeError::Retry)?;
@@ -2201,6 +2215,18 @@ pub fn unmake(
         return Err(UnmakeError::Ended(made_changed(made)));
     }
     let file = &made.act.files()[0];
+    if let Some(placement) = placement {
+        return batch::apply(&[
+            placement,
+            batch::Change {
+                path: file.path.clone(),
+                before: Some(file.after.as_bytes().to_vec()),
+                after: None,
+            },
+        ])
+        .done()
+        .map_err(UnmakeError::Retry);
+    }
     removed_creation(
         &file.path,
         batch::remove_created(&file.path, file.after.as_bytes()),
@@ -2392,7 +2418,7 @@ fn create_at(
     let mut text = if kind.is_none() {
         new_body(name)
     } else {
-        let text = typed_text(campaign, id, name, kind)?;
+        let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
         match field {
             Some((key, value)) => fields::patch(&text, key, value)?,
             None => text,
@@ -2900,7 +2926,6 @@ enum PickerStage {
     #[default]
     Opening,
     Searching,
-    Creating(model::FieldCreation),
 }
 
 #[derive(Clone)]
@@ -3035,7 +3060,18 @@ impl Change {
     /// wrote, and never while the note holds unsaved words, so an Undo never takes back words
     /// typed after it.
     pub fn undo(&self, texts: &texts::Texts, campaign: &Campaign) -> Result<(), String> {
-        owned(self, campaign)?.undo(texts)
+        let owned = owned(self, campaign)?;
+        if !self.created.is_empty() {
+            let index = ContentIndex::load(&[], Some(campaign))?;
+            let mut checked = self.check_links(campaign, &index)?;
+            for target in &checked.target {
+                if texts.protects(target, campaign.id) {
+                    return Err(target.draft_refusal());
+                }
+            }
+            checked.unchanged(&campaign.path)?;
+        }
+        owned.undo(texts)
     }
 
     /// The change, with the notes its act made for its value (`NewNote::make`).
@@ -3566,8 +3602,8 @@ impl FileRename {
         let boards = self.links.canvases();
         match self.links.files() - boards {
             0 => {}
-            1 => words.push_str(" Links in 1 note now name it."),
-            notes => words.push_str(&format!(" Links in {notes} notes now name it.")),
+            1 => words.push_str(" Links in 1 file now name it."),
+            files => words.push_str(&format!(" Links in {files} files now name it.")),
         }
         match boards {
             0 => {}
@@ -3587,15 +3623,19 @@ impl FileRename {
     }
 }
 
+/// A bare note name must also work in a link.
+pub fn valid_note_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains([
+            '/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '^', '[', ']',
+        ])
+}
+
 /// The file beside `path` for a note named `name`, when the name can be a file name.
 fn renamed_path(path: &str, name: &str) -> Option<String> {
     let name = name.trim();
-    if name.is_empty()
-        || name.starts_with('.')
-        || name.contains([
-            '/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '^', '[', ']',
-        ])
-    {
+    if !valid_note_name(name) {
         return None;
     }
     let to = match path.rsplit_once('/') {
@@ -4035,6 +4075,8 @@ struct LogFields {
     fields: HashMap<LogKey, LogField>,
     /// 0 for none ever opened; else a stamp from `next_order`, new at each change of the keys.
     keys: u64,
+    /// The campaign, session listing and open fields last checked for session renames.
+    links_from: Option<(Uuid, u64, u64)>,
 }
 
 impl LogFields {
@@ -4153,6 +4195,8 @@ pub struct Reader {
     pub compact: bool,
     other_types: HashMap<Uuid, String>,
     adding: std::collections::BTreeMap<JoinOwner, Adding>,
+    /// The campaign's unfinished links. A picker only selects which draft is visible.
+    creations: std::collections::BTreeMap<(Uuid, &'static str), model::FieldCreation>,
     picker: Option<Picker>,
     /// The form closed with nothing to write: the note's path and its text, while it reads so.
     kept: Option<(String, String)>,
@@ -4169,7 +4213,7 @@ pub struct Reader {
     group_error_unread_file: bool,
     /// A link that matches several files, waiting for the DM to choose.
     many: Vec<usize>,
-    many_heading: Option<String>,
+    many_target: Option<String>,
     /// The note whose place chooser is open.
     place_choices_open: Option<Uuid>,
     /// A link choice may have to wait for the new note's first frame.
@@ -4201,6 +4245,7 @@ pub struct Reader {
     /// The session being played, as a Log line names it: `[[Session 1]]`. None when no
     /// session is being played (`played_session`).
     pub played: Option<String>,
+    pub played_id: Option<Uuid>,
     /// The campaign's day on the Timeline's clock, when the clock has one.
     pub day: Option<u64>,
     /// The entries whose edit form is open in the other reader (Lookup's, or the World
@@ -4286,8 +4331,7 @@ pub fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<FooterAct> {
 
 /// Whose an `Add to Log` field is: the campaign and the entry's ID, nothing else. A copied note
 /// in another campaign has the same entry ID, so the campaign is part of the key, and the words
-/// never reach another campaign's note. The session is not: the stamp is the session being
-/// played at Enter, so a renamed, closed or changed session cannot hide typed words.
+/// never reach another campaign's note. The stamp travels with the field so a change of session cannot hide or redate words.
 pub(crate) type LogKey = (Uuid, Uuid);
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -4313,6 +4357,24 @@ pub(crate) struct GoneLog {
     words: String,
 }
 
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct LogStamp {
+    session: Option<Uuid>,
+    link: Option<String>,
+    day: Option<u64>,
+}
+
+impl LogStamp {
+    fn words(self) -> Option<String> {
+        match (self.link, self.day) {
+            (Some(link), Some(day)) => Some(format!("{link}, Day {day}")),
+            (Some(link), None) => Some(link),
+            (None, Some(day)) => Some(format!("Day {day}")),
+            _ => None,
+        }
+    }
+}
+
 /// One open `Add to Log` field: its words, and whether its next draw selects them.
 #[derive(Default)]
 struct LogField {
@@ -4323,6 +4385,7 @@ struct LogField {
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
     source: LogSource,
+    stamp: Option<LogStamp>,
     from: Option<Uuid>,
 }
 
@@ -4373,11 +4436,14 @@ pub fn title_line_rows(room: f32, line: f32, title: f32, widths: &[f32]) -> Opti
 pub enum FooterAct {
     /// The note's creation, shared by World and Lookup.
     UndoCreation(Uuid),
+    UndoLinks,
     UndoNewForm,
     UndoNameDraft,
     UndoAnswerDraft,
     UndoThreadDraft,
     CopyLinkingFiles(Arc<str>),
+    OpenLinkingFile(Uuid),
+    MoreLinkingFiles(usize),
     UndoDelete,
     DeletedPage(bool),
     CopyKeptLinks,
@@ -4499,6 +4565,7 @@ impl Slot {
 enum Recovery {
     Log,
     Inline(InlineField),
+    Link(&'static str),
     Discard,
     Reload,
     Overwrite,
@@ -4526,6 +4593,7 @@ enum ReaderResult {
     Discarded(Uuid, Box<edit::EditDraft>),
     LogDiscarded(LogKey, Box<LogField>),
     InlineDiscarded(LogKey, InlineDraft),
+    LinkDiscarded(LogKey, &'static str, model::FieldCreation),
     /// The entry whose open draft Reload replaced; the draft keeps what Undo brings back.
     Reloaded(Uuid, Uuid),
     /// The campaign and the entry whose text Reload replaced; the text's draft keeps what Undo
@@ -4552,6 +4620,9 @@ impl design::results::Kept for ReaderResult {
             Self::LogDiscarded((campaign, id), _) => recovery(Recovery::Log, *campaign, *id),
             Self::InlineDiscarded((campaign, id), draft) => {
                 recovery(Recovery::Inline(draft.field), *campaign, *id)
+            }
+            Self::LinkDiscarded((campaign, id), key, _) => {
+                recovery(Recovery::Link(key), *campaign, *id)
             }
             Self::Reloaded(campaign, id) => Slot::Reloaded(*campaign, *id),
             Self::TextReloaded(campaign, id) => recovery(Recovery::Reload, *campaign, *id),
@@ -4658,6 +4729,7 @@ impl Reader {
             compact: false,
             other_types: Default::default(),
             adding: Default::default(),
+            creations: Default::default(),
             picker: None,
             kept: None,
             disk_checked: None,
@@ -4666,7 +4738,7 @@ impl Reader {
             group_error: false,
             group_error_unread_file: false,
             many: Default::default(),
-            many_heading: None,
+            many_target: None,
             place_choices_open: None,
             passage: None,
             join: None,
@@ -4681,6 +4753,7 @@ impl Reader {
             in_run: Default::default(),
             select_run: None,
             played: None,
+            played_id: None,
             day: None,
             edited_elsewhere: Default::default(),
             logs_elsewhere: Default::default(),
@@ -4739,7 +4812,7 @@ impl Reader {
             .record(ReaderResult::TextOverwritten(campaign, id, change));
     }
 
-    /// `Reload and lose my draft` of a world entry's text: its notice, with `Undo reload`.
+    /// `Use disk version` of a world entry's text: its notice, with `Undo reload`.
     pub fn text_reloaded(&mut self, campaign: Uuid, id: Uuid) {
         self.error = None;
         self.held
@@ -4821,32 +4894,42 @@ impl Reader {
             })
     }
 
-    /// The stamp that a change's Log line begins with: the session being played and the day,
-    /// `[[Session 1]], Day 1`. With no session, a change writes no Log line.
+    /// Automatic changes use the live session. Authored lines keep the stamp
+    /// they showed when the DM started typing, even when it was blank.
     fn log_as(&self) -> Option<String> {
-        let session = self.played.as_ref()?;
-        Some(match self.day {
-            Some(day) => format!("{session}, Day {day}"),
-            None => session.clone(),
-        })
+        self.played.as_ref()?;
+        self.current_stamp().words()
     }
 
-    /// The stamp of an `Add to Log` line: a change's stamp, or the day alone when no session
-    /// is being played, because the DM asked for a line.
-    fn line_stamp(&self) -> Option<String> {
-        self.log_as()
-            .or_else(|| self.day.map(|day| format!("Day {day}")))
+    fn current_stamp(&self) -> LogStamp {
+        LogStamp {
+            session: self.played_id,
+            link: self.played.clone(),
+            day: self.day,
+        }
     }
 
-    /// The stamp of the open field's line, the one the field shows and the one its Enter
-    /// writes. A field a scene of another session opened names that session alone: today's
-    /// day is not that session's day.
+    fn initial_stamp(&self, source: &LogSource) -> LogStamp {
+        match source {
+            LogSource::Scene(scene) => LogStamp {
+                session: Some(scene.id),
+                link: Some(scene.link.clone()),
+                day: self
+                    .day
+                    .filter(|_| self.played.as_ref() == Some(&scene.link)),
+            },
+            _ => self.current_stamp(),
+        }
+    }
+
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        match self.held.log_fields.get(&key).map(|field| &field.source) {
-            Some(LogSource::Scene(scene)) if self.played.as_ref() != Some(&scene.link) => {
-                Some(scene.link.clone())
-            }
-            _ => self.line_stamp(),
+        match self.held.log_fields.get(&key) {
+            Some(open) => open
+                .stamp
+                .clone()
+                .unwrap_or_else(|| self.initial_stamp(&open.source))
+                .words(),
+            None => self.current_stamp().words(),
         }
     }
 
@@ -4868,19 +4951,33 @@ impl Reader {
         );
     }
 
-    /// The session notes were listed again (a rename, say): each open field's scene session
-    /// takes its note's name now, by its id. A session no longer listed keeps its last name.
-    pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
-        let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
-        for key in keys {
-            if let Some(LogSource::Scene(scene)) = self
-                .held
-                .log_fields
-                .get_mut(&key)
-                .map(|field| &mut field.source)
+    /// A rename can happen while a discarded line waits for Undo. Check the session
+    /// names again when a field opens, even if the session listing has not changed.
+    pub fn relink_log_sessions(
+        &mut self,
+        campaign: Uuid,
+        listing: u64,
+        mut link: impl FnMut(Uuid) -> Option<String>,
+    ) {
+        let logs = &mut self.held.log_fields;
+        let inputs = (campaign, listing, logs.keys);
+        if logs.links_from == Some(inputs) {
+            return;
+        }
+        logs.links_from = Some(inputs);
+        for (&(owner, _), open) in &mut logs.fields {
+            if owner != campaign {
+                continue;
+            }
+            if let LogSource::Scene(scene) = &mut open.source
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
+            }
+            if let Some(stamp) = &mut open.stamp
+                && let Some(now) = stamp.session.and_then(&mut link)
+            {
+                stamp.link = Some(now);
             }
         }
     }
@@ -4894,11 +4991,13 @@ impl Reader {
 
     fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
         self.end(recovery(Recovery::Log, key.0, key.1));
+        let stamp = (!words.is_empty()).then(|| self.initial_stamp(&source));
         let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
         if open.field.words.trim().is_empty() {
             open.source = source;
+            open.stamp = stamp;
             open.from = None;
             words.clone_into(&mut open.field.words);
             open.select = !words.is_empty();
@@ -4933,24 +5032,17 @@ impl Reader {
     /// Offer the same short chooser to links opened outside the World page.
     pub fn choose_link(&mut self, positions: Vec<usize>, target: &str) {
         self.many = positions;
-        self.many_heading = target
-            .split('|')
-            .next()
-            .and_then(|target| target.split_once('#'))
-            .map(|(_, heading)| {
-                heading
-                    .rsplit('#')
-                    .next()
-                    .unwrap_or(heading)
-                    .trim()
-                    .to_owned()
-            });
+        self.many_target = Some(target.to_owned());
+    }
+
+    pub fn link_words(&self) -> Option<&str> {
+        self.many_target.as_deref()
     }
 
     /// The choice of a link to several notes ends: the reader shows something else.
     pub fn drop_choice(&mut self) {
         self.many.clear();
-        self.many_heading = None;
+        self.many_target = None;
     }
 
     /// Show this heading the next time the item is drawn.
@@ -4969,7 +5061,7 @@ impl Reader {
     fn settle(&mut self, go: Go) -> Option<Nav> {
         match go {
             Go::Item(position, heading) => {
-                self.many.clear();
+                self.drop_choice();
                 self.show_heading(heading);
                 return Some(Nav::Item(position));
             }
@@ -5191,6 +5283,12 @@ impl Reader {
                             return Ok(now.to_owned());
                         }
                         if let Some(plan) = plan {
+                            if set.unread
+                                || (!is_link_list(key)
+                                    && set.before.as_ref() != reader_field(&item.entry, key))
+                            {
+                                return Err(crate::library::NOTE_CHANGED.as_str().into());
+                            }
                             if set.after.is_none() {
                                 return Err(format!(
                                     "{} already holds that value. Nothing was made.",
@@ -5235,7 +5333,7 @@ impl Reader {
                 Ok(Some(change)) => self.record_change(item, campaign, change),
                 Ok(None) => {
                     if let Some(draft) = conflict {
-                        self.edits.insert(item.entry.id, draft);
+                        self.start_review(item.entry.id, draft);
                     }
                 }
                 Err(reason) => {
@@ -5402,7 +5500,9 @@ impl Reader {
                     }
                 }
             }
-            ReaderResult::Change(_, change) => {
+            ReaderResult::Change(owner, change) if !change.created.is_empty() => {
+                self.written_files
+                    .add(Changed::note(change.campaign, &owner.path));
                 for note in &change.created {
                     self.written_files
                         .add(Changed::note(change.campaign, &note.path));
@@ -5629,6 +5729,7 @@ impl Reader {
                 ReaderResult::Discarded(..)
                 | ReaderResult::LogDiscarded(..)
                 | ReaderResult::InlineDiscarded(..)
+                | ReaderResult::LinkDiscarded(..)
                 | ReaderResult::TextDiscarded(_)
                 | ReaderResult::TextReloaded(..)
                 | ReaderResult::TextOverwritten(..) => false,
@@ -5638,8 +5739,9 @@ impl Reader {
             }
             messages.kept(shown.outcome(frame, |result| match result {
                 ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
+                    let act = if change.created.is_empty() { FooterAct::Undo } else { FooterAct::UndoLinks };
                     Said::new(said(&change.word))
-                        .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
+                        .undo(change.undo_step(&item.entry.name).pressed_as(act))
                         .into()
                 }
                 ReaderResult::Identity(_, change) => Said::new(said(change.message()))
@@ -5669,6 +5771,7 @@ impl Reader {
         let recoveries = [Recovery::Log, Recovery::Reload, Recovery::Overwrite]
             .into_iter()
             .chain(InlineField::ALL.iter().copied().map(Recovery::Inline))
+            .chain(CREATION_FIELDS.iter().copied().map(Recovery::Link))
             .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
             .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
         for shown in recoveries {
@@ -5680,8 +5783,11 @@ impl Reader {
                 ReaderResult::InlineDiscarded(_, draft) => {
                     !editing && self.inline.get(id, draft.field).is_none()
                 }
+                ReaderResult::LinkDiscarded(..) => !editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                ReaderResult::Discarded(..) => true, // selected by anywhere_in
+                ReaderResult::Discarded(at, draft) => {
+                    self.edits.can_restore(*at, draft, campaign).is_ok()
+                }
                 _ => false,
             };
             if !shows {
@@ -5694,6 +5800,7 @@ impl Reader {
                 ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
                 ReaderResult::InlineDiscarded(_, draft) => discarded_outcome(draft.field.label(item), FooterAct::Undo),
+                ReaderResult::LinkDiscarded(_, _, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::TextReloaded(..) => KeptOutcome::Notice(
                     Notice::new(crate::sentence!(
                         "Reloaded from disk. Your previous text is kept until you type in it again."
@@ -5741,6 +5848,7 @@ impl Reader {
                 .undo(&texts, campaign)
                 .map(|kept| *kept_links.borrow_mut() = kept),
             ReaderResult::LogDiscarded((owner, id), _)
+            | ReaderResult::LinkDiscarded((owner, id), _, _)
             | ReaderResult::InlineDiscarded((owner, id), _) => (*owner == campaign.id
                 && open == Some(*id))
             .then_some(())
@@ -5756,7 +5864,8 @@ impl Reader {
                 batch::FileState::read(&file, Some(expected.as_bytes()))
                     .verify(batch::Action::Edit(path))
             }
-            ReaderResult::Discarded(..) | ReaderResult::TextReloaded(..) => Ok(()),
+            ReaderResult::Discarded(id, draft) => self.edits.can_restore(*id, draft, campaign),
+            ReaderResult::TextReloaded(..) => Ok(()),
             ReaderResult::TextOverwritten(_, _, change) => change.undo(&texts, campaign),
             // Consumed only when it can be made: the words never drop.
             ReaderResult::TextDiscarded(discarded) => texts.can_restore(discarded),
@@ -5772,6 +5881,14 @@ impl Reader {
             }
             Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
                 self.inline.restore(id, draft);
+                None
+            }
+            Ok((ReaderResult::LinkDiscarded((_, id), key, draft), ())) => {
+                self.creations.insert((id, key), draft);
+                self.picker = Some(Picker {
+                    key,
+                    ..Default::default()
+                });
                 None
             }
             Ok((ReaderResult::Discarded(id, draft), ())) => {
@@ -6234,7 +6351,7 @@ mod tests {
         let message = rename.message();
         assert!(
             message.starts_with(
-                "The file is now Rook.md. Links in 6 notes now name it. Kept Locked.md: "
+                "The file is now Rook.md. Links in 6 files now name it. Kept Locked.md: "
             ),
             "unread-named: {message}"
         );
@@ -7255,10 +7372,12 @@ mod tests {
         assert_eq!(entry.id, id);
         assert_eq!(world_type(&entry), WorldType::NPC);
         assert_eq!(status(&entry), "alive");
-        assert!(text.ends_with(&format!(
-            "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n{}",
-            sections::NPC
-        )));
+        assert!(
+            text.ends_with(
+                "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n"
+            ),
+            "a generated card keeps its summary without empty prompts"
+        );
         assert!(!is_unwritten(&entry));
         let again = create_generated(&campaign, &npc).unwrap_err();
         assert!(again.contains("already exists"), "{again}");
@@ -7606,6 +7725,27 @@ mod tests {
                 );
             }
         }
+        // A template named for a custom type starts with the session heading.
+        let faction = WorldType::from_words("Faction");
+        let template = templates.join("Faction.md");
+        fs::write(&template, "# Session {{number}}: {{title}}\n\n").unwrap();
+        let ward = create_made(&campaign, "Ward", &faction, "").unwrap();
+        assert_eq!(sessions::split_note(ward.text()).unwrap().1, "# Ward\n\n");
+
+        // Keep properties, prose and later examples of the same heading.
+        fs::write(
+            &template,
+            "---\ntags: [guild] # Keep\n---\n\n# Session {{number}}: {{title}}\n\nFounded in {{number}}. {{motto}}\n\n# Session {{number}}: {{title}}\n",
+        )
+        .unwrap();
+        let guild = create_made(&campaign, "Guild", &faction, "").unwrap();
+        let (front, body) = sessions::split_note(guild.text()).unwrap();
+        assert!(front.contains("tags: [guild] # Keep\n"));
+        assert_eq!(
+            body,
+            "\n# Guild\n\nFounded in {{number}}. {{motto}}\n\n# Session {{number}}: Guild\n"
+        );
+
         fs::write(
             templates.join("Event.md"),
             "---\nsplat_when: 50 years ago # Preset\n---\n## Aftermath\n",
@@ -7905,6 +8045,52 @@ mod tests {
             fs::read_to_string(file(coral)).unwrap(),
             prior,
             "overwrite-exact-bytes"
+        );
+    }
+
+    #[test]
+    fn a_rename_follows_only_this_notes_cards_and_reports_a_changed_board() {
+        use crate::canvas::Board;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let campaign = sample_campaign(root);
+        let made = create_made(&campaign, "Gate", &WorldType::NPC, "").unwrap();
+        let to = "NPCs/Door.md";
+        let other = Uuid::new_v4();
+        let mut a = Board::create(root, "First").unwrap();
+        a.add(&made.relative, Some(made.id), 1, 2, 240, 180)
+            .unwrap();
+        a.add(&made.relative, Some(other), 3, 4, 240, 180).unwrap();
+        let mut b = Board::create(root, "Second").unwrap();
+        b.add(&made.relative, None, 5, 6, 240, 180).unwrap();
+        let first = root.join("Canvases/First.canvas");
+        let second = root.join("Canvases/Second.canvas");
+        let before = fs::read(&first).unwrap();
+        let texts = texts::Texts::new();
+        let rename = FileRename::apply(
+            &texts,
+            &campaign,
+            (&made.relative, to),
+            made.text(),
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
+        )
+        .unwrap();
+        note(root, &made.relative, "A different note.");
+        a.refresh().unwrap();
+        b.refresh().unwrap();
+        assert_eq!(
+            (&a.cards()[0].file, &a.cards()[1].file, &b.cards()[0].file),
+            (&to.to_string(), &made.relative, &to.to_string())
+        );
+        fs::remove_file(root.join(&made.relative)).unwrap();
+        let changed = "[]";
+        fs::write(&second, changed).unwrap();
+        let kept = rename.undo(&texts, &campaign).unwrap().unwrap();
+        assert!(
+            kept.contains("Second.canvas")
+                && fs::read(first).unwrap() == before
+                && fs::read_to_string(second).unwrap() == changed,
+            "{kept}"
         );
     }
 
@@ -9470,14 +9656,90 @@ mod tests {
             reader.set_log_words(campaign.id, hob, "Paid the toll.");
             enter(&mut reader, stamp, shown);
         }
+        reader.played_id = Some(s1.id);
+        reader.open_log(campaign.id, hob, "Hob", "");
+        reader.set_log_words(campaign.id, hob, "Paid the toll.");
+        reader.day = Some(3);
+        reader.played = Some("[[Session 2]]".into());
+        reader.played_id = Some(Uuid::new_v4());
+        reader.relink_log_sessions(campaign.id, 1, |id| {
+            (id == s1.id).then(|| "[[Ford]]".into())
+        });
+        enter(&mut reader, "[[Ford]], Day 2", "Ford, Day 2");
+        reader.open_log(campaign.id, hob, "Hob", "");
+        reader.set_log_words(campaign.id, hob, "Paid the toll.");
+        reader.day = Some(4);
+        reader.use_current_stamp(campaign.id, hob);
+        enter(&mut reader, "[[Session 2]], Day 4", "Day 4");
+        reader.day = Some(2);
+        reader.played = Some(s1.link.clone());
+        reader.played_id = Some(s1.id);
         // Words typed from Session 0's scene keep Session 0 when a Session 1 scene opens the
         // field again before Enter, and a rename of Session 0's note while the field is open
         // gives the field and its line the new name.
         reader.open_scene_log((campaign.id, hob), "Hob", "", Some(s0.clone()));
         reader.set_log_words(campaign.id, hob, "Paid the toll.");
         reader.open_scene_log((campaign.id, hob), "Hob", "Met the ferryman", Some(s1));
-        reader.relink_log_sessions(|id| (id == s0.id).then(|| "[[Session 0 Ford]]".into()));
+        reader.relink_log_sessions(campaign.id, 2, |id| {
+            (id == s0.id).then(|| "[[Session 0 Ford]]".into())
+        });
         enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
+
+        // The session file moves while the line is discarded. Undo must pick up the
+        // new name even though the listing stays the same after the move.
+        let playing = reader.current_stamp();
+        let other = Uuid::new_v4();
+        let session = playing.session.unwrap();
+        reader.open_log(other, hob, "Hob", "Other campaign.");
+        reader.open_log(campaign.id, hob, "Hob", "Paid the toll.");
+        reader.discard_log(campaign.id, hob, "Paid the toll.");
+        let ticket = reader
+            .held
+            .results
+            .get(&recovery(Recovery::Log, campaign.id, hob))
+            .unwrap()
+            .ticket_for_caller_test();
+        let renamed = |reader: &mut Reader| {
+            reader.relink_log_sessions(campaign.id, 3, |id| {
+                (id == session).then(|| "[[River]]".into())
+            });
+        };
+        reader.played = Some("[[River]]".into());
+        renamed(&mut reader);
+        reader.undo_result(ticket, Some(hob), &campaign);
+        renamed(&mut reader);
+        reader.relink_log_sessions(campaign.id, 3, |_| panic!("unchanged fields and listing"));
+        assert_eq!(
+            reader.line_stamp_of((other, hob)).as_deref(),
+            Some("[[Session 1]], Day 2"),
+            "the copy in another campaign keeps its own name"
+        );
+        enter(&mut reader, "[[River]], Day 2", "River, Day 2");
+
+        // After play ends the DM can also choose the current, empty stamp.
+        reader.open_log(campaign.id, hob, "Hob", "Paid the toll.");
+        reader.played_id = None;
+        reader.played = None;
+        reader.day = None;
+        let view = reader.log_view(item, &index, &campaign).unwrap();
+        assert_eq!(view.use_current.as_deref(), Some("Remove session and day"));
+        assert!(view.stamp.is_some());
+        reader.use_current_stamp(campaign.id, hob);
+        let view = reader.log_view(item, &index, &campaign).unwrap();
+        assert!(view.stamp.is_none() && view.use_current.is_none());
+        let _ = reader.log_enter(item, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{before_log}- Paid the toll.\n")
+        );
+        reader
+            .last_change()
+            .unwrap()
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        reader.played_id = playing.session;
+        reader.played = playing.link;
+        reader.day = playing.day;
 
         fs::write(&path, &without_group).unwrap();
         let text = without_group;
@@ -9565,7 +9827,7 @@ mod tests {
         reader.open_item(item);
         reader.press_change("status", item);
         let field = InlineField::Status;
-        reader.set_field_text(field, "captured by");
+        reader.set_field_text(campaign.id, field, "captured by");
         reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -9573,7 +9835,7 @@ mod tests {
             "pause in play"
         );
         assert_eq!(reader.field_words(field), Some("captured by"));
-        reader.set_field_text(field, "captured by the Iron Factors");
+        reader.set_field_text(campaign.id, field, "captured by the Iron Factors");
         reader.save_field(field, item, &index, &campaign);
         let changed = original.replace(
             "splat_status: alive",
@@ -9741,7 +10003,7 @@ mod tests {
         let other = &index.items[index.position(oren).unwrap()];
         lookup.open_item(other);
         lookup.press_change("status", other);
-        lookup.set_field_text(InlineField::Status, "on the road");
+        lookup.set_field_text(campaign.id, InlineField::Status, "on the road");
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -9749,7 +10011,7 @@ mod tests {
             Some(&index),
         );
         // Clear before the next checkpoint. The parked edit must replace the older words.
-        lookup.set_field_text(InlineField::Status, "on the run");
+        lookup.set_field_text(campaign.id, InlineField::Status, "on the run");
         lookup.clear();
         lookup.played = reader().played;
         let fire = &index.items[index.position(story.id).unwrap()];
@@ -9770,7 +10032,9 @@ mod tests {
             &campaign,
             Some(&index),
         );
+        lookup.played = Some("[[Session 2]]".into());
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
+        assert_eq!(prompt.use_current.as_deref(), Some("Use Session 2"));
         assert_eq!(
             prompt.reminder.as_deref(),
             Some("Hob · Ask about the fire.")
@@ -9780,9 +10044,10 @@ mod tests {
         let _ = lookup.log_enter(fire, &campaign);
         let saved = fs::read_to_string(&story_path).unwrap();
         assert!(
-            saved.contains("Hob saw smoke. · [[Hob]] ^fire")
+            saved.contains("[[Session 1]]: Hob saw smoke. · [[Hob]] ^fire")
                 && !saved.contains("Ask about the fire")
         );
+        lookup.played = reader().played;
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         assert_eq!(
             lookup.log_view(item, &index, &campaign).unwrap().words,
@@ -10033,7 +10298,7 @@ mod tests {
         assert!(!lookup.held.log_fields.contains_key(&(other.id, hob)));
 
         // Every draft that the guards count has a field in view. A renamed played session
-        // does not hide typed words: the stamp is the session at Enter, not the field's key.
+        // does not hide typed words. The session is part of the stamp, not the field’s key.
         fs::write(&path, &edited).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let item = &index.items[index.position(hob).unwrap()];

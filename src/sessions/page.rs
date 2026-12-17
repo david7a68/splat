@@ -139,6 +139,7 @@ crate::create_reasons! {
     enum FormReason {
         Number => "Enter the session number as a whole number.",
         Date => "Enter a valid date as YYYY-MM-DD.",
+        Unreadable => "Try again or choose another template.",
         TemplateGone => "The chosen template is gone from the folder. Choose another.",
     }
 }
@@ -503,13 +504,12 @@ impl Form {
         if splat_content_ui::note_template::Date::parse(&self.date).is_none() {
             return Err(FormReason::Date);
         }
-        if self.editing.is_none()
-            && !templates.is_empty()
-            && !templates
+        if self.editing.is_none() && !templates.is_empty() {
+            let template = templates
                 .iter()
-                .any(|template| template.name == self.template)
-        {
-            return Err(FormReason::TemplateGone);
+                .find(|template| template.name == self.template)
+                .ok_or(FormReason::TemplateGone)?;
+            template.body.as_ref().map_err(|_| FormReason::Unreadable)?;
         }
         Ok(CheckedForm { form: self, number })
     }
@@ -561,6 +561,7 @@ impl Form {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Made {
     Transcript,
+    First,
     Marked,
     Review,
     Summary,
@@ -570,7 +571,8 @@ impl Made {
     fn word(self) -> &'static str {
         match self {
             Self::Transcript => "Raw transcript",
-            Self::Marked => "Clean transcript",
+            Self::Marked => "Final transcript",
+            Self::First => "First pass (unchecked)",
             Self::Review => "What the check changed",
             Self::Summary => "Summary",
         }
@@ -579,6 +581,7 @@ impl Made {
     fn path(self, recording: &Path) -> PathBuf {
         match self {
             Self::Transcript => processing::transcript_path(recording),
+            Self::First => processing::cleaned_path(recording),
             Self::Marked => processing::marked_path(recording),
             Self::Review => processing::review_path(recording),
             Self::Summary => processing::summary_path(recording),
@@ -594,8 +597,7 @@ pub struct Suggestion {
     revision: [u8; 32],
     nth: usize,
     index: usize,
-    marker: timeline::Marker,
-    key: String,
+    source: timeline::RecordedMarker,
     title: String,
     facts: String,
 }
@@ -606,7 +608,7 @@ impl Suggestion {
         sha2::Sha256::digest(text.as_bytes()).into()
     }
 
-    pub(super) fn list(path: &Path) -> Vec<std::sync::Arc<Self>> {
+    pub(super) fn list(path: &Path, session: Uuid) -> Vec<std::sync::Arc<Self>> {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let mut list = Vec::new();
         for made in [Made::Marked, Made::Summary] {
@@ -633,8 +635,7 @@ impl Suggestion {
                     revision,
                     nth,
                     index: list.len(),
-                    key: marker.key(&name),
-                    marker,
+                    source: timeline::RecordedMarker::new(session, &name, marker),
                     title,
                     facts,
                 }));
@@ -695,7 +696,7 @@ fn part_seconds(time: &str) -> Option<u32> {
 /// A text from a recording, read once, one part at a time.
 struct Reading {
     revision: [u8; 32],
-    places: [Option<ReadingPlace>; 4],
+    places: [Option<ReadingPlace>; 5],
     resumed: bool,
     error: Option<String>,
     summary: Option<String>,
@@ -704,6 +705,7 @@ struct Reading {
     name: String,
     made: Made,
     parts: Vec<(String, String)>,
+    full_text: std::sync::Arc<str>,
     part: usize,
     /// A raw transcript that stops early: parts done, and parts in all.
     short_of: Option<(u64, u64)>,
@@ -760,7 +762,7 @@ impl ShownPart {
                 let prefix = &text[..marker.offset];
                 let start = (marker.offset - prefix.matches(WARNING).count() * WARNING.len())
                     .checked_sub(cleaned_len - body.len())?;
-                let words = marker.suggestion.marker.reading_words();
+                let words = marker.suggestion.source.marker().reading_words();
                 let after = body.get(start..)?.strip_prefix(&words)?;
                 before = &body[..start];
                 Some(ShownMarker {
@@ -851,13 +853,17 @@ struct Alert {
 struct Retry {
     path: PathBuf,
     audio: processing::AudioPlan,
+    summary: bool,
     label: String,
+    note_problem: Option<String>,
 }
 
 impl Retry {
     fn new(path: PathBuf, session: Option<String>) -> Self {
         Self {
             audio: processing::AudioPlan::read(&path),
+            summary: processing::summary_path(&path).exists(),
+            note_problem: None,
             label: session.map_or_else(
                 || "Retry earlier session".to_owned(),
                 |session| format!("Retry {session}"),
@@ -1017,8 +1023,8 @@ thread_local! {
     /// Tests: runs right before Undo reads a note it wrote, to replace it under the read.
     static BEFORE_UNDO_READ: std::cell::RefCell<Option<LinkWriteHook>> =
         std::cell::RefCell::new(None);
-    /// Tests: how many notes `note_bodies` read.
-    static NOTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many session drafts were opened or reopened from disk.
+    pub(super) static NOTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// A rename's offer to update the links in the notes: what it says, its action, and what it
 /// would write.
@@ -1062,11 +1068,6 @@ struct Mentioned {
 struct TimelineLinks {
     draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
     events: std::collections::HashMap<String, Mentioned>,
-}
-
-struct LinkUndoState {
-    notes: Vec<(PathBuf, String)>,
-    events: Vec<timeline::Event>,
 }
 
 /// Words typed elsewhere (the run's Amount) that wait for one draft: made only while that draft
@@ -1203,9 +1204,7 @@ pub struct Sessions {
     /// The last link update: its result and Undo, or why it changed no link, with all of its
     /// state (`kept::LinkUpdate`).
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    /// The plan's results (a scene act, the deleted run), by kind, each with
-    /// its data: the one owner of that data (`kept::PlanMark`).
-    plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
+    deleted_run: design::Results<kept::Page, kept::DeletedRun>,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
@@ -1217,7 +1216,7 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: std::collections::HashMap<Uuid, (usize, String)>,
     show_fight_log: bool,
-    /// One link or summary change per note. Drawing a plan reads only that session's result.
+    /// One plan or summary change per note. Drawing a plan reads only that session's result.
     note_changes: std::collections::HashMap<
         kept::OfSession,
         design::Results<kept::OfSession, kept::NoteChange>,
@@ -1225,12 +1224,8 @@ pub struct Sessions {
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
     plan_notice_state: Option<plan::PlanWitness>,
-    removed_event_in_plan: bool,
-    /// What the removal's owner note looked like; a later edit of it ends the removal.
-    removal_note: Option<RemovalNote>,
-    /// How often the owner's note was looked for, which only a change may cause.
-    #[cfg(any(test, feature = "test-support"))]
-    removal_scans: usize,
+    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, Option<u64>)>,
+    plan_rulings: design::results::FooterIndex<(PathBuf, Option<Uuid>)>,
     /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
@@ -1287,8 +1282,6 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
-    /// The listing (`notes_revision`) the open Log fields' session links were last taken from.
-    log_links_of: Option<u64>,
     /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
     /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
@@ -1355,6 +1348,7 @@ pub struct Sessions {
     overwrites:
         std::collections::HashMap<PathBuf, design::Results<kept::DraftFile, kept::Overwritten>>,
     recordings: Vec<Recording>,
+    recordings_error: Option<String>,
     live: Option<Live>,
     consent: Consent,
     /// The page's one notice (#597): what the last act or a job said, in its tone, the session
@@ -1603,10 +1597,15 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
 
 const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
 
-fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioPlan) -> String {
+fn recording_destination(
+    settings: &ProcessingSettings,
+    plan: processing::AudioPlan,
+    draft: bool,
+) -> String {
     let llm = processing_llm(settings);
+    let from = if draft { "current draft" } else { "saved file" };
     let review = format!(
-        "{llm} receives the raw transcript, any saved clean transcript and {RECORDED_CONTEXT}."
+        "{llm} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the {from})."
     );
     let audio = match plan {
         processing::AudioPlan::TranscriptOnly => {
@@ -1627,7 +1626,7 @@ fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioP
         String::new()
     };
     format!(
-        "{audio} goes to {} for a transcript.{prompt} {review}",
+        "{audio} goes to {} for a transcript.{prompt}\n{review}",
         processing::host(&config.speech_url)
     )
 }
@@ -1713,6 +1712,29 @@ pub struct WrittenRead {
 
 fn words_to_read(body: &str) -> String {
     super::without_empty_sections(&crate::timeline::checks::without_marks(body))
+}
+
+/// Travel marks leave line breaks intact. Count the original bytes before
+/// the retained line so marks and empty headings both stay in the draft.
+fn excerpt_source(body: &str, excerpt: &crate::lookup::panel_view::Excerpt) -> Option<usize> {
+    let words = timeline::checks::without_marks(body);
+    let mut selected = None;
+    let shown = super::read_sections(&words, |number, range| {
+        if range.contains(&excerpt.at) {
+            selected = Some((number, range.start));
+        }
+    });
+    if shown != excerpt.text.as_ref() {
+        return None;
+    }
+    let (number, start) = selected?;
+    let mut lines = body.split_inclusive('\n');
+    let before: usize = lines.by_ref().take(number).map(str::len).sum();
+    let line = lines.next()?;
+    // Only a trailing mark leaves the selected column unchanged.
+    let visible = shown.get(start..)?.lines().next()?;
+    line.starts_with(visible)
+        .then_some(before + (excerpt.at - start))
 }
 
 #[cfg(test)]
@@ -1888,6 +1910,7 @@ pub(super) fn compact_plan_for_reading(
         &super::headings(body),
         &plan::targets(fights, groups),
         scenes,
+        0,
         beside,
     ) {
         text.replace_range(range, summary.as_deref().unwrap_or_default());
@@ -1901,6 +1924,7 @@ fn compact_plan(
     headings: &super::Headings<'_>,
     targets: &plan::Targets,
     scenes: &[&str],
+    events: usize,
     beside: bool,
 ) -> Option<(std::ops::Range<usize>, Option<String>)> {
     let found = headings.section(super::PLAN)?;
@@ -1960,6 +1984,7 @@ fn compact_plan(
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
         (scenes.len(), "scene", "scenes"),
+        (events, "event", "events"),
     ]
     .into_iter()
     .filter(|(count, _, _)| *count > 0)
@@ -2103,15 +2128,12 @@ fn missing_note_words(moved_to: Option<String>) -> String {
     )
 }
 
-/// Round 30 `note-conflict-cross-page-banner` (SM2) and review F4 of PR 400: a session note's
-/// warning stands in the bottom banner on every page, so it names its note, not `This file`,
-/// which beside another page's own file is a wrong picture. `name` is the note's (`note_name`);
-/// a template's warning has none and keeps its words. Each cause keeps its words and its tone.
-fn owned_words(name: Option<&str>, words: &str) -> String {
-    let Some(name) = name else {
+/// The banner can appear beside another editor. Identify the template or note
+/// in each warning, keeping the underlying cause.
+fn owned_words(subject: Option<&str>, words: &str) -> String {
+    let Some(subject) = subject else {
         return words.to_owned();
     };
-    let subject = format!("The note of {name}");
     if let Some(rest) = words
         .strip_prefix("This note ")
         .or_else(|| words.strip_prefix("This file "))
@@ -2264,72 +2286,6 @@ impl Sessions {
         }
     }
 
-    /// A removed event's result and Undo belong to the event's session. An edit of that
-    /// session's note ends them, from any page; another note's edit does not. Book edits and
-    /// combat that begins in that session end them in the book itself. This runs every frame,
-    /// so it looks at the notes and the words only when the removal or the draft changed.
-    fn end_removal_on_note_edit(&mut self, book: &mut Book) {
-        let Some(removed) = book.removed_event() else {
-            self.removal_note = None;
-            return;
-        };
-        let revision = self.draft.as_ref().map(Draft::revision);
-        let same_removal = self
-            .removal_note
-            .as_ref()
-            .is_some_and(|seen| seen.id == removed.id);
-        if same_removal
-            && self
-                .removal_note
-                .as_ref()
-                .is_some_and(|seen| seen.revision == revision)
-        {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.removal_scans += 1;
-        }
-        let owner = removed.own_session();
-        let id = removed.id.clone();
-        // The owner's words, while its note is the one open.
-        let words = self.draft.as_ref().filter(|draft| {
-            owner.is_some()
-                && self
-                    .notes
-                    .iter()
-                    .any(|note| note.path == draft.path && Some(note.id) == owner)
-        });
-        match self.removal_note.as_mut().filter(|_| same_removal) {
-            Some(seen) => {
-                match (&seen.words, words) {
-                    (Some(before), Some(draft))
-                        if !draft.body.same_as(before.revision(), before, &seen.same) =>
-                    {
-                        book.forget_removed();
-                        self.removal_note = None;
-                        return;
-                    }
-                    (None, Some(draft)) => {
-                        seen.words =
-                            Some(design::memo::Revised::new(draft.body.as_str().to_owned()));
-                    }
-                    _ => {}
-                }
-                seen.revision = revision;
-            }
-            None => {
-                self.removal_note = Some(RemovalNote {
-                    id,
-                    revision,
-                    words: words
-                        .map(|draft| design::memo::Revised::new(draft.body.as_str().to_owned())),
-                    same: design::text_draft::KeptCompare::default(),
-                });
-            }
-        }
-    }
-
     /// Follow the active campaign, watch the recorder and the job, and save what is due.
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
@@ -2338,7 +2294,6 @@ impl Sessions {
         self.link_book(book);
         book.open(self.folder.as_deref());
         self.follow_fight(book);
-        self.end_removal_on_note_edit(book);
         self.end_dropped();
         if let Some(live) = &mut self.live {
             live.recorder.poll();
@@ -2385,6 +2340,7 @@ impl Sessions {
                 .filter_map(|alert| alert.retry.as_mut())
             {
                 retry.audio = processing::AudioPlan::read(&retry.path);
+                retry.summary = processing::summary_path(&retry.path).exists();
             }
             // The live file's length and size change, and it can appear after the first look.
             if self.live.as_ref().map(|live| live.session) == self.selected
@@ -2399,6 +2355,10 @@ impl Sessions {
                 for row in &mut self.recordings {
                     row.audio = processing::AudioPlan::read(&row.path);
                     row.transcript = processing::transcript_path(&row.path).exists();
+                    row.summary = processing::summary_path(&row.path).exists();
+                    row.first = processing::cleaned_path(&row.path).exists();
+                    row.marked = processing::marked_path(&row.path).exists();
+                    row.review = processing::review_path(&row.path).exists();
                 }
             }
             for draft in [&mut self.draft, &mut self.template_draft]
@@ -2479,16 +2439,15 @@ impl Sessions {
     }
 
     fn stalled_elsewhere(&self) -> Option<&Live> {
-        self.live.as_ref().filter(|live| {
-            matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_))
-                && !self.live_row_here(live)
-        })
+        self.live
+            .as_ref()
+            .filter(|live| live.recorder.stalled() && !self.live_row_here(live))
     }
 
     /// Only the current fault offers recovery. A recording's saved stop reason is history.
     fn recording_recovery_row(&self) -> Option<usize> {
         let path = if let Some(live) = &self.live {
-            if !matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_)) {
+            if !live.recorder.stalled() {
                 return None;
             }
             live.recorder.path()
@@ -2504,7 +2463,7 @@ impl Sessions {
         self.recordings.iter().position(|row| {
             !row.summary
                 && self
-                    .processing_blocked(&row.path, row.audio, settings)
+                    .processing_blocked(&row.path, row.audio, row.summary, settings)
                     .is_none()
         })
     }
@@ -2540,8 +2499,13 @@ impl Sessions {
                 self.alerts.iter().enumerate().find(|(_, alert)| {
                     visible(alert)
                         && alert.retry.as_ref().is_some_and(|retry| {
-                            self.retry_blocked(&retry.path, retry.audio, settings)
-                                .is_none()
+                            self.processing_blocked(
+                                &retry.path,
+                                retry.audio,
+                                retry.summary,
+                                settings,
+                            )
+                            .is_none()
                         })
                 })
             })
@@ -2571,11 +2535,10 @@ impl Sessions {
     fn has_banner_notices(&self) -> bool {
         let notes = self.notebook_visible();
         let selected = self.gv_selected_note();
-        (notes && self.other_recording_shown())
-            || (notes
-                && self.notice_arrived()
-                && !self.processed_notice_read_here()
-                && (self.notice_session().is_none() || self.notice_session() == self.selected))
+        (notes
+            && self.notice_arrived()
+            && !self.processed_notice_read_here()
+            && (self.notice_session().is_none() || self.notice_session() == self.selected))
             || (notes && selected.is_some_and(|note| !note.also.is_empty()))
             || (notes && !self.unreadable.is_empty())
             || self.draft.as_ref().is_some_and(Draft::needs_attention)
@@ -2647,7 +2610,6 @@ impl Sessions {
                                     true
                                 });
                             }
-                            self.scene_marks_moved(&from, &to);
                             self.carries.moved(&from, &to);
                         }
                     }
@@ -2763,7 +2725,6 @@ impl Sessions {
         // had (review A item 3): the switch ends them all, not only the open folder's.
         self.notices = design::Results::new();
         self.plan_notice_state = None;
-        self.removed_event_in_plan = false;
         self.link_updates = design::Results::new();
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
@@ -2773,7 +2734,7 @@ impl Sessions {
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
-        self.plan_marks = design::Results::new();
+        self.deleted_run = design::Results::new();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
@@ -3047,9 +3008,9 @@ impl Sessions {
     }
 
     fn refresh_recordings(&mut self) {
-        self.recordings = match (&self.folder, self.selected) {
-            (Some(folder), Some(session)) => list_recordings(folder, session),
-            _ => Vec::new(),
+        (self.recordings, self.recordings_error) = match (&self.folder, self.selected) {
+            (Some(folder), Some(session)) => super::read_recordings(folder, session),
+            _ => Default::default(),
         };
         // The live row has the private file's identity and the proposed recording's name.
         if let Some(live) = &self.live
@@ -3161,12 +3122,10 @@ impl Sessions {
         if self.notes_open && session != self.current() {
             self.notes_open = false;
         }
-        // The plan's scene results are the session's: another session ends them.
+        // Only the view changes. The note keeps its last act and Undo.
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = plan::Scenes::default();
-            self.end_plan_mark(kept::PlanKind::SceneAdded);
-            self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
@@ -3227,25 +3186,17 @@ impl Sessions {
     }
 
     /// The link to a session's note, `[[Session 1]]`, as a Log line's stamp names it.
-    pub(super) fn link_to(&self, session: Uuid) -> Option<String> {
-        let note = self.notes.iter().find(|note| note.id == session)?;
-        Some(log_link(&note.link()))
+    pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {
+        self.gv_note_of(session).map(|note| log_link(&note.link()))
     }
 
-    /// Each open Log field's scene session takes its note's name now, once for each listing of
-    /// the notes that found a change (`notes_revision`), never on an unchanged frame.
+    /// Resolve only the sessions that the readers need, using the shared index of note IDs.
     pub fn relink_log_sessions(&mut self, readers: [&mut crate::world::Reader; 2]) {
-        if self.log_links_of == Some(self.notes_revision) {
+        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
             return;
-        }
-        self.log_links_of = Some(self.notes_revision);
-        let links: std::collections::HashMap<Uuid, String> = self
-            .notes
-            .iter()
-            .map(|note| (note.id, log_link(&note.link())))
-            .collect();
+        };
         for reader in readers {
-            reader.relink_log_sessions(|id| links.get(&id).cloned());
+            reader.relink_log_sessions(campaign, self.notes_revision, |id| self.link_to(id));
         }
     }
 
@@ -3663,7 +3614,13 @@ impl Sessions {
             })
             .or_else(|| self.notice_session().map(|session| (session, None)));
         if let Some((session, path)) = target {
-            self.open(session);
+            self.open_recording(session, path);
+        }
+    }
+
+    fn open_recording(&mut self, session: Uuid, path: Option<PathBuf>) {
+        self.open(session);
+        if self.selected == Some(session) {
             self.reading = None;
             self.set_panel(PanelState::Open(Panel::Recordings));
             self.reveal_recording = path;
@@ -3734,8 +3691,8 @@ impl Sessions {
     }
 
     /// The DM took the link offer: write the notes, and keep what Undo needs.
-    pub fn accept_event_link_offer(&mut self, offer: LinkOffer, book: &Book) {
-        self.update_event_link_notes(offer.changes, offer.title, book);
+    pub fn accept_event_link_offer(&mut self, offer: LinkOffer) {
+        self.update_event_link_notes(offer.changes, offer.title);
     }
 
     /// The page's last link update, while it stands.
@@ -3781,12 +3738,12 @@ impl Sessions {
             })
             .ok();
         let refused = left.map(|(refused, writes)| {
-            // The notes it left keep their Undo, through the usual expiry, for a retry.
+            // The notes it left keep their Undo for a retry.
             updates
                 .revise_by(ticket, |update| {
                     update.state = kept::LinkState::Written {
                         writes,
-                        retry: kept::Retry::UndoRefused,
+                        partial: None,
                     };
                 })
                 .ok();
@@ -3816,67 +3773,17 @@ impl Sessions {
         self.link_update().and_then(kept::LinkUpdate::problem)
     }
 
-    fn note_bodies(&self) -> Vec<(PathBuf, String)> {
-        self.notes
-            .iter()
-            .filter_map(|note| {
-                #[cfg(any(test, feature = "test-support"))]
-                NOTE_READS.with(|reads| reads.set(reads.get() + 1));
-                let body = self
-                    .draft
-                    .as_ref()
-                    .filter(|draft| draft.path == note.path)
-                    .map(|draft| draft.body.as_str().to_owned())
-                    .or_else(|| {
-                        fs::read_to_string(&note.path)
-                            .ok()
-                            .map(|text| body_of(&text).to_owned())
-                    })?;
-                let disk = fs::read_to_string(&note.path).unwrap_or_default();
-                Some((note.path.clone(), format!("{body}\0{disk}")))
-            })
-            .collect()
-    }
-
-    pub fn expire_event_link_undo(&mut self, on_timeline: bool, book: &Book) {
-        let Some(update) = self.link_update() else {
-            return;
-        };
-        // A partial update or refused Undo keeps its result while notes still need Undo.
-        // Check those notes when the DM presses Undo.
-        if !update.expires() {
-            return;
-        }
-        let ends = !on_timeline || self.draft.as_ref().is_some_and(Draft::needs_attention);
-        let changed = !ends
-            && (update.witness.events != book.events()
-                || update.witness.notes != self.note_bodies());
-        if ends || changed {
-            self.link_updates.owner_changed(&self.page());
-        }
-    }
-
     /// Write the links of `changes`, which now say `title`, and keep the update's result, with
     /// its Undo, or why it changed no link. A new update ends the last one's result: its
     /// warning, its Undo and its hold.
-    fn update_event_link_notes(
-        &mut self,
-        changes: Vec<(Draft, String)>,
-        title: String,
-        book: &Book,
-    ) {
+    fn update_event_link_notes(&mut self, changes: Vec<(Draft, String)>, title: String) {
         self.link_updates.owner_changed(&self.page());
         let Some(state) = self.write_event_links(changes) else {
             return;
         };
-        let witness = LinkUndoState {
-            notes: self.note_bodies(),
-            events: book.events().to_vec(),
-        };
         self.link_updates.record(kept::LinkUpdate {
             page: self.page(),
             title,
-            witness,
             state,
         });
     }
@@ -3956,8 +3863,8 @@ impl Sessions {
             });
         }
         self.last_time = None;
-        let retry = match failed {
-            None => kept::Retry::No,
+        let partial = match failed {
+            None => None,
             Some(failed) if written.is_empty() => {
                 return Some(kept::LinkState::Blocked(format!(
                     "No links changed. {failed}"
@@ -3976,7 +3883,7 @@ impl Sessions {
                             .into_owned()
                     })
                     .collect();
-                kept::Retry::Partial(format!(
+                Some(format!(
                     "Links changed only in {}. {failed} Undo link update puts {} back.",
                     names.join(", "),
                     if names.len() == 1 { "it" } else { "them" }
@@ -3985,7 +3892,7 @@ impl Sessions {
         };
         self.read_files_again(written.iter().map(|write| write.before.path.as_path()));
         let writes = kept::LinkWrites::new(written)?;
-        Some(kept::LinkState::Written { writes, retry })
+        Some(kept::LinkState::Written { writes, partial })
     }
 
     /// Put back what a link update wrote, note by note. A note it cannot put back keeps the new
@@ -4204,6 +4111,7 @@ impl Sessions {
             return Some(format!("Processing · {}", job.progress.words()));
         }
         if let Some(live) = &self.live
+            && !live.recorder.finishing()
             && *live.recorder.health() == Health::Silent
         {
             return Some(format!(
@@ -4219,6 +4127,15 @@ impl Sessions {
     pub fn recording_status(&self) -> Option<RecordingStatus> {
         let c = colors();
         self.live.as_ref().map(|live| match live.recorder.health() {
+            _ if live.recorder.finishing() => RecordingStatus::one(Status {
+                icon: icons::BUSY,
+                word: if live.recorder.restarting() {
+                    "Restarting"
+                } else {
+                    "Stopping"
+                },
+                color: c.connection.busy,
+            }),
             Health::Stalled | Health::Stopped(_) => RecordingStatus::one(Status {
                 icon: icons::ERROR,
                 word: "Not saving audio",
@@ -4237,7 +4154,7 @@ impl Sessions {
     pub fn run_notice(&self) -> Option<&'static str> {
         self.live
             .as_ref()
-            .filter(|live| *live.recorder.health() == Health::Silent)
+            .filter(|live| !live.recorder.finishing() && *live.recorder.health() == Health::Silent)
             .map(|_| "Recording silence. Check the input in Settings.")
     }
 
@@ -4609,8 +4526,11 @@ impl Sessions {
     /// A switch releases both drafts. Wait for even the first autosave, since a
     /// file can change under the draft before that save reaches the disk.
     pub fn holds_campaign(&self) -> bool {
-        self.has_unsent_forms()
-            || self.folder_unsaved()
+        self.has_unsent_forms() || self.holds_files()
+    }
+
+    pub fn holds_files(&self) -> bool {
+        self.folder_unsaved()
             || self.has_unsaved_words()
             || self
                 .template_draft
@@ -4620,26 +4540,27 @@ impl Sessions {
 
     /// List forms ahead of the editors behind them. Keep editing can then show the
     /// first item without ever clearing a form with work in it.
-    pub fn close_items(&self) -> Vec<(String, CloseWork)> {
+    pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
         let mut items = Vec::new();
         let forms = self.unsent_forms();
         if let Some(form) = forms.session {
-            items.push((form.close_line(), CloseWork::Form));
+            items.push((form.close_line(), CloseWork::Form, None));
         }
         items.extend(
             self.other_forms
                 .iter()
-                .map(|form| (form.close_line(), CloseWork::Form)),
+                .map(|form| (form.close_line(), CloseWork::Form, None)),
         );
         if forms.template.is_some() {
             items.push((
                 "The new template is not made yet.".to_owned(),
                 CloseWork::NewTemplate,
+                None,
             ));
         }
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let mut line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
+            let line = if matches!(draft.state, DraftState::Unconfirmed { edited: false }) {
                 format!("“{name}” needs a retry.")
             } else if matches!(item, CloseWork::Note) {
                 let label = self.note_name().unwrap_or_else(|| name.to_string());
@@ -4647,25 +4568,30 @@ impl Sessions {
             } else {
                 format!("Template “{name}” is not saved.")
             };
-            match &draft.state {
+            let remedy = match &draft.state {
                 DraftState::Failed(_) | DraftState::Unconfirmed { .. } => {
-                    let error = draft.problem().unwrap_or_default();
-                    line.push(' ');
-                    line.push_str(error.strip_prefix("Not saved. ").unwrap_or(&error));
+                    draft.problem().map(|error| {
+                        error
+                            .strip_prefix("Not saved. ")
+                            .unwrap_or(&error)
+                            .to_owned()
+                    })
                 }
                 DraftState::Conflict { .. } => {
-                    line.push_str(" The file changed on disk. Compare both copies before saving.")
+                    Some("The file changed on disk. Compare both copies before saving.".to_owned())
                 }
-                DraftState::Missing { .. } => line
-                    .push_str(" The file moved or disappeared. Choose where to save your draft."),
-                _ => {}
-            }
-            items.push((line, item));
+                DraftState::Missing { .. } => Some(
+                    "The file moved or disappeared. Choose where to save your draft.".to_owned(),
+                ),
+                _ => None,
+            };
+            items.push((line, item, remedy));
         }
         if forms.scene {
             items.push((
                 "The new scene is not added to the plan yet.".to_owned(),
                 CloseWork::Scene,
+                None,
             ));
         }
         items
@@ -4870,9 +4796,7 @@ impl Sessions {
         if let Some(reason) = self.play_blocked(Some(session)) {
             return Err(reason.to_owned());
         }
-        let Some(tool) = settings.tool() else {
-            return Err("No recorder is ready.".to_owned());
-        };
+        let tool = settings.ready_recorder()?;
         if let Some(live) = &mut self.live {
             if live.session != session || !live.recorder.finishing() {
                 return Err("Wait for the recorder to finish.".to_owned());
@@ -4935,6 +4859,14 @@ impl Sessions {
     }
 
     fn require_idle_recording(&mut self, path: &Path) -> bool {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|(job, _)| job.recording == path)
+        {
+            self.say(Tone::Warning, "This recording is in use.".to_owned(), None);
+            return false;
+        }
         if self.recorder_may_write(path) {
             self.say(Tone::Warning, "Stop recording first.".to_owned(), None);
             return false;
@@ -4946,6 +4878,7 @@ impl Sessions {
         &self,
         recording: &Path,
         audio: processing::AudioPlan,
+        summary: bool,
         settings: &ProcessingSettings,
     ) -> Option<ProcessBlock> {
         if !recording.exists() {
@@ -4958,22 +4891,13 @@ impl Sessions {
             Some(ProcessBlock::Recording(
                 "One recording is processed at a time.",
             ))
+        } else if summary && audio != processing::AudioPlan::TranscriptOnly {
+            Some(ProcessBlock::Recording(
+                "Restore the complete raw transcript before processing again.",
+            ))
         } else {
             settings.problem(audio).map(ProcessBlock::Settings)
         }
-    }
-
-    fn retry_blocked(
-        &self,
-        path: &Path,
-        audio: processing::AudioPlan,
-        settings: &ProcessingSettings,
-    ) -> Option<ProcessBlock> {
-        self.processing_blocked(path, audio, settings).or_else(|| {
-            self.live
-                .as_ref()
-                .map(|_| ProcessBlock::Recording("Stop recording first."))
-        })
     }
 
     fn clear_retry(&mut self, recording: &Path) {
@@ -4983,6 +4907,77 @@ impl Sessions {
                 .as_ref()
                 .is_none_or(|retry| retry.path != recording)
         });
+    }
+
+    /// The preview and the job read the same source anew on each press. A retry can
+    /// be on another page, where the session footer cannot show the refusal.
+    pub fn processing_context(&mut self, session: Uuid, book: &Book) -> Option<(String, String)> {
+        let input = self.read_processing_context(session, book);
+        if let Some(retry) = self
+            .alerts
+            .iter_mut()
+            .filter(|alert| alert.session == session)
+            .find_map(|alert| alert.retry.as_mut())
+        {
+            retry.note_problem = input.as_ref().err().cloned();
+        }
+        if let Err(reason) = &input
+            && self.recordings_here(session)
+        {
+            self.say(Tone::Warning, reason.clone(), Some(session));
+        }
+        input.ok()
+    }
+
+    fn read_processing_context(
+        &mut self,
+        session: Uuid,
+        book: &Book,
+    ) -> Result<(String, String), String> {
+        let note = self
+            .note_places()
+            .get(&session)
+            .copied()
+            .map(|at| &self.notes[at]);
+        let unavailable = || {
+            let name = note
+                .map(|note| note.path.as_path())
+                .or_else(|| self.folder_read.last_path(session))
+                .map_or_else(|| "the session note".to_owned(), super::path_name);
+            format!("Splat cannot open {name}. Check the session folder and try again.")
+        };
+        let saved;
+        let (label, body) = if self.selected == Some(session) {
+            let draft = self
+                .draft
+                .as_ref()
+                .filter(|draft| draft.owner() == Some(session))
+                .ok_or_else(unavailable)?;
+            let label = note.map_or_else(|| super::path_name(&draft.path), Note::label);
+            (label, draft.body.as_str())
+        } else {
+            let note = note.ok_or_else(unavailable)?;
+            saved = fs::read_to_string(&note.path)
+                .map_err(splat_content::file_fault::on_read(&note.path))?;
+            if super::note_identity(&note.path, &saved) != Some(session) {
+                return Err(format!(
+                    "{} no longer belongs to this session. Restore the note and try again.",
+                    super::path_name(&note.path)
+                ));
+            }
+            (note.label(), body_of(&saved))
+        };
+        let context = recording_context(&label, body, &recorded_events(book, session));
+        Ok((label, context))
+    }
+
+    fn review_replacement(&mut self, session: Uuid, recording: &Path) {
+        self.wants_sessions_page = true;
+        self.open_recording(session, Some(recording.to_owned()));
+        if self.selected == Some(session) {
+            self.refresh_recordings();
+            self.confirm_again = Some(processing::Replace::of(recording));
+        }
     }
 
     /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
@@ -4996,29 +4991,20 @@ impl Sessions {
         approved: processing::AudioPlan,
         replace: Option<processing::Replace>,
     ) {
-        if let Some(reason) = self.processing_blocked(recording, approved, settings) {
+        let summary = processing::summary_path(recording).exists();
+        if let Some(reason) = self.processing_blocked(recording, approved, summary, settings) {
             self.say(Tone::Warning, reason.words(), None);
             return;
         }
-        let note = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let events = recorded_events(book, session);
-        let body = if self.selected == Some(session) {
-            self.draft
-                .as_ref()
-                .map_or_else(String::new, |draft| draft.body.as_str().to_owned())
-        } else {
-            self.notes
-                .iter()
-                .find(|note| note.id == session)
-                .and_then(|note| fs::read_to_string(&note.path).ok())
-                .map(|text| body_of(&text).to_owned())
-                .unwrap_or_default()
+        // A failed replacement, or a summary synced since the last frame, needs a fresh
+        // decision. Both row and banner reach this point before starting a worker.
+        if replace.is_none() && summary {
+            self.review_replacement(session, recording);
+            return;
+        }
+        let Some((note, context)) = self.processing_context(session, book) else {
+            return;
         };
-        let context = recording_context(&note, &body, &events);
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
         self.processed_session = None;
@@ -5053,25 +5039,9 @@ impl Sessions {
             Some("Session folder is gone. Edit the session folder before recording.".into())
         } else if let Some(live) = &self.live {
             Some(format!("Stop the recording of {} first.", live.label))
-        } else if settings.probing() {
-            Some("Looking for a recorder.".to_owned())
-        } else if settings.tool().is_none() {
-            Some("No recorder found. See Settings.".to_owned())
-        } else if settings.input_missing() {
-            Some("The input chosen in Settings is not connected.".to_owned())
         } else {
-            None
+            settings.ready_recorder().err().map(str::to_owned)
         }
-    }
-
-    /// Whether another session's recording state shows in the bottom banner: its recording
-    /// runs, and the banner does not already say that it stopped saving audio (round 27 FE8).
-    fn other_recording_shown(&self) -> bool {
-        self.live
-            .as_ref()
-            .is_some_and(|live| Some(live.session) != self.selected)
-            && self.recording_status().is_some()
-            && self.stalled_elsewhere().is_none()
     }
 
     /// A note's state says it is the note, beside a control about audio.
@@ -5474,7 +5444,10 @@ impl Sessions {
             .templates
             .iter()
             .find(|template| template.name == form.template)
-            .map_or("", |template| template.body.as_str());
+            .map(|template| template.body.as_ref().map(|text| text.source.as_str()))
+            .transpose()
+            .map_err(Clone::clone)?
+            .unwrap_or_default();
         let note = create_note(
             folder,
             &NewNote {
@@ -5519,7 +5492,7 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
-                self.keep_link_edit(kept::LinkEdit::Notes, name, undo);
+                self.keep_note_edit(kept::NoteEdit::Notes, name, undo);
                 self.gv_show_in_note(end);
                 true
             }
@@ -5574,6 +5547,30 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    /// The shortcut and the rail button always name the same destination.
+    pub fn notes_hint(&mut self) -> String {
+        if self.form.is_some() {
+            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+        }
+        let Some(id) = self.current() else {
+            return if self.resume_offer().is_some() {
+                "Resume or dismiss the interrupted session before taking notes."
+            } else {
+                "Choose a session to play before taking notes."
+            }
+            .into();
+        };
+        let back = if self.selected.is_some() && self.selected != Some(id) {
+            " Alt+Left goes back."
+        } else {
+            ""
+        };
+        let name = self
+            .gv_note_of(id)
+            .map_or_else(|| "the current session".to_owned(), Note::label);
+        format!("Go to What happened in {name} (Ctrl+J).{back}")
+    }
+
     /// Open or close the note beside the current page. A pending Resume
     /// offer alone never sends the keyboard into the open prep draft.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
@@ -5581,6 +5578,10 @@ impl Sessions {
         self.gv_cancel_note_jump();
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
+            let hint = self.notes_hint();
+            if let Some(form) = &mut self.form {
+                form.error.get_or_insert(hint);
+            }
             return;
         }
         let open = on_this_page || !self.notes_open;
@@ -5589,6 +5590,10 @@ impl Sessions {
         }
         if open {
             let Some(current) = self.current() else {
+                if on_this_page {
+                    let hint = self.notes_hint();
+                    self.say(Tone::Info, hint, self.selected);
+                }
                 return;
             };
             if self.selected != Some(current) {
@@ -5703,8 +5708,8 @@ impl Sessions {
         match crate::sessions::with_shown(result, not_shown) {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
                 self.scenes.reveal_added = Some(draft.revision());
-                self.keep_link_edit(
-                    kept::LinkEdit::Plan,
+                self.keep_note_edit(
+                    kept::NoteEdit::Plan,
                     crate::sessions::plain_links(link),
                     undo,
                 );
@@ -6017,6 +6022,7 @@ impl Sessions {
             name: recording.title.clone(),
             made,
             parts,
+            full_text: body.into(),
             part,
             short_of: matches!(made, Made::Transcript)
                 .then(|| processing::transcript_short_of(&recording.path))
@@ -6717,6 +6723,7 @@ impl Sessions {
         if open {
             self.draft = None;
         }
+        self.note_changes.remove(&self.of_session(Some(id)));
         let scene = self.scene_drafts.delete(id, error.is_none());
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {
@@ -6862,11 +6869,16 @@ impl Sessions {
     /// The New template form's Create: a template that starts with the title line only.
     /// Returns whether it was made (both UIs).
     fn create_new_template(&mut self, name: &str) -> bool {
+        use splat_content_ui::note_template::{SESSION_TITLE, WORLD_TITLE};
         let Some(folder) = &self.folder else {
             return false;
         };
-        let body = "# Session {{number}}: {{title}}\n\n";
-        match create_template(folder, name, body) {
+        let title = if super::world_template(&super::file_safe(name)) {
+            WORLD_TITLE
+        } else {
+            SESSION_TITLE
+        };
+        match create_template(folder, name, &format!("{title}\n\n")) {
             Ok(template) => {
                 self.template_error = None;
                 self.refresh();
@@ -6886,7 +6898,10 @@ impl Sessions {
             return;
         };
         let name = self.templates[index].name.clone();
-        match create_template(folder, &name, &self.templates[index].body) {
+        let Ok(text) = &self.templates[index].body else {
+            return;
+        };
+        match create_template(folder, &name, &text.source) {
             Ok(created) => {
                 self.refresh();
                 self.select_template(&created.name);
@@ -7303,17 +7318,6 @@ impl Sessions {
     }
 }
 
-/// The removal's owner note as it was first seen open, and the draft revision last looked at.
-struct RemovalNote {
-    /// The removed event.
-    id: String,
-    revision: Option<u64>,
-    /// The note's words when the result began, with their revision (layout PR 9b-C), and the
-    /// kept answer of the draft's compare with them: a quiet frame compares two revisions.
-    words: Option<design::memo::Revised<String>>,
-    same: design::text_draft::KeptCompare,
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -7332,19 +7336,21 @@ mod tests {
         let remaining = recording_destination(
             &settings,
             processing::AudioPlan::Remaining { first: 2, total: 3 },
+            true,
         );
         assert!(remaining.contains("parts 2 to 3"));
         assert!(remaining.contains("up to 500 characters of earlier transcript text"));
         assert!(remaining.contains("api.openai.com"));
-        let text_only = recording_destination(&settings, processing::AudioPlan::TranscriptOnly);
+        let text_only =
+            recording_destination(&settings, processing::AudioPlan::TranscriptOnly, true);
         assert!(
             text_only.contains("The audio is not sent again.")
                 && !text_only.contains("api.openai.com")
         );
-        let all = recording_destination(&settings, processing::AudioPlan::All);
+        let all = recording_destination(&settings, processing::AudioPlan::All, true);
         for notice in [all, remaining, text_only] {
             assert!(
-                notice.contains("the raw transcript, any saved clean transcript"),
+                notice.contains("the raw transcript, any saved first pass (unchecked)"),
                 "each plan discloses both possible transcript inputs: {notice}"
             );
         }
@@ -7379,6 +7385,7 @@ mod tests {
                 private.exists() && !first.exists(),
                 "a slow child still owns its WAV"
             );
+            assert_eq!(sessions.recording_status().unwrap().word, "Restarting");
             sessions.selected = Some(other);
             release.send(()).unwrap();
             let waiting = std::time::Instant::now();
@@ -7397,7 +7404,20 @@ mod tests {
                 .expect("Record again starts after the slow child exits");
             assert_eq!(second.session, session);
             assert!(first.exists() && !private.exists());
+            let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
+            sessions.simulate_recorder_health(Health::Stalled);
+            sessions.gv_banner_act(BannerAct::StalledRecord, &ctx, &settings, &book);
             sessions.gv_stop_recording(&ctx);
+            let stopping = sessions.recording_status().unwrap().word;
+            release.send(()).unwrap();
+            while sessions.recording() && waiting.elapsed() < Duration::from_secs(5) {
+                sessions.poll(&ctx, None, &mut book);
+                std::thread::yield_now();
+            }
+            assert!(
+                stopping == "Stopping" && !sessions.recording(),
+                "cancelling a restart finishes only the current clip"
+            );
             assert_eq!(list_recordings(dir.path(), session).len(), 2);
             assert!(list_recordings(dir.path(), other).is_empty());
         }
@@ -7494,14 +7514,18 @@ mod tests {
             fight("b", "Held the bridge, round 1"),
         ];
         book.remove("a");
-        let days = timeline::day_numbers(book.events());
         assert_eq!(
-            removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
         // A same-name fight in another session is not in this plan.
         assert_eq!(
-            removed_event_words(&book, Some(Uuid::new_v4()), &days, "Bridge Ambush", &[]),
+            removed_event_words(
+                &book,
+                Some(Uuid::new_v4()),
+                book.removals().next().unwrap(),
+                &[]
+            ),
             "Deleted “Bridge Ambush” (Round 2 · Paused)."
         );
         // A removal from another session (made on the Timeline page) is not "the other" fight of
@@ -7509,7 +7533,7 @@ mod tests {
         let other = Some(Uuid::new_v4());
         book.events_mut()[0].set_own_session(other);
         assert_eq!(
-            removed_event_words(&book, other, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, other, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused).",
             "iter10-lead-other-session"
         );
@@ -7519,7 +7543,7 @@ mod tests {
         book.events_mut()[1].result.clear();
         book.remove("a");
         assert_eq!(
-            removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” stays."
         );
         // A planned fight of the same name counts too, with its ended run as its result.
@@ -7528,8 +7552,7 @@ mod tests {
             removed_event_words(
                 &book,
                 session,
-                &days,
-                "Bridge Ambush",
+                book.removals().next().unwrap(),
                 &[
                     ("Bridge Ambush".to_owned(), true),
                     ("Shrine".to_owned(), true)
@@ -7537,9 +7560,7 @@ mod tests {
             ),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
-        // iter-23-S FK2: the removal's result and Undo belong to the removed event's session.
-        // With B's note open, A's event goes from Timeline: an edit to B keeps A's Undo, and
-        // Undo brings back A's event and its words together. An edit to A's note ends it.
+        // Neither session note owns the deleted event.
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let note = |id: Uuid, name: &str| {
@@ -7570,27 +7591,11 @@ mod tests {
             ..Default::default()
         };
         book.remove("a");
-        let days = timeline::day_numbers(book.events());
-        let words = removed_event_words(&book, Some(a), &days, "Bridge Ambush", &[]);
+        let words = removed_event_words(&book, Some(a), book.removals().next().unwrap(), &[]);
         assert_eq!(words, "Deleted “Bridge Ambush” (Round 2 · Paused).");
-        sessions.end_removal_on_note_edit(&mut book);
-        // Unchanged polls do not look at the notes or the words again.
-        let scans = sessions.removal_scans;
-        for _ in 0..3 {
-            sessions.end_removal_on_note_edit(&mut book);
-        }
-        assert_eq!(sessions.removal_scans, scans, "unchanged polls do no work");
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("B’s words.\n"));
         draft.edited();
-        sessions.end_removal_on_note_edit(&mut book);
-        assert_eq!(
-            sessions.removal_scans,
-            scans + 1,
-            "an edit is looked at once"
-        );
-        sessions.end_removal_on_note_edit(&mut book);
-        assert_eq!(sessions.removal_scans, scans + 1);
         assert_eq!(
             book.removed(),
             Some("Bridge Ambush"),
@@ -7605,9 +7610,7 @@ mod tests {
         assert_eq!(book.events()[0].own_session(), Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
-        sessions.end_removal_on_note_edit(&mut book);
         sessions.draft = Some(Draft::open(&note_a.path, note_a.id).unwrap());
-        sessions.end_removal_on_note_edit(&mut book);
         assert_eq!(
             book.removed(),
             Some("Bridge Ambush"),
@@ -7616,11 +7619,11 @@ mod tests {
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("[[Bridge Ambush]]\n"));
         draft.edited();
-        sessions.end_removal_on_note_edit(&mut book);
-        assert!(book.removed().is_none(), "an edit to A ends it");
+
         assert!(
             crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .is_none()
+                .is_some(),
+            "editing the session note keeps the event’s Undo"
         );
     }
 
@@ -8480,7 +8483,7 @@ mod tests {
     }
 
     #[test]
-    fn link_update_undo_expires_on_navigation_note_edits_and_event_edits() {
+    fn link_update_checks_only_the_written_note_on_undo() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
@@ -8498,36 +8501,42 @@ mod tests {
         let original = fs::read(&note.path).unwrap();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
-        let mut sessions = Sessions {
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            ..Default::default()
-        };
         // A link update holds no Undo without a note it wrote (`kept::LinkWrites`).
         assert!(kept::LinkWrites::new(Vec::new()).is_none());
-        for edit in 0..3 {
-            fs::write(&note.path, &original).unwrap();
-            let draft = Draft::open(&note.path, note.id).unwrap();
-            let updated = updated_event_links(&draft.body, &book).0;
-            sessions.update_event_link_notes(
-                vec![(draft, updated)],
-                "Rest at the mill".into(),
-                &book,
-            );
-            sessions.expire_event_link_undo(true, &book);
-            assert_eq!(sessions.link_writes(), Some(1));
-            match edit {
-                0 => sessions.expire_event_link_undo(false, &book),
-                1 => {
-                    fs::write(&note.path, "Changed outside Splat.").unwrap();
-                    sessions.expire_event_link_undo(true, &book);
-                }
-                _ => {
-                    book.add(Kind::Day, None);
-                    sessions.expire_event_link_undo(true, &book);
-                }
-            }
-            assert!(sessions.link_update().is_none(), "edit {edit}");
+        let mut sessions = Sessions {
+            notes: crate::design::memo::Revised::new(
+                std::iter::once(note.clone())
+                    .chain((2..=1500).map(|number| Note {
+                        id: Uuid::new_v4(),
+                        path: dir.path().join(format!("{number}.md")),
+                        number,
+                        ..note.clone()
+                    }))
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+        let draft = Draft::open(&note.path, note.id).unwrap();
+        let updated = updated_event_links(&draft.body, &book).0;
+        sessions.update_event_link_notes(vec![(draft, updated)], "Rest at the mill".into());
+        book.add(Kind::Day, None);
+        super::NOTE_READS.set(0);
+        for _ in 0..5 {
+            let frame = design::outcome::PaneFrame::new();
+            let _line = sessions.event_link_line(&frame, ());
+            let _problem = sessions.event_link_problem();
+            let _offer = sessions.shown_link_offer(&book, &id);
         }
+        let draws = super::NOTE_READS.get();
+        sessions.undo_links();
+        assert_eq!(
+            (
+                draws,
+                super::NOTE_READS.get(),
+                fs::read(&note.path).unwrap()
+            ),
+            (0, 1, original)
+        );
     }
 
     #[test]
@@ -8579,7 +8588,7 @@ mod tests {
             .collect();
         let title = || "Rest at the mill".to_owned();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         assert_eq!(sessions.link_writes(), Some(2));
         for note in &notes {
             let saved = fs::read_to_string(&note.path).unwrap();
@@ -8598,7 +8607,7 @@ mod tests {
             fs::read_to_string(&notes[0].path).unwrap()
         );
         fs::write(&notes[0].path, &outside).unwrap();
-        sessions.update_event_link_notes(vec![(draft, updated)], title(), &book);
+        sessions.update_event_link_notes(vec![(draft, updated)], title());
         assert_eq!(fs::read_to_string(&notes[0].path).unwrap(), outside);
         assert_eq!(sessions.link_writes(), None);
         // Review of PR 255, item 4: a blocked second target stops the whole update. First the
@@ -8619,7 +8628,7 @@ mod tests {
         // The first write was published even if its folder could not be
         // confirmed. Keep the warning and the exact Undo for every publication.
         splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.update_event_link_notes(prepare(), title(), &book);
+        sessions.update_event_link_notes(prepare(), title());
         splat_campaign::file_batch::fail_folder_sync(false);
         let receipt = (
             sessions.link_writes(),
@@ -8640,7 +8649,7 @@ mod tests {
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
@@ -8657,7 +8666,7 @@ mod tests {
         );
         fs::write(&notes[1].path, &outside).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         assert_eq!(fs::read(&notes[0].path).unwrap(), original[0]);
         assert_eq!(fs::read_to_string(&notes[1].path).unwrap(), outside);
         assert!(blocked(&sessions));
@@ -8702,12 +8711,12 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         let a_written = fs::read_to_string(&note_a).unwrap();
         assert!(a_written.contains("|Rest at the mill]]"));
-        sessions.expire_event_link_undo(false, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         let problem = sessions.event_link_problem().unwrap_or_default().to_owned();
         let a_name = note_a.file_name().unwrap().to_string_lossy().into_owned();
@@ -8717,8 +8726,8 @@ mod tests {
         sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         super::NOTE_READS.with(|reads| reads.set(0));
-        sessions.expire_event_link_undo(false, &book);
-        sessions.expire_event_link_undo(false, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
@@ -8761,7 +8770,7 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         let left = temporary_files();
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -8776,7 +8785,7 @@ mod tests {
         // Re-check 3: the retry writes B. The old "only A" warning ends, and Undo now puts back
         // only B; A keeps its links.
         let a_linked = fs::read(&note_a).unwrap();
-        sessions.update_event_link_notes(vec![open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_b)], title());
         assert!(
             sessions.event_link_problem().is_none(),
             "{:?}",
@@ -8787,7 +8796,7 @@ mod tests {
                 .unwrap()
                 .contains("|Rest at the mill]]")
         );
-        sessions.expire_event_link_undo(true, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         assert_eq!(sessions.undo_links(), None);
         assert_eq!(fs::read(&note_b).unwrap(), original[1]);
@@ -8812,8 +8821,8 @@ mod tests {
             ..Default::default()
         };
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
-        sessions.accept_event_link_offer(offer, &book);
-        sessions.expire_event_link_undo(true, &book);
+        sessions.accept_event_link_offer(offer);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(2));
         let owner = sessions.page();
         let result = sessions.link_updates.get(&owner).unwrap();
@@ -8828,7 +8837,7 @@ mod tests {
             .link_updates
             .get(&owner)
             .and_then(|shown| shown.refusal().cloned());
-        sessions.expire_event_link_undo(true, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(left, Vec::<String>::new());
         assert_eq!(fs::read(&note_a).unwrap(), original[0], "A is put back");
@@ -8881,7 +8890,7 @@ mod tests {
         let offer = sessions
             .event_link_offer(&book, &id)
             .expect("new link offer");
-        sessions.accept_event_link_offer(offer, &book);
+        sessions.accept_event_link_offer(offer);
         sessions.undo_event_link_update(stale_ticket);
         assert_eq!(
             fs::read(&note_b).unwrap(),
@@ -8902,7 +8911,7 @@ mod tests {
         fs::write(&note_a, &original[0]).unwrap();
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         assert_eq!(sessions.link_writes(), Some(2));
         sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());
@@ -9275,6 +9284,22 @@ mod tests {
         let rendered = crate::world::with_links(&raw, &Default::default());
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
+
+        let body = "## Ambush\n\n## Ambush\n\nWait at the ford.\n";
+        let excerpt = crate::lookup::panel_view::Excerpt {
+            text: words_to_read(body).into(),
+            at: "## ".len(),
+        };
+        assert_eq!(
+            excerpt_source(body, &excerpt),
+            body.rfind("Ambush"),
+            "the jump skips the empty heading with the same name"
+        );
+        assert_eq!(
+            excerpt_source("## Ambush\n\nA new plan.\n", &excerpt),
+            None,
+            "a changed passage cannot receive the old jump"
+        );
     }
 
     /// W14's one test for the session being played. Its callers are the Log stamp
@@ -9365,6 +9390,17 @@ mod tests {
             assert_eq!(sessions.played_session(), expected, "{case}");
             sessions.party_bar = None;
             if current.is_some() && played {
+                // Start with a cold index. Repeated draws share the first lookup.
+                sessions.ids.forget();
+                let scans = NOTE_SCANS.get();
+                for _ in 0..3 {
+                    assert_eq!(sessions.current_link(), link, "{case}: repeated Log stamp");
+                }
+                assert_eq!(
+                    NOTE_SCANS.get() - scans,
+                    1,
+                    "{case}: repeated Log stamps share one session index"
+                );
                 sessions.run_open = false;
                 sessions.follow_fight(&Book::default());
                 sessions.gv_stop_recording(&StateContext::new());

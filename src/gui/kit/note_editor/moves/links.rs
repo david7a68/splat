@@ -23,11 +23,12 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{
-    BEST, Made, MadeFile, MadeKind, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
+    BEST, Made, MadeFile, MadeKind, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction,
+    NpcCard,
 };
 use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
-use crate::gui::kit::tooltip;
+use crate::gui::kit::{self, tooltip};
 use crate::gui::theme::{self, S, Type, XS, colors};
 use crate::world::{BUILTINS, UnmakeError, WorldDefinition, WorldType};
 use gpui::{
@@ -234,6 +235,33 @@ fn starts_command(words: &str, caret: usize) -> bool {
     before.next() == Some('/') && before.next().is_none_or(char::is_whitespace)
 }
 
+/// The pending slash command immediately before this point.
+fn name_command(before: &str) -> Option<(usize, &str)> {
+    let (_, typed) = before.rsplit('\n').next()?.rsplit_once('/')?;
+    let start = before.len() - typed.len() - 1;
+    (!typed.is_empty() && starts_command(before, start + 1)).then_some((start, typed))
+}
+
+/// A menu choice has no caret. Only replace a single unambiguous command at
+/// a line end. Otherwise offer the name for copying and leave all words alone.
+fn saved_command(words: &str, definition: &'static WorldDefinition) -> Option<Range<usize>> {
+    let mut end = 0;
+    let mut found = None;
+    for line in words.split_inclusive('\n') {
+        end += line.len();
+        let to = end - (line.len() - line.trim_end().len());
+        if let Some((start, typed)) = name_command(&words[..to])
+            && Command::Create(definition).matches(typed)
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(start..to);
+        }
+    }
+    found
+}
+
 /// A partial link may already have a heading, a block id or a label.
 fn link_words(typed: &str) -> Option<&str> {
     (!typed.contains(['\n', '\r'])
@@ -316,6 +344,7 @@ impl PickerSource<LinkView> for Rows {
     }
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
+        view.found.set((0, 0));
         match view.mode {
             Mode::Types => {
                 let builtin = BUILTINS
@@ -336,13 +365,10 @@ impl PickerSource<LinkView> for Rows {
                     choices,
                 }
             }
-            Mode::Create(_) => {
-                view.found.set((0, 0));
-                Found::Notes {
-                    hits: Vec::new(),
-                    query: words.to_owned(),
-                }
-            }
+            Mode::Create(_) => Found::Notes {
+                hits: Vec::new(),
+                query: words.to_owned(),
+            },
             Mode::Commands(block) => Found::Commands(
                 commands(words, block)
                     .into_iter()
@@ -472,7 +498,14 @@ impl PickerSource<LinkView> for Rows {
                     key: LinkKey::Command(command),
                     words: command.word().into(),
                     detail: Some(Detail::Words(
-                        if command == Command::GenerateNpc && view.held_npc().is_some() {
+                        if let Command::Create(definition) = command
+                            && let Some(name) = view
+                                .links
+                                .as_ref()
+                                .and_then(|links| links.entry_name(definition.kind(), ""))
+                        {
+                            format!("Continue “{name}”").into()
+                        } else if command == Command::GenerateNpc && view.held_npc().is_some() {
                             "Continue the NPC draft".into()
                         } else if matches!(command, Command::Table(_)) && found.len() > 1 {
                             "3 × 3 · Set size with /4x3".into()
@@ -554,6 +587,7 @@ enum Stage {
     Create {
         definition: &'static WorldDefinition,
         summary: String,
+        task: String,
     },
     /// `[[` and the words typed after it (`Open::range`): they find notes.
     Link,
@@ -612,6 +646,10 @@ struct Open {
     /// The search field takes the keyboard on its first draw (Ctrl+K).
     focus_field: bool,
     picker: Picker,
+}
+
+fn name_changed(error: &mut Option<String>) {
+    error.take_if(|reason| crate::world::entry_name_error(reason));
 }
 
 impl Drop for Open {
@@ -708,6 +746,10 @@ enum MadeStage {
         warning: Option<String>,
     },
     Ended(String),
+    Retained {
+        reason: String,
+        path: std::path::PathBuf,
+    },
 }
 
 impl Links {
@@ -725,12 +767,15 @@ impl Links {
                 && !undo.follow(now)
             {
                 let name = &undo.target.name;
-                line.stage = MadeStage::Ended(match &undo.target.kind {
-                    MadeKind::Note => undo.target.kind.words_changed(name),
-                    MadeKind::Image { folder } => {
-                        format!("The embed changed or was removed. “{name}” stays in {folder}.")
-                    }
-                });
+                line.stage = match &undo.target.kind {
+                    MadeKind::Note => MadeStage::Ended(undo.target.kind.words_changed(name)),
+                    MadeKind::Image { folder, path } => MadeStage::Retained {
+                        reason: format!(
+                            "The embed changed or was removed. “{name}” stays in {folder}."
+                        ),
+                        path: path.clone(),
+                    },
+                };
             }
         }
     }
@@ -861,15 +906,67 @@ impl NoteState {
         self.links_open(stage, range, context, cx);
     }
 
+    pub(super) fn resume_name(
+        &mut self,
+        words: &str,
+        place: NamePlace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.note.composing(window, cx) || self.note.read().source() != words {
+            return false;
+        }
+        match place {
+            NamePlace::Storyline(task) => {
+                self.note
+                    .program(window, cx, |model| model.jump_to(task.range.start));
+                self.note.reveal_caret(cx);
+                self.story_title(words, task, cx)
+            }
+            NamePlace::Command(definition) => {
+                let Some(range) = saved_command(words, definition) else {
+                    return false;
+                };
+                let model = self.note.read();
+                let Some(context) = model.link_context_for(&range) else {
+                    return false;
+                };
+                if model.link_around(range.clone()).is_some() {
+                    return false;
+                }
+                self.note
+                    .program(window, cx, |model| model.jump_to(range.end));
+                self.note.reveal_caret(cx);
+                let model = self.note.read();
+                if model.source() != words || !model.window().holds(range.start) {
+                    return false;
+                }
+                let range = model.stamp(model.byte(range.start)..model.byte(range.end));
+                self.links_open(
+                    Stage::Create {
+                        definition,
+                        summary: String::new(),
+                        task: String::new(),
+                    },
+                    range,
+                    context,
+                    cx,
+                );
+                true
+            }
+        }
+    }
+
     /// Promote exactly the task words the planner saw. The editor keeps the range
     /// stamped while the title field is open, just like a new note made via Ctrl+K.
     pub(super) fn story_title(
         &mut self,
         words: &str,
-        task: Range<usize>,
+        task: crate::sessions::StoryTask,
         cx: &mut Context<Self>,
     ) -> bool {
         let model = self.note.read();
+        let crate::sessions::StoryTask { range: task, owner } = task;
         if model.source() != words || model.link_context(task.start) != Some(LinkContext::Prose) {
             return false;
         }
@@ -878,12 +975,49 @@ impl NoteState {
             Stage::Create {
                 definition: &WorldDefinition::STORYLINE,
                 summary: slice(words, task).to_owned(),
+                task: owner,
             },
             range,
             LinkContext::Prose,
             cx,
         );
         true
+    }
+
+    /// An explicit Link or Ctrl+K can resume a dismissed picker. Only the text up
+    /// to this caret belongs to it. Never resume inside an existing link.
+    fn resume_picker(&mut self, caret: usize, cx: &mut Context<Self>) -> Option<()> {
+        let model = self.note.read();
+        let before = &model.source()[..caret];
+        let line = before.rsplit('\n').next()?;
+        let (stage, start) = if let Some((_, typed)) = line.rsplit_once("[[")
+            && link_words(typed).is_some()
+            && !typed.contains(['[', ']'])
+        {
+            (Stage::Link, before.len() - typed.len() - 2)
+        } else {
+            let (start, typed) = name_command(before)?;
+            let links = self.links_source(cx)?;
+            let mut drafts = BUILTINS.iter().filter(|definition| {
+                Command::Create(definition).matches(typed)
+                    && links.entry_name(definition.kind(), "").is_some()
+            });
+            let definition = drafts.next()?;
+            let stage = if drafts.next().is_some() {
+                Stage::Command(false)
+            } else {
+                Stage::Create {
+                    definition,
+                    summary: String::new(),
+                    task: String::new(),
+                }
+            };
+            (stage, start)
+        };
+        let context = model.link_context_for(&(start..caret))?;
+        let range = model.stamp(model.byte(start)..model.byte(caret));
+        self.links_open(stage, range, context, cx);
+        Some(())
     }
 
     /// A click on a warning and Change link start from the same link. Bring
@@ -941,18 +1075,23 @@ impl NoteState {
         }
     }
 
-    /// Ctrl+K changes a link at the caret or links a selection. In plain
-    /// text with no selection the shortcut opens Lookup.
+    /// Ctrl+K changes an existing link, resumes an unfinished link or command,
+    /// or links a selection. At an ordinary caret it opens Lookup.
     /// The explicit Link button also accepts a caret. Its field holds the query
     /// until a choice, so cancelling leaves the draft and its history intact.
     pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
         if let Some(selection) = model.selection()
             && selection.range().is_empty()
-            && model.link_around(selection.range()).is_some()
         {
-            return self.choose_destination(selection.head.get(), cx);
+            if model.link_around(selection.range()).is_some() {
+                return self.choose_destination(selection.head.get(), cx);
+            }
+            if self.resume_picker(selection.head.get(), cx).is_some() {
+                return true;
+            }
         }
+        let model = self.note.read();
         let Some((chosen, context)) = link_choice(model, at_caret) else {
             if !at_caret && model.selection().is_some_and(|s| !s.range().is_empty()) {
                 self.links_state.refused = Some(LINK_SELECTION.to_owned());
@@ -1022,6 +1161,16 @@ impl NoteState {
             focus: cx.focus_handle(),
         };
         let list = self.links_list(&stage, picker.clone(), cx);
+        if let Stage::Create {
+            definition, task, ..
+        } = &stage
+            && let Some(list) = &list
+            && let Some(name) = self
+                .links_source(cx)
+                .and_then(|links| links.entry_name(definition.kind(), task))
+        {
+            list.set_words(&name, cx);
+        }
         let place = matches!(stage, Stage::Create { .. } | Stage::Types { .. }).then(|| {
             let repair =
                 self.links_state.open.as_ref().is_some_and(|open| {
@@ -1206,6 +1355,9 @@ impl NoteState {
         if matches!(open.stage, Stage::Link | Stage::Command(_))
             && let Some(list) = &open.list
         {
+            if open.error.is_some() && list.words(cx) != typed {
+                name_changed(&mut open.error);
+            }
             list.set_words(&typed, cx);
         }
         // A picker that lists notes asks for the indexes it reads, after this update (a check
@@ -1319,10 +1471,16 @@ impl NoteState {
                 }
             }
             Pick::Create(name) => {
+                // The hosted picker reset its rows when it handed off the choice.
+                // A refusal must leave the name available for correction.
+                if let Some(list) = &open.list {
+                    list.set_words(&name, cx);
+                }
                 let made = match &open.stage {
                     Stage::Create {
                         definition,
                         summary,
+                        ..
                     } => Made::Entry {
                         kind: definition.kind(),
                         name,
@@ -1342,6 +1500,7 @@ impl NoteState {
                     Stage::Create {
                         definition,
                         summary: String::new(),
+                        task: String::new(),
                     },
                     range,
                     cx,
@@ -1444,6 +1603,12 @@ impl NoteState {
         let Some(open) = self.links_state.open.as_ref() else {
             return;
         };
+        let title = match &open.stage {
+            Stage::Create {
+                definition, task, ..
+            } => Some((definition.kind(), task.clone())),
+            _ => None,
+        };
         let saved = match (&made, &open.stage) {
             (Made::Npc(_), Stage::Npc(Ok(card))) => Some(card.id),
             _ => None,
@@ -1478,6 +1643,13 @@ impl NoteState {
         {
             new.link = slice(self.note.read().source(), range).to_owned();
         }
+        // A storyline supplements the task. Keep its original links, and let
+        // the same stamped edit undo both the link and its separator.
+        if let Stage::Create { summary, .. } = &open.stage
+            && !summary.is_empty()
+        {
+            new.link = format!("{summary} {}", new.link);
+        }
         // Resume needs no typed /gen prefix. At the end of a word or sentence,
         // save its separator in the same edit as the link so Undo takes back both.
         if saved.is_some()
@@ -1500,6 +1672,9 @@ impl NoteState {
         };
         match links.make(&new, cx) {
             Ok(made) => {
+                if let Some((kind, task)) = title {
+                    links.set_entry_name(kind, &task, "");
+                }
                 self.remember_link(range.end);
                 if let Some(id) = saved {
                     links.npc_action(NpcAction::Saved(id));
@@ -1532,6 +1707,9 @@ impl NoteState {
                 let back = model.stamp(model.byte(written)..model.byte(end));
                 if let Some(open) = &mut self.links_state.open {
                     open.range = back;
+                    // The provisional write gave the note focus. Return it to the field
+                    // so correcting the name cannot overwrite the original selection.
+                    open.focus_field = true;
                 }
                 self.links_error(error, cx);
             }
@@ -2020,13 +2198,7 @@ impl NoteState {
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
             npc.draft.borrow_mut().edit().rename(words);
-            if open
-                .error
-                .as_deref()
-                .is_some_and(crate::world::entry_name_error)
-            {
-                open.error = None;
-            }
+            name_changed(&mut open.error);
             cx.notify();
         }
     }
@@ -2286,20 +2458,29 @@ pub(super) fn made_lines(
         let serial = line.serial;
         let (undo, warning) = match &line.stage {
             MadeStage::Linked { undo, warning } => (undo, warning),
-            MadeStage::Ended(reason) => {
+            MadeStage::Ended(reason) | MadeStage::Retained { reason, .. } => {
                 let dismisses = state.clone();
-                return kit::Message::new(kit::Tone::Warning, reason.clone())
-                    .small()
-                    .dismiss(
-                        kit::IconButton::new(
-                            child(format!("made-dismiss-{serial}")),
-                            crate::gui::icons::CLOSE,
-                            "Dismiss",
-                        )
-                        .on_click(move |_, _, cx| {
-                            dismisses.update(cx, |state, cx| state.links_dismiss_made(serial, cx));
-                        }),
+                let mut message = kit::Message::new(kit::Tone::Warning, reason.clone());
+                if let MadeStage::Retained { path, .. } = &line.stage
+                    && let Some(url) = path.parent().and_then(crate::design::outcome::file_url)
+                {
+                    message = message.action(
+                        kit::Button::quiet(child(format!("made-files-{serial}")), "Show files")
+                            .density(theme::Density::Read)
+                            .hint(path.display().to_string())
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
                     );
+                }
+                return message.small().dismiss(
+                    kit::IconButton::new(
+                        child(format!("made-dismiss-{serial}")),
+                        crate::gui::icons::CLOSE,
+                        "Dismiss",
+                    )
+                    .on_click(move |_, _, cx| {
+                        dismisses.update(cx, |state, cx| state.links_dismiss_made(serial, cx));
+                    }),
+                );
             }
         };
         let name = &undo.target.name;
@@ -2349,6 +2530,7 @@ pub(super) fn made_lines(
 pub(super) fn layer(
     state: &Entity<NoteState>,
     id: &ElementId,
+    short: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -2403,13 +2585,35 @@ pub(super) fn layer(
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
-        let prompt = match state.read(cx).links_state.open.as_ref().map(|o| &o.stage) {
-            Some(Stage::Types { .. }) => "Find a type",
-            Some(Stage::Selection { changing: true, .. }) => "Choose existing",
-            Some(Stage::Create { definition, .. }) => definition.prompt,
-            _ => "Find a note",
+        let (prompt, search) = match state.read(cx).links_state.open.as_ref().map(|o| &o.stage) {
+            Some(Stage::Create { definition, .. }) => (definition.prompt, false),
+            Some(Stage::Types { .. }) => ("Find a type", true),
+            Some(Stage::Selection { changing: true, .. }) => ("Choose existing", true),
+            _ => ("Find a note", true),
         };
-        column = column.child(list.field(prompt, focus, cx));
+        let picker = shown.picker.clone();
+        column = column.child(list.hosted_field(
+            prompt,
+            focus,
+            search,
+            move |words, cx| {
+                picker.update(cx, |state, cx| {
+                    let links = state.links_source(cx);
+                    if let Some(open) = &mut state.links_state.open {
+                        if let Stage::Create {
+                            definition, task, ..
+                        } = &open.stage
+                            && let Some(links) = links
+                        {
+                            links.set_entry_name(definition.kind(), task, words);
+                        }
+                        name_changed(&mut open.error);
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        ));
     }
     let place = state
         .read(cx)
@@ -2526,6 +2730,7 @@ pub(super) fn layer(
                     .children(crate::gui::kit::npc_card::npc_parts(
                         (child("npc-name"), child("npc-reroll")),
                         npc,
+                        &destination,
                         move |words: &str, _: &mut Window, cx: &mut App| {
                             names.update(cx, |state, cx| state.links_rename(words, cx));
                         },
@@ -2550,6 +2755,12 @@ pub(super) fn layer(
                             })
                         },
                     ))
+                    // The card's actions stay put while its fields scroll.
+                    .map(|fields| {
+                        kit::v_flex()
+                            .gap(XS)
+                            .child(kit::scroll_column(child("npc-fields"), fields).fit())
+                    })
                     .child(crate::gui::kit::npc_card::controls(
                         &destination,
                         crate::gui::kit::npc_card::actions(
@@ -2629,7 +2840,13 @@ pub(super) fn layer(
             .child(crate::gui::kit::Message::new(crate::gui::kit::Tone::Error, error).small());
     }
     let (closes, escapes) = (shown.picker.clone(), shown.picker.clone());
-    let layer = crate::gui::kit::raised()
+    let width = if creating || matches!(shown.npc, Some(Ok(_))) {
+        theme::FORM_WIDTH
+    } else {
+        WIDTH
+    };
+    let padding = if commands { theme::FOCUS_WIDTH } else { S };
+    let layer = kit::raised()
         .id(child("links"))
         .when(matches!(shown.npc, Some(Ok(_))), |layer| {
             let saves = shown.picker.clone();
@@ -2645,13 +2862,10 @@ pub(super) fn layer(
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default();
         })
-        .w(if creating || matches!(shown.npc, Some(Ok(_))) {
-            theme::FORM_WIDTH
-        } else {
-            WIDTH
-        })
+        .flex()
+        .flex_col()
         .px(S)
-        .py(if commands { theme::FOCUS_WIDTH } else { S })
+        .py(padding)
         // Escape in the Place picker belongs to that picker first. Otherwise close
         // this layer and give the note the keyboard back.
         .capture_key_down(move |event, window, cx| {
@@ -2663,7 +2877,7 @@ pub(super) fn layer(
                 cx.stop_propagation();
             }
         })
-        .child(column)
+        .child(column.min_h_0())
         // A press outside closes it and does nothing else (the kit's one path for every layer);
         // what was typed stays as it is.
         .child(crate::gui::kit::menu::dismiss_outside(move |_, cx| {
@@ -2673,28 +2887,37 @@ pub(super) fn layer(
         // (`menu::frame`): the keyboard never leaves the note from the NPC card, so the card stays
         // until Save NPC, Discard, Escape or a press outside.
         .focus_trap(child("links-trap"), &shown.picker.focus);
-    let layer = crate::gui::kit::target(layer, "Link picker");
-    // Its rows lie on the raised surface (`kit::surface`).
-    let layer = crate::gui::kit::surface::raised(layer);
-    Some(match anchor {
-        Some(place) => gpui::deferred(
-            gpui::anchored()
-                .attach(place, gpui::Anchor::BottomLeft)
-                .anchor(gpui::Anchor::TopLeft)
-                .offset(gpui::point(px(0.0), XS))
-                // Ctrl+F finds only in the open layer (`kit::find`).
-                .child(crate::gui::kit::find::layer_start())
-                .child(layer),
-        )
-        .with_priority(1)
-        .into_any_element(),
-        None => div()
-            .absolute()
-            .top(px(Type::Prose.line()))
-            .left(px(0.0))
-            .child(layer)
-            .into_any_element(),
-    })
+    let viewport = state.read(cx).scroll.clone();
+    // Keep a page of commands under the slash when it fits. The extra
+    // compact row can scroll instead of moving the menu above the line.
+    let below = anchor.map(|at| viewport.bounds().bottom() - at.bottom() - XS);
+    Some(kit::layer::at_line(
+        &child("links"),
+        anchor,
+        viewport,
+        short,
+        move |widest, tallest| {
+            let frame = (padding + theme::HAIRLINE_WIDTH + theme::FOCUS_WIDTH) * 2.;
+            let tallest = if commands {
+                let page = frame + theme::MIN_TARGET * kit::picker::PAGE as f32;
+                let limit = below.filter(|space| *space >= page).unwrap_or(tallest);
+                whole_rows(limit.min(tallest), frame, theme::MIN_TARGET)
+            } else if creating {
+                let fields = theme::CONTROL_HEIGHT + theme::Density::Read.control() + XS * 2.;
+                whole_rows(tallest, frame + fields, theme::Density::Glance.row())
+            } else {
+                tallest
+            };
+            let layer = layer.w(width.min(widest)).max_h(tallest);
+            let layer = kit::target(layer, "Link picker");
+            kit::surface::raised(layer).into_any_element()
+        },
+    ))
+}
+
+fn whole_rows(limit: gpui::Pixels, fixed: gpui::Pixels, row: gpui::Pixels) -> gpui::Pixels {
+    let rows = ((limit - fixed) / row).floor().max(1.);
+    limit.min(fixed + row * rows)
 }
 
 #[cfg(test)]

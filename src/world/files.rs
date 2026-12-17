@@ -262,7 +262,10 @@ impl Plan {
                     .read_as_seen(&note.path)?
                     .filter(|text| crate::lookup::text_hash(text) == note.seen)
                     .ok_or_else(|| note.changed())?;
-                Self::Delete(text, target.check(campaign, Some(&fresh))?)
+                Self::Delete(
+                    text,
+                    Checked::removing(target, campaign, Some(&fresh), None, None)?,
+                )
             }
             Action::Restore(..) => unreachable!(),
         };
@@ -413,6 +416,18 @@ impl Files {
         };
     }
 
+    pub fn show_links(&mut self, campaign: Uuid, offset: usize) {
+        if let Some((id, fault)) = &mut self.error
+            && *id == campaign
+            && let Some(links) = &fault.links
+            && links
+                .get(..offset)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('\n'))
+        {
+            fault.offset = offset;
+        }
+    }
+
     pub fn error(&self, campaign: Uuid) -> Option<&str> {
         self.error
             .as_ref()
@@ -553,10 +568,33 @@ impl Files {
         {
             let mut message = FaultMessage::new(&ReaderFault::Action(fault.reason.clone()));
             if let Some(links) = &fault.links {
-                message = message.choice(Choice::new(
-                    MessageChoice::Choice("Copy file list"),
-                    FooterAct::CopyLinkingFiles(links.clone()),
-                ));
+                // Keep long lists out of the footer. A byte cursor reaches the
+                // next paths without scanning the earlier pages again.
+                let mut next = fault.offset;
+                for path in links[fault.offset..].lines().take(3) {
+                    next += path.len() + 1;
+                    if let Some(at) = index.at_path(path) {
+                        let item = &index.items[at];
+                        if item.entry.path == path && index.position(item.entry.id) == Some(at) {
+                            message = message.choice(Choice::named(
+                                crate::choice!("Open {}", path),
+                                FooterAct::OpenLinkingFile(item.entry.id),
+                            ));
+                        }
+                    }
+                }
+                if next < links.len() || fault.offset > 0 {
+                    message = message.choice(Choice::new(
+                        MessageChoice::Choice("More files"),
+                        FooterAct::MoreLinkingFiles(if next < links.len() { next } else { 0 }),
+                    ));
+                }
+                if links.contains('\n') {
+                    message = message.choice(Choice::new(
+                        MessageChoice::Choice("Copy file list"),
+                        FooterAct::CopyLinkingFiles(links.clone()),
+                    ));
+                }
             }
             messages.outcome(message);
         }

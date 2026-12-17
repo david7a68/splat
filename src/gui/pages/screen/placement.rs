@@ -56,14 +56,28 @@ impl Zone {
         grid: &screen::Grid,
         kind: &Kind,
     ) -> Option<screen::TabId> {
-        let (Side::Tab, Kind::Entry(pin)) = (self.side, kind) else {
+        if self.side != Side::Tab {
             return None;
+        }
+        let tabs = self.tile(grid)?.tabs();
+        let tab = match kind {
+            Kind::Entry(pin) => {
+                let index = root.app.lookup.index()?;
+                let Resolved::One(one) = pin.entry.resolve(&index) else {
+                    return None;
+                };
+                tabs.entry(&index, one)?
+            }
+            Kind::Section(section) => {
+                use crate::sessions::HeadingKey;
+                let heading = HeadingKey::of(&section.heading);
+                tabs.as_slice().iter().find(|tab| matches!(tab.kind(),
+                    Kind::Section(other) if other.target == section.target && HeadingKey::of(&other.heading) == heading
+                ))?
+            }
+            _ => return None,
         };
-        let index = root.app.lookup.index()?;
-        let Resolved::One(one) = pin.entry.resolve(&index) else {
-            return None;
-        };
-        Some(self.tile(grid)?.tabs().entry(&index, one)?.id().clone())
+        Some(tab.id().clone())
     }
 
     fn centre(&self, map: &Map) -> (i64, i64) {
@@ -376,6 +390,37 @@ pub(crate) fn pin_button(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     Some(pin_controls(root, id, element, cx)?.0)
+}
+
+/// Keep both choices reachable when Lookup jumps past the note's title.
+/// A section uses the same target as dragging that result.
+pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+    let file = root.app.lookup.reading_section()?;
+    let heading = file.heading.as_ref()?;
+    let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
+    let section = kit::Button::quiet("lookup-pin-section", "Pin section…")
+        .density(Density::Read)
+        .hint(format!("Pin “{heading}” to the DM screen"))
+        .blocked(
+            root.app
+                .screen
+                .screen()
+                .is_err()
+                .then_some("Fix DM screen.json before pinning."),
+        )
+        .on_click(cx.listener(move |root, _, window, cx| {
+            if root.app.lookup.reading_section().as_ref() == Some(&file)
+                && let Some(kind) = dragged(root, &file)
+            {
+                open(root, kind, window, cx);
+            }
+        }));
+    Some(
+        kit::wrapping_row()
+            .gap(XS)
+            .child(kit::button::flush_line([section]))
+            .child(whole),
+    )
 }
 
 /// The compact menu and the drag source apply the same checks to the same file.

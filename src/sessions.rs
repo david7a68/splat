@@ -185,7 +185,7 @@ pub struct NewNote<'a> {
 /// Fill a template's placeholders (`note_template::fill`, with a session's `{{number}}` and
 /// `{{campaign}}`). An unknown one stays, in case it belongs to Obsidian.
 pub fn fill_template(new: &NewNote<'_>) -> String {
-    use splat_content_ui::note_template::{Date, Values, fill};
+    use splat_content_ui::note_template::{Date, SESSION_TITLE, Values, fill};
     let own = [
         ("number", new.number.to_string()),
         ("campaign", new.campaign.to_owned()),
@@ -196,7 +196,7 @@ pub fn fill_template(new: &NewNote<'_>) -> String {
         && let Some(first) = headings(&template).as_slice().first()
     {
         let line = &template[first.lines.clone()];
-        if line.trim_end() == "# Session {{number}}: {{title}}" {
+        if line.trim_end() == SESSION_TITLE {
             let start = first.lines.start + "# Session {{number}}".len();
             template.replace_range(start..first.lines.start + line.trim_end().len(), "");
         }
@@ -829,14 +829,61 @@ pub struct Template {
     pub name: String,
     /// None for a built-in template, which is read-only until customized.
     pub path: Option<PathBuf>,
-    pub body: String,
+    pub body: Result<TemplateText, String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TemplateText {
+    pub source: String,
+    pub preview: String,
+}
+
+impl TemplateText {
+    /// Read headings once, when the folder changes. The form and the new
+    /// note use the same rule for choosing an empty section.
+    fn new(source: String) -> Self {
+        let body = body_of(&source);
+        let found = headings(body);
+        let start = after_title(&found, |text| text.contains("{{title}}"));
+        let prompt = first_prompt(&found, start);
+        let mut sections = found.iter().filter(|h| h.lines.start >= start);
+        let mut names = sections
+            .by_ref()
+            .take(3)
+            .map(|h| h.words.as_str())
+            .collect::<Vec<_>>();
+        if sections.next().is_some() {
+            names.push("…");
+        }
+        let mut preview = if names.len() == 1 && prompt.is_some() {
+            String::new()
+        } else {
+            names.join(" · ")
+        };
+        if !preview.is_empty() {
+            preview.push('\n');
+        }
+        if let Some(heading) = prompt.and_then(|range| found.starting_at(range.start)) {
+            preview.push_str(&format!(
+                "Start under “{}”",
+                found.as_slice()[heading].words
+            ));
+        } else if body[start..].trim().is_empty() {
+            preview.push_str("Start at the end of the note");
+        } else {
+            preview.push_str("Start at the first line of text");
+        }
+        Self { source, preview }
+    }
 }
 
 /// A copy of a template copies its words: counted in tests (layout PR 9b-C), so a frame that
 /// copies one shows in `pane::text_work`.
 impl Clone for Template {
     fn clone(&self) -> Self {
-        crate::design::text_draft::count_copied(self.body.len());
+        crate::design::text_draft::count_copied(
+            self.body.as_ref().map_or(0, |text| text.source.len()),
+        );
         Self {
             name: self.name.clone(),
             path: self.path.clone(),
@@ -863,6 +910,13 @@ pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     ),
 ];
 
+/// World uses the file named after each built-in type.
+pub fn world_template(name: &str) -> bool {
+    crate::world::BUILTINS
+        .iter()
+        .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
+}
+
 /// The campaign's own templates, by name, then the built-in ones it has not replaced.
 /// The store is `note_template`'s, which World's new notes read too.
 pub fn list_templates(folder: &Path) -> Vec<Template> {
@@ -871,7 +925,7 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
         .map(|stored| Template {
             name: stored.name,
             path: Some(stored.path),
-            body: stored.body,
+            body: stored.body.map(TemplateText::new),
         })
         .collect();
     own.sort_by_key(|template| template.name.to_lowercase());
@@ -880,7 +934,7 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
             own.push(Template {
                 name: name.to_owned(),
                 path: None,
-                body: body.to_owned(),
+                body: Ok(TemplateText::new(body.to_owned())),
             });
         }
     }
@@ -909,7 +963,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     Ok(Template {
         name,
         path: Some(path),
-        body: body.to_owned(),
+        body: Ok(TemplateText::new(body.to_owned())),
     })
 }
 
@@ -958,6 +1012,7 @@ pub struct Recording {
     pub(crate) audio: crate::processing::AudioPlan,
     pub summary: bool,
     pub marked: bool,
+    pub first: bool,
     pub review: bool,
     /// What the DM must know about the result, if anything.
     pub warning: Option<String>,
@@ -981,29 +1036,56 @@ pub fn recordings_folder(folder: &Path, session: Uuid) -> PathBuf {
 
 /// The newest first. The file name begins with the time it started.
 pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
-    let paths: std::collections::BTreeSet<PathBuf> =
-        fs::read_dir(recordings_folder(folder, session))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|file| {
-                let path = file.path();
-                let name = path.file_name()?.to_str()?;
-                [
-                    ".wav",
-                    ".transcript.md",
-                    ".summary.md",
-                    ".marked.md",
-                    ".cleaned.md",
-                    ".review.md",
-                    ".warning.md",
-                    ".state.txt",
-                ]
-                .iter()
-                .find_map(|suffix| name.strip_suffix(suffix))
-                .map(|stem| path.with_file_name(format!("{stem}.wav")))
-            })
-            .collect();
+    read_recordings(folder, session).0
+}
+
+/// One inaccessible entry need not hide its neighbours. A new session has no directory yet.
+fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<String>) {
+    let directory = recordings_folder(folder, session);
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
+        Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
+    };
+    recording_entries(
+        &directory,
+        session,
+        entries.map(|entry| entry.map(|file| file.path())),
+    )
+}
+
+fn recording_entries(
+    directory: &Path,
+    session: Uuid,
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> (Vec<Recording>, Option<String>) {
+    let fault = |error: std::io::Error| {
+        format!(
+            "Splat could not list all recordings in {}. {}",
+            directory.display(),
+            splat_content::file_fault::cause(&error)
+        )
+    };
+    let mut problem = None;
+    let paths: std::collections::BTreeSet<PathBuf> = entries
+        .filter_map(|entry| entry.map_err(|error| problem = Some(fault(error))).ok())
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?;
+            [
+                ".wav",
+                ".transcript.md",
+                ".summary.md",
+                ".marked.md",
+                ".cleaned.md",
+                ".review.md",
+                ".warning.md",
+                ".state.txt",
+            ]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .map(|stem| path.with_file_name(format!("{stem}.wav")))
+        })
+        .collect();
     let mut recordings: Vec<Recording> = paths
         .into_iter()
         .map(|path| Recording {
@@ -1020,15 +1102,16 @@ pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
             audio: crate::processing::AudioPlan::read(&path),
             summary: crate::processing::summary_path(&path).exists(),
             marked: crate::processing::marked_path(&path).exists(),
+            first: crate::processing::cleaned_path(&path).exists(),
             review: crate::processing::review_path(&path).exists(),
             warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
             status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: page::Suggestion::list(&path),
+            markers: page::Suggestion::list(&path, session),
             path,
         })
         .collect();
     recordings.sort_by(|a, b| b.name.cmp(&a.name));
-    recordings
+    (recordings, problem)
 }
 
 /// A new recording's path. The DM reads this name, so it is the local date and time.
@@ -1090,14 +1173,20 @@ fn failing_remove(path: &Path) -> Option<std::io::Error> {
 }
 
 /// The files that processing makes from a recording, beside it.
-fn made_from(recording: &Path) -> [PathBuf; 6] {
+fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
     [
-        crate::processing::transcript_path(recording),
-        crate::processing::summary_path(recording),
-        crate::processing::marked_path(recording),
-        crate::processing::cleaned_path(recording),
-        crate::processing::review_path(recording),
-        crate::processing::warning_path(recording),
+        (
+            "raw transcript",
+            crate::processing::transcript_path(recording),
+        ),
+        ("summary", crate::processing::summary_path(recording)),
+        (
+            "final transcript",
+            crate::processing::marked_path(recording),
+        ),
+        ("first pass", crate::processing::cleaned_path(recording)),
+        ("review", crate::processing::review_path(recording)),
+        ("warning", crate::processing::warning_path(recording)),
     ]
 }
 
@@ -1112,23 +1201,40 @@ pub struct RecordingShown {
     pub path: PathBuf,
     pub bin: file_batch::trash::Bin,
     audio: Option<file_batch::Identity>,
-    made: Vec<(PathBuf, Option<file_batch::Print>)>,
+    made: Vec<(&'static str, PathBuf, Option<file_batch::Print>)>,
+    status: bool,
 }
 
 impl RecordingShown {
+    /// Use the same snapshot for the warning and the checked removal.
+    pub fn contents(&self) -> String {
+        self.audio
+            .iter()
+            .map(|_| "audio")
+            .chain(
+                self.made
+                    .iter()
+                    .filter_map(|(label, _, print)| print.is_some().then_some(*label)),
+            )
+            .chain(self.status.then_some("recording status"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The recording at `path` and its made files, now.
     pub fn of(path: &Path) -> Self {
         Self {
             path: path.to_owned(),
             bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
             audio: file_batch::Identity::of(path).ok(),
+            status: path.with_extension("state.txt").is_file(),
             made: made_from(path)
                 .into_iter()
-                .map(|made| {
+                .map(|(label, made)| {
                     let print = fs::read(&made)
                         .ok()
                         .map(|bytes| file_batch::Print::of(&bytes));
-                    (made, print)
+                    (label, made, print)
                 })
                 .collect(),
         }
@@ -1172,13 +1278,13 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             list.push(name(path));
         }
     };
-    let recording = (shown.path.clone(), None);
     let files: Vec<_> = shown
         .made
         .iter()
-        .chain(std::iter::once(&recording))
+        .map(|(_, path, print)| (path, print))
+        .chain(std::iter::once((&shown.path, &None)))
         .collect();
-    for (at, (path, print)) in files.iter().enumerate() {
+    for (at, &(path, print)) in files.iter().enumerate() {
         let stop = |result: &mut RecordingDeleted, words: String| {
             result.stopped = Some(words);
             result.left = files[at + 1..]
@@ -1431,17 +1537,38 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     }
 }
 
+/// A template may use just the title as its first heading. Skip that line
+/// when choosing a prompt, even if all the sections under it are empty.
+fn after_title(found: &Headings<'_>, is_title: impl FnOnce(&str) -> bool) -> usize {
+    let body = found.body();
+    found
+        .iter()
+        .next()
+        .filter(|h| {
+            h.level == 1
+                && body[..h.lines.start].trim().is_empty()
+                && is_title(&body[h.text.clone()])
+        })
+        .map_or(0, |h| h.lines.end)
+}
+
+fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
+    let plan = found.section(PLAN).map(|section| section.heading.start);
+    empty_sections(found)
+        .into_iter()
+        .filter(|range| range.start >= start)
+        .min_by_key(|range| Some(range.start) != plan)
+}
+
 /// Start prep under an empty plan prompt, then try the template's first empty
 /// prompt. A custom template may have only prose, or just the session title.
 fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
     let body = found.body();
-    let start = body.len() - without_own_heading(body, note, campaign).len();
-    let plan = found.section(PLAN).map(|section| section.heading.start);
-    if let Some(prompt) = empty_sections(found)
-        .into_iter()
-        .filter(|range| range.start >= start)
-        .min_by_key(|range| Some(range.start) != plan)
-    {
+    let start = template_header(body, note, campaign).map_or_else(
+        || after_title(found, |text| text == note.title.trim()),
+        |header| header.content,
+    );
+    if let Some(prompt) = first_prompt(found, start) {
         return fresh_line_at(body, prompt.end);
     }
     if let Some(line) = found
@@ -1564,12 +1691,18 @@ pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
+    read_sections(text, |_, _| {})
+}
+
+/// Report each retained line's source number and its byte range in the reader.
+/// Matching the text again could land on an identical heading omitted here.
+fn read_sections(text: &str, mut kept: impl FnMut(usize, Range<usize>)) -> String {
     let found = headings(text);
     let mut cut = empty_sections(&found).into_iter().peekable();
     let mut shown = String::with_capacity(text.len());
     let mut at = 0;
     let mut blank = true;
-    for line in text.split_inclusive('\n') {
+    for (number, line) in text.split_inclusive('\n').enumerate() {
         let start = at;
         at += line.len();
         while cut.peek().is_some_and(|range| range.end <= start) {
@@ -1582,7 +1715,9 @@ pub fn without_empty_sections(text: &str) -> String {
             continue;
         }
         if !(blank && is_blank) {
+            let from = shown.len();
             shown.push_str(line);
+            kept(number, from..shown.len());
             shown.push('\n');
         }
         blank = is_blank;
@@ -1740,9 +1875,93 @@ fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
     at..at + words[..end].trim_end().len()
 }
 
+/// Include all indented lines that move with a plan item, even across blanks.
+fn item_end(lines: &[&str], at: usize) -> usize {
+    let mut end = at + 1;
+    for (number, line) in lines.iter().enumerate().skip(at + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            break;
+        }
+        end = number + 1;
+    }
+    end
+}
+
+/// The only task that can own a storyline name, and the words to link now.
+pub struct StoryTask {
+    pub range: Range<usize>,
+    pub owner: String,
+}
+
+impl StoryTask {
+    pub const NO_TASK: &str = "Put the cursor on an unfinished scene first.";
+
+    pub fn at(found: &Headings<'_>, caret: usize) -> Result<Self, &'static str> {
+        let range = thread_at(found, caret).ok_or(Self::NO_TASK)?;
+        let start = found.body()[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let owner = story_owners(found.body())
+            .into_iter()
+            .find_map(|(key, at)| (at == Some(start)).then_some(key))
+            .ok_or("Give this scene a unique block ID or change its wording first.")?;
+        Ok(Self { range, owner })
+    }
+
+    pub fn saved(found: &Headings<'_>, owner: &str) -> Option<Self> {
+        let at = story_owners(found.body()).remove(owner).flatten()?;
+        Some(Self {
+            range: thread_at(found, at)?,
+            owner: owner.to_owned(),
+        })
+    }
+}
+
+/// Count even completed or unavailable tasks before checking eligibility. Only
+/// a unique block ID follows a rename. Otherwise the whole item, including its
+/// substeps, must identify one task. An occurrence can change on a move.
+fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+    use splat_content_ui::note_draft::headings::block_id_start;
+    use std::collections::HashMap;
+
+    fn block_id(line: &str) -> Option<&str> {
+        block_id_start(line).map(|i| &line[i..])
+    }
+    let mut counts = HashMap::new();
+    for id in body.lines().map(str::trim_end).filter_map(block_id) {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    let mut owners = HashMap::new();
+    let lines: Vec<_> = body.split('\n').collect();
+    let mut start = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let offset = start;
+        start += line.len() + 1;
+        let Some((done, _)) = task_parts(line) else {
+            continue;
+        };
+        let owner = if let Some(id) = block_id(line.trim_end()).filter(|id| counts[id] == 1) {
+            id.to_owned()
+        } else {
+            let mut item = lines[at..item_end(&lines, at)].join("\n");
+            if done {
+                item.replace_range(3..4, " ");
+            }
+            // Keep the stored first-occurrence key only for unique items.
+            format!("0 {}", item.trim_end())
+        };
+        owners
+            .entry(owner)
+            .and_modify(|at| *at = None)
+            .or_insert(Some(offset));
+    }
+    owners
+}
+
 /// The words of the unchecked task at the caret. Keep the task marker and all
 /// surrounding whitespace in the session, so carry-over and completion still work.
-pub fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
+fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
     let body = found.body();
     let before = body.get(..caret)?;
     let start = before.rfind('\n').map_or(0, |p| p + 1);
@@ -2093,7 +2312,7 @@ impl std::ops::DerefMut for Draft {
 /// How a note's draft was lost. Its Undo names the same action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
-    /// `Reload and lose my draft` after the file changed on disk.
+    /// `Use disk version` after the file changed on disk.
     Reloaded(ReloadUndo),
     /// `Discard` after the file was moved or deleted.
     Discarded(ReloadUndo),
@@ -2130,6 +2349,8 @@ impl Draft {
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, ReadError> {
+        #[cfg(any(test, feature = "test-support"))]
+        page::NOTE_READS.with(|reads| reads.set(reads.get() + 1));
         Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
     }
 
@@ -2910,7 +3131,7 @@ struct Outline<'a> {
     code: Vec<std::ops::Range<usize>>,
 }
 
-/// One rewards block: a list item whose words start with a Timeline reference,
+/// One rewards block: a list item headed by a Timeline reference alone,
 /// `- [[Timeline#^t-…|Name]]`, with the items under it.
 struct Block<'a> {
     id: &'a str,
@@ -2922,11 +3143,13 @@ struct Block<'a> {
     loot: Vec<&'a str>,
 }
 
-/// The Timeline ID that words start with: `[[Timeline#^t-…|Name]]`.
+/// A story bullet can start with the same link. Only a link on its own heads an award.
 fn reference(words: &str) -> Option<&str> {
-    let rest = words.strip_prefix("[[Timeline#^")?;
-    let end = rest.find(['|', ']'])?;
-    Some(rest[..end].trim())
+    let rest = words.strip_prefix("[[Timeline#^")?.strip_suffix("]]")?;
+    if rest.contains("]]") {
+        return None;
+    }
+    Some(rest.split('|').next()?.trim())
 }
 
 /// The one reading of a note's structure for the rewards record (F7): insertion, `In notes`,
@@ -2946,6 +3169,7 @@ fn outline(text: &str) -> Outline<'_> {
         code: Vec::new(),
     };
     let mut items: Vec<Open> = Vec::new();
+    let rewards = section(text, REWARDS);
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in splat_content::markdown_events::offset_events(text, options) {
         match event {
@@ -2969,7 +3193,15 @@ fn outline(text: &str) -> Outline<'_> {
                         parent.loot.push(words);
                     }
                 }
-                if let Some(id) = reference(words) {
+                // A moved award still has its XP or loot. An empty award
+                // (no XP and no loot) only makes sense in its own section.
+                if let Some(id) = reference(words)
+                    && (item.xp.is_some()
+                        || !item.loot.is_empty()
+                        || rewards
+                            .as_ref()
+                            .is_some_and(|section| section.words.contains(&item.range.start)))
+                {
                     let end = item.range.start + text[item.range.clone()].trim_end().len();
                     let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
                     out.blocks.push(Block {
@@ -2992,18 +3224,29 @@ fn outline(text: &str) -> Outline<'_> {
     out
 }
 
-/// The loot in each event’s reward block, shared by open drafts and the folder index.
-type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<[String]>>;
+/// The saved words, shared by the editor and the folder index. Do not
+/// normalize XP totals: a hand-written award must stay visible as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedRewards {
+    pub xp: Option<String>,
+    pub loot: Vec<String>,
+}
 
-/// Compare only the direct child items, since the reference label and the choice
-/// to include XP can change independently.
+type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<RecordedRewards>>;
+
 fn listed_loot(text: &str) -> ListedLoot {
     outline(text)
         .blocks
         .into_iter()
         .map(|block| {
             let loot = block.loot.into_iter().map(str::to_owned).collect();
-            (block.id.to_owned(), loot)
+            (
+                block.id.to_owned(),
+                std::sync::Arc::new(RecordedRewards {
+                    xp: block.xp.map(str::to_owned),
+                    loot,
+                }),
+            )
         })
         .collect()
 }
@@ -3019,7 +3262,7 @@ pub fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
 }
 
 /// Whether the next rewards block gets an XP line, from the newest block that Splat can read
-/// (F7: XP has no switch). `notes` are the session notes in order: this one first, then each
+/// when adding it from the plan. `notes` are the session notes in order: this one first, then each
 /// earlier one, newest first; `None` is a note that cannot be read. A note with no block is
 /// passed. An unreadable note stops the search in its place: what it holds is not known, and an
 /// older block is never used in its stead. `None` when nothing is known. `fight` says which
@@ -3302,11 +3545,18 @@ mod tests {
                 .0
                 .contains('\r')
         );
-        // The fights listed in a note, wherever the line is; a link in prose is not a list line.
-        let listed = listed_references(
-            "Words [[Timeline#^t-c|C]]\n## X\n  * [[Timeline#^t-b]]\n- [[Timeline#^t-a|A]] and more\n",
+        // Ordinary links and story bullets leave the award available. A moved
+        // award with a child still counts, even with no XP.
+        let story = "Words [[Timeline#^t-c|C]]\n## What happened\n- [[Timeline#^t-d]]\n- [[Timeline#^t-a|A]] the captain escaped\n";
+        let added = rewards_file(story, std::slice::from_ref(&ra)).unwrap().0;
+        assert_eq!(
+            (listed_references(&format!("{story}{b}")), added),
+            (
+                ["t-b".to_owned()].into(),
+                format!("{story}\n{REWARDS_HEADING}\n\n{a}")
+            ),
+            "only a reward block counts, and adding one keeps the story"
         );
-        assert_eq!(listed.into_iter().collect::<Vec<_>>(), ["t-a", "t-b"]);
         // Text in a code fence is never a heading and never a block.
         let fenced =
             "# Session\n\n```markdown\n## Loot and rewards\n```\n\n## Open threads\n\nKeep this.\n";
@@ -3563,6 +3813,16 @@ mod tests {
         let rest = "- [[Timeline#^t-rest|Short rest]]\n";
         let read = |notes: &[Option<&str>]| rewards_with_xp(notes.iter().copied(), &fight);
         assert_eq!(read(&[Some(with)]), Some(true));
+        let adjusted = with.replace("1,250 for 3 at 0 HP · 250 each for 5", "900 by agreement");
+        let story = "- [[Timeline#^t-3|Three]] the captain escaped";
+        assert_eq!(
+            (
+                listed_loot(&adjusted)["t-1"].xp.as_deref(),
+                read(&[Some(story), Some(with)]),
+            ),
+            (Some("XP 900 by agreement"), Some(true)),
+            "keep a manual XP-only award and skip the narrative when choosing the next one"
+        );
         assert_eq!(read(&[Some(""), Some(without), Some(with)]), Some(false));
         // The last block of a note is its newest; an event's line is not a block.
         assert_eq!(read(&[Some(&format!("{without}{with}{rest}"))]), Some(true));
@@ -3931,7 +4191,13 @@ mod tests {
         // Round 30 B7e (review F3 of PR 431): a removal the system refuses says plain words,
         // never the system's, and the file it could not remove stays.
         FAILING_REMOVES.with(|code| code.set(Some(13)));
-        let refused = delete_recording(&RecordingShown::of(&rows[0].path));
+        let shown = RecordingShown::of(&rows[0].path);
+        assert_eq!(
+            shown.contents(),
+            "raw transcript, summary",
+            "no audio to delete"
+        );
+        let refused = delete_recording(&shown);
         FAILING_REMOVES.with(|code| code.set(None));
         assert_eq!(
             refused.words(),
@@ -5885,7 +6151,7 @@ mod tests {
         let templates = list_templates(dir.path());
         let names: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Downtime", "Short notes", "Standard session"]);
-        assert_eq!(templates[1].body, "My version");
+        assert_eq!(templates[1].body.as_ref().unwrap().source, "My version");
         assert!(templates[2].path.is_none());
         let error = create_template(dir.path(), "Downtime", "Again").unwrap_err();
         assert!(error.contains("already exists"));
@@ -6049,6 +6315,20 @@ mod tests {
             Some("Failed at part 3 of 24: busy")
         );
         assert!(!list[1].transcript);
+        let (partial, problem) = recording_entries(
+            &folder,
+            session,
+            [
+                Ok(list[0].path.clone()),
+                Err(std::io::ErrorKind::PermissionDenied.into()),
+                Ok(list[1].path.clone()),
+            ]
+            .into_iter(),
+        );
+        assert!(
+            partial == list && problem.unwrap().contains(&*folder.to_string_lossy()),
+            "a denied entry identifies the folder without hiding its neighbours"
+        );
 
         // A recording that a sync replaced after the ask stays, and is named.
         let shown = RecordingShown::of(&list[0].path);

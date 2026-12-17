@@ -28,7 +28,7 @@ use super::{Loaded, Note, Scope, Section};
 use crate::matching::Postings;
 use crate::matching::{SearchIndex, Typed};
 use splat::content::creature_filter::{Choices, Counts, Facets, FactIndex, Filter, Query};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
@@ -143,6 +143,21 @@ struct Place {
     /// Its package: whether it is the package's manifest (its About), and whether it is an
     /// entry that is not the manifest.
     package: Option<(Uuid, bool, bool)>,
+    choice: Option<PackageChoice>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PackageChoice {
+    Chosen,
+    Required,
+    Available,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackageCount {
+    pub chosen: usize,
+    pub needed: usize,
+    pub total: usize,
 }
 
 impl Place {
@@ -185,6 +200,19 @@ impl Place {
             unread_kind: (section == Section::Unreadable).then(|| note.unreadable_kind()),
             unreadable: note.error.is_some().then(|| note.unreadable_kind()),
             package,
+            choice: package.and_then(|_| {
+                let entry = note.entry.as_ref()?;
+                if matches!(entry.kind.as_str(), "package" | "reference") {
+                    return None;
+                }
+                Some(if loaded.chose(note) {
+                    PackageChoice::Chosen
+                } else if loaded.in_scope(note, Scope::Uses) {
+                    PackageChoice::Required
+                } else {
+                    PackageChoice::Available
+                })
+            }),
         }
     }
 }
@@ -228,7 +256,7 @@ pub struct LibraryIndex {
     /// Each package's About: its first manifest note in the list's order.
     abouts: HashMap<Uuid, usize>,
     /// The packages with an entry that is not their manifest.
-    filled: HashSet<Uuid>,
+    filled: HashMap<Uuid, PackageCount>,
     /// Each scope's filter choices, kept from note to note (`count`).
     choices: HashMap<Scope, ScopeChoices>,
     /// This index's own revision: what the list kept from it is worked out again for a new one.
@@ -471,7 +499,7 @@ impl LibraryIndex {
             scopes: HashMap::new(),
             sections: HashMap::new(),
             abouts: HashMap::new(),
-            filled: HashSet::new(),
+            filled: HashMap::new(),
             choices: HashMap::new(),
             revision: crate::design::memo::Revised::new(()).revision(),
         };
@@ -642,7 +670,8 @@ impl LibraryIndex {
         let mut scope_notes: HashMap<Scope, Lists> = HashMap::new();
         let mut scopes: HashMap<Scope, ScopeNotes> = HashMap::new();
         let mut sections: HashMap<Section, Vec<u32>> = HashMap::new();
-        let (mut abouts, mut filled) = (HashMap::new(), HashSet::new());
+        let mut abouts = HashMap::new();
+        let mut filled = HashMap::<Uuid, PackageCount>::new();
         for &at in &self.order {
             #[cfg(test)]
             PLACES_LISTED.set(PLACES_LISTED.get() + 1);
@@ -650,7 +679,12 @@ impl LibraryIndex {
             sections.entry(place.section).or_default().push(at);
             if let Some((package, manifest, entry)) = place.package {
                 if entry {
-                    filled.insert(package);
+                    let count = filled.entry(package).or_default();
+                    if let Some(choice) = place.choice {
+                        count.total += 1;
+                        count.chosen += usize::from(choice == PackageChoice::Chosen);
+                        count.needed += usize::from(choice == PackageChoice::Required);
+                    }
                 }
                 if manifest {
                     abouts.entry(package).or_insert(at as usize);
@@ -738,12 +772,16 @@ impl LibraryIndex {
 
     /// Whether package `package` has an entry that is not its manifest.
     pub fn has_entries(&self, package: Uuid) -> bool {
-        self.filled.contains(&package)
+        self.filled.contains_key(&package)
+    }
+
+    pub fn package_count(&self, package: Uuid) -> PackageCount {
+        self.filled.get(&package).copied().unwrap_or_default()
     }
 
     /// The notes the list shows for `query` (lower case, trimmed) in `scope`'s `section` (an
     /// unreadable `kind` in the Cannot be read section) with `filter`, best first. A query
-    /// always searches the whole scope.
+    /// keeps the chosen section for both name and body matches.
     pub fn find(
         &self,
         loaded: &Loaded,
@@ -775,7 +813,7 @@ impl LibraryIndex {
         // With no words and no facts, the rule keeps the section's notes (an unreadable kind's,
         // when nothing is typed): one of the scope's postings.
         let by_place = parsed.words.is_empty() && !parsed.names_facts();
-        let kind = unreadable_kind.filter(|_| query.is_empty() && section == Section::Unreadable);
+        let kind = unreadable_kind.filter(|_| section == Section::Unreadable);
         let place = self.place(scope, section, kind);
         if by_place && !filtering {
             // The list is that posting as it is: in the list's order, read by no one.
@@ -789,12 +827,7 @@ impl LibraryIndex {
                 revision: self.revision,
             };
         }
-        let mut sources = vec![Postings::one(
-            self.scope(scope).map_or(&[][..], |notes| &notes.notes[..]),
-        )];
-        if by_place {
-            sources.push(Postings::one(&place));
-        }
+        let mut sources = vec![Postings::one(&place)];
         if filtering && let Some(facts) = self.facts.filter_candidates(filter) {
             sources.push(facts);
         }
@@ -822,6 +855,7 @@ impl LibraryIndex {
         let kept = |i: usize| {
             let place = &self.places[i];
             place.scopes.contains(&scope)
+                && (section == Section::All || place.section == section)
                 && (!filtering || facets[i].as_ref().is_some_and(|f| filter.matches(f)))
                 && kind.is_none_or(|kind| place.unread_kind == Some(kind))
         };
@@ -921,8 +955,8 @@ mod tests {
             .filter(|(i, n)| {
                 loaded.in_scope(n, scope)
                     && (!filtering || facets[*i].as_ref().is_some_and(|f| filter.matches(f)))
-                    && (!query.is_empty()
-                        || section != Section::Unreadable
+                    && (section == Section::All || n.section() == section)
+                    && (section != Section::Unreadable
                         || unreadable_kind.is_none_or(|kind| n.unreadable_kind() == kind))
             })
             .filter_map(|(i, n)| {

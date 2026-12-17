@@ -152,16 +152,23 @@ fn search_open_and_back() {
     assert_ne!(first, second, "Down opens the next match");
     let wait = crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50);
     shell.wait(wait);
-    shell.expect_unclipped("Link card");
+    shell.expect_no_target("Link card", "the selected result is already in the reader");
+    let field = shell.read_window(|window, cx| window.focused(cx)).unwrap();
     shell.press("tab");
     shell.wait(wait);
     shell.expect_no_target("Link card", "the field no longer has the keyboard");
+    assert!(
+        !shell.read_window(|window, _| field.is_focused(window)),
+        "Tab leaves the search field"
+    );
     shell.press("shift-tab");
-    // Down moves only over the rows the list shows, five of more.
+    assert!(
+        shell.read_window(|window, _| field.is_focused(window)),
+        "Shift+Tab returns to the search field"
+    );
+    // Continue past the preview without leaving the search field.
     assert!(count > 6, "fire finds more than the list shows: {count}");
-    for _ in 0..count {
-        shell.press("down");
-    }
+    shell.press("down down down down");
     let (chosen, shown) = shell.read_app(|app| {
         let lookup = &app.lookup;
         (
@@ -170,8 +177,8 @@ fn search_open_and_back() {
         )
     });
     assert!(
-        chosen + 1 == shown,
-        "Down stops at the last row shown: row {chosen} of {shown}"
+        chosen == 5 && shown == count,
+        "Down expands the preview and selects the sixth result: row {chosen} of {shown}"
     );
     // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
     let link = shell.read_app(move |app| {
@@ -321,6 +328,7 @@ fn search_open_and_back() {
         "a recent entry opens"
     );
     shell.expect_no_target("id:lookup-recent-0", "the reader folds Recent");
+    shell.expect_unclipped("Generate NPC");
     shell.click("id:lookup-recent-open");
     shell.expect_unclipped("id:lookup-recent-0");
     shell.click("Hide recent");
@@ -412,6 +420,7 @@ fn search_open_and_back() {
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
     shell.click("Reroll look");
     assert_ne!(held(&mut shell).attributes[0], "Brass spectacles");
+    shell.press("ctrl-t ctrl-t");
     shell.click(undo);
     assert_eq!(
         held(&mut shell),
@@ -424,12 +433,29 @@ fn search_open_and_back() {
         shell.expect_unclipped("id:lookup-discard-npc").center(),
         discard
     );
+    // The search previews a different object. Its draft and the held card keep their own words.
+    let journey = shell.update_app(|app| {
+        let id = app.timeline.add(crate::timeline::Kind::Travel, None);
+        app.timeline
+            .edit_event(&id, |event| event.notes = "Through Quillgate".into());
+        id
+    });
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Quillgate");
+    shell.click("id:lookup-unsaved-show");
     shell.click(undo);
     assert_eq!(
-        held(&mut shell),
-        after,
-        "Undo reroll all brings the NPC back"
+        (
+            held(&mut shell),
+            shell.read_app(|app| {
+                let row = app.timeline.position(&journey).unwrap();
+                app.timeline.events()[row].notes.clone()
+            })
+        ),
+        (after.clone(), "Through Quillgate".to_owned()),
+        "Undo reroll all restores the NPC and leaves the other draft intact"
     );
+    shell.click("Clear");
     shell.expect_no_target(undo, "the Undo is used up");
     // Discard lets the NPC go with its Undo, which brings it back whole, card and all.
     shell.click("id:lookup-discard-npc");
@@ -469,6 +495,7 @@ fn search_open_and_back() {
         npc,
         "the unsaved NPC stays"
     );
+    shell.expect_no_target("Generate NPC", "the held NPC owns this slot");
     // Each shorter word opens its own best match; the last one stays on screen.
     assert!(shell.read(entry_name).is_some(), "an entry stays on screen");
     // Clear empties the search, and the unsaved NPC stays held: it is not the search's.
@@ -771,6 +798,26 @@ fn escape_in_the_field_closes() {
     shell.press("ctrl-k ctrl-a");
     shell.type_text("Watchfire");
     let count = shell.read_app(|app| app.lookup.match_count());
+    shell.press("down shift-f10");
+    shell.click(Query::menu("Copy link"));
+    let event_link = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let crate::lookup::panel_view::Showing::Written(at) = app.lookup.showing() else {
+                panic!("expected an event")
+            };
+            let crate::lookup::WrittenIn::Event(id) = &app.lookup.written_at(at).unwrap().place
+            else {
+                panic!("expected an event")
+            };
+            let at = app.timeline.position(id).unwrap();
+            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days()[at])
+        })
+    };
+    assert_eq!(
+        shell.clipboard_text(),
+        Some(event_link(&mut shell)),
+        "the row copies its own event"
+    );
     assert!(
         place_shown(&mut shell, "Mill") && !place_shown(&mut shell, "Ford"),
         "both events show the Mill"
@@ -796,6 +843,17 @@ fn escape_in_the_field_closes() {
             .filter(|text| text.starts_with(" · "))
             .collect::<Vec<_>>()
     );
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Watchfire crossing");
+    shell
+        .update(|_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Before".into())));
+    shell.click("id:lookup-copy-event");
+    assert_eq!(
+        shell.clipboard_text(),
+        Some(event_link(&mut shell)),
+        "the reader copies the single event"
+    );
+    shell.click("Show the results");
+    shell.expect_unclipped("id:lookup-result-0");
     let other = shell.read_app(|app| {
         let home = app.campaigns.active_campaign().unwrap().id;
         app.campaigns
@@ -854,12 +912,13 @@ fn lookup_reader_layout() {
             let source = ids[0];
             let several = crate::lookup::card::Destination::Several {
                 ids,
-                words: "Dragon".into(),
+                words: "Dragon#Lair|The den".into(),
             };
             shell.update_and_notify(|root| root.app.lookup.open_id(source));
             let choose = |shell: &mut Shell| {
                 shell.update_and_notify(|root| assert!(root.app.lookup.open_destination(&several)));
                 shell.expect_unclipped("Cancel");
+                assert!(shell.shows_text("Dragon#Lair|The den"));
             };
             for action in ["Cancel", "Back in Lookup", "escape"] {
                 choose(shell);
@@ -875,12 +934,25 @@ fn lookup_reader_layout() {
             choose(shell);
             shell.click(&label);
             assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(chosen));
+            let arrows = |shell: &mut Shell| {
+                ["id:lookup-back", "id:lookup-forward"].map(|id| shell.expect_unclipped(id))
+            };
+            let slots = arrows(shell);
             shell.click("Back in Lookup");
+            assert_eq!(slots, arrows(shell));
             assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(source));
             shell.click("Forward in Lookup");
             assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(chosen));
         },
         |shell| {
+            let divider = shell.expect_unclipped("Resize Lookup column");
+            for action in ["Campaign name", "Add campaign", "id:campaign-browse-add"] {
+                let control = shell.expect_unclipped(action);
+                assert!(
+                    control.right() <= divider.left(),
+                    "{action} overlaps Lookup"
+                );
+            }
             shell.expect_unclipped("Back in Lookup");
             shell.expect_unclipped("Close Lookup");
             shell.expect_unclipped("Open in Library");
@@ -1102,7 +1174,7 @@ fn nothing_found_offers_new_entries() {
     });
     shell.click(&undo);
     assert!(!path.exists());
-    world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
+    let moor = world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
     shell.reload_index(None);
     shell.click(crate::lookup::SEARCH_NAME);
     shell.replace_in(crate::lookup::SEARCH_NAME, "goblin");
@@ -1110,12 +1182,82 @@ fn nothing_found_offers_new_entries() {
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
     shell.replace_in("NPC name", "Moor Warden");
+    shell.replace_in("NPC want", "A boat of my own");
     shell.press("ctrl-s");
-    assert!(campaign.path.join("NPCs/Moor Warden.md").exists());
+    shell.settle();
+    let warden = campaign.path.join("NPCs/Moor Warden.md");
+    assert!(warden.exists(), "Save writes the warden");
+    let written = std::fs::read_to_string(&warden).unwrap();
     assert!(
-        std::fs::read_to_string(campaign.path.join("NPCs/Moor Warden.md"))
-            .unwrap()
-            .contains("Places/Moor")
+        written.contains("Places/Moor"),
+        "Save writes the warden’s place"
+    );
+    let id = shell.read_app(|app| app.lookup.current_id().unwrap());
+    let undo =
+        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Moor Warden")
+            .label();
+    // Start a second card after the press but before the window takes the answer.
+    shell.update(|root, _, cx| {
+        let index = root.app.lookup.index().unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let press = root
+            .app
+            .world_page
+            .footer_plain(
+                &crate::design::outcome::PaneFrame::new(),
+                Some((item, None)),
+                &index,
+                &campaign,
+                |_, _| (),
+            )
+            .into_iter()
+            .filter_map(|line| line.press_undo())
+            .find(|press| press.id == crate::world::FooterAct::UndoCreation(id))
+            .unwrap();
+        root.undo_creation(id, press.ticket, cx);
+        root.app.lookup.generate();
+        root.app.lookup.set_generated_name("Boatman");
+    });
+    shell.settle();
+    assert_eq!(
+        std::fs::read_to_string(&warden).ok(),
+        Some(written.clone()),
+        "a card started during the check needs its slot"
+    );
+    shell.update_app(|app| {
+        app.lookup.discard_generated();
+        app.lookup.open_id(id);
+    });
+    shell.click(&undo);
+    assert_eq!(
+        std::fs::read_to_string(&warden).ok(),
+        Some(written),
+        "Lookup needs room to restore the warden"
+    );
+    shell.update_app(|app| app.lookup.undo_discard_generated());
+    assert_eq!(
+        shell
+            .read_app(|app| app.lookup.generated_name().map(str::to_owned))
+            .as_deref(),
+        Some("Boatman"),
+        "the later discard still has its Undo"
+    );
+    shell.click("id:lookup-save-npc");
+    shell.update_app(|app| app.lookup.open_id(id));
+    shell.click(&undo);
+    assert!(!warden.exists(), "saving Boatman frees the slot for Undo");
+    assert_eq!(
+        shell.read_app(|app| app.lookup.generated().unwrap().attributes[2].clone()),
+        "A boat of my own",
+        "Undo restores the warden’s Want"
+    );
+    assert_eq!(
+        shell.read_app(|app| app
+            .lookup
+            .generated_place()
+            .and_then(|p| p.id(app.lookup.index()?.as_ref()))),
+        Some(moor),
+        "Undo restores the warden’s place"
     );
 }
 

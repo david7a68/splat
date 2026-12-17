@@ -49,12 +49,15 @@ pub(super) fn render(
                 &campaign.path,
             )))
             .action(
-                Button::quiet("link-edit-details", "Edit details")
-                    .opens_form()
-                    .blocked(lock)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.campaigns.start_edit(&edited, true);
-                    })),
+                Button::quiet(
+                    "link-edit-details",
+                    root.app.campaigns.details_action(campaign.id),
+                )
+                .opens_form()
+                .blocked(lock)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.campaigns.start_edit(&edited, true);
+                })),
             );
         ValueBlock::new(heading, true)
             .field(
@@ -376,7 +379,7 @@ fn dndbeyond(
                             root.show_page(crate::Page::Settings, cx);
                         })),
                 )
-                .child(kit::secondary_text("to update the link.")),
+                .child(kit::secondary_text("to refresh the list.")),
         );
     }
     block = block.children(campaign_list::link_dropdown(root, lock, cx));

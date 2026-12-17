@@ -19,6 +19,13 @@ enum Issue {
 }
 
 impl SplatRoot {
+    pub(crate) fn has_draft_warning(&self, campaign: uuid::Uuid, note: uuid::Uuid) -> bool {
+        self.file_warning.as_ref().is_some_and(|warning| {
+            matches!(&warning.issue, Issue::Draft(edit) if edit.owner() == (campaign, note)
+                && edit.words(self.app.world_notes.texts(), warning.file.path()).is_some())
+        })
+    }
+
     pub(crate) fn open_file(&mut self, file: &OpenFile, cx: &mut Context<Self>) {
         let issue = match file.url() {
             Ok(url) => {
@@ -122,13 +129,20 @@ impl SplatRoot {
                 "Dismiss World save warning",
                 |root| root.app.world_notes.texts().dismiss_write_warning(),
             ),
-            notice(
-                self.app.campaigns.settings_warning(),
-                "Dismiss settings save warning",
-                |root| {
-                    root.app.campaigns.dismiss_settings_warning();
-                },
-            ),
+            self.app.campaigns.settings_warning().map(|words| {
+                let close = "Dismiss settings save warning";
+                kit::status::page_notice().child(
+                    Message::new(Tone::Warning, words.to_owned())
+                        .action(
+                            kit::Button::secondary("retry-settings-save", "Retry save").on_click(
+                                kit::clicked(cx, |root| root.app.campaigns.retry_settings_save()),
+                            ),
+                        )
+                        .dismiss(IconButton::new(close, icons::CLOSE, close).on_click(
+                            kit::clicked(cx, |root| root.app.campaigns.dismiss_settings_warning()),
+                        )),
+                )
+            }),
             notice(
                 self.app.encounters.write_warning.as_deref(),
                 "Dismiss encounter save warning",
@@ -160,12 +174,28 @@ impl SplatRoot {
             .with_tooltip(path);
         let close = IconButton::new("file-warning-close", icons::CLOSE, "Dismiss file warning")
             .on_click(kit::clicked(cx, |root| root.file_warning = None));
-        Some(
-            kit::status::page_notice().child(
-                Message::new(Tone::Warning, words)
-                    .detail(line)
-                    .dismiss(close),
-            ),
-        )
+        let mut message = Message::new(Tone::Warning, words)
+            .detail(line)
+            .dismiss(close);
+        if let Issue::Draft(edit) = &warning.issue
+            && edit.can_retry(self.app.world_notes.texts())
+        {
+            let (campaign, note) = edit.owner();
+            message = message.action(Self::retry_text("file-retry", campaign, note, cx));
+        }
+        Some(kit::status::page_notice().child(message))
+    }
+
+    pub(crate) fn retry_text(
+        control: impl Into<gpui::ElementId>,
+        campaign: uuid::Uuid,
+        note: uuid::Uuid,
+        cx: &Context<Self>,
+    ) -> kit::Button {
+        kit::Button::secondary(control, "Retry save")
+            .key("Ctrl+S in text")
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.world_notes.texts().save_now(campaign, note)
+            }))
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     lookup::{Changed, ContentIndex, Item},
     sessions::page::threads::Edit,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled};
 use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -123,6 +123,19 @@ impl super::State {
             })
     }
 
+    pub(crate) fn thread_drafts(&self, campaign: Uuid) -> impl Iterator<Item = (Uuid, Uuid)> {
+        self.threads
+            .drafts
+            .keys()
+            .filter_map(move |&(owner, entry, session)| {
+                (owner == campaign).then_some((entry, session))
+            })
+    }
+
+    pub(crate) fn focus_thread(&mut self, campaign: Uuid, entry: Uuid, session: Uuid) {
+        self.threads.focus = Some((campaign, entry, session));
+    }
+
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
         let fields = &mut self.threads.drafts;
         let (draft, draft_work) = drafts.claim::<Vec<(Uuid, Uuid, String)>>(
@@ -187,6 +200,7 @@ fn discard_thread(key: Key, words: &str, label: &str, cx: &Context<SplatRoot>) -
 
 pub(super) fn render(
     root: &mut SplatRoot,
+    host: super::reader::Host,
     item: &Item,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
@@ -195,6 +209,39 @@ pub(super) fn render(
     let threads = root.app.sessions.open_threads(index);
     let id = item.entry.id;
     let at = index.position(id)?;
+    let source_link = |threads: &crate::sessions::page::threads::Threads,
+                       cx: &mut Context<SplatRoot>| {
+        let source = threads.source;
+        let heading = threads.heading;
+        kit::Link::new(
+            host.id("world-thread-source"),
+            format!("{} · {heading}", threads.label),
+        )
+        .wrap()
+        .small()
+        .on_click(act(cx, move |root, _, index, _, _| {
+            if let Some(page) = index.position(source) {
+                host.reader(root).show_heading(Some(heading.to_owned()));
+                host.take_nav(root, crate::world::Nav::Item(page), index);
+            } else {
+                root.app.world_page.reload.add(Changed::Everything);
+            }
+        }))
+    };
+    if host == super::reader::Host::Lookup {
+        let threads = threads?;
+        let open = threads.on(id);
+        return (!open.is_empty()).then(|| {
+            kit::v_flex()
+                .child(kit::group_heading("Open threads", open.len(), false))
+                .child(source_link(&threads, cx))
+                .children(
+                    open.iter()
+                        .map(|thread| kit::body_text(thread.words.clone())),
+                )
+                .into_any_element()
+        });
+    }
     let current = threads.as_ref().map(|threads| threads.session);
     let mut pending = root
         .pages
@@ -247,23 +294,7 @@ pub(super) fn render(
         column = column.child(kit::rule().my(theme::S));
     }
     let key = (campaign, id, threads.session);
-    let source = format!("{} · {}", threads.label, threads.heading);
-    let source_id = threads.source;
-    let heading = threads.heading;
-    column = column.child(
-        kit::Link::new("world-thread-source", source)
-            .small()
-            .wrap()
-            .on_click(act(cx, move |root, _, index, _, _| {
-                if let Some(page) = index.position(source_id) {
-                    root.app
-                        .world_page
-                        .press_open(index, page, Some(heading.to_owned()));
-                } else {
-                    root.app.world_page.reload.add(Changed::Everything);
-                }
-            })),
-    );
+    column = column.child(source_link(&threads, cx));
     let open = threads.on(id);
     for (at, thread) in open.iter().enumerate() {
         let target = thread.clone();
@@ -295,28 +326,34 @@ pub(super) fn render(
         };
         column = column
             .child(
-                kit::TextField::new(gpui::ElementId::Name(editor.into()), words.clone())
-                    .name("Thread")
-                    .placeholder("Link the people involved")
-                    .focus(root.pages.world.threads.focus.take() == Some(key))
-                    .on_change(on_words(cx, move |root, words| {
-                        if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
-                            words.clone_into(field);
-                        }
-                    }))
-                    .on_enter(on_key(cx, move |root, _, index, _, _| {
+                gpui::div()
+                    .on_action(act::<crate::gui::Save>(cx, move |root, _, index, _, _| {
                         add(root, index, key)
                     }))
-                    .on_escape(on_key(cx, move |root, _, _, window, cx| {
-                        let drafts = &mut root.pages.world.threads.drafts;
-                        if drafts
-                            .get(&key)
-                            .is_some_and(|s| s.trim().is_empty() || s.trim() == link)
-                        {
-                            drafts.remove(&key);
-                        }
-                        window.focus(&root.focus, cx);
-                    })),
+                    .child(
+                        kit::TextField::new(gpui::ElementId::Name(editor.into()), words.clone())
+                            .name("Thread")
+                            .placeholder("Link the people involved")
+                            .focus(root.pages.world.threads.focus.take() == Some(key))
+                            .on_change(on_words(cx, move |root, words| {
+                                if let Some(field) = root.pages.world.threads.drafts.get_mut(&key) {
+                                    words.clone_into(field);
+                                }
+                            }))
+                            .on_enter(on_key(cx, move |root, _, index, _, _| {
+                                add(root, index, key)
+                            }))
+                            .on_escape(on_key(cx, move |root, _, _, window, cx| {
+                                let drafts = &mut root.pages.world.threads.drafts;
+                                if drafts
+                                    .get(&key)
+                                    .is_some_and(|s| s.trim().is_empty() || s.trim() == link)
+                                {
+                                    drafts.remove(&key);
+                                }
+                                window.focus(&root.focus, cx);
+                            })),
+                    ),
             )
             .child(kit::button::form_actions(
                 discard,

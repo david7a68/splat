@@ -15,8 +15,7 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let draft = root.app.encounters.draft_name();
-    let draft_key = root.app.encounters.editor_key();
+    let (draft_key, draft) = root.app.encounters.library_destination().unzip();
     let destinations = CopyDialog::destinations(&root.app.campaigns);
     let Some(dialog) = root.app.copy_dialog.as_mut() else {
         return div().into_any_element();
@@ -41,6 +40,7 @@ pub(super) fn render(
         root.app.follow_copy_dialog(&ctx, false);
         cx.notify();
     }));
+    let discarded = root.app.copy_drafts.discard_result(dialog);
     if let Some((message, path, add_to)) = dialog.completed() {
         let mut result = div()
             .id("copy-result")
@@ -49,6 +49,9 @@ pub(super) fn render(
             result = result.with_tooltip(path.display().to_string());
         }
         frame = frame.child(result);
+        if let Some(error) = dialog.add_error() {
+            frame = frame.child(kit::Message::new(kit::Tone::Error, error.to_owned()));
+        }
         if let Some(campaign) = dialog.other_campaign() {
             frame = frame.child(kit::body_text(format!(
                 "Open {campaign} to edit this copy."
@@ -110,18 +113,16 @@ pub(super) fn render(
             frame = frame.action(
                 kit::Button::primary("copy-add-to-draft", format!("Add to {draft}")).on_click(
                     kit::clicked(cx, move |root| {
-                        if root.app.encounters.editor_key() != Some(key) {
-                            return;
+                        if let Some((id, name, destination)) = root
+                            .app
+                            .copy_dialog
+                            .as_mut()
+                            .and_then(|dialog| dialog.draft_creature(&root.app.campaigns))
+                            && super::add_to_draft(root, key, id, name, destination)
+                        {
+                            let ctx = root.ctx.clone();
+                            root.app.follow_copy_dialog(&ctx, false);
                         }
-                        if let Some(dialog) = &mut root.app.copy_dialog {
-                            dialog.add_copy_to_draft(root.app.campaigns.active_id());
-                            if dialog.add_to_draft.is_some() {
-                                root.pages.library.added =
-                                    Some((key, dialog.name().trim().to_owned()));
-                            }
-                        }
-                        let ctx = root.ctx.clone();
-                        root.app.follow_copy_dialog(&ctx, false);
                     }),
                 ),
             );
@@ -201,7 +202,41 @@ pub(super) fn render(
             );
         }
     }
-    let cancel = kit::Button::quiet("copy-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
+    if let Some(line) = discarded {
+        let message = kit::Message::new(line.tone, line.words.clone());
+        let undo = kit::Undo::new(
+            &kit::UndoScope::new("copy-entry"),
+            line.ticket_order(),
+            kit::Button::quiet("copy-undo-discard", "Undo discard"),
+            act(cx, move |root, _, cx| {
+                if let Some(dialog) = &mut root.app.copy_dialog
+                    && let Some(ticket) = line.press_undo().and_then(|press| press.ticket)
+                {
+                    root.app.copy_drafts.undo_discard(dialog, ticket);
+                    cx.notify();
+                }
+            }),
+        );
+        frame = frame.child(message.action(undo));
+    }
+    if dialog.changed() {
+        frame = frame.action(
+            kit::Button::destructive("copy-discard", "Discard draft").on_click(kit::clicked(
+                cx,
+                |root| {
+                    if let Some(dialog) = &mut root.app.copy_dialog {
+                        root.app.copy_drafts.discard(dialog);
+                    }
+                },
+            )),
+        );
+    }
+    let label = if dialog.changed() {
+        "Keep draft"
+    } else {
+        "Cancel"
+    };
+    let cancel = kit::Button::quiet("copy-cancel", label).on_click(kit::clicked(cx, |root| {
         let ctx = root.ctx.clone();
         root.app.follow_copy_dialog(&ctx, false);
     }));
@@ -211,18 +246,26 @@ pub(super) fn render(
     }
     let Some((approval, destination)) = approval.zip(destination) else {
         let reason = if let Some(error) = dialog.error() {
-            frame = frame.child(
-                kit::Message::new(kit::Tone::Error, error.to_owned()).action(
-                    kit::Button::secondary("copy-retry", "Try again").on_click(kit::clicked(
-                        cx,
-                        |root| {
-                            if let Some(dialog) = &mut root.app.copy_dialog {
-                                dialog.retry(&root.app.campaigns, &root.ctx);
-                            }
-                        },
-                    )),
-                ),
-            );
+            let mut failure = kit::Message::new(kit::Tone::Error, error.to_owned());
+            if let Some(url) = dialog
+                .dependency_folder()
+                .and_then(crate::design::outcome::file_url)
+            {
+                failure = failure.action(
+                    kit::link("copy-folder-link", "Show folder")
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                );
+            }
+            frame = frame.child(failure.action(
+                kit::Button::secondary("copy-retry", "Try again").on_click(kit::clicked(
+                    cx,
+                    |root| {
+                        if let Some(dialog) = &mut root.app.copy_dialog {
+                            dialog.retry(&root.app.campaigns, &root.ctx);
+                        }
+                    },
+                )),
+            ));
             error
         } else {
             let reason = blocked.unwrap_or("Review the copy first.");

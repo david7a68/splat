@@ -268,9 +268,14 @@ pub(super) fn fields(
         cx,
     )
     .rows(4);
-    let notes = editor::notes_field("Group notes", notes, writing, &view.notes.snapshot.words);
+    let notes = editor::notes_field(
+        Some("Group notes"),
+        notes,
+        writing,
+        &view.notes.snapshot.words,
+    );
     match writing {
-        Some(writing) => writing.columns(notes, column),
+        Some(writing) => writing.columns(notes, kit::target(column, "Roster column")),
         None if matches!(at, GroupAt::Owned(_)) => column.child(
             kit::QuietSection::new(
                 ElementId::Name(format!("owned-notes:{}", view.id).into()),
@@ -396,7 +401,13 @@ fn member_row(
                 .member_act(target, MemberAct::Count(number))
         },
     );
-    let mut items = order.menu(Some(member.edit_word), member.first, member.last, cx);
+    let mut items = order.menu(
+        Some(member.edit_word),
+        member.creature,
+        member.first,
+        member.last,
+        cx,
+    );
     items.extend([
         kit::MenuItem::new("Duplicate")
             .blocked(member.fault.as_ref().map(|_| "Repair this member first."))

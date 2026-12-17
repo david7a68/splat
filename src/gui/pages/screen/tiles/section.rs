@@ -20,10 +20,10 @@
 //!   another; the body's scroll place starts at the top for it.
 //! - **A wrong reference stops only this tile**: a note that is gone, a heading that is not
 //!   there (`Add the heading`, a text step of the note, only when the note's reading then finds
-//!   it), a section with no words yet (`Write here`). A conflict stops saving while a tile
-//!   that has the keyboard keeps its draft open.
-//! - **Keys.** Enter on the tile acts on its state (`Add the heading`, `Write here`); Ctrl+J
-//!   gives the keyboard to the first section tile on this session's note (`take_keyboard`);
+//!   it), a section with no words yet (`Write here`). A conflict stops saving while the tile
+//!   keeps the draft open.
+//! - **Keys.** Enter opens the section. Ctrl+Shift+J goes to the end of a visible log.
+//!   Ctrl+J opens the separate Notes pane.
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
 //! - A session tile shares the draft's edits and history. Its `/` menu acts on the same
 //!   draft as the Session page. World notes have no `/` menu.
@@ -993,7 +993,46 @@ fn reader(
     )
 }
 
-/// Current section is a read-only window on the live draft. It has no pin or editor.
+/// A press comes from Markdown after it checked the item against the latest words.
+fn tick_scene(
+    root: &mut SplatRoot,
+    session: Uuid,
+    revision: BodyRevision,
+    act: kit::markdown::TaskAct,
+    cx: &mut Context<SplatRoot>,
+) {
+    use splat_content_ui::note_editor::history::Exact;
+    let sessions = &mut root.app.sessions;
+    let Some(seen) = sessions
+        .gv_played_snapshot(session)
+        .filter(|s| s.revision == revision)
+    else {
+        return;
+    };
+    // When Prep was showing a different note, opening the live editor creates
+    // a new revision. The bytes must still be the ones the reader checked.
+    if sessions.gv_open_played() != Some(session) || sessions.gv_conflict() {
+        return;
+    }
+    let Some(now) = sessions
+        .gv_note_snapshot()
+        .filter(|s| s.revision == revision || s.words == seen.words)
+    else {
+        return;
+    };
+    let edit = Edit::Exact(Exact::SetTask {
+        at: act.at(),
+        done: !act.done(),
+    });
+    if let Some(answer) = NoteDraft::Session(session).edited(root, now.revision, edit, cx)
+        && answer.now.revision != now.revision
+        && let Some(loaded) = &mut root.pages.screen.loaded
+    {
+        loaded.task = Some(answer.now.revision);
+    }
+}
+
+/// Current section follows the live draft. It has no pin or editor.
 pub(super) fn current_scene(
     root: &mut SplatRoot,
     room: &Room,
@@ -1020,20 +1059,72 @@ pub(super) fn current_scene(
     }
     // A new session can start with the same template. Its rolls and folds are its own.
     let id = element(&room.key, &format!("scene-{}", section.scene.session));
+    let mut prose = kit::TileProse::new(id, section.words);
+    if let Some(note) = root.app.sessions.gv_note_of(section.scene.session)
+        && let Some(file) =
+            crate::gui::pages::sessions::note::document(&root.app.campaigns, &note.path)
+    {
+        prose = prose.note(note.label(), file);
+    }
+    let session = section.scene.session;
+    let revision = section.revision;
+    let tick = super::super::tile::on(
+        root,
+        &room.key,
+        cx,
+        move |root, act: &kit::markdown::TaskAct, _, cx| {
+            tick_scene(root, session, revision, *act, cx);
+        },
+    );
+    let prose = prose.on_task_press(move |act, window, cx| tick(&act, window, cx));
     let text = reader(
         root,
         &room.key,
         Reading::Live(section.scene),
-        kit::TileProse::new(id, section.words),
+        prose,
         section.body,
         cx,
     );
-    View::body(Body::Content(
-        kit::v_flex()
-            .children(section.reminder)
-            .child(text)
-            .into_any_element(),
-    ))
+    let title = kit::target(
+        kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone())
+            .min_w_0()
+            .flex_1(),
+        format!("Current scene · {}", section.label),
+    );
+    let mut header = kit::h_flex().gap(theme::S).child(title);
+    if root
+        .pages
+        .screen
+        .loaded
+        .as_ref()
+        .and_then(|loaded| loaded.task)
+        == Some(revision)
+    {
+        let undo = kit::Undo::new(
+            &super::super::tile::scope(&room.key),
+            None,
+            kit::Button::quiet(element(&room.key, "undo-task"), "Undo")
+                .name("Undo task")
+                .density(theme::Density::Read),
+            super::super::tile::on_act(root, &room.key, cx, move |root, _, cx| {
+                if root
+                    .app
+                    .sessions
+                    .gv_played_snapshot(session)
+                    .is_some_and(|s| s.revision == revision)
+                {
+                    NoteDraft::Session(session).stepped(root, true, cx);
+                }
+            }),
+        )
+        .fixed_width();
+        header = header.child(undo);
+    }
+    let mut column = kit::v_flex().gap(theme::XS).child(header).child(text);
+    if let Some(reminder) = section.reminder {
+        column = column.child(kit::rule()).child(reminder);
+    }
+    View::body(Body::Content(column.into_any_element()))
 }
 
 /// The pinned Section tile.
@@ -1118,6 +1209,20 @@ pub(super) fn view(
                     .into_any_element(),
                 ),
                 (false, _) => change_section(root, &room.key, cx),
+            };
+            let action = if draft.is_some() && !root.app.screen.temporary() {
+                let choose = kit::Link::new(at("choose-heading"), "Choose heading…").on_click(
+                    super::super::settings::section_settings(root, &room.key, cx),
+                );
+                Some(
+                    kit::wrapping_row()
+                        .gap_x(theme::L)
+                        .children(action)
+                        .child(choose)
+                        .into_any_element(),
+                )
+            } else {
+                action
             };
             // The note is there and the heading is not: a wrong reference, so the title line
             // has its warning mark; the body keeps its way to mend it.
@@ -1774,6 +1879,46 @@ fn take_editor_keyboard(
     }
     handle.focus(window, cx);
     true
+}
+
+/// Leave other tabs, carets, and the independent Notes pane where they are.
+pub(in crate::gui::pages::screen) fn write_notes(
+    root: &mut SplatRoot,
+    grid: &crate::screen::ShownGrid,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> bool {
+    if root.pages.screen.composing.is_some() {
+        return false;
+    }
+    let log = HeadingKey::of(crate::sessions::WHAT_HAPPENED);
+    for (key, tile) in grid.tiles() {
+        let Some(selected) = super::super::selected(root, &key, tile) else {
+            continue;
+        };
+        let tab = selected.tab();
+        let crate::screen::Kind::Section(section) = tab.kind() else {
+            continue;
+        };
+        if section.target != Target::ThisSession || HeadingKey::of(&section.heading) != log {
+            continue;
+        }
+        let id = key.tab_key(tab);
+        let Some((_, _, _, found)) = draft_resolved(root, &id, section, cx) else {
+            continue;
+        };
+        match found {
+            Resolved::Words(range) => {
+                return take_editor_keyboard(root, &id, section, Some(range.end), window, cx);
+            }
+            Resolved::Empty { .. } => {
+                open(root, &id, section, window, cx);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Ctrl+S while a section tile's editor has the keyboard: its note's draft saves now. False

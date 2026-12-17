@@ -285,6 +285,9 @@ impl ResultOrder {
     }
 }
 
+pub const RELOAD_DRAFT: &str = "Use disk version";
+pub const OVERWRITE_DRAFT: &str = "Overwrite with my draft";
+
 /// Whether the DM keeps the draft. The owner decides how to keep it
 /// (save, recreate, retry a read) and what discarding it entails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

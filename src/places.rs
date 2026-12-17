@@ -27,6 +27,15 @@ pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMa
 pub(crate) struct Place {
     campaign: Option<Uuid>,
     item: Item,
+    card: Option<Box<CardVisit>>,
+}
+
+/// The placement a link led to, within the World or Session visit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CardVisit {
+    pub board: String,
+    pub id: String,
+    pub title: String,
 }
 
 /// What was open on the page.
@@ -97,7 +106,7 @@ impl Place {
     }
 
     fn holds(&self, other: &Self) -> bool {
-        self.campaign == other.campaign && self.item.holds(&other.item)
+        self.campaign == other.campaign && self.item.holds(&other.item) && self.card == other.card
     }
 }
 
@@ -110,6 +119,24 @@ pub(crate) struct Places {
 }
 
 impl Places {
+    /// A link leaves its actual source on Back. Ordinary selection updates
+    /// the current card in place, without adding a history entry.
+    pub(crate) fn visit_card(&mut self, from: Option<CardVisit>, to: CardVisit) {
+        if let Some(here) = &mut self.here {
+            if let Some(from) = from {
+                let mut left = here.clone();
+                left.card = Some(Box::new(from));
+                self.trail.leave(Some(left));
+                self.trail.keep_last(KEPT);
+            }
+            here.card = Some(Box::new(to));
+        }
+    }
+
+    pub(crate) fn card(&self) -> Option<&CardVisit> {
+        self.here.as_ref()?.card.as_deref()
+    }
+
     pub(crate) fn on_sheet(&self) -> bool {
         self.here
             .as_ref()
@@ -248,6 +275,9 @@ impl Place {
     /// Arrow hints and the open menu use the same current name, by index.
     pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
         let page = self.item.page().name();
+        if let Some(card) = &self.card {
+            return (format!("{} · {}", card.title, card.board), Some(page));
+        }
         let title = match &self.item {
             Item::Page(_) => None,
             Item::Inventory => Some("Party inventory".to_owned()),
@@ -342,7 +372,10 @@ impl Splat {
     }
 
     fn current_item(&self) -> Item {
-        let item = match self.page {
+        let Some(page) = self.content_page() else {
+            return Item::Page(self.page);
+        };
+        let item = match page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
             Page::Sessions => self.sessions.selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
@@ -370,10 +403,10 @@ impl Splat {
     /// Whether the page shown is settled: what it reads has been read. A page in between (a
     /// load, a reload) is no place.
     fn settled(&self) -> bool {
-        match self.page {
-            Page::World => self.lookup.index().is_some(),
-            Page::Encounters => self.encounters.is_read(),
-            Page::Library => self.library.settled(),
+        match self.content_page() {
+            Some(Page::World) => self.lookup.index().is_some(),
+            Some(Page::Encounters) => self.encounters.is_read(),
+            Some(Page::Library) => self.library.settled(),
             _ => true,
         }
     }
@@ -383,6 +416,7 @@ impl Splat {
         self.settled().then(|| Place {
             campaign: self.campaigns.active_id(),
             item: self.current_item(),
+            card: None,
         })
     }
 
@@ -487,6 +521,7 @@ mod tests {
         Place {
             campaign: None,
             item: Item::Page(page),
+            card: None,
         }
     }
 

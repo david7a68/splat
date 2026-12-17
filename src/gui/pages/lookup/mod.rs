@@ -159,7 +159,11 @@ impl State {
                     let occurrence =
                         crate::matching::find_ignoring_case(&visible, 0..before, word).len();
                     Some((
-                        gpui::SharedString::from(line.to_owned()),
+                        gpui::SharedString::from(crate::matching::cut_around(
+                            line,
+                            first.start,
+                            crate::matching::MATCH_LINE_WIDTH,
+                        )),
                         word.to_owned(),
                         occurrence,
                     ))
@@ -169,7 +173,8 @@ impl State {
             Found {
                 query: query.to_owned(),
                 lines: lines.into(),
-                long: note.text.lines().count() > 12,
+                long: note.text.lines().take(13).count() > 12
+                    || note.text.len() > 12 * crate::matching::MATCH_LINE_WIDTH,
                 first: target,
             }
         });

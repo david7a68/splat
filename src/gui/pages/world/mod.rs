@@ -44,6 +44,8 @@ pub struct State {
     link_request: Option<LinkRequest>,
     request_source: Option<(uuid::Uuid, String, usize)>,
     focus_answer: bool,
+    questions: Option<panes::QuestionMatches>,
+    preview_questions: bool,
     focus_rename: bool,
     form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
     hide_connections: bool,
@@ -198,6 +200,7 @@ pub(crate) fn render(
         kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
     let connections_range = px(224.0)..spare.min(px(500.0));
+    root.pages.world.preview_questions = spare >= theme::READER_MEASURE + theme::L;
     if let Some(index) = &index {
         root.app.world_page.refresh(index, &campaign);
     }

@@ -12,6 +12,7 @@ pub struct Glance {
     pub id: String,
     pub name: String,
     /// Measured and drawn alike. Members who share an initial get a longer abbreviation.
+    pub first_name: String,
     pub short_name: String,
     /// A manual sheet has no fetch time, even in a party with linked sheets.
     pub by_hand: bool,
@@ -63,6 +64,8 @@ pub struct Source {
     pub icon: &'static str,
     pub word: String,
     pub short: &'static str,
+    /// Between the full source and its shortest form, keep the sheet age.
+    pub compact: Option<String>,
     pub color: Color,
 }
 
@@ -80,21 +83,55 @@ pub fn known(n: Option<i64>) -> String {
 
 impl Glance {
     pub(crate) fn shorten_names(party: &mut [Self]) {
-        let mut counts = std::collections::HashMap::new();
-        for member in &*party {
-            if let Some(first) = member.name.chars().next() {
-                *counts.entry(first.to_ascii_lowercase()).or_insert(0) += 1;
-            }
-        }
-        for member in party {
-            let name = member.name.split_whitespace().next().unwrap_or_default();
-            if let Some(first) = name.chars().next() {
-                let duplicate = counts
-                    .get(&first.to_ascii_lowercase())
-                    .is_some_and(|&n| n > 1);
-                let prefix: String = name.chars().take(if duplicate { 2 } else { 1 }).collect();
-                member.short_name = format!("{prefix}.");
-            }
+        // Only neighbours in name order can share the longest prefix.
+        let mut names: Vec<_> = party
+            .iter()
+            .enumerate()
+            .map(|(at, member)| {
+                let name = member.name.split_whitespace().collect::<Vec<_>>().join(" ");
+                (name.to_ascii_lowercase(), at, name)
+            })
+            .collect();
+        names.sort_unstable();
+        for (i, (lower, at, name)) in names.iter().enumerate() {
+            let neighbours = [i.checked_sub(1), Some(i + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| names.get(j));
+            let same_first = neighbours.clone().any(|(other, ..)| {
+                other.split_whitespace().next() == lower.split_whitespace().next()
+            });
+            let shared = neighbours
+                .map(|(other, ..)| {
+                    lower
+                        .chars()
+                        .zip(other.chars())
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+                .max()
+                .unwrap_or(0);
+            let first = name.split_whitespace().next().unwrap_or_default();
+            let length = first.chars().count();
+            let member = &mut party[*at];
+            // A guest may give just a first name. Skip a shared word boundary
+            // so “Ari” and “Ari Vale” become “Ari” and “Ari V.”.
+            let take = if same_first {
+                shared + 1 + usize::from(name.chars().nth(shared) == Some(' '))
+            } else {
+                length.min(shared + 1)
+            };
+            let prefix: String = name.chars().take(take).collect();
+            member.short_name = if prefix.len() == name.len() || prefix.chars().count() == length {
+                prefix
+            } else {
+                format!("{prefix}.")
+            };
+            member.first_name = if same_first {
+                member.short_name.clone()
+            } else {
+                first.to_owned()
+            };
         }
     }
 

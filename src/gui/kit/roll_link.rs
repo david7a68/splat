@@ -1,7 +1,7 @@
 //! A number that rolls: an ability's modifier, a save, a skill, a sheet's
 //! bonus. Accent words with a quiet underline, at least 24 px each way, the focus colour on hover
 //! and the roll's words (`rolls::hint`) as its hover words. A press asks for the roll through the
-//! same rolls API as a Markdown dice link (`rolls::ask_pressed`, Shift for advantage, Ctrl for
+//! same rolls API as a Markdown dice link (Shift for advantage, Ctrl for
 //! disadvantage): beside the run, a number in a participant's own sheet rolls for them
 //! (`.roller(Some(row))`); anywhere else it is a preview. The frame logic routes the ask
 //! (`Splat::route_rolls`).
@@ -14,7 +14,7 @@ use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace, XS, colors,
 };
-use crate::rolls::{ArmedAction, ArmedView};
+use crate::rolls::{self, ArmedAction, ArmedView};
 use crate::state_context::{Slot, StateContext};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
@@ -117,6 +117,138 @@ pub(crate) fn armed_actions(
     )
 }
 
+/// Capture the roller at the source. A menu can be above both a live card and a preview.
+#[derive(IntoElement)]
+struct Modes {
+    id: ElementId,
+    ask: rolls::Ask,
+    keyboard: Option<gpui::FocusHandle>,
+    inspired: bool,
+}
+
+impl RenderOnce for Modes {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !super::menu::is_open(&self.id, window, cx) {
+            return gpui::Empty.into_any_element();
+        }
+        let mut menu = super::LayerMenu::new(self.id);
+        for (at, (words, mode, inspired)) in rolls::mode_choices("Roll", self.inspired)
+            .into_iter()
+            .enumerate()
+        {
+            let ask = rolls::Ask {
+                mode,
+                inspired,
+                ..self.ask.clone()
+            };
+            let keyboard = self.keyboard.clone();
+            let mut item = super::MenuItem::new(words);
+            if at == 0 {
+                item = item.heading_before(rolls::link_label(&ask.link).to_owned());
+            }
+            let item = item.on_click(move |_, window, cx| {
+                if let Some(host) = cx.try_global::<Host>() {
+                    if let Some(key) = &keyboard {
+                        pressed(&host.0, key);
+                    }
+                    ask.clone().send(&host.0);
+                    window.refresh();
+                }
+            });
+            menu = menu.item(item);
+        }
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .w_full()
+            .child(menu)
+            .into_any_element()
+    }
+}
+
+/// Bind an action title or number to the same request for a click or an explicit mode.
+pub(crate) fn bind(
+    element: gpui::Stateful<gpui::Div>,
+    owner: ElementId,
+    ask: rolls::Ask,
+    keyboard: Option<gpui::FocusHandle>,
+    ctx: Option<&StateContext>,
+) -> gpui::Stateful<gpui::Div> {
+    let element = element.on_click(press(ask.clone(), keyboard.clone()));
+    modes(
+        element.relative(),
+        owner,
+        ask,
+        keyboard,
+        ctx.is_some_and(rolls::inspired),
+    )
+}
+
+/// The ordinary press on a roll, including a choice in an overflow menu.
+pub(crate) fn press(
+    click: rolls::Ask,
+    control: Option<gpui::FocusHandle>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        super::link_card::followed(window, cx);
+        if let Some(host) = cx.try_global::<Host>() {
+            if let Some(key) = &control {
+                pressed(&host.0, key);
+            }
+            let keys = window.modifiers();
+            let mut ask = click.clone();
+            ask.mode = rolls::Mode::from_held(&ask.link, keys.shift, keys.control || keys.platform);
+            ask.send(&host.0);
+            window.refresh();
+        }
+    }
+}
+
+/// The button retains its own Tab stop and press. Anchor the menu outside its clipped label.
+pub(crate) fn button(button: super::Button, ask: rolls::Ask, inspired: bool) -> gpui::Div {
+    let owner = button.element_id().clone();
+    let button = button.on_click(press(ask.clone(), None));
+    let host = super::v_flex().relative().flex_none().child(button);
+    modes(host, owner, ask, None, inspired)
+}
+
+/// Inline links own their primary press and position. Live actions also know
+/// whether their participant can spend inspiration while Lookup is drawn.
+pub(crate) fn modes<E: InteractiveElement + ParentElement>(
+    element: E,
+    owner: ElementId,
+    ask: rolls::Ask,
+    keyboard: Option<gpui::FocusHandle>,
+    inspired: bool,
+) -> E {
+    if !matches!(ask.link, RollLink::D20 { .. }) {
+        return element;
+    }
+    let id = ElementId::NamedChild(std::sync::Arc::new(owner), "roll-modes".into());
+    let pointer = id.clone();
+    let keys = id.clone();
+    let inspired = ask.roller.is_some() && inspired;
+    element
+        .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+            super::menu::open_popup(pointer.clone(), window, cx);
+            cx.stop_propagation();
+        })
+        .on_key_down(move |event, window, cx| {
+            let key = &event.keystroke;
+            if (key.key == "f10" && key.modifiers.shift) || key.key == "menu" {
+                super::menu::open_popup(keys.clone(), window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .child(Modes {
+            id,
+            ask,
+            keyboard,
+            inspired,
+        })
+}
+
 #[derive(IntoElement)]
 pub struct RollNumber {
     id: ElementId,
@@ -206,6 +338,22 @@ impl RollNumber {
         target(super::named_target(element, gpui::Role::Button, words), id)
     }
 
+    /// A right-aligned stat table cell. The table sets its own row height and column width.
+    pub(crate) fn in_cell(
+        self,
+        keyboard: &gpui::FocusHandle,
+        ctx: Option<&StateContext>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (element, hint) = self
+            .roller(ctx.and_then(rolls::roller))
+            .control(keyboard, ctx);
+        element
+            .justify_end()
+            .role(gpui::Role::Button)
+            .aria_label(hint.clone())
+            .with_tooltip(hint)
+    }
+
     fn control(
         self,
         keyboard: &gpui::FocusHandle,
@@ -219,9 +367,12 @@ impl RollNumber {
         } else {
             result(ctx, keyboard)
         };
-        let control = keyboard.clone();
         let mut hint = crate::rolls::hint(&self.link);
-        let (link, entry, roller) = (self.link, self.entry, self.roller);
+        let ask = rolls::Ask {
+            intent: rolls::Intent::Number,
+            roller: self.roller,
+            ..rolls::Ask::action(ctx, &self.entry, self.link, None)
+        };
         let shown = div().child(super::markdown::select::label(self.words.clone()));
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
@@ -253,6 +404,7 @@ impl RollNumber {
             }
             Layout::Number => number,
         };
+        let owner = self.id.clone();
         let element = div()
             .id(self.id)
             .flex()
@@ -273,27 +425,8 @@ impl RollNumber {
             .whitespace_nowrap()
             .child(body)
             .relative()
-            .children(answer)
-            .on_click(move |_, window, cx| {
-                let Some(ctx) = cx.try_global::<Host>().map(|host| host.0.clone()) else {
-                    return;
-                };
-                // What the ask names is set as it goes, so whatever drew last does not decide.
-                pressed(&ctx, &control);
-                crate::rolls::set_roller(&ctx, roller);
-                let keys = window.modifiers();
-                crate::rolls::ask_pressed(
-                    &ctx,
-                    &entry,
-                    &link,
-                    keys.shift,
-                    keys.control || keys.platform,
-                );
-                crate::rolls::set_roller(&ctx, None);
-                // The next frame's logic routes the ask (`Splat::route_rolls`).
-                window.refresh();
-            });
-        (element, hint)
+            .children(answer);
+        (bind(element, owner, ask, Some(keyboard.clone()), ctx), hint)
     }
 }
 

@@ -70,6 +70,7 @@ pub(super) fn commands(
 ) {
     if let Some(commands) = choices(root, id) {
         let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
+        let choose = add.clone();
         rows.push(kit::RowCommand::menu(
             format!("Add to canvas · {}", add.destination()),
             move |root, _, cx| {
@@ -77,6 +78,15 @@ pub(super) fn commands(
                 cx.notify();
             },
         ));
+        if choose.can_choose() {
+            rows.push(kit::RowCommand::menu(
+                "Choose canvas…",
+                move |root, _, cx| {
+                    choose.choose(root);
+                    cx.notify();
+                },
+            ));
+        }
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {
@@ -91,20 +101,41 @@ pub(super) fn commands(
 pub(super) fn title_menu(
     root: &SplatRoot,
     id: uuid::Uuid,
+    files: Option<[kit::MenuItem; 2]>,
     cx: &Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let commands = choices(root, id)?;
     let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
+    let choose = add.clone();
     let mut menu = kit::MenuButton::more(
         ("world-file-menu", id.as_u128() as u64),
         "world-file-more",
         &commands[0].note.name,
     )
     .item(
+        kit::MenuItem::new("Copy link").on_click(cx.listener(move |root, _, window, cx| {
+            super::list::copy_link(root, id, window, cx);
+        })),
+    )
+    .item(
+        kit::MenuItem::new("Open in Lookup").on_click(kit::clicked(cx, move |root| {
+            root.app.open_in_lookup(id);
+        })),
+    )
+    .item(
         kit::MenuItem::new("Add to canvas")
             .detail(add.destination().to_owned())
             .on_click(kit::clicked(cx, move |root| add.press(root))),
     );
+    if choose.can_choose() {
+        menu = menu.item(
+            kit::MenuItem::new("Choose canvas…")
+                .on_click(kit::clicked(cx, move |root| choose.choose(root))),
+        );
+    }
+    if let Some([edit, show]) = files {
+        menu = menu.item(edit).item(show);
+    }
     for command in commands {
         let mut item = kit::MenuItem::new(command.label).blocked(command.reason);
         if command.action == kit::RowAction::Delete {

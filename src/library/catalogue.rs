@@ -729,7 +729,7 @@ pub fn page_faults(messages: &mut Messages<'_, LibraryPress>, errors: &[Option<&
 pub const PACKAGE_REGISTRATION_UNDO: UndoStep = UndoStep::words("Undo package registration");
 /// `Use the copy in encounters`: its result's Undo.
 pub const SOURCE_CHANGE_UNDO: UndoStep = UndoStep::words("Undo source change");
-/// `Choose all` on a package About page: its result's Undo.
+/// `Use whole package now` on a package About page: its result's Undo.
 pub const PACKAGE_CHOICE_UNDO: UndoStep = UndoStep::words("Undo package choice");
 /// A link update after a rename: its result's Undo.
 pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
@@ -853,7 +853,7 @@ pub fn reader_kind_line(owner: &Owner, listed: &str) -> String {
 pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
     match scope {
         Scope::Uses => "Available here".to_owned(),
-        Scope::All => "Everything".to_owned(),
+        Scope::All => "All sources".to_owned(),
         Scope::Builtin => BUILTIN_NAME.to_owned(),
         Scope::Package(id) => campaigns
             .module_positions()
@@ -865,7 +865,7 @@ pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
 }
 
 /// The action after an empty search or filter that keeps the words in the widest scope.
-pub const SEARCH_EVERYTHING: &str = "Search Everything";
+pub const SEARCH_EVERYTHING: &str = "Search all sources";
 
 /// What the catalogue shows. The default is what the active campaign can use.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -1393,6 +1393,11 @@ pub struct Diagnostic {
 /// Marks a checked entry whose path another owner shares, so its problems go back to its own note.
 const SHARED_PATH_TAG: &str = "\u{0}note:";
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static CHOICE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The Library's notes, which every reader reads as a slice (`Deref`) and no reader can change:
 /// after a load, [`Loaded::apply`] is the one way they change, so every part kept with them (the
 /// list's index, the facets, the duplicates) follows each change.
@@ -1879,6 +1884,44 @@ impl Loaded {
         self.users.get_or_init(|| UsersIndex::new(&self.notes.0))
     }
 
+    /// Look up the exact creature id. A link by name or an origin is not a roster slot.
+    pub fn roster_using(
+        &self,
+        id: Uuid,
+        changing: &std::collections::HashSet<&Path>,
+    ) -> Option<&str> {
+        self.users()
+            .by
+            .get(&UseTarget::Id(id))?
+            .iter()
+            .find_map(|&(at, kind)| {
+                let note = &self.notes[at];
+                if kind != UseKind::Requires
+                    || !matches!(note.owner, Owner::Campaign(_))
+                    || changing.contains(note.owner.root()?.join(&note.path).as_path())
+                {
+                    return None;
+                }
+                let entry = note.entry.as_ref()?;
+                let (field, rows) = match entry.kind.as_str() {
+                    "encounter" => ("splat_encounter", "roster"),
+                    "encounter_group" => ("splat_encounter_group", "members"),
+                    _ => return None,
+                };
+                let rows = entry.fields.get(field)?.get(rows)?.as_sequence()?;
+                rows.iter()
+                    .filter_map(|row| {
+                        row.get("creature")?
+                            .get("id")?
+                            .as_str()?
+                            .parse::<Uuid>()
+                            .ok()
+                    })
+                    .any(|creature| creature == id)
+                    .then_some(note.path.as_str())
+            })
+    }
+
     /// What uses note `at`'s entry, from the index: its id, its key, and a link to its name,
     /// its file name or its path. A note that does not parse is named in `unread`.
     pub fn users_of(&self, at: usize) -> EntryUsers {
@@ -2084,6 +2127,8 @@ impl Loaded {
     /// Whether the DM chose this entry for the active campaign, not only needed it. With no
     /// campaign open, nothing is chosen.
     pub fn chose(&self, note: &Note) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        CHOICE_READS.set(CHOICE_READS.get() + 1);
         self.chosen
             .as_ref()
             .zip(note.entry.as_ref())
@@ -2113,26 +2158,30 @@ impl Loaded {
         }
     }
 
-    fn resolve_reference(&self, reference: &content::Reference) -> Option<usize> {
-        let mut matches = self.notes.iter().enumerate().filter_map(|(i, note)| {
+    fn matching_entries<'a>(
+        &'a self,
+        reference: &'a content::Reference,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.notes.iter().enumerate().filter_map(move |(i, note)| {
             let entry = note.entry.as_ref()?;
             let matches = match reference {
                 content::Reference::Id(id) => entry.id == *id,
                 content::Reference::Key(key) => entry.key.as_ref() == Some(key),
             };
             matches.then_some(i)
-        });
+        })
+    }
+
+    fn resolve_reference(&self, reference: &content::Reference) -> Option<usize> {
+        let mut matches = self.matching_entries(reference);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
 
     pub fn resolve_spell(&self, reference: &content::Reference) -> Option<usize> {
-        self.resolve_reference(reference).filter(|&index| {
-            self.notes[index]
-                .entry
-                .as_ref()
-                .is_some_and(|entry| entry.kind == "spell")
-        })
+        view::unique_spell(self, self.matching_entries(reference))
+            .ok()
+            .map(|(at, _)| at)
     }
 
     pub fn subtitles(&self) -> &Vec<String> {
@@ -2678,11 +2727,10 @@ impl view::Links for Loaded {
         let index = self.resolve_reference(reference)?;
         Some((index, self.notes[index].name().to_owned()))
     }
-    fn find_spell(&self, reference: &content::Reference) -> Option<(usize, String)> {
+    fn find_spell(&self, reference: &content::Reference) -> Result<(usize, String), &'static str> {
         #[cfg(any(test, feature = "test-support"))]
         SPELL_LOOKUPS.with(|count| count.set(count.get() + 1));
-        let index = self.resolve_spell(reference)?;
-        Some((index, self.notes[index].name().to_owned()))
+        view::unique_spell(self, self.matching_entries(reference))
     }
     fn spell_cache(&self) -> Option<&spells::SpellCache> {
         Some(&self.spells)
@@ -3243,10 +3291,10 @@ impl ReaderResults {
 
 /// Why the scope widened to show the entry `name`: the scope notice's one form of words.
 pub fn scope_notice_words(name: &str) -> Sentence {
-    crate::sentence!("Scope is now Everything, to show {}.", name)
+    crate::sentence!("Scope is now All sources, to show {}.", name)
 }
 
-/// The result of `Choose all` on a package About page.
+/// The result of `Use whole package now` on a package About page.
 pub const PACKAGE_USE_RESULT: Sentence =
     crate::sentence!("Every entry in this package is now chosen for this campaign.");
 
@@ -3269,9 +3317,6 @@ pub fn changed_on_disk(name: &str) -> Sentence {
     )
 }
 
-/// The warning for a draft whose file moved on disk. Its two choices name what each one does.
-pub const MOVED_ON_DISK: Sentence =
-    crate::sentence!("This entry moved on disk. Your draft is safe until you choose.");
 /// The warning for a draft whose file was deleted on disk.
 pub const DELETED_ON_DISK: Sentence =
     crate::sentence!("This entry’s file was deleted on disk. Your draft is safe until you choose.");
@@ -3582,6 +3627,24 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
     .then_some("Use a relative note path within the package.")
 }
 
+/// What a note's file holds now: its text, None when it has gone, or why it cannot be read.
+pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
+    let Ok(path) = note_path(root, relative) else {
+        return Ok(None);
+    };
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(FileFault::read(relative, &error)),
+    }
+}
+
+/// Both ways to add a creature must still point at the saved note the DM saw.
+pub fn saved_note_matches(root: &Path, relative: &str, expected: &str) -> bool {
+    read_disk(root, relative)
+        .is_ok_and(|on_disk| on_disk.is_some_and(|text| text.replace("\r\n", "\n") == expected))
+}
+
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     checked_note_path(root, relative, || {
         "The package folder was replaced with a symbolic link. Register the actual folder.".into()
@@ -3880,12 +3943,6 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         let _ = all.index();
     });
     Ok(all)
-}
-
-/// Undo discard offers words only to the note they came from. Two owners can each have a
-/// note at the same path.
-pub fn discard_is_for(discarded: Option<&(OwnerKey, String, String)>, note: &Note) -> bool {
-    discarded.is_some_and(|(owner, path, _)| *owner == note.owner.key() && *path == note.path)
 }
 
 /// The catalogue needs reloading when either of these changes.

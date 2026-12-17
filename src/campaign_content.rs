@@ -7,7 +7,7 @@ use crate::{
     content_workspace::{
         CampaignDocument, Catalogue, Closure, EntryRef, PackageSelection, PackageUsers, Selection,
     },
-    design::{self, icons},
+    design,
     library::note_path,
     persistence::{Campaign, Module},
 };
@@ -121,9 +121,9 @@ pub struct Snapshot {
     /// Until then, no action may write the old choices over it.
     conflicting_choices: Option<Vec<PackageSelection>>,
     catalogue: Arc<Catalogue>,
-    /// The closure of these selections. It is too slow to calculate on every frame. Only
-    /// `Snapshot::close` sets it, and the needed entries' index with it.
-    closure: (Vec<PackageSelection>, Closure),
+    /// The document's choices and what they require. Edits set `document.recount`
+    /// until the counts are updated in place or `refresh` rebuilds them.
+    closure: Closure,
     /// The entries the closure needs, by name, with their words (`Needed`).
     needed: Needed,
     /// What the page shows on each frame from the catalogue and the closure (`Counted`).
@@ -145,6 +145,18 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    fn label(&self, module: Uuid) -> String {
+        self.catalogue.package_label(module)
+    }
+
+    fn entry_owner(&self, entry: &crate::content_workspace::IndexedEntry) -> String {
+        if entry.private {
+            "Campaign".to_owned()
+        } else {
+            self.label(entry.owner)
+        }
+    }
+
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
     fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {
@@ -167,7 +179,7 @@ impl Snapshot {
         let mut snapshot = Self {
             conflicting_choices: None,
             members,
-            closure: (Vec::new(), Closure::default()),
+            closure: Closure::default(),
             needed: Needed::default(),
             counted: Counted::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
@@ -177,20 +189,43 @@ impl Snapshot {
             entry_words,
             document: recovery::Document::new(document),
         };
-        let selections = snapshot.document.selections.clone();
-        let closure = snapshot
-            .catalogue
-            .closure(&selections, snapshot.document.campaign.id);
-        snapshot.close(selections, closure);
+        snapshot.refresh();
         snapshot
     }
 
-    /// `closure` is the closure of `selections`: the one place the closure changes, and the
-    /// needed entries' index, the page's counts and the issue lines with it.
-    fn close(&mut self, selections: Vec<PackageSelection>, closure: Closure) {
+    fn refresh(&mut self) {
+        if self.document.recount {
+            self.close(
+                self.catalogue
+                    .closure(&self.document.selections, self.document.campaign.id),
+            );
+        }
+    }
+
+    /// Replace dependent answers together after a load or a change to the dependency graph.
+    fn close(&mut self, mut closure: Closure) {
+        // Only repeated names need the full menu labels. Keep the separate reasons
+        // from broken files, which have no Lookup ID. Do this once per closure.
+        for (id, reasons) in &mut closure.required {
+            let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
+                continue;
+            };
+            let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+            for user in users {
+                let name = self.catalogue.entries[user].entry.name.as_str();
+                groups.entry(name).or_default().push(user);
+            }
+            for (name, group) in groups {
+                if group.len() > 1 {
+                    reasons.remove(name);
+                    let labels = CampaignContent::user_labels(self, group.into_iter());
+                    reasons.extend(labels.into_iter().map(|(_, label)| label));
+                }
+            }
+        }
         self.needed = Needed::new(&self.catalogue, &closure);
         self.counted = Counted::new(&self.catalogue, &closure);
-        self.closure = (selections, closure);
+        self.closure = closure;
         self.document.recount = false;
         self.issues = None;
     }
@@ -268,7 +303,7 @@ impl Counted {
     }
 }
 
-/// `Needed by your entries`: the entries the closure needs, sorted by name, with their names'
+/// `Included automatically`: the entries the closure needs, sorted by name, with their names'
 /// words (`matching::NameList`). Made with each closure (`Snapshot::close`), so `Find a needed
 /// entry` reads only the names its words can be in, and keeps its matches for one search.
 #[derive(Default)]
@@ -276,7 +311,7 @@ struct Needed {
     ids: Vec<Uuid>,
     names: splat_content::matching::NameList,
     /// The matches of the last search words (in lower case).
-    kept: Option<(String, splat_content::matching::Shown)>,
+    kept: Option<(String, Arc<Vec<Uuid>>)>,
 }
 
 impl Needed {
@@ -296,13 +331,18 @@ impl Needed {
 
     /// The needed entries whose names hold `words` (in lower case), in name order: kept for
     /// these words.
-    fn holding(&mut self, words: String) -> splat_content::matching::Shown {
+    fn holding(&mut self, words: String) -> Arc<Vec<Uuid>> {
         if let Some((kept, shown)) = &self.kept
             && *kept == words
         {
             return shown.clone();
         }
-        let shown = self.names.holding(&words);
+        let found = self.names.holding(&words);
+        let shown = Arc::new(
+            (0..found.len())
+                .filter_map(|at| Some(self.ids[found.at(at)?]))
+                .collect::<Vec<_>>(),
+        );
         self.kept = Some((words, shown.clone()));
         shown
     }
@@ -329,7 +369,7 @@ type KeptIds = ((Uuid, String), std::sync::Arc<Vec<Uuid>>);
 impl Snapshot {
     /// The issue list's error lines for `campaign`, from the kept ones while they stand.
     fn issue_lines(&mut self, campaign: Uuid) -> &[String] {
-        let (catalogue, closure) = (&self.catalogue, &self.closure.1);
+        let (catalogue, closure) = (&self.catalogue, &self.closure);
         self.issues.get_or_insert_with(|| {
             let flags = catalogue
                 .entries
@@ -548,6 +588,12 @@ struct PageOwner {
 
 design::results::result_scope!(PageOwner, campaign: Uuid);
 
+enum PackageAction {
+    Whole,
+    Clear,
+    Manual,
+}
+
 /// What a kept result's action left: its words and its Undo come from it, and only from it. The
 /// store holds it with the result's ticket (one owner), so an Undo acts on the data its own
 /// line showed, never on a newer action's.
@@ -558,12 +604,12 @@ enum Payload {
         module: Module,
         previous: Option<Module>,
     },
-    /// A whole-package edit of the pending selections. Undo replaces only this package.
+    /// Undo replaces only this package, including a switch to manual choices.
     Package {
         module: Uuid,
         name: String,
         before: Option<(usize, PackageSelection)>,
-        whole: bool,
+        action: PackageAction,
     },
     /// What `Discard` dropped, and the Campaign.md text it was a draft of.
     Discarded {
@@ -1392,12 +1438,16 @@ fn manifest_on_disk(module: &Module, path: &str, problem: &str) -> bool {
 /// The mark that leads a package row's second line when its manifest has a fault: the fault's
 /// icon, drawn in its tone, and the words its accessible name says in place of the icon. The
 /// row is too narrow for the words beside the count; the message above names the fault.
-fn manifest_mark(on_disk: bool) -> (&'static str, &'static str) {
-    if on_disk {
-        (icons::ERROR, "Manifest cannot be read")
+fn manifest_mark(on_disk: bool) -> (design::Tone, &'static str) {
+    let words = if on_disk {
+        "Manifest cannot be read"
     } else {
-        (icons::WARN, "Manifest deleted")
-    }
+        "Manifest deleted"
+    };
+    (
+        crate::content_workspace::manifest_fault_tone(on_disk),
+        words,
+    )
 }
 
 /// A failed Undo, as the page's error: checked words first, so a path at the start of the
@@ -1439,8 +1489,22 @@ fn outcome_of(
             .within(format!("{}/", folder_words(&module.path)))
             .undo(ContentPress::Undo)
             .into(),
-        Payload::Package { name, whole, .. } => {
-            let verb = if *whole { Verb::Use } else { Verb::Clear };
+        Payload::Package {
+            name,
+            action: PackageAction::Manual,
+            ..
+        } => Said::new(crate::sentence!(
+            "{} now uses individual choices. Future additions are not included.",
+            name
+        ))
+        .undo(undo(Verb::Change, name))
+        .into(),
+        Payload::Package { name, action, .. } => {
+            let verb = if matches!(action, PackageAction::Whole) {
+                Verb::Use
+            } else {
+                Verb::Clear
+            };
             Done::named(verb, name.clone())
                 .undo(ContentPress::Undo)
                 .into()
@@ -1657,11 +1721,16 @@ impl CampaignContent {
 
     pub fn context(&self) -> String {
         self.snapshot.as_ref().map_or_else(String::new, |snapshot| {
-            design::count(
-                snapshot.counted.chosen,
-                "entry available",
-                "entries available",
-            )
+            let count = if snapshot.counted.chosen == 0 {
+                "0 package entries".to_owned()
+            } else {
+                design::count(snapshot.counted.chosen, "package entry", "package entries")
+            };
+            if self.selections_changed() {
+                format!("{count} after saving")
+            } else {
+                format!("{count} available")
+            }
         })
     }
 
@@ -2573,7 +2642,7 @@ impl CampaignContent {
                     .find(|module| selection.package.id == Some(module.id))
                     .cloned();
                 if let Some(module) = &registered {
-                    selection.name = Some(module.name.clone());
+                    selection.name = Some(snapshot.label(module.id));
                 }
                 let known = registered.clone().or_else(|| {
                     selection
@@ -2636,7 +2705,7 @@ impl CampaignContent {
             let path = &catalogue.entries[&module.id].entry.path;
             let exists = manifest_on_disk(module, path, problem);
             let fault = FaultMessage::new(&ContentFault::Manifest {
-                package: &module.name,
+                package: &snapshot.label(module.id),
                 problem,
                 on_disk: exists,
             });
@@ -2975,7 +3044,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
 }
 
 /// `needed by Ember Cultist, Arena Final`: the one form of what keeps an entry selected, in the
-/// package list's rows and in `Needed by your entries` (round 28 FB7).
+/// package list's rows and in `Included automatically` (round 28 FB7).
 fn needed_by(reasons: impl Iterator<Item = String>) -> String {
     format!("needed by {}", reasons.collect::<Vec<_>>().join(", "))
 }

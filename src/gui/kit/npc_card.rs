@@ -21,7 +21,14 @@ fn undo_reroll_button(id: impl Into<ElementId>) -> kit::Button {
 /// The words of `undo_reroll_button`.
 pub(crate) const UNDO_REROLL: &str = "Undo reroll";
 
-/// Each card reports the proposed file or its current problem next to Save.
+fn name_problem(path: &Result<String, String>) -> Option<&str> {
+    path.as_ref()
+        .err()
+        .map(String::as_str)
+        .filter(|why| crate::world::entry_name_error(why))
+}
+
+/// Keep the destination by Save and name problems with the field.
 fn destination(path: &Result<String, String>) -> AnyElement {
     use super::WithTooltip as _;
     use gpui::InteractiveElement as _;
@@ -47,7 +54,9 @@ pub(crate) fn controls(
 ) -> gpui::Div {
     kit::v_flex()
         .gap(theme::XS)
-        .child(destination(path))
+        .when(name_problem(path).is_none(), |column| {
+            column.child(destination(path))
+        })
         .child(actions)
         .children(names.map(|action| {
             kit::wrapping_row()
@@ -160,6 +169,7 @@ pub(crate) fn held_row(name: &str, show: kit::Link) -> AnyElement {
 pub(crate) fn npc_parts(
     (name_id, reroll_id): (ElementId, ElementId),
     npc: &splat_content_ui::npc_generator::Generated,
+    path: &Result<String, String>,
     on_name: impl Fn(&str, &mut Window, &mut gpui::App) + 'static,
     on_enter: OnEnter,
     mut on_attribute: impl FnMut(usize) -> Box<dyn Fn(&str, &mut Window, &mut gpui::App) + 'static>,
@@ -201,11 +211,15 @@ pub(crate) fn npc_parts(
         Part::Name,
         kit::TextField::new(name_id, npc.name.clone())
             .name("NPC name")
+            .warning(name_problem(path).map(|why| why.to_owned().into()))
             .on_change(on_name)
             .on_enter(move |window, cx| save(window, cx))
             .into_any_element(),
         reroll(Part::Name, 0),
     )];
+    if name_problem(path).is_some() {
+        rows.push(destination(path));
+    }
     for (at, part) in Part::ALL.into_iter().enumerate().skip(1) {
         let id = ElementId::NamedChild(Arc::new(reroll_id.clone()), part.label().into());
         rows.push(row(

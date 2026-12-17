@@ -32,6 +32,7 @@ pub(crate) struct State {
     /// The draft captured at Compare. Editing marks it stale without
     /// aligning the whole note or moving the editor on each keystroke.
     comparison: kit::comparison::Review,
+    template_comparison: kit::comparison::Review,
     /// Each view searches its own session note independently.
     find: OwnedFind,
     left_find: OwnedFind,
@@ -611,8 +612,13 @@ fn drawn_editor(
                 drawn,
                 &handle,
                 revision,
-                view == NoteView::Panel,
-                beside,
+                if view == NoteView::Panel {
+                    CompareIn::Panel
+                } else if beside {
+                    CompareIn::Beside
+                } else {
+                    CompareIn::Page
+                },
                 cx,
             )
         },
@@ -662,8 +668,9 @@ struct PreviewRows {
 
 fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
-    let items = with_plan(root, |sessions, _, _, plan| {
-        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open())
+    let items = with_plan(root, |sessions, _, book, plan| {
+        let events = book.shape().of_session(sessions.gv_selected()).len();
+        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
     })??;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {
@@ -711,8 +718,18 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
 
 /// Only a snapshot of the current conflict can take the free column beside the draft.
 pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
-    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts()?;
-    let view = root.pages.sessions.note.comparison.shown(seen_at)?;
+    comparison_view(root, false, beside)
+}
+
+fn comparison_view(root: &SplatRoot, template: bool, beside: bool) -> Option<AnyElement> {
+    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts(template)?;
+    let state = &root.pages.sessions.note;
+    let view = if template {
+        &state.template_comparison
+    } else {
+        &state.comparison
+    }
+    .shown(seen_at)?;
     let frame = if beside {
         div().size_full()
     } else {
@@ -721,40 +738,62 @@ pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
     Some(
         kit::target(
             frame.child(kit::DraftComparison::new(
-                ElementId::Name(format!("session-conflict-{seen_at}").into()),
+                ElementId::Name(format!("session-conflict-{template}-{seen_at}").into()),
                 view.draft.clone(),
                 disk,
             )),
-            "Session note comparison",
+            if template {
+                "Template comparison"
+            } else {
+                "Session note comparison"
+            },
         )
         .into_any_element(),
     )
 }
 
 /// Keep the editor, caret and input target alive while the DM compares a local draft.
-fn with_comparison(
+pub(super) enum CompareIn {
+    Page,
+    Beside,
+    Panel,
+    Template,
+}
+
+impl State {
+    fn comparison_mut(&mut self, template: bool) -> &mut kit::comparison::Review {
+        if template {
+            &mut self.template_comparison
+        } else {
+            &mut self.comparison
+        }
+    }
+}
+
+pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     handle: &kit::NoteHandle,
     revision: BodyRevision,
-    panel: bool,
-    beside: bool,
+    host: CompareIn,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    use kit::comparison::Compare;
-    let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts() else {
-        root.pages.sessions.note.comparison = Default::default();
+    let template = matches!(host, CompareIn::Template);
+    let beside = matches!(host, CompareIn::Beside);
+    let panel = matches!(host, CompareIn::Panel);
+    let comparison = root.pages.sessions.note.comparison_mut(template);
+    let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts(template) else {
+        *comparison = Default::default();
         return editor;
     };
-    let action = root
-        .pages
-        .sessions
-        .note
-        .comparison
-        .action(seen_at, revision);
-    let shown = action != Compare::Show;
-    let stale = action == Compare::Refresh;
-    let versions = if beside { None } else { versions(root, false) };
+    let action = comparison.action(seen_at, revision);
+    let shown = action != kit::comparison::Compare::Show;
+    let stale = action == kit::comparison::Compare::Refresh;
+    let versions = if beside {
+        None
+    } else {
+        comparison_view(root, template, false)
+    };
     let handle = handle.clone();
     let toggle =
         action
@@ -763,12 +802,12 @@ fn with_comparison(
                 if root
                     .app
                     .sessions
-                    .gv_conflict_texts()
+                    .gv_conflict_texts(template)
                     .is_none_or(|(current, _, _)| current != seen_at)
                 {
                     return;
                 }
-                root.pages.sessions.note.comparison =
+                *root.pages.sessions.note.comparison_mut(template) =
                     action.apply(seen_at, revision, draft.clone(), &disk);
                 handle.reveal_caret(cx);
                 cx.notify();

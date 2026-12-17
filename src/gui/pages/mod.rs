@@ -44,7 +44,7 @@ pub mod world;
 pub struct States {
     /// The same keyboard owner for a form's hint and the key press.
     pub(crate) save: save::Focus,
-    pub(crate) slash_npcs: crate::gui::links::NpcDrafts,
+    pub(crate) editor_drafts: crate::gui::links::EditorDrafts,
     pub campaigns: campaigns::State,
     pub(crate) canvas: canvas::State,
     pub encounters: encounters::State,
@@ -191,10 +191,7 @@ pub(crate) fn keys(
     let area = if let Some(action) = new_item(page) {
         area.on_action(
             cx.listener(move |root, _: &super::keys::NewItem, window, cx| {
-                if root.app.page == page
-                    && !root.modal_open(window, cx)
-                    && (!page.needs_campaign() || root.app.campaigns.active_id().is_some())
-                {
+                if root.app.content_page() == Some(page) && !root.modal_open(window, cx) {
                     (action.open)(root);
                     cx.notify();
                 }
@@ -225,7 +222,7 @@ pub(crate) fn keys(
 /// (`DraftState::can_save`). A page that needs a
 /// campaign saves nothing while none is open (it shows the no-campaign state).
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
-    if root.app.page.needs_campaign() && root.app.campaigns.active_campaign().is_none() {
+    if root.app.content_page().is_none() {
         return;
     }
     match root.app.page {

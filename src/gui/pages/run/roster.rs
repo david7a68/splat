@@ -112,8 +112,9 @@ enum Bonuses {
 enum Act {
     None,
     Conflict,
-    /// A condition, or the count of the rest: the Conditions tab.
+    /// A single condition or a group folded into its count.
     Conditions,
+    More,
     /// `No initiative`: the initiative field.
     Initiative,
     /// The count of the changes: the stat block, where they are.
@@ -240,12 +241,10 @@ fn half_mark(
     let c = colors();
     let p = &run.state().participants[index];
     let half = run.takes_half(index);
-    let action = if run.page.also().is_empty() && !half {
-        "Press for half the roll, rounded down"
-    } else if half {
+    let action = if half {
         "Half damage, rounded down. Press for full damage"
     } else {
-        "Full damage. Press for half damage, rounded down"
+        "Press for half damage, rounded down"
     };
     let key_hint = if run.page.lookup_open() { "" } else { " (H)" };
     let key = p.key.clone();
@@ -331,6 +330,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
         p.side.hash(&mut hash);
         p.present.hash(&mut hash);
         p.initiative.is_some().hash(&mut hash);
+        perception(p).is_some().hash(&mut hash);
         p.concentrates().hash(&mut hash);
         (p.hp(), p.max_hp).hash(&mut hash);
         p.conditions.hash(&mut hash);
@@ -386,7 +386,9 @@ fn live_plan(
     // A narrow roster that needs ten or more rows shares a compact state
     // column when the two-line rows would scroll.
     let crowded = width < 560.0 && count >= 10.0 && 52.0 * count > room + lent;
-    let beside = width >= 560.0 || crowded;
+    // If all rows have room for two lines, use the full width under the
+    // name until there is space for a wide conditions column.
+    let beside = wide || crowded || (width >= 560.0 && 52.0 * count + 2.0 > room + lent);
     let floor = if !beside {
         52.0
     } else if wide {
@@ -406,7 +408,20 @@ fn live_plan(
     let picture = if wide { 24.0 } else { 17.0 };
     let name_left = initiative_right + gap + scale.name * 0.7 + picture + view::PICTURE_GAP;
     let ac_width = if wide { 54.0 } else { 38.0 };
-    let temp_width = if wide { 52.0 } else { 36.0 };
+    let aiming = order.iter().any(|&index| run.row_chance(index).is_some());
+    let known = order
+        .iter()
+        .filter(|&&index| perception(&run.state().participants[index]).is_some())
+        .count();
+    // Only the dense plan trades an incomplete column for readable names.
+    // The row's full description still gives every known perception value.
+    let temp_width = if !aiming && (known == 0 || (crowded && known * 2 < order.len())) {
+        0.0
+    } else if wide {
+        52.0
+    } else {
+        36.0
+    };
     let hp_width = if wide {
         164.0
     } else if width < 610.0 {
@@ -441,7 +456,7 @@ fn live_plan(
             .min(f32::from(NAME_LIMIT))
             .min(free - 128.0)
     } else {
-        free
+        free.min(f32::from(NAME_LIMIT))
     };
     let ac_right = name_left + name_width + ac_width;
     let temp_right = ac_right + temp_width;
@@ -497,7 +512,7 @@ fn live_plan(
             (height - 24.0) / 2.0
         },
         beside,
-        aiming: order.iter().any(|&index| run.row_chance(index).is_some()),
+        aiming,
         rows,
         room,
         overflow,
@@ -529,15 +544,17 @@ pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
             },
         ))
         .child(label(c.ac_width, "AC".into()))
-        .child(
-            label(c.temp_width, if plan.aiming { "HIT" } else { "PP" }.into())
-                .id("run-pp")
-                .with_tooltip(if plan.aiming {
-                    "Chance to hit"
-                } else {
-                    "Passive Perception"
-                }),
-        )
+        .when(c.temp_width > 0., |row| {
+            row.child(
+                label(c.temp_width, if plan.aiming { "HIT" } else { "PP" }.into())
+                    .id("run-pp")
+                    .with_tooltip(if plan.aiming {
+                        "Chance to hit"
+                    } else {
+                        "Passive Perception"
+                    }),
+            )
+        })
         .child(label(c.hp_width, "HP".into()))
         .when(c.state_width > 0., |row| {
             row.child(label(
@@ -631,6 +648,7 @@ fn parts(
     run: &Run,
     index: usize,
     inline: bool,
+    order: &[usize],
     conditions: usize,
     bonuses: Bonuses,
     short: Option<&str>,
@@ -678,7 +696,6 @@ fn parts(
         )
     });
     parts.extend(conc);
-    let order = condition_order(run, index);
     for (shown, &at) in order.iter().take(conditions).enumerate() {
         let short = short.filter(|_| shown == 0);
         parts.extend(condition_parts(&p.conditions[at], at, short));
@@ -687,7 +704,7 @@ fn parts(
         parts.push(part(
             crate::design::count(order.len() - conditions, "more", "more").replace(' ', "\u{a0}"),
             c.participant.condition,
-            Act::Conditions,
+            Act::More,
         ));
     }
     if !["party", "enemies"].contains(&p.side.as_str()) {
@@ -757,17 +774,18 @@ fn parts(
     }
     if inline && let Some(sync) = run.row_sync_word(index) {
         let status = sync_status(sync);
-        parts.push(Part {
-            mark: true,
-            ..part(
+        let state = if sync == SyncState::Conflict {
+            part(status.word.to_string(), status.color, Act::Conflict)
+        } else {
+            part(
                 format!("{} {}", status.icon, status.word),
                 status.color,
-                if sync == SyncState::Conflict {
-                    Act::Conflict
-                } else {
-                    Act::None
-                },
+                Act::None,
             )
+        };
+        parts.push(Part {
+            mark: true,
+            ..state
         });
     }
     if let Some(dc) = run.conc_save_dc(index) {
@@ -902,16 +920,15 @@ fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
         .filter(|part| part.act != Act::None)
         .map(|part| {
             let actual = measure::width_at(window, ty, Some(size), &part.words);
-            f32::from(theme::MIN_TARGET - actual).max(0.0)
+            let target = if part.act == Act::Conflict {
+                conflict_status(&part.words).link_width(window)
+            } else {
+                theme::MIN_TARGET
+            };
+            f32::from(target - actual).max(0.0)
         })
         .sum::<f32>();
-    // The conflict status link has XS padding on both sides.
-    extra
-        + f32::from(if parts.iter().any(|part| part.act == Act::Conflict) {
-            width + theme::XS * 2.
-        } else {
-            width
-        })
+    f32::from(width) + extra
 }
 
 /// The decision and total appear while a save awaits its damage roll. The full
@@ -954,12 +971,32 @@ fn fit_line(
     } else {
         (room - badge_width).max(48.0)
     };
+    let more = |n| Part {
+        words: format!("+{n}"),
+        act: Act::More,
+        color: colors().participant.condition,
+        mark: false,
+        joined: true,
+        underline: false,
+    };
     let fits = |parts: &[Part], ty: Type, size: Pixels| line_width(window, parts, ty, size) <= room;
     let mut bonuses = Bonuses::All;
-    let mut shown = condition_order(run, index).len();
+    let order = condition_order(run, index);
+    let mut shown = order.len();
     let mut short: Option<String> = None;
-    let mut parts = parts(run, index, columns.inline_state, shown, bonuses, None);
-    let first_effect = condition_order(run, index)
+    let build = |shown, bonuses, short: Option<&str>| {
+        parts(
+            run,
+            index,
+            columns.inline_state,
+            &order,
+            shown,
+            bonuses,
+            short,
+        )
+    };
+    let mut parts = build(shown, bonuses, None);
+    let first_effect = order
         .first()
         .map(|&at| &p.conditions[at])
         .filter(|condition| condition.count().is_some())
@@ -967,6 +1004,17 @@ fn fit_line(
     loop {
         if fits(&parts, role, size) {
             break;
+        }
+        if shown > 0
+            && matches!(
+                run.row_sync_word(index),
+                Some(SyncState::Matching | SyncState::FirstRead | SyncState::Off)
+            )
+        {
+            parts.retain(|part| !part.mark);
+            if fits(&parts, role, size) {
+                break;
+            }
         }
         if bonuses != Bonuses::None && p.changes.is_some() && p.stat_changes() {
             bonuses = if bonuses == Bonuses::All {
@@ -990,14 +1038,7 @@ fn fit_line(
                 shown -= 1;
             } else {
                 short = Some(cut);
-                let trial = self::parts(
-                    run,
-                    index,
-                    columns.inline_state,
-                    shown,
-                    bonuses,
-                    short.as_deref(),
-                );
+                let trial = build(shown, bonuses, short.as_deref());
                 if !fits(&trial, role, size) {
                     short = None;
                     shown -= 1;
@@ -1009,14 +1050,7 @@ fn fit_line(
         } else {
             break;
         }
-        parts = self::parts(
-            run,
-            index,
-            columns.inline_state,
-            shown,
-            bonuses,
-            short.as_deref(),
-        );
+        parts = build(shown, bonuses, short.as_deref());
     }
     let small = !fits(&parts, role, size);
     let (ty, at) = if small {
@@ -1035,16 +1069,18 @@ fn fit_line(
     }
     if !p.present && !fits(&parts, ty, at) {
         // Keep Absent first and offer all effects through their count.
-        let folded = self::parts(run, index, columns.inline_state, 0, Bonuses::None, None);
+        let folded = build(0, Bonuses::None, None);
         parts = folded
             .into_iter()
             .enumerate()
             .filter_map(|(pos, part)| {
-                (pos == 0 || matches!(part.act, Act::Conditions | Act::Conflict)).then_some(part)
+                (pos == 0 || matches!(part.act, Act::More | Act::Conflict)).then_some(part)
             })
             .collect();
-        if !fits(&parts, ty, at) {
-            parts.retain(|part| part.act != Act::Conditions);
+        if !fits(&parts, ty, at)
+            && let Some(count) = parts.iter_mut().find(|part| part.act == Act::More)
+        {
+            *count = more(order.len());
         }
         if !fits(&parts, ty, at) {
             parts.truncate(1);
@@ -1089,33 +1125,42 @@ fn fit_line(
                     })
                 {
                     parts = vec![choice.clone()];
+                    if !order.is_empty() {
+                        parts.push(more(order.len()));
+                        if !fits(&parts, ty, at) {
+                            parts[0].words = match parts[0].act {
+                                Act::Conflict => "Fix".to_owned(),
+                                Act::Initiative => "Init?".to_owned(),
+                                Act::ConcSave(_) => {
+                                    format!("DC {}", run.conc_save_dc(index).unwrap_or_default())
+                                }
+                                _ => parts[0]
+                                    .words
+                                    .split_whitespace()
+                                    .next()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            };
+                        }
+                    }
                 } else if let Some(counter) = parts
                     .iter()
                     .position(|part| matches!(part.act, Act::Effect(..)))
                 {
                     // A short count of hidden conditions leaves the first effect actionable.
-                    let hidden = condition_order(run, index).len().saturating_sub(1);
-                    if hidden > 0
-                        && let Some(last) = parts.get_mut(counter + 1)
-                    {
-                        last.words = format!("+{hidden}");
+                    let hidden = order.len().saturating_sub(1);
+                    parts.truncate(counter + 1);
+                    if hidden > 0 {
+                        parts.push(more(hidden));
                     }
                     if !fits(&parts, ty, at) {
-                        parts.truncate(counter + 1);
-                    }
-                    if !fits(&parts, ty, at) {
-                        parts = vec![parts[counter].clone()];
+                        parts.drain(..counter);
                     }
                 } else {
-                    let mut more = parts
-                        .last()
-                        .expect("an overflowing line has a part")
-                        .clone();
-                    more.words = format!("{} more", condition_order(run, index).len().max(1));
-                    more.act = Act::Conditions;
-                    more.mark = false;
                     parts.retain(|part| part.mark);
-                    parts.push(more);
+                    if !order.is_empty() {
+                        parts.push(more(order.len()));
+                    }
                 }
             }
         }
@@ -1159,8 +1204,13 @@ fn second_line(
                     .child(if part.joined { "\u{a0}" } else { DOT }),
             );
         }
-        if live && part.act == Act::Conflict {
-            words = words.child(conflict_link(p, cx));
+        if part.act == Act::Conflict {
+            let status = conflict_status(&part.words);
+            words = if live {
+                words.child(conflict_link(p, status, cx))
+            } else {
+                words.child(kit::status(&status))
+            };
             continue;
         }
         let id = ElementId::Name(format!("run-row-{}-part-{at}", p.key).into());
@@ -1205,10 +1255,7 @@ fn second_line(
                             return;
                         };
                         match act.clone() {
-                            Act::Conditions => {
-                                run.select(index);
-                                run.open_conditions_tab();
-                            }
+                            Act::Conditions | Act::More => run.conditions_for(index),
                             Act::Changes => {
                                 run.select(index);
                                 run.page.show(crate::encounter_run::Panel::Reference);
@@ -1216,17 +1263,7 @@ fn second_line(
                             Act::Initiative => {
                                 run.open_initiative(index);
                             }
-                            // Whoever the DM asks about is the one they are about to change.
-                            Act::Rule(name) => {
-                                run.select(index);
-                                let rule = run.content.as_deref().and_then(|content| {
-                                    content.entry_file(content.condition_rule(&name)?)
-                                });
-                                match rule {
-                                    Some(rule) => run.page.request_lookup(rule),
-                                    None => run.open_conditions_tab(),
-                                }
-                            }
+                            Act::Rule(name) => read_rule(root, index, &name, window, cx),
                             // A press on a counter or a concentration mark acts on its own row
                             // and keeps the selection, its targets and the rolled damage.
                             Act::Effect(act, at, name) => {
@@ -1274,6 +1311,33 @@ fn second_line(
     words.into_any_element()
 }
 
+/// A rule is reading, not a change of target. Give Lookup the keyboard so
+/// Escape closes the rule before it can clear the pending amount.
+fn read_rule(
+    root: &mut SplatRoot,
+    index: usize,
+    name: &str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if let Some(run) = root.app.encounters.run_mut() {
+        if let Some(rule) = condition_rule(run, name) {
+            run.page.request_lookup(rule);
+            if let Some(handle) = &root.pages.lookup.panel_focus {
+                window.focus(handle, cx);
+            }
+        } else {
+            run.conditions_for(index);
+        }
+        cx.notify();
+    }
+}
+
+fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
+    let content = run.content.as_deref()?;
+    content.entry_file(content.condition_rule(name)?)
+}
+
 /// The name of a part's press, as its hover and the accessibility tree give it.
 fn act_name(p: &Participant, act: &Act, words: &str) -> String {
     let condition = |at: usize| p.conditions.get(at);
@@ -1312,6 +1376,7 @@ fn act_name(p: &Participant, act: &Act, words: &str) -> String {
                 _ => format!("Mark {name} spent"),
             }
         }
+        Act::More => format!("Read all conditions for {who}"),
         Act::Conditions | Act::Changes | Act::None | Act::Conflict => words.to_owned(),
     }
 }
@@ -1321,7 +1386,7 @@ fn row_name(
     p: &Participant,
     turn: TurnMark,
     sync: Option<SyncState>,
-    chance: Option<i64>,
+    chance: Option<String>,
 ) -> String {
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = vec![
@@ -1339,7 +1404,7 @@ fn row_name(
         parts.push(format!("Passive Perception {value}"));
     }
     if let Some(chance) = chance {
-        parts.push(format!("{chance}% to hit"));
+        parts.push(format!("{chance} to hit"));
     }
     match turn {
         TurnMark::Current => parts.push("Current turn".into()),
@@ -1576,8 +1641,9 @@ pub(super) fn row(
     // The slot between the initiative and the name: the side's mark and the picture, or, while
     // this row is one of several targets, its ½ mark in their place, so the mark never covers
     // the initiative or the name at any width (`half_mark`).
-    let identity = match half_mark(run, index, selected, cx) {
-        Some(mark) => div()
+    let acting = run.armed().filter(|armed| live && armed.actor == index);
+    let identity = match (half_mark(run, index, selected, cx), acting) {
+        (Some(mark), _) => div()
             .w(px(scale.name * 0.7 + columns.picture))
             .h(name_line)
             .flex_none()
@@ -1586,28 +1652,42 @@ pub(super) fn row(
             .justify_center()
             .child(mark)
             .into_any_element(),
-        None if live && selected && !editing => {
+        (None, actor) if live && (actor.is_some() || selected) && !editing => {
             let opener = row_menu_id(&p.key);
+            let id = ElementId::Name(format!("run-row-more-{}", p.key).into());
+            let button = if let Some(actor) = actor {
+                let label = format!(
+                    "Acting: {shown} · {}",
+                    crate::rolls::link_label(&actor.link)
+                );
+                let icon = if run.save_caster().is_some() {
+                    icons::SPELL
+                } else {
+                    icons::ATTACK
+                };
+                kit::IconButton::new(id, icon, label.clone())
+                    .row_menu(&opener, window, cx)
+                    .hint(if run.key_row() == index {
+                        format!("{label}. More actions (Shift+F10)")
+                    } else {
+                        format!("{label}. More actions")
+                    })
+            } else {
+                kit::IconButton::more(id, &shown).row_menu(&opener, window, cx)
+            };
             kit::h_flex()
                 .map(kit::row_control)
                 .w(px(scale.name * 0.7 + columns.picture))
                 .h(name_line)
                 .flex_none()
                 .justify_center()
-                .child(
-                    kit::IconButton::more(
-                        ElementId::Name(format!("run-row-more-{}", p.key).into()),
-                        &shown,
-                    )
-                    .row_menu(&opener, window, cx)
-                    .on_click(move |_, window, cx| {
-                        kit::menu::open_popup(opener.clone(), window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
+                .child(button.on_click(move |_, window, cx| {
+                    kit::menu::open_popup(opener.clone(), window, cx);
+                    cx.stop_propagation();
+                }))
                 .into_any_element()
         }
-        None => kit::flex_row()
+        (None, _) => kit::flex_row()
             .flex_none()
             .child(kit::target(
                 div()
@@ -1649,18 +1729,20 @@ pub(super) fn row(
         .child(div().w(px(view::PICTURE_GAP)).flex_none())
         .child(name)
         .child(cell(columns.ac_width, display(p.armor_class)))
-        .child(if plan.aiming {
-            let words = chance.map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
-            kit::h_flex()
-                .flex_none()
-                .w(px(columns.temp_width))
-                .h(name_line)
-                .child(kit::target(
-                    kit::text(Type::Small, c.accent, words.clone()),
-                    format!("{shown} · {words} to hit"),
-                ))
-        } else {
-            cell(columns.temp_width, display(perception(p)))
+        .when(columns.temp_width > 0., |row| {
+            row.child(if plan.aiming {
+                let words = chance.clone().unwrap_or_else(|| "—".to_owned());
+                kit::h_flex()
+                    .flex_none()
+                    .w(px(columns.temp_width))
+                    .h(name_line)
+                    .child(kit::target(
+                        kit::text(Type::Small, c.accent, words.clone()),
+                        format!("{shown} · {words} to hit"),
+                    ))
+            } else {
+                cell(columns.temp_width, display(perception(p)))
+            })
         })
         .child(
             kit::h_flex()
@@ -1726,12 +1808,32 @@ pub(super) fn row(
         }) - after
             - theme::XS;
         let result = format!("{shown} · {badge}");
+        let fits = |text: &str| measure::width_at(window, Type::Small, None, text) <= room;
+        let display = if fits(&badge) {
+            badge.clone()
+        } else {
+            let short = badge.replace(" damage (half)", " ½").replace(" damage", "");
+            let short = short.replace("if it hits, ", "if hit ");
+            if fits(&short) {
+                short
+            } else {
+                // Keep the applied or conditional amount ahead of extra defence details.
+                let damage = badge.split(" · ").find(|part| {
+                    part.contains(" damage") && part.contains(|c: char| c.is_ascii_digit())
+                });
+                damage.map_or(short, |part| {
+                    part.replace(" damage (half)", " ½")
+                        .replace("if it hits, ", "if hit ")
+                        .replace(" damage", "")
+                })
+            }
+        };
         let words = div()
             .ty(Type::Small)
             .text_color(c.accent)
             .max_w(room.max(px(0.0)))
             .truncate()
-            .child(badge.clone());
+            .child(display);
         // A rolled attack's dice and run change: on hover, and as the words' name.
         let words = match detail.clone() {
             Some(detail) => kit::target(
@@ -1740,7 +1842,7 @@ pub(super) fn row(
                         .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
                         .role(gpui::Role::Label)
                         .aria_label(detail.clone()),
-                    detail.clone(),
+                    format!("{badge}\n{detail}"),
                 )),
                 detail,
             )
@@ -1885,12 +1987,22 @@ pub(super) fn row(
     row.into_any_element()
 }
 
+fn conflict_status(words: &str) -> kit::Status {
+    let mut status = sync_status(SyncState::Conflict);
+    status.word = words.to_owned().into();
+    status
+}
+
 /// Select this specific conflict without also targeting the row underneath.
-fn conflict_link(p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn conflict_link(
+    p: &Participant,
+    status: kit::Status,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let key = p.key.clone();
     let name = format!("Review conflict for {}", p.shown_name());
     let id = ElementId::Name(format!("run-conflict-{key}").into());
-    let link = kit::status_link(id, sync_status(SyncState::Conflict))
+    let link = kit::status_link(id, status)
         .hint(name.clone())
         .on_click(cx.listener(move |root, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -1941,7 +2053,8 @@ fn row_menu(
         };
         item.on_click(move |event, window, cx| act(event, window, cx))
     };
-    let mut menu = kit::LayerMenu::new(id.clone());
+    let mut menu =
+        kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
     match run.row_menu(index) {
         RowMenu::Question(question, choices) => {
             menu = menu.top(
@@ -1958,7 +2071,12 @@ fn row_menu(
         RowMenu::Sections(sections) => {
             for (heading, items) in sections {
                 for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                    let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
+                    let item = choice(
+                        format!("{key}:{heading}:{at}:{words}"),
+                        words,
+                        row_choice,
+                        cx,
+                    );
                     menu = menu.item(if at == 0 {
                         item.heading_before(heading.clone())
                     } else {
@@ -1982,7 +2100,11 @@ fn row_menu(
                     kit::MenuItem::new("Conditions")
                         .heading_before(p.shown_name())
                         .key("C")
-                        .on_click(for_row(|run, _| run.open_conditions_tab(), cx)),
+                        .on_click(on_run(cx, move |run| {
+                            if let Some(index) = shown.resolve(run) {
+                                run.conditions_for(index);
+                            }
+                        })),
                 )
                 .item(kit::MenuItem::new("Correct").on_click(for_row(
                     |run, index| {
@@ -2023,6 +2145,20 @@ fn row_menu(
                             }
                         })),
                 );
+            for condition in &p.conditions {
+                let name = condition.name().to_owned();
+                if condition_rule(run, &name).is_some() {
+                    menu = menu.item(kit::MenuItem::new(format!("Read {name}")).on_click(
+                        cx.listener(move |root: &mut SplatRoot, _, window, cx| {
+                            if let Some(index) =
+                                root.app.encounters.run().and_then(|run| shown.resolve(run))
+                            {
+                                read_rule(root, index, &name, window, cx);
+                            }
+                        }),
+                    ));
+                }
+            }
         }
     }
     Some(menu.into_any_element())

@@ -559,9 +559,12 @@ impl Fight {
             .max()
     }
 
-    pub(in crate::encounter_run) fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
+    pub(in crate::encounter_run) fn tied_rows(
+        &self,
+        rows: impl Iterator<Item = usize>,
+    ) -> Vec<usize> {
         if self.initiative.roster_ties {
-            return 0;
+            return Vec::new();
         }
         let mut totals = std::collections::HashMap::<i64, usize>::new();
         let mut shared = std::collections::HashMap::<(i64, &str), usize>::new();
@@ -573,18 +576,18 @@ impl Fight {
                 }
             }
         }
-        rows.map(|index| &self.state.participants[index])
-            .filter(|p| p.present)
-            .filter(|p| {
-                p.initiative.is_some_and(|total| {
+        rows.filter(|&index| {
+            let p = &self.state.participants[index];
+            p.present
+                && p.initiative.is_some_and(|total| {
                     let same = p
                         .shared_roll
                         .as_deref()
                         .map_or(1, |roll| shared[&(total, roll)]);
                     totals[&total] > same
                 })
-            })
-            .count()
+        })
+        .collect()
     }
 
     pub(in crate::encounter_run) fn setup_tie_directions_at(

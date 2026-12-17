@@ -72,7 +72,8 @@ character has it.
 2. Click the target's row (Shift or Ctrl for advantage or disadvantage). The
    attack and its damage roll; a natural 20 rolls critical damage. The row says
    `17 vs AC 13 · 10 damage` and Amount has 10. Below AC or on a natural 1,
-   the row says `11 vs AC 13 · 10 damage if it hits` and Amount stays empty.
+   the row says `11 vs AC 13 · if it hits, 10 damage` and Amount stays empty.
+   If AC is unknown, only a natural 20 fills Amount.
    Click `10 damage if it hits` or press I to fill Amount. Enter applies the
    amount in one step that the DM can undo.
 3. The tile stays armed: click the next target for a Multiattack. Escape, `Stop`
@@ -165,12 +166,12 @@ in the panel that still waits to be sent is spent with it.
 ### A save
 
 1. Click `Ember Burst`. Click each target or move to it with Ctrl+Up or
-   Ctrl+Down and press Space. The caster stays out of the targets. A creature
-   rolls its save at once. The result replaces its AC, for example `DEX 14`.
-   Click or press Space again to remove that target and its save. The last
-   target stays. The row menu can reroll its save with advantage or disadvantage.
-2. If this effect says a successful save halves the damage, mark every roll
-   at or above the DC for half. Leave unclear rules and player rolls to the DM.
+   Ctrl+Down and press Space. Include the caster if the spell catches them.
+   Click or press Space again to remove a target and its save, even the last one.
+   A creature with a known modifier rolls at once. The row menu can reroll
+   with advantage or disadvantage. Record a player's or missing save there.
+2. A success can mean half damage, rounded down, or no damage. If the rule
+   is unclear, wait for the DM to choose full, half or no damage.
    A new save changes only that row's mark. `Half for those at or above DC`
    restores the marks for all rolled saves.
 3. `Roll damage` makes one roll for all targets. Each row shows its share,

@@ -116,7 +116,7 @@ pub(super) fn render(
     page.into_any_element()
 }
 
-/// The header keeps ties on the readiness line so they cannot change the title height.
+/// Reserve space under readiness for tied names so the fields stay in place.
 fn header(
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
@@ -127,23 +127,33 @@ fn header(
     let c = colors();
     let blocked = run.setup_blocked();
     let default_roll = run.initiative().grouping;
-    let tied = run.tied_count();
+    let tied = run.tied_rows();
     let title =
         kit::v_flex()
             .flex_1()
             .min_w_0()
             .child(kit::text::one_line(Type::Title, c.text, "Setup"));
-    let ties = (tied > 0).then(|| {
-        let words = crate::design::count(tied, "tied", "tied");
+    let ties = (!tied.is_empty()).then(|| {
+        let rows = &run.state().participants;
+        let count = format!("{} tied", tied.len());
+        let mut order = count.clone();
+        let mut last = None;
+        for i in tied {
+            let row = &rows[i];
+            order.push_str(if last == row.initiative {
+                " → "
+            } else {
+                " · "
+            });
+            order.push_str(&row.shown_name());
+            last = row.initiative;
+        }
         kit::target(
-            kit::status(&kit::Status::new(
-                icons::WARN,
-                words.clone(),
-                c.result.warning,
-            ))
-            .flex_none(),
-            words,
+            kit::text::one_line(Type::Small, c.muted, order.clone()),
+            count,
         )
+        .id("run-setup-ties")
+        .with_tooltip(order)
     });
     let mut modes = kit::MenuButton::new(
         "run-roll-npcs-menu",
@@ -177,10 +187,16 @@ fn header(
             .density(Density::Glance)
             .when_some(begin_focus, |button, handle| button.focus_handle(handle))
             .blocked(blocked.clone())
-            .on_click(on_run(cx, |run| {
-                run.page.show(Panel::Reference);
-                run.run_command(Command::Begin);
-            })),
+            .on_click(
+                cx.listener(|root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.page.started_by_click = matches!(event, gpui::ClickEvent::Mouse(_));
+                        run.page.show(Panel::Reference);
+                        run.run_command(Command::Begin);
+                    }
+                    cx.notify();
+                }),
+            ),
     );
     let first = kit::flex_row()
         .items_start()
@@ -221,11 +237,10 @@ fn header(
             .child(kit::secondary_text(words).min_w_0())
             .into_any_element()
     };
-    let ready = kit::h_flex()
+    let ready = kit::v_flex()
         .min_h(Type::Small.line_px() * 2.)
-        .gap(theme::S)
-        .children(ties)
-        .child(div().flex_1().min_w_0().child(ready));
+        .child(ready)
+        .children(ties);
     // Use the same fitted labels as the live header. Move both history
     // buttons to the next line when the actions leave too little room.
     let close = super::footer::close_button(run, cx);

@@ -64,11 +64,18 @@ pub(super) fn fault_details(
     details.child(kit::secondary_text(app.recovery.advice()))
 }
 
+enum Checkpoint {
+    Poll,
+    Save,
+    Switch,
+    Close,
+}
+
 impl SplatRoot {
     /// Both the rail and Settings can leave this campaign. Open forms which
     /// allow that move must reach the old campaign file before its pages reset.
     pub(crate) fn can_leave_campaign(&mut self) -> bool {
-        self.checkpoint();
+        self.collect_drafts(Checkpoint::Switch);
         !self.app.recovery.would_lose_campaign()
     }
 
@@ -78,6 +85,9 @@ impl SplatRoot {
             &self.app.ui_store,
             self.app.campaigns.active_campaign().as_ref(),
         );
+        if changed {
+            self.app.library.release_forms();
+        }
         let ready = (
             self.app.library.loaded() && !self.app.library.loading(),
             self.app.encounters.loaded(),
@@ -87,7 +97,7 @@ impl SplatRoot {
         if self.ctx.take(SUBMITTED).is_some() || loaded || changed {
             self.checkpoint();
         } else if now >= self.app.recovery.next {
-            self.collect_drafts(true);
+            self.collect_drafts(Checkpoint::Poll);
         }
         // Another part can take the shared wake early. Re-arm for the original time.
         self.ctx.request_repaint_after(Duration::from_secs_f64(
@@ -96,10 +106,14 @@ impl SplatRoot {
     }
 
     pub(crate) fn checkpoint(&mut self) {
-        self.collect_drafts(false);
+        self.collect_drafts(Checkpoint::Save);
     }
 
-    fn collect_drafts(&mut self, background: bool) {
+    pub(crate) fn checkpoint_for_close(&mut self) {
+        self.collect_drafts(Checkpoint::Close);
+    }
+
+    fn collect_drafts(&mut self, when: Checkpoint) {
         let Self {
             app, pages, ctx, ..
         } = self;
@@ -111,7 +125,21 @@ impl SplatRoot {
             .iter_mut()
             .chain(&mut app.recovery.campaign)
         {
-            file.save(background.then_some(ctx));
+            file.save(matches!(when, Checkpoint::Poll).then_some(ctx));
+            if matches!(when, Checkpoint::Close)
+                || matches!(when, Checkpoint::Switch) && file.drafts.campaign().is_some()
+            {
+                file.confirm_copy();
+            }
         }
+        let failed = app
+            .recovery
+            .files()
+            .any(|file| file.failure().is_some() && file.drafts.changed());
+        app.recovery.at_risk = if failed {
+            app.local_drafts(pages, true)
+        } else {
+            Vec::new()
+        };
     }
 }

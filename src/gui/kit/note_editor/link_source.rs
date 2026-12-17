@@ -79,7 +79,10 @@ pub enum MadeKind {
     Note,
     /// An image the DM pasted or dropped; the words embed it. `folder`: where it was saved, as
     /// the DM reads it (`Art`, `the note’s folder`).
-    Image { folder: String },
+    Image {
+        folder: String,
+        path: std::path::PathBuf,
+    },
 }
 
 impl MadeKind {
@@ -87,7 +90,7 @@ impl MadeKind {
     pub fn done(&self, name: &str) -> String {
         match self {
             Self::Note => format!("Added “{name}” to the World and linked it."),
-            Self::Image { folder } => format!("Saved “{name}” in {folder} and embedded it."),
+            Self::Image { folder, .. } => format!("Saved “{name}” in {folder} and embedded it."),
         }
     }
 
@@ -97,7 +100,7 @@ impl MadeKind {
             Self::Note => format!(
                 "The link to “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in the World."
             ),
-            Self::Image { folder } => format!(
+            Self::Image { folder, .. } => format!(
                 "The embed of “{name}” changed since Splat wrote it, so Undo cannot put the words back. “{name}” stays in {folder}."
             ),
         }
@@ -158,6 +161,13 @@ pub enum NpcAction {
     Saved(uuid::Uuid),
     Discard(uuid::Uuid),
     UndoDiscard(uuid::Uuid),
+}
+
+/// The source found a saved title for a task, or a command for this note.
+/// A saved name never owns an insertion offset.
+pub enum NamePlace {
+    Storyline(crate::sessions::StoryTask),
+    Command(&'static crate::world::WorldDefinition),
 }
 
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
@@ -309,6 +319,23 @@ pub trait LinkSource: 'static {
         image: NewImage,
         cx: &mut App,
     ) -> Result<Attached, String>;
+
+    /// An interrupted World name belongs to the source note, its kind and the
+    /// originating task (empty for a slash command). Empty words clear it.
+    fn entry_name(&self, _: crate::world::WorldType, _: &str) -> Option<String> {
+        None
+    }
+
+    fn set_entry_name(&self, _: crate::world::WorldType, _: &str, _: &str) {}
+
+    /// Offer a requested name to its editor once. Keep it available for copying
+    /// if the editor cannot identify a safe destination in the current words.
+    fn resume_name(
+        &self,
+        _: &splat_content_ui::note_editor::history::Snapshot,
+        _: &mut dyn FnMut(NamePlace) -> bool,
+    ) {
+    }
 
     /// One card per host, shared by its editors. Closing the layer keeps the card.
     fn held_npc(&self) -> Option<NpcCard> {

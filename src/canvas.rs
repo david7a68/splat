@@ -13,10 +13,11 @@ use splat_content::file_fault::FileFault;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
-pub use splat_content_ui::world::canvas::{list, path};
+pub use crate::world::canvas::list;
+use crate::world::canvas::{path, relative};
 
 /// A JSON Canvas node ID is local to the file. A typed World note can
 /// additionally identify itself if another file takes its former path.
@@ -55,6 +56,125 @@ struct Document {
     extra: Map<String, Value>,
 }
 
+impl Document {
+    fn parse(path: &str, text: &str) -> Result<Self, String> {
+        serde_json::from_str(text).map_err(|error| format!("Cannot read {path}. {error}"))
+    }
+
+    fn text(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map(|mut text| {
+                text.push('\n');
+                text
+            })
+            .map_err(|error| format!("Cannot save the canvas. {error}"))
+    }
+}
+
+// Include file nodes with a subpath, even though the board cannot display them.
+fn references(node: &Value, file: &str, id: Uuid) -> bool {
+    node["type"] == "file"
+        && node["file"] == file
+        && (node["splatNoteId"].is_null()
+            || node["splatNoteId"]
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                == Some(id))
+}
+
+/// Only the original Add owns the layout before a placement. A later edit
+/// releases it without keeping a copy of each earlier layout in World.
+pub struct Placement(Weak<FileAct>);
+
+impl Placement {
+    pub(crate) fn current(&self) -> Option<Arc<FileAct>> {
+        self.0.upgrade().filter(|act| !act.superseded())
+    }
+}
+
+pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, String> {
+    list(root)?
+        .into_iter()
+        .map(|name| {
+            let path = relative(&name)?;
+            let stamp = crate::world::Stamp::of(&root.join(&path))
+                .ok_or_else(|| format!("Cannot check {path}. The note stays."))?;
+            Ok((path, stamp))
+        })
+        .collect()
+}
+
+/// Broken JSON can still contain intact file names. Decode each string with the
+/// JSON reader so escaped separators and Unicode count too. A broken string or
+/// a stray escape leaves the reference uncertain, so keep the note.
+fn may_reference(mut text: &str, file: &str, id: Uuid) -> bool {
+    loop {
+        let (plain, rest) = text.split_at(text.find('"').unwrap_or(text.len()));
+        if plain.contains(file)
+            || plain.contains('\\')
+            || plain
+                .split(['{', '}', '[', ']', ':', ','])
+                .any(|part| Uuid::parse_str(part.trim()).ok() == Some(id))
+        {
+            return true;
+        }
+        if rest.is_empty() {
+            return false;
+        }
+        let mut strings = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let Some(Ok(value)) = strings.next() else {
+            return true;
+        };
+        if value == file || Uuid::parse_str(&value).ok() == Some(id) {
+            return true;
+        }
+        text = &rest[strings.byte_offset()..];
+    }
+}
+
+/// A second reference blocks deletion. Only the single, unchanged placement
+/// added with this note may go back in the same batch as the note.
+pub(crate) fn check_removal(
+    root: &Path,
+    file: &str,
+    id: Uuid,
+    boards: &[(String, crate::world::Stamp)],
+    original: Option<Arc<FileAct>>,
+) -> Result<Option<Change>, String> {
+    let mut restore = None;
+    for (path, _) in boards {
+        let bytes = crate::world::file_fault::read_note(root, path)?;
+        let document = match Document::parse(path, &bytes) {
+            Ok(document) => document,
+            Err(_) if !may_reference(&bytes, file, id) => continue,
+            Err(why) => return Err(why),
+        };
+        let count = document
+            .nodes
+            .iter()
+            .filter(|node| references(node, file, id))
+            .count();
+        if count == 0 {
+            continue;
+        }
+        if count == 1
+            && let Some(act) = &original
+            && let [added] = act.files()
+            && added.path == root.join(path)
+            && added.after.as_deref() == Some(bytes.as_bytes())
+        {
+            restore = Some(Change {
+                path: added.path.clone(),
+                before: Some(bytes.into_bytes()),
+                after: added.before.clone(),
+            });
+        } else {
+            return Err(format!("{path} uses this note. Remove its card first."));
+        }
+    }
+    Ok(restore)
+}
+
 fn note_path(file: &str) -> bool {
     file.split('/').all(|part| !matches!(part, "" | "." | ".."))
         && !file.contains('\\')
@@ -70,6 +190,7 @@ struct Layout {
     positions: HashMap<String, usize>,
     placements: HashMap<String, HashMap<Option<Uuid>, usize>>,
     edges: Vec<Edge>,
+    edge_positions: HashMap<String, usize>,
 }
 
 impl Layout {
@@ -84,6 +205,7 @@ impl Layout {
         let mut positions = HashMap::new();
         let mut placements = HashMap::<_, HashMap<_, _>>::new();
         let mut edges = Vec::new();
+        let mut edge_positions = HashMap::new();
         for items in [&document.nodes, &document.edges] {
             let mut ids = HashSet::new();
             for item in items {
@@ -119,6 +241,7 @@ impl Layout {
             let edge =
                 Edge::deserialize(raw).map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
             if positions.contains_key(&edge.from) && positions.contains_key(&edge.to) {
+                edge_positions.insert(edge.id.clone(), edges.len());
                 edges.push(edge);
             }
         }
@@ -128,6 +251,7 @@ impl Layout {
             positions,
             placements,
             edges,
+            edge_positions,
         })
     }
 }
@@ -138,9 +262,15 @@ struct ThisCanvas;
 result_scope!(ThisCanvas, ());
 
 struct Saved {
-    act: FileAct,
+    act: Arc<FileAct>,
     verb: Verb,
     object: &'static str,
+}
+
+impl Saved {
+    fn added_card(&self) -> bool {
+        self.verb == Verb::Add && self.object == "card"
+    }
 }
 
 impl Kept for Saved {
@@ -162,8 +292,8 @@ impl FileResult for Saved {
 pub struct Board {
     name: String,
     path: PathBuf,
-    seen: Arc<Receipt>,
     bytes: Vec<u8>,
+    receipt: Arc<Receipt>,
     layout: Revised<Layout>,
     saved: Results<ThisCanvas, Saved>,
     warning: Option<String>,
@@ -176,12 +306,19 @@ impl Board {
         Ok(board)
     }
 
-    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
+    fn valid_name(name: &str) -> Result<&str, String> {
         let name = name.trim();
-        if crate::sessions::file_safe(name) != name || name.chars().any(char::is_control) {
+        if name.is_empty() {
+            return Err("Type a canvas name.".into());
+        }
+        if crate::session_notes::file_safe(name) != name || name.chars().any(char::is_control) {
             return Err("Choose a canvas name that can be a file name.".into());
         }
-        let mut board = Self::empty(root, name)?;
+        Ok(name)
+    }
+
+    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
+        let mut board = Self::empty(root, Self::valid_name(name)?)?;
         board.save(None, Layout::default(), Verb::Create, "canvas")?;
         Ok(board)
     }
@@ -190,7 +327,7 @@ impl Board {
         let path = path(root, name)?;
         Ok(Self {
             name: name.to_owned(),
-            seen: Receipt::watch(&path),
+            receipt: Receipt::watch(&path),
             path,
             bytes: Vec::new(),
             layout: Revised::default(),
@@ -202,7 +339,7 @@ impl Board {
     /// Call on reopening a tab. A failed read leaves the last good layout in
     /// place. Its bytes still guard any subsequent edit.
     pub fn refresh(&mut self) -> Result<bool, String> {
-        self.seen = Receipt::watch(&self.path);
+        self.receipt = Receipt::watch(&self.path);
         let bytes = fs::read(&self.path)
             .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))
             .map_err(|error| FileFault::read(&self.path, &error).message())?;
@@ -219,15 +356,23 @@ impl Board {
 
     /// A World rename or its Undo can change this file while the tab stays open.
     /// Check one receipt per frame. Only a completed write causes a disk read.
-    pub fn follow_write(&mut self) -> Result<(), String> {
-        if self.seen.ended() {
-            self.refresh()?;
+    pub fn follow_write(&mut self) -> Result<bool, String> {
+        if self.receipt.ended() {
+            return self.refresh();
         }
-        Ok(())
+        Ok(false)
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn placement_undo(&self) -> Option<Placement> {
+        let saved = self.saved.get(&ThisCanvas)?;
+        saved
+            .value()
+            .added_card()
+            .then(|| Placement(Arc::downgrade(&saved.value().act)))
     }
 
     pub fn revision(&self) -> Revision {
@@ -247,6 +392,13 @@ impl Board {
 
     pub fn edges(&self) -> &[Edge] {
         &self.layout.edges
+    }
+
+    pub fn edge(&self, id: &str) -> Option<&Edge> {
+        self.layout
+            .edge_positions
+            .get(id)
+            .map(|&i| &self.layout.edges[i])
     }
 
     /// A file card with no ID follows its path. A typed card also has to
@@ -272,7 +424,17 @@ impl Board {
     pub fn result<'f>(&self, frame: &'f PaneFrame) -> Option<KeptLine<'f, ()>> {
         self.saved.get(&ThisCanvas).map(|shown| {
             shown.outcome(frame, |saved| {
-                Done::new(saved.verb, saved.object).undo(()).into()
+                let done = if saved.object == "canvas" && saved.verb != Verb::Create {
+                    Done::named(saved.verb, &self.name)
+                } else {
+                    Done::new(saved.verb, saved.object)
+                }
+                .undo(());
+                if saved.added_card() {
+                    done.more(crate::sentence!("Undo keeps the note.")).into()
+                } else {
+                    done.into()
+                }
             })
         })
     }
@@ -289,13 +451,74 @@ impl Board {
             }
         };
         self.warning = warning;
-        self.seen = Receipt::watch(&self.path);
-        let Some(bytes) = &saved.act.files()[0].before else {
+        // Rename creates the destination before retiring the original. Undo
+        // runs in reverse, so there is a copy on disk after either first step.
+        let Some((path, bytes)) = saved
+            .act
+            .files()
+            .iter()
+            .find_map(|change| change.before.as_ref().map(|bytes| (&change.path, bytes)))
+        else {
             return Ok(true);
         };
+        if path != &self.path {
+            self.path.clone_from(path);
+            self.name = self
+                .path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+        self.receipt = Receipt::watch(&self.path);
         self.layout = Revised::new(Layout::read(&self.name, bytes)?);
         self.bytes.clone_from(bytes);
         Ok(false)
+    }
+
+    fn record(&mut self, act: FileAct, verb: Verb, object: &'static str) {
+        self.warning = act.warning().map(str::to_owned);
+        self.receipt = Receipt::watch(&self.path);
+        self.saved.record(Saved {
+            act: Arc::new(act),
+            verb,
+            object,
+        });
+    }
+
+    /// Move the exact bytes, including fields that Splat does not display.
+    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+        let name = Self::valid_name(name)?;
+        if name == self.name {
+            return Ok(());
+        }
+        let to = self.path.with_file_name(format!("{name}.canvas"));
+        let act = FileAct::write(vec![
+            Change {
+                path: to.clone(),
+                before: None,
+                after: Some(self.bytes.clone()),
+            },
+            self.removal(),
+        ])?;
+        self.name = name.to_owned();
+        self.path = to;
+        self.record(act, Verb::Rename, "canvas");
+        Ok(())
+    }
+
+    fn removal(&self) -> Change {
+        Change {
+            path: self.path.clone(),
+            before: Some(self.bytes.clone()),
+            after: None,
+        }
+    }
+
+    pub fn remove(&mut self) -> Result<(), String> {
+        let act = FileAct::write(vec![self.removal()])?;
+        self.record(act, Verb::Remove, "canvas");
+        Ok(())
     }
 
     fn save(
@@ -305,18 +528,14 @@ impl Board {
         verb: Verb,
         object: &'static str,
     ) -> Result<(), String> {
-        let mut bytes = serde_json::to_vec_pretty(&layout.document)
-            .map_err(|error| format!("Cannot save {}.canvas. {error}", self.name))?;
-        bytes.push(b'\n');
+        let bytes = layout.document.text()?.into_bytes();
         let act = FileAct::write(vec![Change {
             path: self.path.clone(),
             before,
             after: Some(bytes.clone()),
         }])
         .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))?;
-        self.warning = act.warning().map(str::to_owned);
-        self.seen = Receipt::watch(&self.path);
-        self.saved.record(Saved { act, verb, object });
+        self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
         Ok(())
@@ -408,8 +627,22 @@ impl Board {
         self.change(document, Verb::Add, "arrow")
     }
 
+    pub fn label(&mut self, id: &str, from: &str, to: &str, label: &str) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        let edge = document
+            .edges
+            .iter_mut()
+            .find(|e| e["id"] == id && e["fromNode"] == from && e["toNode"] == to)
+            .ok_or("The arrow is missing. Copy the label to use it again.")?;
+        if edge["label"] != label {
+            edge["label"] = label.into();
+            self.change(document, Verb::Change, "arrow label")?;
+        }
+        Ok(())
+    }
+
     pub fn remove_edge(&mut self, id: &str) -> Result<(), String> {
-        if !self.edges().iter().any(|edge| edge.id == id) {
+        if self.edge(id).is_none() {
             return Err("Choose an arrow on this canvas.".into());
         }
         let mut document = self.layout.document.clone();
@@ -426,7 +659,7 @@ fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) -> Result<(), Strin
     if let Some(id) = note_id {
         node["splatNoteId"] = id.to_string().into();
     } else if let Some(fields) = node.as_object_mut() {
-        fields.shift_remove("splatNoteId");
+        fields.retain(|key, _| key != "splatNoteId");
     }
     Ok(())
 }
@@ -524,5 +757,34 @@ mod tests {
                 "Bridge.canvas should report {fault}, got {problem}"
             );
         }
+
+        let id = Uuid::new_v4();
+        let check = |text: &str| {
+            outside::write(&board.path, text).unwrap();
+            let boards = stamps(root.path()).unwrap();
+            check_removal(root.path(), "Places/Élan.md", id, &boards, None)
+        };
+        let by_id = format!(r#"{{"nodes":[{{"splatNoteId":"{id}"}}"#);
+        for (kind, text) in [
+            (
+                "escaped path",
+                r#"{"nodes":[{"file":"Places\/\u00c9lan.md"}"#,
+            ),
+            ("note ID", by_id.as_str()),
+            ("unfinished string", r#"{"nodes":[{"file":"Places\/\u00"#),
+            ("unquoted path", r#"{"nodes":[{"file":Places/Élan.md}"#),
+        ] {
+            assert!(
+                check(text).is_err_and(|why| why.contains("Bridge.canvas")),
+                "{kind} on an unreadable board must keep the note"
+            );
+        }
+        assert!(
+            matches!(
+                check(r#"{"nodes":[{"file":"Places\/\u00c9tang.md"}"#),
+                Ok(None)
+            ),
+            "an unrelated broken board must allow removal"
+        );
     }
 }

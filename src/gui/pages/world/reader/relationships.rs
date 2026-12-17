@@ -33,7 +33,7 @@ pub(super) fn parent(
 }
 
 /// Only an explicit Create writes. Choosing a type, changing the proposed
-/// parent or cancelling leaves the field and the target folder untouched.
+/// parent or discarding leaves the field and the target folder untouched.
 pub(super) fn preview(
     host: Host,
     id: Uuid,
@@ -84,22 +84,25 @@ pub(super) fn preview(
             }
         },
     ));
-    let cancel = kit::Button::quiet(host.id("world-link-cancel"), "Cancel").on_click(kit::clicked(
-        cx,
-        move |root| {
-            let reader = host.reader(root);
-            if reader.field_creation_mut(id, key).is_some() {
-                reader.escape();
-            }
-        },
-    ));
+    let expected = creation.clone();
+    let discard = kit::Button::quiet(host.id("world-link-discard"), "Discard draft").on_click(
+        on_item(cx, host, id, move |reader, _, _, campaign| {
+            reader.discard_creation(campaign.id, id, key, &expected);
+            None
+        }),
+    );
+    let expected = creation.clone();
     let create = kit::Button::secondary(host.id("world-link-create"), "Create and link").on_click(
         on_item(cx, host, id, move |reader, item, index, campaign| {
-            reader.field_creation_mut(id, key)?;
+            if !world::edit::editable(item, index)
+                || reader.field_creation_mut(id, key).as_deref() != Some(&expected)
+            {
+                return None;
+            }
             reader.pick_and_change(PickAct::CreateChosen, item, index, campaign)
         }),
     );
-    form.child(kit::button::create_actions(cancel, create, destination))
+    form.child(kit::button::create_actions(discard, create, destination))
         .into_any_element()
 }
 

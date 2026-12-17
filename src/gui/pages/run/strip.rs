@@ -32,6 +32,15 @@ fn strip_scope() -> kit::UndoScope {
     kit::UndoScope::new("run-strip")
 }
 
+/// The run strip and both DM screen tiles lead back to the same phase.
+pub(crate) fn back_label(run: &crate::encounter_run::Run) -> &'static str {
+    match run.state().phase {
+        Phase::Setup => "Back to setup",
+        Phase::Running => crate::encounters::BACK_TO_FIGHT,
+        Phase::Ended { .. } => "Back to results",
+    }
+}
+
 /// Height reserved above the page and its roll history.
 pub(crate) fn strip_height(root: &SplatRoot) -> Option<gpui::Pixels> {
     (root.app.encounters.has_run() && root.app.page != Page::Run)
@@ -51,11 +60,7 @@ pub(crate) fn render_strip(
     };
     let strip = run.strip();
     let reminders = run.turn_reminders();
-    let back = match run.state().phase {
-        Phase::Setup => "Back to setup",
-        Phase::Running => crate::encounters::BACK_TO_FIGHT,
-        Phase::Ended { .. } => "Back to results",
-    };
+    let back = back_label(run);
     let mut line = strip_scope()
         .surface(div().id("run-strip"))
         .flex()
@@ -258,7 +263,7 @@ pub(crate) fn render_strip(
                     run,
                     &strip_scope(),
                     ("run-strip-undo", "Undo turn".to_owned()),
-                    (Density::Read, false),
+                    (Density::Read, None),
                     super::on_run_plain(cx, |run| {
                         if run.newest_is_next_turn() {
                             run.undo();

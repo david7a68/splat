@@ -22,7 +22,7 @@ use crate::gui::theme::{
     colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct};
+use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct, Session};
 use crate::timeline::{Kind, kind_icon};
 use crate::{Page, timeline};
 use gpui::{
@@ -194,7 +194,7 @@ fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
     cx.notify();
 }
 
-fn copy_label(kind: Kind) -> &'static str {
+pub(super) fn copy_label(kind: Kind) -> &'static str {
     if kind == Kind::Day {
         "Copy link · Splat only"
     } else {
@@ -202,11 +202,27 @@ fn copy_label(kind: Kind) -> &'static str {
     }
 }
 
-fn copy_done(kind: Kind) -> &'static str {
+pub(super) fn copy_done(kind: Kind) -> &'static str {
     if kind == Kind::Day {
         "Copied · Splat only"
     } else {
         "Copied"
+    }
+}
+
+/// A Lookup result can outlive a Timeline edit. Resolve its link and day at the press.
+pub(super) fn copy_event(
+    root: &mut SplatRoot,
+    owner: &timeline::OfEvent,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let book = &root.app.timeline;
+    if owner.file == book.file()
+        && let Some(at) = book.position(&owner.id)
+    {
+        let link = timeline::reference(&book.events()[at], book.shape().days()[at]);
+        copy_link(root, owner, &link, window, cx);
     }
 }
 
@@ -226,7 +242,7 @@ fn copy_link(
     cx.notify();
 }
 
-fn copied(root: &SplatRoot, id: &str) -> bool {
+pub(super) fn copied(root: &SplatRoot, id: &str) -> bool {
     root.pages
         .timeline
         .copied
@@ -339,7 +355,10 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         if page
             .list_filters()
             .session
-            .is_some_and(|id| app.sessions.gv_note_of(id).is_none())
+            .is_some_and(|session| match session {
+                Session::Named(id) => app.sessions.gv_note_of(id).is_none(),
+                Session::Unassigned => app.sessions.gv_notes().is_empty(),
+            })
         {
             page.edit_filters(|filters| filters.session = None);
         }
@@ -445,7 +464,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let scope = list_scope();
-        let (footer, _) = footers(root, None, window, cx);
+        let (footer, _) = footers(root, None, page_width, window, cx);
         return page
             .child(pane(
                 "timeline-empty",
@@ -474,9 +493,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         page = page.child(filters(root, page_width, window, cx));
     }
     page = page.child(kit::gap(XS));
-    root.app
-        .sessions
-        .expire_event_link_undo(true, &root.app.timeline);
     if narrow && let Some(id) = open.as_deref() {
         let back = kit::Button::quiet("timeline-back", "Events")
             .name("All events")
@@ -486,7 +502,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let form = detail::render(root, id, page_width, window, cx);
         // Narrow, the open event's pane holds the list's footer: one scope.
         let scope = detail_scope();
-        let (list, mut footer) = footers(root, Some(id), window, cx);
+        let (list, mut footer) = footers(root, Some(id), page_width, window, cx);
         footer.extend(notes::footer(root, id, window, cx));
         footer.extend(list);
         return page
@@ -507,7 +523,8 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let body = list::render(root, list_width, cx);
     let scope = list_scope();
-    let (footer, mut event_footer) = footers(root, open.as_deref(), window, cx);
+    let form_width = width - L - HAIRLINE_WIDTH;
+    let (footer, mut event_footer) = footers(root, open.as_deref(), form_width, window, cx);
     let height = list::height(root.app.timeline_page.view(&root.app.timeline).rows.len());
     let list = pane("timeline-list-pane", &scope, body, height, footer);
     if narrow {
@@ -520,7 +537,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     // The two columns share the list's measure and the detail's natural width. Dragging
     // the detail wider takes room from the list.
-    let form = detail::render(root, &id, width - L - HAIRLINE_WIDTH, window, cx);
+    let form = detail::render(root, &id, form_width, window, cx);
     event_footer.extend(notes::footer(root, &id, window, cx));
     let detail = kit::v_flex()
         .size_full()
@@ -590,6 +607,7 @@ fn pane(
 fn footers(
     root: &mut SplatRoot,
     open: Option<&str>,
+    form_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (Vec<AnyElement>, Vec<AnyElement>) {
@@ -643,6 +661,7 @@ fn footers(
             let app = &mut root.app;
             let offer = open
                 .as_deref()
+                .filter(|_| press.id == ListAct::UpdateLinks)
                 .and_then(|id| app.sessions.event_link_offer(&app.timeline, id));
             app.timeline_page
                 .footer_act(press, &mut app.timeline, &mut app.sessions, offer);
@@ -687,7 +706,16 @@ fn footers(
         older,
         handle(),
     ));
-    let event = kit::messages::lines(detail, &detail_scope(), event, handle());
+    // A field owns Ctrl+Z until the mouse goes down on Undo. Reserve
+    // the key's width so the button cannot wrap away before mouse up.
+    let event = kit::messages::panel_lines(
+        detail,
+        &detail_scope(),
+        event,
+        window,
+        kit::panes::footer_width(form_width),
+        handle(),
+    );
     (main, event)
 }
 
@@ -702,6 +730,15 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         || "timeline-problem".into(),
         |_| ElementId::Name(format!("timeline-problem-{sequence}").into()),
     );
+    let resolve = move |root: &mut SplatRoot, choice: Repair| {
+        let state = &mut root.pages.timeline;
+        if sequence == state.comparison_sequence {
+            state.comparison = state
+                .comparison
+                .take()
+                .and_then(|kept| kept.resolve(choice, &mut root.app.timeline));
+        }
+    };
     let message = if let Some(error) = book.unreadable() {
         let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
             MessageChoice::Choice("Try again"),
@@ -716,26 +753,43 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         message
     } else if book.conflict() {
         let review = &comparison?.review;
+        if let Review::Comparing(shown) = review {
+            let choose = kit::on_edit(cx, move |root, choice| {
+                resolve(
+                    root,
+                    match choice {
+                        crate::design::DraftChoice::Keep => Repair::Ask,
+                        crate::design::DraftChoice::Discard => Repair::Reload,
+                    },
+                )
+            });
+            let message = kit::Message::new(
+                kit::Tone::Warning,
+                crate::design::outcome::fault_words(&Changed(false)).to_string(),
+            )
+            .copy_draft("timeline-copy-draft", shown.texts().0.clone())
+            .draft_choices(
+                ("timeline-overwrite", "Overwrite with my draft…"),
+                ("timeline-reload", crate::design::RELOAD_DRAFT),
+                kit::outcome::DraftRisk::ConfirmNext,
+                choose,
+            );
+            return Some(div().pb(L).child(message).into_any_element());
+        }
         let confirming = matches!(review, Review::Confirming(_));
         let mut message = FaultMessage::new(&Changed(confirming));
         if confirming {
             message = message
                 .choice(Choice::new(MessageChoice::Choice("Cancel"), Repair::Cancel))
                 .choice(Choice::new(
-                    MessageChoice::Lose("Replace file with my timeline"),
+                    MessageChoice::Lose(crate::design::OVERWRITE_DRAFT),
                     Repair::Overwrite,
                 ));
         } else {
             message = message.choice(Choice::new(
-                MessageChoice::Choice("Keep file and reload"),
+                MessageChoice::Choice(crate::design::RELOAD_DRAFT),
                 Repair::Reload,
             ));
-            if matches!(review, Review::Comparing(_)) {
-                message = message.choice(Choice::new(
-                    MessageChoice::Lose("Replace file with my timeline…"),
-                    Repair::Ask,
-                ));
-            }
         }
         message
     } else {
@@ -749,18 +803,10 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
                 &notices_scope(),
                 vec![message.into_plain()],
                 kit::messages::handler(cx, move |root, press, _, cx| {
-                    let book = &mut root.app.timeline;
-                    let state = &mut root.pages.timeline;
                     match press.id {
-                        Repair::ReadAgain => book.retry_read(),
-                        Repair::SaveAgain => book.save_again(),
-                        choice if sequence == state.comparison_sequence => {
-                            state.comparison = state
-                                .comparison
-                                .take()
-                                .and_then(|kept| kept.resolve(choice, book));
-                        }
-                        _ => {}
+                        Repair::ReadAgain => root.app.timeline.retry_read(),
+                        Repair::SaveAgain => root.app.timeline.save_again(),
+                        choice => resolve(root, choice),
                     }
                     cx.notify();
                 }),
@@ -793,7 +839,7 @@ impl crate::design::outcome::Fault for Changed {
             crate::sentence!("Replace Timeline.md with your draft? You cannot undo this.")
         } else {
             crate::sentence!(
-                "Timeline.md changed on disk. Reload replaces your draft with the file. You can undo the reload."
+                "Timeline.md changed on disk. Choose “Use disk version” to reload the file. You can undo the reload."
             )
         }
     }
@@ -860,6 +906,9 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
 }
 
 const ADD_TO: &str = "Add to";
+const UNTIL_LEAVING: &str = "Until you leave Timeline";
+const RECORD_FIGHT: &str = "Record fight";
+const FIGHT_HELP: &str = "Saves an event. Plan fights in Session.";
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
 /// Where the next manual entry goes. This belongs to Add even when the detail replaces the list.
@@ -886,16 +935,17 @@ fn destination(
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
         "Session for new events",
-        pickers::sessions(),
+        pickers::sessions().excluding(Session::Unassigned),
         cx,
     )
     .search_name("Find a session")
     .clear("No session")
     .width(DESTINATION_WIDTH);
     new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
-        Some((id, words)) => {
-            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
-        }
+        Some((id, words)) => new_events.chosen(
+            timeline::page::short_session(&words).to_owned(),
+            Some(Session::Named(id)),
+        ),
         None => new_events.chosen("No session", None),
     };
     kit::h_flex()
@@ -908,7 +958,7 @@ fn destination(
         .child(kit::secondary_text(ADD_TO))
         .child(new_events.on_pick(|root, pick, _, cx| {
             let chosen = match pick {
-                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Row(session) => session.id(),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
             root.app.sessions.send_next_event_to(chosen);
@@ -917,9 +967,15 @@ fn destination(
         }))
         .when_some(back, |row, name| {
             row.child(
-                kit::link("timeline-return-to-play", name).on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.follow_play_for_events()
-                })),
+                kit::v_flex()
+                    .items_start()
+                    .child(kit::secondary_text(UNTIL_LEAVING))
+                    .child(
+                        kit::link("timeline-return-to-play", name)
+                            .on_click(kit::clicked(cx, |root| {
+                                root.app.sessions.follow_play_for_events()
+                            })),
+                    ),
             )
         })
         .into_any_element()
@@ -943,23 +999,36 @@ fn add_controls(
         .then_some("The timeline file must be repaired first.");
     let playing = root.app.sessions.gv_list_playing();
     let back = (root.app.sessions.timeline_destination() != playing).then(|| {
+        if playing.is_some() && playing == root.app.sessions.gv_explicit_play() {
+            return "Use playing session".into();
+        }
         let name = playing.and_then(|id| pickers::session_words(root, id));
         let name = name
             .as_deref()
             .map(timeline::page::short_session)
             .unwrap_or("No session");
-        format!("Back to {name}")
+        format!("Use {name}")
     });
     let id = |kind: Kind| ElementId::Name(format!("timeline-add-{}", kind.word()).into());
     let day = kit::focus::own_handle(&id(Kind::Day), window, cx);
     if focus_add {
         window.focus(&day, cx);
     }
+    let label = |kind: Kind| {
+        if kind == Kind::Encounter {
+            RECORD_FIGHT
+        } else {
+            kind.word()
+        }
+    };
     let menu = |mut menu: kit::MenuButton, kinds: Vec<Kind>| {
         for kind in kinds {
+            let mut item = kit::MenuItem::new(label(kind));
+            if kind == Kind::Encounter {
+                item = item.detail(FIGHT_HELP);
+            }
             menu = menu.item(
-                kit::MenuItem::new(kind.word())
-                    .icon(kind_icon(kind))
+                item.icon(kind_icon(kind))
                     .blocked(blocked)
                     .on_click(kit::clicked(cx, move |root| add_kind(root, kind))),
             );
@@ -997,19 +1066,17 @@ fn add_controls(
     // On the list, Day and Long rest stay on the line. Use any remaining
     // room before sharing `More actions for adding events`.
     let buttons = ADD_KINDS.map(|kind| {
-        let button = kit::Button::quiet(id(kind), kind.word())
+        let button = kit::Button::quiet(id(kind), label(kind))
             .icon(icons::ADD)
             .when(kind == Kind::Day, |button| button.track(&day))
-            .name(if let Some(rest) = crate::rests::Rest::of_kind(kind) {
+            .name(if kind == Kind::Encounter {
+                RECORD_FIGHT.to_owned()
+            } else if let Some(rest) = crate::rests::Rest::of_kind(kind) {
                 rest.record_label().to_owned()
             } else {
                 format!("Add {}", kind.word())
             })
-            .when(kind == Kind::Encounter, |button| {
-                button.hint(
-                    "Adds a fight to the timeline. To plan an encounter, use a session’s plan.",
-                )
-            })
+            .when(kind == Kind::Encounter, |button| button.hint(FIGHT_HELP))
             .density(Density::Read)
             .blocked(blocked);
         (kind, button)
@@ -1027,7 +1094,11 @@ fn add_controls(
         .fold(px(0.0), |sum, (_, button)| sum + button.width(window))
         + XS * (ADD_KINDS.len() - 1) as f32;
     let return_width = back.as_ref().map_or(px(0.), |name| {
-        S + kit::measure::width(window, Type::Body, name)
+        S + kit::measure::width(window, Type::Body, name).max(kit::measure::width(
+            window,
+            Type::Small,
+            UNTIL_LEAVING,
+        ))
     });
     let room = page_width - destination_width - return_width - M;
     let fits = buttons_width <= room;
@@ -1073,7 +1144,7 @@ fn add_controls(
             .collect();
         let hint = rest
             .iter()
-            .map(|&kind| kind.word())
+            .map(|&kind| label(kind))
             .collect::<Vec<_>>()
             .join(", ");
         strip = strip.child(menu(
@@ -1139,8 +1210,8 @@ fn filters(
     .width(SESSION_WIDTH);
     session = match page.list_filters().session {
         None => session.chosen("All sessions", None),
-        Some(id) => match pickers::session_words(root, id) {
-            Some(words) => session.chosen(words, Some(id)),
+        Some(key) => match page.session_choices.get(&key) {
+            Some(row) => session.chosen(row.words, Some(key)),
             None => session.chosen("All sessions", None),
         },
     };

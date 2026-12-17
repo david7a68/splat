@@ -300,7 +300,8 @@ fn package_form(
         let app = &mut root.app;
         app.library.package_form_view(&app.campaigns)
     };
-    let focus_name = root.app.library.take_focus_package_name();
+    use crate::library::model::PackageFocus;
+    let focus = root.app.library.take_package_focus();
     let mut form = kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
@@ -311,6 +312,7 @@ fn package_form(
         .child(kit::secondary_text("Package folder"))
         .child(
             kit::TextField::new("library-package-folder", view.path.clone())
+                .focus(focus == Some(PackageFocus::Folder))
                 .name("Package folder")
                 .on_enter(super::act(cx, |root, _, cx| {
                     let app = &mut root.app;
@@ -450,7 +452,7 @@ fn package_form(
                 None,
                 None,
                 kit::TextField::new("library-package-name", view.name.clone())
-                    .focus(focus_name)
+                    .focus(focus == Some(PackageFocus::Name))
                     .name("Name")
                     .on_enter(super::act(cx, |root, _, cx| {
                         let app = &mut root.app;
@@ -509,11 +511,12 @@ fn package_form(
                     .pt(XS),
             )
             .child(package_actions(
-                view.clear.then(|| {
-                    kit::Button::quiet("library-package-clear", "Clear")
+                view.discard.then(|| {
+                    kit::Button::quiet("library-package-discard", "Discard")
+                        .name("Discard new package")
                         .density(Density::Read)
                         .on_click(kit::clicked(cx, |root| {
-                            root.app.library.clear_package();
+                            root.app.library.discard_package(&root.app.campaigns);
                         }))
                 }),
                 create,

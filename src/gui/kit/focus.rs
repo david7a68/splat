@@ -19,6 +19,35 @@ use gpui::{
 };
 use std::collections::HashMap;
 
+/// The first letter or digit of `words`, in lower case.
+pub(crate) fn initial(words: &str) -> Option<char> {
+    words
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .and_then(|c| c.to_lowercase().next())
+}
+
+/// Cycle by first letter or digit. An unmatched letter belongs to the group
+/// too. Keep focus in place so the page beneath cannot act on it.
+pub(crate) fn type_ahead(
+    key: &gpui::Keystroke,
+    at: usize,
+    count: usize,
+    first: impl Fn(usize) -> Option<char>,
+) -> Option<usize> {
+    let mut chars = key.key_char.as_deref().unwrap_or(&key.key).chars();
+    let typed = chars
+        .next()
+        .filter(|c| c.is_alphanumeric() && chars.next().is_none())?;
+    let typed = typed.to_lowercase().next()?;
+    Some(
+        (1..=count)
+            .map(|step| (at + step) % count)
+            .find(|&index| first(index) == Some(typed))
+            .unwrap_or(at),
+    )
+}
+
 /// How a Tab stop shows that it has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {

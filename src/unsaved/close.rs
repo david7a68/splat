@@ -29,7 +29,7 @@ impl CloseReview {
                     .campaign
                     .as_ref()?
                     .drafts
-                    .review(work.fallback()?)
+                    .review(work.fallback(app)?)
             })
             .collect();
         Some(Self {
@@ -40,6 +40,18 @@ impl CloseReview {
             saved_party,
             run_warning,
         })
+    }
+
+    pub fn can_keep(&self, app: &Splat) -> bool {
+        !self.backups.is_empty()
+            && self.backups.len() == self.items.len()
+            && app.recovery.campaign_saved()
+    }
+
+    pub fn keep(&self, root: &mut SplatRoot) -> bool {
+        root.checkpoint_for_close();
+        let app = &root.app;
+        !app.campaign_content.applying() && self.current(app) && self.can_keep(app)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -59,7 +71,8 @@ impl CloseReview {
 
     /// Only the wait itself can supply an approval. A cancelled wait and
     /// a stale button have no way to revive an earlier close decision.
-    pub fn finish_wait(app: &mut Splat) -> bool {
+    pub fn finish_wait(root: &mut SplatRoot) -> bool {
+        let app = &mut root.app;
         let CloseState::AfterApply(saved) = &mut app.close_state else {
             return false;
         };
@@ -68,10 +81,12 @@ impl CloseReview {
             return false;
         };
         app.close_state = CloseState::Prompt(review.opening);
-        review.discard(app)
+        review.discard(root)
     }
 
-    pub fn discard(&self, app: &mut Splat) -> bool {
+    pub fn discard(&self, root: &mut SplatRoot) -> bool {
+        root.checkpoint_for_close();
+        let app = &mut root.app;
         if !self.current(app) {
             return false;
         }
@@ -117,14 +132,19 @@ pub(crate) struct CloseWork {
     pub(super) effect: Effect,
     pub(super) write: Option<Write>,
     pub(crate) link: Link,
+    remedy: Option<String>,
+    /// Stable within the campaign, even for equal labels or a different row order.
+    local_id: Option<String>,
 }
 
 // Equality identifies a close decision or a reader link. The two Library creation
 // forms share a place and protection, but only the rail uses their distinct callbacks.
 impl PartialEq for CloseWork {
     fn eq(&self, other: &Self) -> bool {
-        (self.place, self.protection, self.effect, self.link)
-            == (other.place, other.protection, other.effect, other.link)
+        self.local_id == other.local_id
+            && self.remedy == other.remedy
+            && (self.place, self.protection, self.effect, self.link)
+                == (other.place, other.protection, other.effect, other.link)
     }
 }
 impl Eq for CloseWork {}
@@ -143,6 +163,29 @@ impl CloseWork {
         self.protection == Protection::Credential
     }
 
+    pub(crate) fn local(
+        place: &'static str,
+        key: &'static str,
+        owner: String,
+        open: impl Fn(&mut SplatRoot) + 'static,
+    ) -> Self {
+        Self {
+            local_id: Some(format!("{key}:{owner}")),
+            ..Self::new(place, Protection::Draft(key), open)
+        }
+    }
+
+    /// A missing editor has the same explanation in the menu and at close.
+    pub(crate) fn unavailable(mut self, reason: &'static str) -> Self {
+        self.place = None;
+        self.remedy = Some(reason.to_owned());
+        self
+    }
+
+    pub(crate) fn local_choice(&self) -> Option<(&str, Option<&str>)> {
+        Some((self.local_id.as_deref()?, self.remedy.as_deref()))
+    }
+
     pub(super) fn new(
         place: &'static str,
         protection: Protection,
@@ -155,6 +198,8 @@ impl CloseWork {
             effect: Effect::Edit,
             write: None,
             link: Link::Plain,
+            remedy: None,
+            local_id: None,
         }
     }
     pub(super) fn page(page: Page, protection: Protection) -> Self {
@@ -171,6 +216,11 @@ impl CloseWork {
         self.link = link;
         self
     }
+    pub(super) fn remedy(mut self, remedy: Option<String>) -> Self {
+        self.remedy = remedy;
+        self
+    }
+
     pub(super) fn effect(mut self, effect: Effect) -> Self {
         self.effect = effect;
         self
@@ -191,10 +241,18 @@ impl CloseWork {
         }
     }
 
-    fn fallback(&self) -> Option<DirectWrite> {
+    /// A switch will checkpoint these forms once more before releasing their editors.
+    pub(super) fn parked(&self, app: &Splat) -> bool {
+        app.recovery.campaign_saved()
+            && app.recovery.campaign.as_ref().is_some_and(|file| {
+                matches!(self.protection, Protection::Draft(key) if file.drafts.is_open(key))
+            })
+    }
+
+    fn fallback(&self, app: &Splat) -> Option<DirectWrite> {
         match self.protection {
             Protection::Backup(key) => Some(key),
-            Protection::Reader(..) => Some(DirectWrite::World),
+            Protection::Reader(..) => self.protection.direct(app).then_some(DirectWrite::World),
             Protection::Draft(_) | Protection::Decision | Protection::Credential => None,
         }
     }
@@ -243,18 +301,19 @@ impl Splat {
     /// decision without changing the actions that decision offers.
     fn close_work(&self) -> (Lines, Option<String>) {
         let mut items = self.close_rows().finish();
+        items.extend(self.recovery.at_risk.iter().cloned());
         self.check_recovery(&mut items);
         let warning = self.encounters.run().and_then(|run| run.folder_warning());
         if items.is_empty()
             && let Some(words) = warning
         {
             items.push((
-                words.to_owned(),
+                words,
                 CloseWork::page(Page::Run, Protection::Decision).effect(Effect::RunWarning),
             ));
             return (items, None);
         }
-        (items, warning.map(str::to_owned))
+        (items, warning)
     }
 
     fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {
@@ -301,7 +360,7 @@ pub(crate) struct ClosePlan {
     pub first: CloseWork,
     pub discard_label: &'static str,
     pub advice: &'static str,
-    pub lines: Vec<String>,
+    pub lines: Vec<(String, Option<CloseWork>)>,
     pub keep: Keep,
     pub failure: Option<String>,
     pub loses: bool,
@@ -464,12 +523,37 @@ impl CloseReview {
         } else {
             None
         };
-        let lines = items
+        let mut lines = Vec::new();
+        let mut groups = BTreeMap::new();
+        let mut ordered = Vec::new();
+        for (line, work) in items
             .iter()
             .filter(|(_, work)| show && work.effect != Effect::Warning)
-            .map(|(line, _)| line.clone())
-            .chain(self.run_warning.clone())
-            .collect();
+        {
+            let link = (items.len() > 1 && work.effect == Effect::Edit && work.place.is_some())
+                .then(|| work.clone());
+            let index = work.remedy.as_ref().map_or(ordered.len(), |reason| {
+                *groups.entry(reason).or_insert(ordered.len())
+            });
+            if index == ordered.len() {
+                ordered.push((work.remedy.as_deref(), Vec::new()));
+            }
+            ordered[index].1.push((line.clone(), link));
+        }
+        for (remedy, mut group) in ordered {
+            if let Some(reason) = remedy {
+                if let [(line, _)] = group.as_mut_slice() {
+                    line.push(' ');
+                    line.push_str(reason);
+                } else {
+                    lines.push((reason.to_owned(), None));
+                }
+            }
+            lines.extend(group);
+        }
+        if let Some(warning) = &self.run_warning {
+            lines.push((warning.clone(), None));
+        }
         Some(ClosePlan {
             title,
             first,
@@ -637,7 +721,7 @@ mod tests {
             shown.items = vec![("Other work.".into(), work)];
             shown.run_warning = None;
             let mut expected = shown.plan(&app).unwrap();
-            expected.lines.push("Folder unconfirmed.".into());
+            expected.lines.push(("Folder unconfirmed.".into(), None));
             shown.run_warning = Some("Folder unconfirmed.".into());
             assert_eq!(
                 shown.plan(&app).unwrap(),

@@ -53,6 +53,45 @@ impl Row {
     }
 }
 
+/// Each gap starts after a visible event. Deleting adjacent events joins their gaps
+/// without removing the blank lines and prose. Count only bytes that stay on disk
+/// so every deleted row keeps its own position in that text.
+struct Gap {
+    after: Option<String>,
+    range: Range<usize>,
+    offset: usize,
+    leading: bool,
+}
+
+fn gaps(text: &str, rows: &[Row], newline: &str) -> Vec<Gap> {
+    let mut gaps = Vec::with_capacity(rows.len() + 1);
+    let mut start = crate::note::split_note(text)
+        .map_or(0, |(head, _)| head.len())
+        .min(rows.first().map_or(text.len(), |row| row.head.range.start));
+    let mut offset = 0;
+    let mut after = None;
+    for row in rows {
+        let leading = row.leading_break(text, newline, false);
+        let end = row.head.range.start.saturating_sub(leading).max(start);
+        gaps.push(Gap {
+            after,
+            range: start..end,
+            offset,
+            leading: leading > 0,
+        });
+        offset += end - start + row.gaps(text).len();
+        start = row.range().end;
+        after = Some(row.event.id.clone());
+    }
+    gaps.push(Gap {
+        after,
+        range: start..text.len(),
+        offset,
+        leading: false,
+    });
+    gaps
+}
+
 /// A block as written, including the DM's spelling and field order. Only a parsed block
 /// can become an Undo source. Surrounding blanks, comments and prose stay in the file.
 #[derive(Clone, Debug)]
@@ -60,6 +99,8 @@ pub struct OriginalRow {
     words: String,
     // A removal leaves this gap after the preceding event, including any prose.
     gap: String,
+    after: Option<String>,
+    offset: usize,
     leading: bool,
 }
 
@@ -73,13 +114,35 @@ impl PartialEq for OriginalRow {
 impl Eq for OriginalRow {}
 
 impl OriginalRow {
-    fn capture(text: &str, row: &Row, previous: usize, newline: &str) -> Self {
-        let leading = row.leading_break(text, newline, false);
-        let start = row.range().start;
+    fn capture(text: &str, row: &Row, gap: Gap) -> Self {
         Self {
             words: text[row.range()].to_owned(),
-            gap: text[previous..start.saturating_sub(leading).max(previous)].to_owned(),
-            leading: leading > 0,
+            after: gap.after,
+            offset: gap.offset + gap.range.len(),
+            gap: text[gap.range].to_owned(),
+            leading: gap.leading,
+        }
+    }
+
+    fn insertion(&self, text: &str, gap: &Gap) -> usize {
+        let start = gap.range.start;
+        // A former neighbour disappeared or came back. The surviving part of
+        // the original gap must still agree, and the cut must end a whole line.
+        if self.after != gap.after
+            && let Some(n) = self.offset.checked_sub(gap.offset)
+            && let Some(prefix) = text[gap.range.clone()].get(..n)
+            && (prefix.is_empty() || prefix.ends_with('\n'))
+            && (prefix.ends_with(&self.gap) || self.gap.ends_with(prefix))
+        {
+            return start + n;
+        }
+        if text[start..].starts_with(&self.gap) {
+            start + self.gap.len()
+        } else if gap.after.is_none() {
+            // The opening prose changed. Leave it in place.
+            text.len()
+        } else {
+            start
         }
     }
 
@@ -88,7 +151,7 @@ impl OriginalRow {
         id: &str,
         existing: Option<&Row>,
         text: &str,
-        previous: usize,
+        gap: &Gap,
         newline: &str,
     ) -> Result<(Range<usize>, String), String> {
         let source = rows(&self.words)
@@ -116,14 +179,7 @@ impl OriginalRow {
             }
             (row.range(), row.gaps(text))
         } else {
-            let at = if text[previous..].starts_with(&self.gap) {
-                previous + self.gap.len()
-            } else if previous == 0 {
-                // Never insert before changed front matter.
-                text.len()
-            } else {
-                previous
-            };
+            let at = self.insertion(text, gap);
             if self.leading || (at != 0 && !text[..at].ends_with('\n')) {
                 words.insert_str(0, newline);
             }
@@ -164,10 +220,10 @@ pub enum RestoreRow {
 
 fn captured(text: &str) -> impl Iterator<Item = (String, OriginalRow)> + '_ {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut previous = 0;
-    rows(text).0.into_iter().map(move |row| {
-        let original = OriginalRow::capture(text, &row, previous, newline);
-        previous = row.range().end;
+    let source = rows(text).0;
+    let gaps = gaps(text, &source, newline);
+    source.into_iter().zip(gaps).map(move |(row, gap)| {
+        let original = OriginalRow::capture(text, &row, gap);
         (row.event.id, original)
     })
 }
@@ -416,6 +472,15 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             .find(|l| l.text.trim_start().to_lowercase().starts_with("- result:"))
         {
             meta(&mut row.event, line, &mut row.bad_sessions);
+        }
+        // The run determines the kind, including in notes saved before the
+        // editor locked it. Keep the DM’s original heading on disk.
+        if row.event.run.is_some() && row.event.kind != Kind::Encounter {
+            flags.push(Flag::new(
+                row.head.number,
+                "This event links to a fight. Record a rest separately.".into(),
+            ));
+            row.event.kind = Kind::Encounter;
         }
         if let Some(line) = row.bad_sessions {
             flags.push(session_fault(line));
@@ -767,16 +832,21 @@ fn restored_source(
     newline: &str,
 ) -> Result<String, String> {
     let (old, _) = rows(text);
-    let current: HashMap<_, _> = old.iter().map(|row| (&row.event.id, row)).collect();
+    let gaps = gaps(text, &old, newline);
+    let current: HashMap<_, _> = old
+        .iter()
+        .enumerate()
+        .map(|(at, row)| (&row.event.id, at))
+        .collect();
     let mut edits = Vec::new();
-    let mut previous = 0;
+    let mut gap = &gaps[0];
     for event in events {
-        let existing = current.get(&event.id);
-        if let Some(row) = existing {
-            previous = row.range().end;
-        }
+        let existing = current.get(&event.id).map(|&at| {
+            gap = &gaps[at + 1];
+            &old[at]
+        });
         if let Some(RestoreRow::Original(original)) = undo.get(&event.id) {
-            edits.push(original.put_back(&event.id, existing.copied(), text, previous, newline)?);
+            edits.push(original.put_back(&event.id, existing, text, gap, newline)?);
         }
     }
     edits.sort_by_key(|(range, _)| (range.start, range.end));
@@ -1161,6 +1231,20 @@ mod tests {
         assert!(text.contains("- Major event: **Dawn** ^t-event"));
         assert!(text.contains("- Long rest ^t-rest"));
 
+        let mut fight = event(Kind::LongRest, "t-linked".into(), "Ford".into());
+        fight.run = Some(Uuid::new_v4());
+        fight.restores = true;
+        let mixed = render(&[fight], &BTreeMap::new());
+        let (linked, flags) = parse(&mixed);
+        assert_eq!(
+            (
+                linked[0].kind,
+                flags.len(),
+                patch(&mixed, &linked, &BTreeMap::new(), false).unwrap()
+            ),
+            (Kind::Encounter, 1, mixed)
+        );
+
         // The ID moves between the block and a Day's comment in both directions.
         // Undo must also give back the DM's choice of the word Encounter.
         let sessions = BTreeMap::new();
@@ -1520,6 +1604,22 @@ mod tests {
                 assert_eq!(restored, patch(&text, &pending, &sessions, false).unwrap());
             }
         }
+        // Several missing blocks use different parts of the same gap. Leave
+        // comments inside those blocks and later edits to other prose in place.
+        let text = "- Travel ^a\n\nBefore the rest.\n\n- Long rest ^b\n  %% Keep this. %%\n  - Notes: Watch.\n\nAt the ford.\n\n- Travel ^c\n\n- Event: **Gate** ^d\n\nAfter the gate.\n";
+        let all = parse(text).0;
+        let kept = [all[0].clone(), all[3].clone()];
+        let sessions = BTreeMap::new();
+        let deleted = patch(text, &kept, &sessions, false).unwrap();
+        let mut undo = restore_rows(text);
+        undo.retain(|id, _| id == "b" || id == "c");
+        let outside = deleted.replace("After the gate.", "After the gate, go north.");
+        assert_eq!(
+            patch_with_rows(&outside, &all, &sessions, false, &undo).unwrap(),
+            text.replace("After the gate.", "After the gate, go north."),
+            "Undo shares a gap without moving the DM's prose"
+        );
+
         let mut events = parse(new).0;
         events[1].result = "Party won".into();
         let edited = patch(new, &events, &BTreeMap::new(), true).unwrap();

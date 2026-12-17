@@ -75,13 +75,29 @@ pub fn prompt(
     };
     let can_save = matches!(save, Save::Edits);
     let only_run_unsaved = matches!(save, Save::Copy);
+    let can_keep = shown.can_keep(app);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
-    if can_save {
-        // Keep room for four actions even with a wider system font.
-        dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL);
+    if can_save || can_keep {
+        let space = if can_save && can_keep { 8. } else { 4. };
+        dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * space);
     }
-    for line in lines {
-        dialog = dialog.child(kit::body_text(line));
+    for (at, (line, work)) in lines.into_iter().enumerate() {
+        if let Some(work) = work {
+            let reviewed = shown.clone();
+            dialog = dialog.child(
+                kit::Link::new(format!("close-editor-{at}"), line)
+                    .wrap()
+                    .on_click(cx.listener(move |root, _, _, cx| {
+                        if reviewed.current(&root.app) {
+                            root.app.close_state = CloseState::Open;
+                            resume(root, &work);
+                        }
+                        cx.notify();
+                    })),
+            );
+        } else {
+            dialog = dialog.child(kit::body_text(line));
+        }
     }
     for saved in &root.close_saved {
         dialog = dialog.child(kit::secondary_text(format!("Saved “{saved}”.")));
@@ -137,7 +153,7 @@ pub fn prompt(
     dialog = dialog.on_escape(move |window, cx| keep_on_escape(window, cx));
     let discard = shown.clone();
     let close = cx.listener(move |root, _, window, cx| {
-        if discard.discard(&mut root.app) {
+        if discard.discard(root) {
             window.remove_window();
         } else {
             root.ctx.request_repaint();
@@ -178,6 +194,25 @@ pub fn prompt(
                 .action(resume_button(edit))
         }
     };
+    if can_keep {
+        let reviewed = shown.clone();
+        let label = if count == 1 {
+            "Keep draft and close"
+        } else {
+            "Keep drafts and close"
+        };
+        dialog = dialog.action(
+            kit::Button::secondary("close-later", label)
+                .hint("Keep a local copy for next time. Leave the campaign files as they are.")
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    if reviewed.keep(root) {
+                        window.remove_window();
+                    } else {
+                        cx.notify();
+                    }
+                })),
+        );
+    }
     if only_run_unsaved {
         dialog = dialog.action(
             kit::Button::primary("close-save-new", "Save as a new file and close").on_click(
@@ -219,8 +254,12 @@ pub fn prompt(
                         return;
                     }
                     let saved = root.app.save_for_close(&mut root.close_saved);
-                    if saved && root.should_close(window, cx) {
-                        window.remove_window();
+                    if saved {
+                        if root.should_close(window, cx) {
+                            window.remove_window();
+                        }
+                    } else {
+                        root.checkpoint();
                     }
                     cx.notify();
                 },

@@ -34,10 +34,15 @@ fn gap() -> Pixels {
     XS / 2.0
 }
 
+/// Width before the well when a plain value lines up with a stepper.
+pub(crate) fn well_offset() -> Pixels {
+    Density::Read.control() + gap()
+}
+
 /// Align the resting value with the field's first digit. A row that never
 /// shows a stepper can use the decrease button's space for its description.
 pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui::Div {
-    let side = Density::Read.control() + gap();
+    let side = well_offset();
     let before = if adjustable { side } else { px(0.) };
     super::h_flex()
         .flex_none()
@@ -578,7 +583,7 @@ impl RenderOnce for Bound {
         };
         super::v_flex()
             .flex_none()
-            .w(field.well + (Density::Read.control() + gap()) * 2.)
+            .w(field.well + well_offset() * 2.)
             .child(controls)
             .child(super::text(Type::Small, colors().result.warning, reason))
             .into_any_element()

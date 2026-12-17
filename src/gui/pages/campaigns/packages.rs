@@ -1,6 +1,6 @@
 //! Campaign → Packages: the
 //! save row of the package choices, the issues, then the package list beside the chosen
-//! package's entries (or `Needed by your entries`), and the page's footer.
+//! package's entries (or `Included automatically`), and the page's footer.
 use crate::campaign_content::view::{APPLY_HINT, Ready, RepairRow, Review, SaveBar};
 use crate::gui::kit::{
     self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone, WithTooltip as _,
@@ -143,7 +143,6 @@ pub(super) fn render(
                             let campaigns = &mut root.app.campaigns;
                             campaigns.start_edit(&moved, true);
                             campaigns.browse_folder();
-                            campaigns.details_edited();
                             root.app.set_campaign_tab(crate::CampaignTab::Link);
                         }),
                     ),
@@ -236,9 +235,9 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
                     if root.app.library.page_locked().is_some() {
                         return;
                     }
-                    if !root.app.library.forms().0 {
-                        root.app.library.toggle_package_form();
-                    }
+                    root.app
+                        .library
+                        .open_package_form(crate::library::model::PackageFocus::Folder);
                     root.show_page(crate::Page::Library, cx);
                 })),
         );
@@ -465,31 +464,54 @@ thread_local! {
 fn review_row(
     rows: &std::sync::Arc<crate::campaign_content::view::ReviewRows>,
     at: usize,
-    entity: &gpui::Entity<SplatRoot>,
+    root: &SplatRoot,
+    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     #[cfg(test)]
     REVIEW_ROWS_BUILT.with(|built| built.set(built.get() + 1));
     let row = &rows.rows[at];
     let element = match &row.blocked {
         Some(reason) => {
-            let name = &row.name;
-            Checkbox::new(
-                ("content-review", at),
-                format!("{name} · On hold · {reason}"),
-                false,
-            )
-            .blocked(Some(reason.clone()))
-            .into_any_element()
+            let label = format!("{} · On hold · {reason}", row.name);
+            let mut line = kit::wrapping_row()
+                .gap(S)
+                .child(kit::target(kit::body_text(label.clone()), label));
+            if let Some((id, path)) = row.review_file.clone() {
+                let campaign = root.app.campaigns.active_id();
+                line = line.child(
+                    Button::quiet(("content-review-open", at), "Open in Library")
+                        .density(Density::Read)
+                        .name(format!("Open {path} in Library"))
+                        .blocked(root.app.library.page_locked())
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            let app = &mut root.app;
+                            if app.library.page_locked().is_some()
+                                || app.campaigns.active_id() != campaign
+                            {
+                                return;
+                            }
+                            app.library.show_campaign_entries();
+                            app.library.read_file(
+                                crate::lookup::EntryFile {
+                                    folder: crate::lookup::Folder::Campaign,
+                                    id,
+                                    path: path.clone(),
+                                    heading: None,
+                                },
+                                campaign,
+                            );
+                            root.show_page(crate::Page::Library, cx);
+                        })),
+                );
+            }
+            line.into_any_element()
         }
         None => {
-            let (shown, entity) = (rows.clone(), entity.clone());
+            let shown = rows.clone();
             Checkbox::new(("content-review", at), row.words.clone(), row.chosen)
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |root, cx| {
-                        root.app.campaign_content.toggle_change(&shown, at);
-                        cx.notify();
-                    });
-                })
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.campaign_content.toggle_change(&shown, at);
+                }))
                 .into_any_element()
         }
     };
@@ -524,7 +546,6 @@ fn review(
     };
     // Whole rows share the page's scroll. A long review builds only one group at a
     // time, and a taller window shows more rows before Next.
-    let entity = cx.entity();
     let page = ((window.viewport_size().height / (Density::Read.row() + XS)) / 3.0)
         .floor()
         .max(1.0) as usize;
@@ -551,6 +572,26 @@ fn review(
             })),
         );
     }
+    if rows.available > 1 {
+        let other = rows.chosen_rows
+            - rows.rows[start..end]
+                .iter()
+                .filter(|row| row.chosen)
+                .count();
+        let actions = [(true, "Select all"), (false, "Clear all")].map(|(selected, label)| {
+            let shown = rows.clone();
+            Button::quiet(("content-review-all", usize::from(selected)), label)
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.campaign_content.select_changes(&shown, selected);
+                }))
+        });
+        list = list.child(kit::button::flush_line(actions).when(total > page, |line| {
+            line.child(kit::secondary_text(format!(
+                "{other} selected on other pages"
+            )))
+        }));
+    }
     for at in start..end {
         if at == rows.available.max(start) {
             list = list.child(kit::text::group_label(
@@ -558,7 +599,7 @@ fn review(
                 0,
             ));
         }
-        list = list.child(review_row(&rows, at, &entity));
+        list = list.child(review_row(&rows, at, root, cx));
     }
 
     Some(
@@ -630,6 +671,7 @@ fn issues(
     }
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
+    let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.needed_shown();
     let mut section = Section::new("content-issues", issues.heading, open)
         .warning()
         .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
@@ -678,10 +720,25 @@ fn issues(
             section = section.child(affected);
         }
     }
+    if missing {
+        return Some(
+            kit::wrapping_row()
+                .gap(S)
+                .child(section)
+                .child(
+                    Button::quiet("content-show-missing", "Show missing entries")
+                        .density(Density::Read)
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.pages.campaigns.issues_open[usize::from(flagged)] = Some(true);
+                        })),
+                )
+                .into_any_element(),
+        );
+    }
     Some(section.into_any_element())
 }
 
-/// The package list, left; the chosen package's entries or `Needed by your entries`, right.
+/// The package list, left; the chosen package's entries or `Included automatically`, right.
 /// The package list's column (236 px at first, 180 to 420 px): the DM drags its edge, and the width
 /// is kept with the other columns' (`kit::edge`), here and after a restart; Home on its splitter
 /// gives the natural width back.
@@ -706,7 +763,7 @@ fn lists(
     let rows = std::rc::Rc::new(root.app.campaign_content.package_rows(&root.app.campaigns));
     let needed = root.app.campaign_content.needed_count();
     let needed_shown = root.app.campaign_content.needed_shown();
-    // The packages and `Needed by your entries` as one key list (`kit::Keys`): Up and Down
+    // The packages and `Included automatically` as one key list (`kit::Keys`): Up and Down
     // move, Enter shows the row's pane, and a package's menu uses it or stops. A few packages
     // (exempt from the scale rules): the index is built with the rows.
     let index = std::rc::Rc::new(kit::RowIndex::new(
@@ -745,14 +802,17 @@ fn lists(
         let module = row.id;
         let checked = row.checked;
         let detail = match row.mark {
-            Some((icon, _)) => kit::flex_row()
-                .gap(XS)
-                .child(kit::icon(icon, Type::Small, c.result.warning))
-                .child(kit::text::one_line(
-                    Type::Small,
-                    c.muted,
-                    row.detail.clone(),
-                )),
+            Some((tone, _)) => {
+                let (icon, color) = tone.parts_in(c.result);
+                kit::flex_row()
+                    .gap(XS)
+                    .child(kit::icon(icon, Type::Small, color))
+                    .child(kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        row.detail.clone(),
+                    ))
+            }
             None => kit::text::one_line(Type::Small, c.muted, row.detail.clone()),
         };
         let spoken = match row.mark {
@@ -815,7 +875,7 @@ fn lists(
             .child(
                 kit::two_line_row(
                     "content-needed",
-                    "Needed by your entries",
+                    "Included automatically",
                     if needed == 0 {
                         String::new()
                     } else {
@@ -869,11 +929,11 @@ fn lists(
         .into_any_element()
 }
 
-/// The id of `Needed by your entries` in the packages' key list.
+/// The id of `Included automatically` in the packages' key list.
 const NEEDED_ROW: &str = "needed";
 
-/// What a package's row does from its menu: use the package, or stop, as its box does. `Needed
-/// by your entries` has no command.
+/// What a package's row does from its menu: use the package, or stop, as its box does.
+/// `Included automatically` has no command.
 fn package_commands(
     root: &mut SplatRoot,
     campaign: uuid::Uuid,
@@ -939,7 +999,7 @@ fn needed_column(
                 kit::h_flex()
                     .min_h(Density::Read.control())
                     .child(kit::text::group_label(
-                        "Needed by your entries",
+                        "Included automatically",
                         root.app.campaign_content.needed_count(),
                     )),
             );
@@ -949,6 +1009,11 @@ fn needed_column(
     let found = root.app.campaign_content.needed_found();
     let count = found.len();
     let row_height = Density::Glance.row() + XS;
+    let index = root.pages.campaigns.needed_index.of(&found, |ids| {
+        ids.iter()
+            .map(|id| Some(SharedString::from(id.to_string())))
+            .collect()
+    });
     let act_found = found.clone();
     let keys = kit::Keys::new(
         count,
@@ -959,6 +1024,26 @@ fn needed_column(
                 root.app.campaign_content.open_in_lookup(entry.id);
                 cx.notify();
             }
+        },
+    )
+    .row_menus(
+        move |_| index.clone(),
+        |id| id.parse().ok(),
+        |root, id| {
+            root.app
+                .campaign_content
+                .needed_users(id)
+                .into_iter()
+                .map(|(user, name)| {
+                    kit::RowCommand::menu(
+                        format!("Open {name}"),
+                        move |root: &mut SplatRoot, _, cx| {
+                            root.app.campaign_content.open_in_lookup(user);
+                            cx.notify();
+                        },
+                    )
+                })
+                .collect()
         },
     );
     let field = search(
@@ -996,7 +1081,9 @@ fn needed_column(
                 .child(
                     kit::list::two_lines(
                         kit::text::one_line(Type::Body, c.text, row.name),
-                        kit::text::one_line(Type::Small, c.muted, row.detail),
+                        kit::text::one_line(Type::Small, c.muted, row.detail.clone())
+                            .id(id("content-needed-detail", row.id))
+                            .with_tooltip(row.detail),
                     )
                     .flex_initial(),
                 ),
@@ -1063,34 +1150,33 @@ fn package_column(
                     .toggle_package(campaign, module, false);
             })),
     );
-    // The entries as a key list (`kit::Keys`): Up and Down move, Enter or Space uses the entry
-    // or stops (its box), and Ctrl+click, a middle click or the row's menu opens it in Lookup.
+    // Enter and the name inspect. Space and the checkbox change the choice.
     // The index is made again only for a new list of entries (`entry_ids` keeps it).
     let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
         ids.iter()
             .map(|id| Some(SharedString::from(id.to_string())))
             .collect()
     });
-    let acted = std::sync::Arc::clone(&ids);
+    let acted = ids.clone();
+    let toggled = ids.clone();
     let keys = kit::Keys::new(
         count,
         root.pages.campaigns.entries.page(Density::Scan.row(), 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, row, _, cx| {
-            let Some(entry) = acted
-                .get(row)
-                .and_then(|&id| root.app.campaign_content.entry_row(id))
-            else {
-                return;
-            };
-            if entry.locked.is_none() {
-                root.app
-                    .campaign_content
-                    .toggle_entry(module, entry.id, !entry.checked);
+            if let Some(&entry) = acted.get(row) {
+                root.app.campaign_content.open_in_lookup(entry);
                 cx.notify();
             }
         },
     )
+    .toggle_on_space(move |root, row, _, cx| {
+        let content = &mut root.app.campaign_content;
+        if let Some(entry) = toggled.get(row).and_then(|&id| content.entry_row(id)) {
+            content.toggle_entry(module, entry.id, !entry.checked);
+            cx.notify();
+        }
+    })
     .row_menus(
         move |_| std::rc::Rc::clone(&index),
         |id| id.parse().ok(),
@@ -1134,6 +1220,7 @@ fn package_column(
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;
+    let width = width.min(crate::gui::theme::READER_MEASURE * 2.0);
     let list = keys.fill(
         ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
         "Entries in this package",
@@ -1147,7 +1234,12 @@ fn package_column(
                 .blocked(row.locked)
                 .on_click(cx.listener(move |root, _, window, cx| {
                     cx.stop_propagation();
-                    click.act(root, at, window, cx);
+                    click.track_active(root, at);
+                    root.app
+                        .campaign_content
+                        .toggle_entry(module, entry, !row.checked);
+                    root.pages.campaigns.entries.focus(window, cx);
+                    cx.notify();
                 }));
             let detail = match row.needed {
                 Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
@@ -1162,26 +1254,34 @@ fn package_column(
                     .selected(row_keys.active(root) == Some(at))
                     .child(check)
                     .child(
-                        kit::text::one_line(Type::Body, c.text, row.name.clone())
+                        kit::h_flex()
+                            .gap(S)
+                            .flex_1()
                             .min_w_0()
-                            .id(id("content-entry-title", entry))
-                            .with_tooltip(row.name),
-                    )
-                    .child(
-                        kit::text::one_line(Type::Small, c.muted, detail.clone())
-                            .min_w_0()
-                            .id(id("content-entry-subtitle", entry))
-                            .with_tooltip(detail),
-                    )
-                    .children(show_source.then(|| {
-                        let source = kit::text::path_line(Type::Small, c.muted, row.path.clone())
-                            .ml_auto()
-                            .w(width / 3.0)
-                            .min_w_0()
-                            .id(id("content-entry-file", entry))
-                            .with_tooltip(row.path);
-                        kit::target(source, format!("id:content-entry-file-{entry}"))
-                    })),
+                            .max_w(width)
+                            .child(
+                                kit::text::one_line(Type::Body, c.text, row.name.clone())
+                                    .min_w_0()
+                                    .id(id("content-entry-title", entry))
+                                    .with_tooltip(row.name),
+                            )
+                            .child(
+                                kit::text::one_line(Type::Small, c.muted, detail.clone())
+                                    .min_w_0()
+                                    .id(id("content-entry-subtitle", entry))
+                                    .with_tooltip(detail),
+                            )
+                            .children(show_source.then(|| {
+                                let source =
+                                    kit::text::path_line(Type::Small, c.muted, row.path.clone())
+                                        .ml_auto()
+                                        .w(width / 3.0)
+                                        .min_w_0()
+                                        .id(id("content-entry-file", entry))
+                                        .with_tooltip(row.path);
+                                kit::target(source, format!("id:content-entry-file-{entry}"))
+                            })),
+                    ),
             )
         }),
         cx,

@@ -159,11 +159,16 @@ pub struct Participant {
     pub ac: Option<i64>,
     pub loot: Option<String>,
     pub note: Option<String>,
+    pub creature: Option<Uuid>,
 }
 
-fn starting_hp(max: i64, initial: Option<&Mapping>) -> String {
+pub(super) fn starting_hp(max: i64, initial: Option<&Mapping>, party: bool) -> String {
     let value = |field: &str| initial?.get(field)?.as_u64();
-    let mut text = value("hp").map_or_else(|| max.to_string(), |hp| design::fraction(hp, max));
+    let mut text = match value("hp") {
+        Some(hp) => design::fraction(hp, max),
+        None if party => format!("{max} max"),
+        None => max.to_string(),
+    };
     if let Some(temp) = value("temporary_hp").filter(|n| *n > 0) {
         text.push_str(&format!(" {} +{temp}", icons::TEMP_HP));
     }
@@ -179,6 +184,7 @@ impl Participant {
         let base = splat::content::overrides::Base::of(entry, side);
         let stats = changes.resolve(&base).ok();
         Self {
+            creature: Some(entry.id),
             name: changes
                 .name
                 .as_deref()
@@ -187,10 +193,14 @@ impl Participant {
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
                 .map(str::to_owned),
-            hp: stats
-                .as_ref()
-                .and_then(|stats| stats.max_hp)
-                .map(|max| starting_hp(max, initial)),
+            hp: stats.as_ref().and_then(|stats| stats.max_hp).map(|max| {
+                starting_hp(
+                    max,
+                    initial,
+                    entry.fields.contains_key("splat_external")
+                        || entry.fields.contains_key("splat_party"),
+                )
+            }),
             ac: stats.and_then(|stats| stats.armor_class),
             loot: changes.loot.clone(),
             note: changes.note.clone(),
@@ -226,6 +236,7 @@ pub(super) fn encounter_roster(
                 (!setup.combat_sync || !synced_sheet(entry.id)).then_some(&slot.initial),
             ),
             _ => Participant {
+                creature: entry.map(|entry| entry.id),
                 name: roster_name(slot, entry, known),
                 side: design::reader::human_label(side),
                 cr: None,
@@ -359,6 +370,7 @@ pub struct ReadyRow {
     pub go_to_run: bool,
     /// `Planned in Session 4`: the sessions whose plan links this encounter (`PlannedIn`).
     pub planned: Option<String>,
+    pub plans: Arc<[(String, Uuid)]>,
     /// Why `Remove` waits: a saved run of it keeps it (`list::has_saved_run`). The menu shows
     /// `Remove` either way, blocked with this reason.
     pub remove_blocked: Option<&'static str>,
@@ -915,7 +927,7 @@ impl Encounters {
             self.wants_run_folder = true;
             return;
         }
-        self.editor_press(ctx, press, active, campaigns.modules());
+        self.editor_press(ctx, press, active, campaigns);
     }
 }
 
@@ -1004,6 +1016,8 @@ fn ready_rows(
             };
             let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
             let label = BelongsRow::saved_label(templates, template);
+            let (planned, plans) =
+                planned.links_of(template.id, &template.name, &template.path, names);
             ReadyRow {
                 note: groups::Shown::encounter(snapshot, template),
                 search_name: label.as_ref().map(|_| template.name.clone()),
@@ -1025,7 +1039,8 @@ fn ready_rows(
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
-                planned: planned.words_of(template.id, &template.name, &template.path, names),
+                planned,
+                plans: plans.into(),
                 remove_blocked: list::has_saved_run(templates, runs, row)
                     .then_some(list::KEPT_BY_RUNS),
             }
@@ -1270,7 +1285,7 @@ pub struct EditorView {
     /// The unfinished run's state, at the row's end.
     pub run_state: Option<String>,
     /// A paused fight keeps the roster it started with.
-    pub save_hint: Option<&'static str>,
+    pub resume_help: Option<&'static str>,
     /// The campaign is still being read: the panes wait.
     pub reading: bool,
 }
@@ -1324,6 +1339,7 @@ pub const MAKE_IT_YOURS: &str = "Make it yours";
 pub const EDIT_OWN_CREATURE: &str = "Edit creature";
 
 pub struct RosterRow {
+    pub creature: Option<Uuid>,
     /// The side in play, including a change to the side.
     pub side: String,
     pub level: Option<u64>,
@@ -1392,8 +1408,15 @@ pub struct RowForm {
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
-    pub values: Vec<(&'static str, &'static str, Option<i64>)>,
+    pub values: Vec<StartingValue>,
     pub help: &'static str,
+}
+
+pub struct StartingValue {
+    pub field: &'static str,
+    pub label: &'static str,
+    pub value: Option<i64>,
+    pub initial: Option<i64>,
 }
 
 pub struct SyncView {
@@ -1518,19 +1541,17 @@ impl Draft {
         snapshot: Option<&Snapshot>,
     ) -> Option<String> {
         let roster = &mut self.setup.roster;
+        let slot = roster.get(i)?;
+        let name = snapshot.map_or_else(
+            || roster_name(slot, None, &BTreeMap::new()),
+            |snapshot| shown_row_name(slot, snapshot),
+        );
+        let place = RowPlace::at(roster, i, |slot| &slot.key);
         match act {
             RosterAct::Remove => {
                 let slot = roster.remove(i);
-                let name = snapshot.map_or_else(
-                    || roster_name(&slot, None, &BTreeMap::new()),
-                    |snapshot| shown_row_name(&slot, snapshot),
-                );
-                let key =
-                    |at: Option<usize>| at.and_then(|at| roster.get(at)).map(|s| s.key.clone());
-                self.new_results.push(super::DraftUndo::RemovedRow {
-                    index: i,
-                    before: key(i.checked_sub(1)),
-                    after: key(Some(i)),
+                self.new_results.push(DraftUndo::RemovedRow {
+                    place,
                     sides: self
                         .setup
                         .sides
@@ -1544,13 +1565,22 @@ impl Draft {
                 None
             }
             RosterAct::Duplicate => {
-                let mut slot = roster.get(i)?.repeatable(snapshot)?.clone();
+                let mut slot = slot.repeatable(snapshot)?.clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
+                self.new_results.push(DraftUndo::Added {
+                    name: Addition::Named(name),
+                    rows: vec![slot.clone()],
+                });
                 roster.insert(i + 1, slot);
                 Some(roster[i + 1].key.clone())
             }
             RosterAct::Move(movement) => {
                 let to = movement.apply(roster, i, |slot, key| slot.key == *key)?;
+                self.new_results.push(DraftUndo::MovedRow {
+                    place,
+                    row: Box::new(roster[to].clone()),
+                    name,
+                });
                 Some(roster[to].key.clone())
             }
         }
@@ -1614,7 +1644,7 @@ impl Encounters {
                 match (act, &unfinished) {
                     // This encounter's own fight is the open one: the DM goes back to it.
                     (HeadAct::Start { .. }, Some(run)) if self.open_run_is(run) => {
-                        self.go_to_run = true;
+                        self.go_to_run = Some(RunEntry::Return);
                         self.error = None;
                     }
                     (HeadAct::Start { .. }, Some(run)) => self.open_saved_run(&run.path, active),
@@ -1624,7 +1654,9 @@ impl Encounters {
                 if self.from_session.is_some() && self.run.is_some() && !self.has_staged() {
                     self.draft = None;
                     self.from_session = None;
-                    self.run_from_session = true;
+                    if self.go_to_run == Some(RunEntry::Open) {
+                        self.go_to_run = Some(RunEntry::FromSession);
+                    }
                     return true;
                 }
                 false
@@ -1813,11 +1845,11 @@ impl Encounters {
             discard: (state.discard_shown() || self.has_staged())
                 .then(|| creature_dirty.then_some(BLOCKED_BY_CREATURE)),
             run_state,
-            save_hint: unfinished.as_ref().map(|_| {
+            resume_help: unfinished.as_ref().map(|_| {
                 if follows {
-                    "Save updates this fight’s notes. Other changes apply to the next fight."
+                    "Save updates this fight’s read-aloud text and notes. Roster changes apply to the next fight."
                 } else {
-                    "Changes apply to the next fight."
+                    "Roster changes and notes apply to the next fight."
                 }
             }),
             reading: self.snapshot.is_none(),
@@ -1928,9 +1960,13 @@ impl Encounters {
             Some(difficulty) if difficulty.unknown > 0 => (
                 vec![(
                     format!(
-                        "{} + {} not known",
+                        "{} · {}",
                         crate::difficulty::xp_words(difficulty.xp),
-                        difficulty.unknown
+                        if difficulty.unknown == 1 {
+                            "1 creature has unknown XP".to_owned()
+                        } else {
+                            format!("{} creatures have unknown XP", difficulty.unknown)
+                        }
                     ),
                     false,
                 )],
@@ -2585,9 +2621,10 @@ fn roster_row(
                         .ok()
                         .and_then(|changes| changes.resolve_for(entry, &slot.side).ok());
                     if let Some(max) = max_hp(entry, changed.as_ref()) {
+                        let party = creature.member.is_some();
                         detail.replacen(
-                            &format!("HP {max}"),
-                            &format!("HP {}", starting_hp(max, Some(&slot.initial))),
+                            &format!("HP {}", starting_hp(max, None, party)),
+                            &format!("HP {}", starting_hp(max, Some(&slot.initial), party)),
                             1,
                         )
                     } else {
@@ -2657,19 +2694,41 @@ fn roster_row(
         values: if synced {
             Vec::new()
         } else {
-            [("hp", "Starting HP"), ("temporary_hp", "Temp HP")]
-                .into_iter()
-                .map(|(field, label)| {
-                    (
-                        field,
-                        label,
-                        slot.initial
-                            .get(field)
-                            .and_then(Value::as_u64)
-                            .and_then(|value| i64::try_from(value).ok()),
-                    )
-                })
-                .collect()
+            let initial = |field: &str| {
+                definition?
+                    .fields
+                    .get("splat_initial")?
+                    .get(field)?
+                    .as_i64()
+            };
+            let hp = definition.and_then(|entry| {
+                let changes = Overrides::parse(&slot.overrides).ok()?;
+                if changes.max_hp.is_some() {
+                    changes.resolve_for(entry, &slot.side).ok()?.max_hp
+                } else {
+                    initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
+                }
+            });
+            [
+                ("hp", "Starting HP", hp),
+                (
+                    "temporary_hp",
+                    "Temp HP",
+                    Some(initial("temporary_hp").unwrap_or(0)),
+                ),
+            ]
+            .into_iter()
+            .map(|(field, label, initial)| StartingValue {
+                field,
+                label,
+                initial,
+                value: slot
+                    .initial
+                    .get(field)
+                    .and_then(Value::as_i64)
+                    .filter(|value| *value >= 0),
+            })
+            .collect()
         },
         help: if synced {
             "D&D Beyond decides this player’s HP while this encounter syncs."
@@ -2678,6 +2737,7 @@ fn roster_row(
         },
     });
     RosterRow {
+        creature: resolved,
         side: side_now.to_owned(),
         level: definition
             .and_then(|entry| snapshot.scale.level(entry))

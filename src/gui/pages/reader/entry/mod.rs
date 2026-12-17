@@ -124,7 +124,7 @@ impl Links for IndexLinks {
     fn find(&self, reference: &Reference) -> Option<(usize, String)> {
         self.0.find(reference)
     }
-    fn find_spell(&self, reference: &Reference) -> Option<(usize, String)> {
+    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
         self.0.find_spell(reference)
     }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
@@ -734,7 +734,10 @@ impl Out<'_> {
         markdown
             .document(self.text.document.clone())
             .entry(self.text.name.clone())
-            .roll_source(self.text.rolls.clone())
+            .roll_source(
+                self.text.rolls.clone(),
+                self.ctx.as_ref().and_then(crate::rolls::roller),
+            )
     }
 
     /// A Markdown document of this entry, in its reader.

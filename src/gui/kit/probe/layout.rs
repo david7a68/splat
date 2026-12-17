@@ -15,6 +15,18 @@ pub(crate) struct Finding {
 thread_local! {
     static REVIEW: RefCell<Option<Vec<Finding>>> = const { RefCell::new(None) };
     static MENU: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
+    static WANTED: Cell<Option<(&'static str, Bounds<Pixels>)>> = const { Cell::new(None) };
+}
+
+/// Check the text GPUI shaped, including the mask inside a control with a different name.
+pub(crate) fn whole_label(
+    text: &'static str,
+    control: Bounds<Pixels>,
+    draw: impl FnOnce(),
+) -> bool {
+    WANTED.set(Some((text, control)));
+    draw();
+    WANTED.take().is_none()
 }
 
 pub(crate) fn begin() {
@@ -87,7 +99,10 @@ pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pi
 /// A vertical scroll may show part of a row, so check horizontal edges only.
 pub(crate) fn label(layout: &TextLayout, window: &Window) {
     REVIEW.with_borrow_mut(|review| {
-        let Some(issues) = review else { return };
+        let wanted = WANTED.get();
+        if review.is_none() && wanted.is_none() {
+            return;
+        }
         let room = window.content_mask().bounds;
         let mut bounds = layout.bounds();
         if !bounds.intersects(&room) {
@@ -106,6 +121,13 @@ pub(crate) fn label(layout: &TextLayout, window: &Window) {
             TextAlign::Right => spare,
         };
         bounds.size.width = width;
+        if let Some((text, control)) = wanted
+            && layout.text() == text
+            && unclipped(bounds, room.intersect(&control))
+        {
+            WANTED.set(None);
+        }
+        let Some(issues) = review else { return };
         let [left, _, right, _] = overflow(bounds, room);
         if bounds.intersects(&room) && left.max(right) > 1. {
             issues.push(Finding {

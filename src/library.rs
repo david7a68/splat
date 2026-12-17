@@ -283,18 +283,24 @@ impl NewEntry {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Packages {
     path: String,
-    name: String,
-    folder: Option<PathBuf>,
-    folder_changed: bool,
-    not_used: bool,
+    #[serde(flatten)]
+    creation: NewPackage,
     copy: Option<Module>,
     copy_name: String,
     naming: bool,
     copy_not_used: bool,
 }
 
-impl Packages {
-    fn new_package_changed(&self) -> bool {
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NewPackage {
+    name: String,
+    folder: Option<PathBuf>,
+    folder_changed: bool,
+    not_used: bool,
+}
+
+impl NewPackage {
+    fn changed(&self) -> bool {
         !self.name.is_empty() || self.folder_changed || self.not_used
     }
 }
@@ -319,9 +325,9 @@ pub struct Library {
     /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
     /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
     list_move: Option<model::ListMove>,
-    /// The selected entry's row in the matches when last found (issue #539): checked in one
-    /// step on a quiet frame (`matches[row]` is still the entry), searched again only when not.
-    selected_row: Option<usize>,
+    /// Which note was checked against the current matches, and its row.
+    /// A linked entry outside the list has a known absence, too.
+    selected_row: Option<(usize, Option<usize>)>,
     list_hidden: bool,
     /// The Library's kept results (Undos and notices that stay), with their footer order: data
     /// and mark change together behind one boundary (`kept`, M-L0.4a).
@@ -371,7 +377,7 @@ pub struct Library {
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
     matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
-    /// Choices by section, for All entries and for the current text search.
+    /// Choices by section, for All kinds and for the current text search.
     filter: Filter,
     all_filter: Filter,
     search_filter: Filter,
@@ -411,9 +417,9 @@ pub struct Library {
     /// The New entry form's last create error. It shows in the pane's message footer and ends
     /// when the form closes, the proposed path changes, or an entry is created.
     new_error: Option<PageError>,
-    focus_package_name: bool,
+    package_focus: Option<model::PackageFocus>,
     source: bool,
-    reselect: Option<FileId>,
+    reselect: Option<(FileId, model::OpenedBy)>,
     /// The file the next load opens in place of the open one: an entry an Undo put back.
     open_after_load: Option<FileId>,
     pub copy: Option<crate::content_workspace::CopySource>,
@@ -480,18 +486,6 @@ impl DiskChange {
             Self::Moved { path, .. } => Some(path),
             _ => None,
         }
-    }
-}
-
-/// What a note's file holds now: its text, None when it has gone, or why it cannot be read.
-fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
-    let Ok(path) = note_path(root, relative) else {
-        return Ok(None);
-    };
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(FileFault::read(relative, &error)),
     }
 }
 
@@ -651,9 +645,12 @@ impl Library {
                 .undo(results.draft_lock(step, LibraryPress::Undo))
                 .into()
             }
-            KeptKind::NewDraft => {
-                let (_, draft) = self.kept.new_draft()?;
-                let name = draft.label();
+            KeptKind::NewDraft | KeptKind::PackageDraft => {
+                let name = if kind == KeptKind::NewDraft {
+                    self.kept.new_draft()?.1.label()
+                } else {
+                    "New package"
+                };
                 KeptOutcome::Notice(
                     Notice::new(crate::design::outcome::discarded_draft(name)),
                     undo(UndoStep::of(Verb::Discard, name)),
@@ -885,6 +882,7 @@ impl Library {
                     .is_some_and(|(campaign, _)| *campaign == campaigns.active_id())
                     && !self.entry_draft(),
             ),
+            (KeptKind::PackageDraft, self.can_restore_package(campaigns)),
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
@@ -1271,7 +1269,7 @@ impl Library {
         }
     }
 
-    /// `Choose all` on a package About page: every entry of `module` is chosen for the open
+    /// `Use whole package now` on a package About page: every entry of `module` is chosen for the open
     /// campaign. Its result, with Undo, is the newest kept result.
     fn choose_all(&mut self, module: &Module, campaigns: &Campaigns) {
         let Some(campaign) = campaigns.active_campaign() else {
@@ -1332,7 +1330,7 @@ impl Library {
     /// the editor can call it while it reads the open note.
     fn discard_draft((kept, draft, error): DraftParts<'_>, note: &Note) {
         let words = draft.replace(note.text.as_str());
-        kept.set_discarded((note.owner.key(), note.path.clone(), words));
+        kept.set_discarded(note, words);
         *error = None;
     }
 
@@ -1490,8 +1488,6 @@ impl Library {
             DiskChange::Missing => note.text.as_str(),
         };
         let draft = self.draft.replace(words);
-        self.kept
-            .set_discarded((note.owner.key(), note.path.clone(), draft));
         let change = match change {
             DiskChange::Unreadable(fault) => {
                 // The note becomes the file as it is: unreadable, with its fault and no text.
@@ -1499,6 +1495,7 @@ impl Library {
                 note.error = Some(fault.cause().to_owned());
                 note.fault = Some(fault);
                 note.text = crate::design::memo::Revised::default();
+                self.kept.set_discarded(&note, draft);
                 self.stale = true;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.apply(NoteChange::Edit(index, note));
@@ -1519,10 +1516,13 @@ impl Library {
                     }
                 }
                 note.text = crate::design::memo::Revised::new(text.into());
+                self.kept.set_discarded(&note, draft);
                 NoteChange::Edit(index, note)
             }
             DiskChange::Missing => {
                 // The file is gone: the note leaves the list, and Undo gives it back.
+                self.kept.end_removed();
+                self.kept.set_discarded(&note, draft);
                 self.kept.set_removed(LetGo {
                     note,
                     used,
@@ -1548,7 +1548,7 @@ impl Library {
         let Some(note) = loaded.notes.get(index) else {
             return;
         };
-        let _ = self.kept.take_removed();
+        self.kept.end_removed();
         if !note.is_manifest() && !loaded.in_scope(note, self.scope) {
             self.scope = Scope::All;
             self.kept
@@ -1563,23 +1563,10 @@ impl Library {
         self.unreadable_kind =
             (self.section == Section::Unreadable).then(|| note.unreadable_kind());
         self.search.clear();
-        self.reveal_through_filters(index);
         self.select(index);
+        self.followed_entry();
         self.list_move = Some(model::ListMove::Reveal);
         self.matches = None;
-    }
-
-    /// An explicit open or creation takes precedence over facts that exclude this entry.
-    /// Keep compatible choices and the other sections' filters.
-    fn reveal_through_filters(&mut self, index: usize) {
-        let Some(loaded) = &self.loaded else { return };
-        let filter = self.filter();
-        if !filter.is_empty() {
-            let wider = loaded.facets()[index]
-                .as_ref()
-                .map_or_else(Filter::default, |facts| filter.widened_to(facts));
-            self.set_filter(wider);
-        }
     }
 
     /// Whether the note a row showed still owns unsaved work in the current layout.
@@ -1629,7 +1616,7 @@ impl Library {
     }
 
     pub fn package_draft(&self) -> bool {
-        !self.package.path.is_empty() || self.package.new_package_changed()
+        !self.package.path.is_empty() || self.package.creation.changed()
     }
 
     fn form_dirty(&self) -> bool {
@@ -1653,6 +1640,13 @@ impl Library {
         {
             let _ = self.kept.take_new_draft();
         }
+        if self
+            .kept
+            .package_draft()
+            .is_some_and(|(owner, _)| *owner != campaign)
+        {
+            let _ = self.kept.take_package_draft();
+        }
         if matches!(self.pending_entry, Some(PendingEntry::Read { campaign: asked, .. }) if asked != campaign)
         {
             self.pending_entry = None;
@@ -1669,8 +1663,7 @@ impl Library {
             && self.open_note.is_some_and(model::OpenNote::by_dm)
             && self.selected().is_some()
         {
-            let _ = self.kept.take_removed();
-            let _ = self.kept.take_discarded();
+            self.kept.end_removed();
         }
     }
 
@@ -1690,6 +1683,10 @@ impl Library {
             )));
             return;
         };
+        self.read_file(file, campaign);
+    }
+
+    pub fn read_file(&mut self, file: crate::lookup::EntryFile, campaign: Option<Uuid>) {
         // A repair that was still loading must not displace this later request.
         if self.pending_repair.take().is_some() {
             self.repair_link = None;
@@ -1731,7 +1728,20 @@ impl Library {
                         .as_ref()
                         .is_some_and(|entry| entry.id == file.id)
                 {
-                    self.open_entry(at);
+                    // A Lookup transfer opens the requested reader beside the DM's current search.
+                    // Repairs and spell tiles still explicitly navigate to the entry's section.
+                    if !loaded.notes[at].is_manifest()
+                        && !self.empty_scope()
+                        && (!self.search.trim().is_empty() || !self.filter().is_empty())
+                    {
+                        self.kept.end_removed();
+                        self.disk_change = None;
+                        self.select(at);
+                        self.followed_entry();
+                        self.list_move = Some(model::ListMove::Reveal);
+                    } else {
+                        self.open_entry(at);
+                    }
                 } else {
                     self.error = Some(PageError::Own(crate::sentence!(
                         "Library cannot find this entry in {}. Reload and try again.",
@@ -1748,11 +1758,11 @@ impl Library {
                     self.focus_body = true;
                 } else if self.dirty() {
                     self.error = Some(PageError::Own(crate::sentence!(
-                        "Save or discard your changes before editing the copy."
+                        "Save or discard your changes before editing the note."
                     )));
                 } else {
                     self.error = Some(PageError::Own(crate::sentence!(
-                        "Library cannot find the copy. Reload and check its file."
+                        "Library cannot find the note. Reload and check its file."
                     )));
                 }
             }
@@ -1854,36 +1864,7 @@ impl Library {
                 }
             }
         }
-        // Discard's and Remove's Undo belong to one file. A refresh ends them only when it is
-        // about that file: the refreshed folder is its owner's, and the file on disk is no longer
-        // what the Undo was made against (another write, or the deleted file is back). A write to
-        // an unrelated entry, such as choosing a creature for the campaign, keeps them.
-        let changed_here = |owner: &Owner, path: &str, expected: Option<&str>| {
-            owner.root() == Some(root)
-                && read_disk(root, path).map_or(true, |text| text.as_deref() != expected)
-        };
-        let gone_changed = self
-            .kept
-            .removed()
-            .is_some_and(|LetGo { note, .. }| changed_here(&note.owner, &note.path, None));
-        if gone_changed {
-            let _ = self.kept.take_removed();
-        }
-        let discard_changed = self.kept.discarded().is_some_and(|(owner, path, _)| {
-            let loaded = self
-                .loaded
-                .as_ref()
-                .and_then(|loaded| loaded.file(*owner, path).map(|at| &loaded.notes[at]));
-            match (loaded, self.kept.removed()) {
-                (Some(note), _) => changed_here(&note.owner, path, Some(&note.text)),
-                (None, Some(LetGo { note, .. })) if &note.path == path => false,
-                // Its file is neither loaded nor removed by this Library: nothing owns it.
-                (None, _) => true,
-            }
-        });
-        if discard_changed || gone_changed {
-            let _ = self.kept.take_discarded();
-        }
+        self.kept.refresh_discards(Some(root));
         self.stale = true;
     }
     /// The open entry's file, whole (owner kind, owner id, path): what a reload selects again.
@@ -1924,7 +1905,7 @@ impl Library {
     /// Read the Library again from disk.
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.cancel_link_check();
-        self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
+        self.remember_selection();
         self.body_search = Default::default();
         self.invalidate();
         self.set_open(None);
@@ -1961,7 +1942,7 @@ impl Library {
         let reselected = self
             .reselect
             .as_ref()
-            .and_then(|(owner, path)| loaded.file(*owner, path));
+            .and_then(|((owner, path), _)| loaded.file(*owner, path));
         if let Some(i) = reselected {
             let _ = self.draft.replace(loaded.notes[i].text.as_str());
             self.list_move = Some(model::ListMove::Reveal);
@@ -1976,13 +1957,18 @@ impl Library {
         self.loaded = Some(loaded);
         // The open note, in the new notes' layout.
         self.reopen(reselected);
-        // Try again can make the file readable. Follow it out of
-        // Cannot be read before the list chooses a different file.
+        // A repair may finish while Edit Markdown is open. Follow the file
+        // into its new section without switching modes or clearing the query.
         if self.section == Section::Unreadable
             && let Some(at) = reselected
-            && self.reading().is_some()
+            && let Some(entry) = self
+                .loaded
+                .as_ref()
+                .and_then(|l| l.notes[at].entry.as_ref())
         {
-            self.open_entry(at);
+            self.section = Section::for_entry(entry);
+            self.unreadable_kind = None;
+            self.followed_entry();
         }
         self.invalidate();
         if let Some((campaign, package, error)) = self.package_choice_failure.take()
@@ -2552,7 +2538,9 @@ impl Library {
         self.pending.is_none()
             && self.list_move != Some(model::ListMove::Restore)
             && (!self.body_search.busy()
-                || self.selected_row.is_some()
+                || self
+                    .selected_row
+                    .is_some_and(|(at, row)| row.is_some() && self.selected() == Some(at))
                 || self
                     .selected()
                     .is_none_or(|at| loaded.notes[at].is_manifest()))
@@ -2593,6 +2581,7 @@ impl Library {
             return false;
         }
         self.select(index);
+        self.followed_entry();
         // The list shows the place the window kept for its view, not the entry centred.
         self.list_move = Some(model::ListMove::Restore);
         self.list_place = None;
@@ -2784,6 +2773,8 @@ impl Library {
                 self.just_saved = true;
                 self.save_failure = None;
                 self.content_changed.saved(root, &loaded.notes[i]);
+                // A repair can move the saved note out of Cannot be read or a search.
+                self.followed_entry();
                 self.error = wrote.unsynced().map(PageError::after_write);
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
@@ -3897,7 +3888,7 @@ mod tests {
         library.loaded.as_mut().unwrap().fixture_changed();
         library.scope = Scope::Package(package);
         let campaigns = Campaigns::default();
-        // The About row's and the All entries row's selected marks, as the list shows them.
+        // The About row's and the All kinds row's selected marks, as the list shows them.
         let marks = |library: &mut Library| {
             let list = library
                 .list_view(&campaigns, None, false, 1920.0)
@@ -3909,7 +3900,7 @@ mod tests {
                 .iter()
                 .flat_map(|group| &group.rows)
                 .find(|row| row.section == Section::All)
-                .expect("the All entries row");
+                .expect("the All kinds row");
             (index, about, all.selected)
         };
         let (about, ..) = marks(&mut library);
@@ -4577,7 +4568,7 @@ mod tests {
 
     #[test]
     fn copying_without_a_destination_is_blocked() {
-        use splat_content_ui::copy_dialog::CopyDialog;
+        use splat_content_ui::copy_dialog::{CopyDialog, CopyDrafts};
         let campaigns = Campaigns::default();
         let places = Places::of(&campaigns);
         assert_eq!(
@@ -4618,10 +4609,17 @@ mod tests {
         dialog.set_folder("Guards");
         dialog.toggle_used();
         let mut drafts = splat_content::recovery::Drafts::default();
-        CopyDialog::recover(&mut Some(dialog), &mut drafts, &campaigns, &ctx);
-        drafts.restart();
+        let mut forms = CopyDrafts::default();
+        forms.pause(&dialog);
+        drop(dialog);
         let mut open = None;
-        CopyDialog::recover(&mut open, &mut drafts, &campaigns, &ctx);
+        forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
+        assert!(
+            open.is_none() && !drafts.is_empty(),
+            "Escape parks the work without reopening it"
+        );
+        drafts.restart();
+        CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
         assert_eq!(dialog.source_name(), "Watch");
         assert_eq!(dialog.name(), "East gate");
@@ -4630,10 +4628,11 @@ mod tests {
         assert!(!dialog.used() && dialog.plan().is_none() && dialog.completed().is_none());
         drop(dialog);
         let mut rebuilt = None;
-        CopyDialog::recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
-        rebuilt
-            .expect("dropping an editor parks the copy")
-            .dismiss(&mut drafts);
+        let mut forms = CopyDrafts::default();
+        forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+        let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
+        forms.discard(&mut rebuilt);
+        forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);
         assert!(drafts.is_empty());
 
         // A missing copy gets one answer. A later refresh must not silently open it.
@@ -5185,7 +5184,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "Available here",
-                "Everything",
+                "All sources",
                 BUILTIN_NAME,
                 "First package",
                 "Renamed package",
@@ -5430,6 +5429,19 @@ mod tests {
         library.begin(&StateContext::new(), &mut Campaigns::default());
         assert_eq!(library.selected(), Some(0));
         assert!(!library.source_open());
+        assert_eq!(library.search_text(), "Destination");
+        let _ = list(&mut library);
+        library.wait_for_load();
+        let outside = list(&mut library);
+        assert_eq!(outside.outside.as_deref(), Some("First"));
+        assert_eq!(outside.selected_row, None);
+        let searched = ROW_SEARCHES.get();
+        assert_eq!(list(&mut library).outside, outside.outside);
+        assert_eq!(
+            ROW_SEARCHES.get(),
+            searched,
+            "a quiet frame also keeps a known absence"
+        );
     }
 
     #[test]
@@ -5850,6 +5862,22 @@ mod tests {
         loaded.fixture_changed();
         library.open_entry(0);
         library.peek = None;
+        // This dragon also names spells absent from the fixture.
+        let loaded = library.loaded.as_ref().unwrap();
+        let broken = spells::resolve(&dragon, loaded);
+        assert_eq!(
+            broken
+                .references
+                .iter()
+                .filter_map(|r| r.as_ref().err().map(String::as_str))
+                .collect::<Vec<_>>(),
+            [
+                "dnd2024:spells/command · No matching entry",
+                "dnd2024:spells/detect_magic · More than one matching entry",
+                "dnd2024:spells/scorching_ray · No matching entry",
+                "dnd2024:spells/fireball · No matching entry",
+            ],
+        );
         let pressed = press_tile(&mut library, "Detect Magic");
         assert_eq!(
             library.selected(),
@@ -6375,7 +6403,7 @@ mod tests {
         assert!(library.forms().0 && view.path.is_empty());
         assert_eq!(view.name, "Atlas");
         assert_eq!(view.folder, folder.to_string_lossy());
-        assert!(library.package.not_used);
+        assert!(library.package.creation.not_used);
         library.set_package_path("Another folder");
         let campaign = sd1_campaign(temp.path());
         campaigns.open_for_test(&campaign);
@@ -6431,7 +6459,7 @@ mod tests {
         library = Library::default();
         library.recover(&mut drafts, &campaigns);
         let view = library.package_form_view(&campaigns);
-        assert!(library.forms().0 && !view.clear);
+        assert!(library.forms().0 && !view.discard);
         assert_eq!(view.path, "Another folder");
 
         // Both the direct writer and its Undo respect the pending selection draft.
@@ -6667,14 +6695,11 @@ mod tests {
             manifest_gone: false,
             owner: Owner::Package(module.clone()),
         };
-        let discarded = (
-            OwnerKey::Package(first.id),
-            "a.md".to_string(),
-            "words".to_string(),
-        );
-        assert!(discard_is_for(Some(&discarded), &note(&first, "a.md")));
-        assert!(!discard_is_for(Some(&discarded), &note(&first, "b.md")));
-        assert!(!discard_is_for(Some(&discarded), &note(&second, "a.md")));
+        let mut kept = LibraryKept::default();
+        kept.set_discarded(&note(&first, "a.md"), "words".to_owned());
+        assert_eq!(kept.discarded(&note(&first, "a.md")), Some("words"));
+        assert!(kept.discarded(&note(&first, "b.md")).is_none());
+        assert!(kept.discarded(&note(&second, "a.md")).is_none());
         // M-L0.4a: a campaign with the package's UUID (settings check the two apart) holds a
         // different file at the same path: the package's Undo is not offered there.
         let campaign = Note {
@@ -6685,7 +6710,71 @@ mod tests {
             )),
             ..note(&first, "a.md")
         };
-        assert!(!discard_is_for(Some(&discarded), &campaign));
+        assert!(kept.discarded(&campaign).is_none());
+
+        // Use the real editor and press route. The same relative path in a second
+        // package must keep both its saved words and its own newer discard.
+        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        let path = "Rules/A.md";
+        let notes = [(&first, "Ash"), (&second, "Birch")]
+            .into_iter()
+            .map(|(module, name)| {
+                let text = note_text(name, "rule", None);
+                let file = module.path.join(path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, &text).unwrap();
+                Note::from_entry(
+                    Entry::parse(path, &text).unwrap(),
+                    text,
+                    Owner::Package(module.clone()),
+                )
+            })
+            .collect();
+        let mut library = Library {
+            loaded: Some(Loaded::fixture(notes)),
+            ..Default::default()
+        };
+        let undo = |ticket| Press {
+            id: LibraryPress::Undo,
+            ticket: Some(ticket),
+        };
+        let ctx = StateContext::new();
+        open_file(&mut library, 0);
+        library.edit_draft("Exact words for Ash.");
+        library.discard();
+        let delayed = library.kept.ticket_of(KeptKind::Discarded).unwrap();
+        let ash = library.kept.ticket_of(KeptKind::Discarded).unwrap();
+        open_file(&mut library, 1);
+        let saved = format!("{}\nBirch survives.\n", library.draft.as_str());
+        library.edit_draft(&saved);
+        library.save(&campaigns);
+        assert_eq!(fs::read_to_string(second.path.join(path)).unwrap(), saved);
+        library.edit_draft("Other words for Birch.");
+        library.discard();
+        let birch = library.kept.ticket_of(KeptKind::Discarded).unwrap();
+        library.press_footer(undo(delayed), &ctx, &mut campaigns);
+        assert_eq!(
+            library.draft.as_str(),
+            saved,
+            "A delayed press must leave Birch alone"
+        );
+        library.refresh_destination(&second.path, &ctx, &campaigns);
+        open_file(&mut library, 0);
+        library.press_footer(undo(ash), &ctx, &mut campaigns);
+        assert_eq!(library.draft.as_str(), "Exact words for Ash.");
+        assert_eq!(fs::read_to_string(second.path.join(path)).unwrap(), saved);
+        library.discard();
+        fs::write(first.path.join(path), "Changed elsewhere.").unwrap();
+        library.refresh_destination(&first.path, &ctx, &campaigns);
+        assert!(
+            library
+                .kept
+                .discarded(&library.loaded.as_ref().unwrap().notes[0])
+                .is_none()
+        );
+        open_file(&mut library, 1);
+        library.press_footer(undo(birch), &ctx, &mut campaigns);
+        assert_eq!(library.draft.as_str(), "Other words for Birch.");
     }
 
     /// M-L0.4a, proof 4: three files that differ only by their owner. A is a package's
@@ -6902,9 +6991,8 @@ mod tests {
     fn every_kept_result_comes_with_its_mark_from_its_real_writer() {
         // M-L0.4a, proof 2: each REAL writer (the method the UI calls) stores its result's data
         // and its mark in one call (`LibraryKept::set_*`, `push_copy`): empty → present, the
-        // newest first; a second act of the kind replaces the first (a newer order, still one
-        // mark of the kind). A copy is one result per copy: the second is the newest and the
-        // first stays.
+        // newest first. A second act on the same owner replaces the first with a newer order.
+        // The second copy or discard on another file leaves the first in place.
         let temp = tempfile::tempdir().unwrap();
         let m = create_module(&temp.path().join("module"), "Module", "test").unwrap();
         for name in ["Ash", "Brand", "Cinder", "Dusk"] {
@@ -6976,7 +7064,7 @@ mod tests {
         // (main's list ended it in the first frame, as the scope it had listed was not the
         // notice's: no footer ever drew it). The DM's own search, or scope, ends it.
         let painted = page_words;
-        let notice = "Scope is now Everything, to show Brand.";
+        let notice = "Scope is now All sources, to show Brand.";
         let shown = painted(&mut library, &mut campaigns);
         assert!(
             shown.contains(notice) && library.kept.scope_notice().is_some(),
@@ -6992,7 +7080,8 @@ mod tests {
         library.scope = Scope::Package(Uuid::new_v4());
         library.open_entry(at(&library, "Ash"));
         assert!(
-            painted(&mut library, &mut campaigns).contains("Scope is now Everything, to show Ash."),
+            painted(&mut library, &mut campaigns)
+                .contains("Scope is now All sources, to show Ash."),
             "fixture: a new notice shows"
         );
         library.scope = Scope::Builtin;
@@ -7007,7 +7096,7 @@ mod tests {
         library.open_entry(at(&library, "Brand"));
         assert!(
             painted(&mut library, &mut campaigns)
-                .contains("Scope is now Everything, to show Brand."),
+                .contains("Scope is now All sources, to show Brand."),
             "fixture: a new notice shows"
         );
         library.scope = Scope::Campaign;
@@ -7017,7 +7106,7 @@ mod tests {
             "fixture: the empty Campaign scope\n{empty}"
         );
         assert!(
-            library.kept.scope_notice().is_none() && !empty.contains("Scope is now Everything"),
+            library.kept.scope_notice().is_none() && !empty.contains("Scope is now All sources"),
             "an empty Campaign scope ends the scope notice\n{empty}"
         );
         library.scope = Scope::All;
@@ -7328,7 +7417,7 @@ mod tests {
             reload(&mut library, "Ash", Some(words));
             replaced(&library, KeptKind::Discarded, before);
         }
-        for name in ["Cinder", "Dusk"] {
+        for (name, count) in [("Cinder", 2), ("Dusk", 3)] {
             let before = library.kept.order_of(KeptKind::Discarded);
             let index = at(&library, name);
             library.set_open(Some(index));
@@ -7338,7 +7427,21 @@ mod tests {
                 (&mut library.kept, &mut library.draft, &mut library.error),
                 note,
             );
-            replaced(&library, KeptKind::Discarded, before);
+            assert_eq!(newest(&library), Some(KeptKind::Discarded));
+            assert!(library.kept.order_of(KeptKind::Discarded) > before);
+            assert_eq!(
+                library
+                    .kept
+                    .kinds_newest_first()
+                    .iter()
+                    .filter(|&&kind| kind == KeptKind::Discarded)
+                    .count(),
+                count
+            );
+            assert_eq!(
+                library.kept.discarded(note),
+                Some(format!("A draft of {name}.").as_str())
+            );
             assert_eq!(
                 library.draft.as_str(),
                 note.text.as_str(),
@@ -7350,7 +7453,11 @@ mod tests {
             reload(&mut library, name, None);
             replaced(&library, KeptKind::Removed, before);
             // The draft it let go is a discard too: both, Remove's the newest.
-            assert!(library.kept.discarded().is_some() && library.kept.removed().is_some());
+            let gone = library.kept.removed().unwrap();
+            assert_eq!(
+                library.kept.discarded(&gone.note),
+                Some("An unsaved draft.")
+            );
         }
         // Heading and Vital, by their real fixes.
         let text = format!(
@@ -7464,7 +7571,7 @@ mod tests {
             batch(&library, &copied).is_none(),
             "The same package ID at another path cannot show the repair"
         );
-        // PackageUse, by `Choose all` (`choose_all`) for the open campaign.
+        // PackageUse, by `Use whole package now` (`choose_all`) for the open campaign.
         splat_campaign::file_batch::fail_folder_sync(true);
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::PackageUse);
@@ -7479,7 +7586,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|e| e.words().contains("the system did not confirm it")))
                 && library.kept.package_use().is_none(),
-            "Choose all and Undo keep the campaign manifest warnings"
+            "Use whole package now and Undo keep the campaign manifest warnings"
         );
         library.choose_all(&m, &campaigns);
         // Copy, by `copy_dependency`: one result per copy, the newest first, the first kept.
@@ -7707,6 +7814,29 @@ mod tests {
                 && loaded.duplicates(1) == [3],
             "fixture: the creature and the encounter are each in both owners"
         );
+        let bridge = campaign.root().unwrap().join("Encounters/Bridge.md");
+        assert_eq!(
+            loaded.roster_using(wolf, &Default::default()),
+            Some("Encounters/Bridge.md")
+        );
+        let changing = std::collections::HashSet::from([bridge.as_path()]);
+        assert_eq!(
+            loaded.roster_using(wolf, &changing),
+            None,
+            "only the package roster remains"
+        );
+        let path = "Groups/Watch.md";
+        let group = content::formats::fixture(
+            path,
+            &format!(
+                "splat_id: {}\nsplat_kind: encounter_group\nsplat_name: Watch\nsplat_encounter_group:\n  side: enemies\n  members:\n  - creature: {{id: {wolf}}}\n",
+                Uuid::new_v4()
+            ),
+            "",
+        ).unwrap();
+        let groups = Loaded::fixture(vec![note(path, group, &campaign)]);
+        assert_eq!(groups.roster_using(wolf, &changing), Some(path));
+        assert_eq!(groups.roster_using(fight, &changing), None);
         // The warning in the reader's typed footer, as plain lines (M-L0.4b).
         let line = |lock| loaded.duplicate_notice(0, lock).unwrap().into_plain();
         let first = line(None);
@@ -7911,7 +8041,7 @@ mod tests {
             ..Default::default()
         };
         library.open_entry(1);
-        library.reselect = library.open_file_id();
+        library.remember_selection();
         library.loaded = None;
         library.set_open(None);
         let (send, receive) = mpsc::channel();
@@ -8054,7 +8184,7 @@ mod tests {
         library.close_package_form();
         library.toggle_package_form();
         assert_eq!(library.package_form_view(&campaigns).name, "Next book");
-        library.clear_package();
+        library.discard_package(&campaigns);
         library.open_new_entry();
         let view = library.new_entry_view(&campaigns).unwrap();
         assert_eq!(view.name, "Watch");
@@ -9118,7 +9248,7 @@ mod tests {
         for words in [
             "Splat cannot read this file as text. Your draft is safe here until you choose.",
             "Try again",
-            "Reload and lose my draft",
+            "Use disk version",
             "Technical details",
         ] {
             assert!(
@@ -9157,7 +9287,7 @@ mod tests {
         assert!(library.disk_change.is_none(), "SD1-fault-ends");
         assert_eq!(library.draft.as_str(), draft);
 
-        // Reload and lose my draft: the note becomes the unreadable file; Undo keeps the draft.
+        // Use disk version: the note becomes the unreadable file; Undo keeps the draft.
         fs::write(&file, NOT_TEXT).unwrap();
         library.refresh_destination(&module.path, &ctx, &Campaigns::default());
         let selected = library.selected().unwrap();
@@ -9170,7 +9300,7 @@ mod tests {
         );
         assert!(note.text.is_empty() && note.entry.is_none());
         assert_eq!(
-            library.kept.discarded().map(|(_, _, text)| text.as_str()),
+            library.kept.discarded(note),
             Some(draft.as_str()),
             "SD1-reload-undo"
         );

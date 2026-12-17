@@ -89,7 +89,7 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
 }
 
 /// The index and the editor count passage offsets from the same first byte.
-pub(super) fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
+pub fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
     if text[..end]
@@ -224,6 +224,21 @@ impl std::ops::Deref for EditForms {
 }
 
 impl EditForms {
+    /// A discard can also appear on another note when its file is gone.
+    /// Check the draft's own slot, including a backup held for Undo reload.
+    pub(super) fn can_restore(
+        &self,
+        id: Uuid,
+        draft: &EditDraft,
+        campaign: &Campaign,
+    ) -> Result<(), String> {
+        super::owned(draft, campaign)?;
+        if self.contains_key(&id) {
+            return Err(format!("{} already has a field draft.", draft.name));
+        }
+        Ok(())
+    }
+
     pub(super) fn insert(&mut self, id: Uuid, draft: EditDraft) {
         if draft.was_reloaded() {
             self.open.remove(&id);
@@ -792,6 +807,12 @@ pub(super) fn gone_words(gone: &super::GoneLog) -> String {
 }
 
 impl Reader {
+    /// A waiting field can reach review without another keystroke.
+    pub(super) fn start_review(&mut self, id: Uuid, draft: EditDraft) {
+        self.end(super::Slot::Discarded(draft.campaign, id));
+        self.edits.insert(id, draft);
+    }
+
     /// A real edit ends this note's reload backup. Opening a field leaves it alone.
     pub(super) fn end_field_reload(&mut self, id: Uuid) {
         if let Some(draft) = self.edits.get(&id).filter(|draft| draft.was_reloaded()) {
@@ -805,9 +826,7 @@ impl Reader {
     pub(super) fn begin_edit(&mut self, campaign: &Campaign, item: &Item) {
         match EditDraft::open(campaign, &item.entry) {
             Ok(draft) => {
-                self.edits.insert(item.entry.id, draft);
-                // Only this note's draft let go ends: another note's keeps its Undo.
-                self.end(super::Slot::Discarded(campaign.id, item.entry.id));
+                self.start_review(item.entry.id, draft);
                 self.kept = None;
                 self.picker = None;
                 self.error = None;
@@ -862,6 +881,9 @@ impl Reader {
                 .drafts
                 .get(&id)
                 .is_some_and(|drafts| drafts.iter().any(super::InlineDraft::dirty))
+            || super::CREATION_FIELDS
+                .iter()
+                .any(|key| self.has_creation(id, key))
             || self.held.log_fields.iter().any(|((owner, at), open)| {
                 *at == id && here(*owner) && !open.field.words.trim().is_empty()
             })
@@ -885,6 +907,10 @@ impl Reader {
     ) -> bool {
         let linked = |id, words: &str| target.in_entry(index, id, words);
         self.protects_note(campaign, target.id)
+            || self
+                .creations
+                .values()
+                .any(|draft| draft.place == Some(target.id))
             || self.edits.values().any(|draft| {
                 draft.campaign == campaign
                     && draft.dirty()
@@ -923,6 +949,9 @@ impl Reader {
             .iter()
             .any(|(&id, draft)| draft.dirty() && found(id, &draft.name))
             || self.typed_log_lines().any(|(id, name)| found(id, name))
+            || self.creations.iter().any(|(&(id, _), draft)| {
+                draft.source.as_deref().is_some_and(|name| found(id, name))
+            })
             || self
                 .inline
                 .unsaved()
@@ -971,6 +1000,7 @@ impl Reader {
             inline: std::mem::take(&mut self.inline),
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
+            creations: std::mem::take(&mut self.creations),
             edits: std::mem::take(&mut self.edits),
             ..self.reset_view()
         };
@@ -2310,6 +2340,98 @@ mod tests {
     }
 
     #[test]
+    fn undo_discard_keeps_a_later_field_conflict() {
+        use splat_content::recovery::{Drafts, Kind};
+
+        let (_dir, campaign, id, path, original) = safe_rook();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let other = index
+            .items
+            .iter()
+            .find(|i| i.entry.name == "Added Guild")
+            .unwrap();
+        let field = InlineField::Occupation;
+        let outside = |job: &str| {
+            original.replace(
+                "splat_type: npc",
+                &format!("splat_type: npc\nsplat_occupation: {job}"),
+            )
+        };
+        let undo = |reader: &mut Reader| {
+            reader
+                .footer_plain(item, &index, Some(&campaign), |_, _| {})
+                .into_iter()
+                .find_map(|line| line.press_undo())
+        };
+        for compact in [false, true] {
+            let new_reader = || Reader {
+                compact,
+                ..Reader::default()
+            };
+            let kind = || {
+                if compact {
+                    Kind::LOOKUP_READER
+                } else {
+                    Kind::WORLD_READER
+                }
+            };
+            let restart = |reader: &mut Reader| {
+                let mut drafts = Drafts::new(Some(campaign.id));
+                reader.recover(&mut drafts, kind(), &campaign, Some(&index));
+                drafts.restart();
+                *reader = new_reader();
+                reader.recover(&mut drafts, kind(), &campaign, Some(&index));
+                reader.open_item(item);
+            };
+            fs::write(&path, &original).unwrap();
+            let mut reader = new_reader();
+            reader.open_item(item);
+            reader.press_change(field.key(), item);
+            reader.set_field_text(campaign.id, field, "Scout");
+            fs::write(&path, outside("Guard")).unwrap();
+            reader.save_field(field, item, &index, &campaign);
+            restart(&mut reader);
+            reader.discard_draft(id);
+
+            reader.open_item(other);
+            reader.press_change("relationships", other);
+            reader.set_field_text(campaign.id, InlineField::Relationships, "Owes Rook");
+            reader.open_item(item);
+            reader.press_change(field.key(), item);
+            let stale = undo(&mut reader).expect("another note and inspection keep Undo");
+            reader.set_field_text(campaign.id, field, "Pilot");
+            let offered = undo(&mut reader).is_some();
+            let file = outside("Captain");
+            fs::write(&path, &file).unwrap();
+            if compact {
+                reader.accept_field(field, item, &index, &campaign);
+            } else {
+                reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
+            }
+            reader.footer_press(stale, Some(id), &campaign, None);
+            restart(&mut reader);
+            assert_eq!(
+                reader.edits.get(&id).map(EditDraft::typed),
+                Some("Pilot"),
+                "keep the second conflict"
+            );
+            assert!(!offered, "typing ends the review Undo");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                file,
+                "keep the outside file"
+            );
+            reader.open_item(other);
+            assert_eq!(
+                reader.field_words(InlineField::Relationships),
+                Some("Owes Rook"),
+                "keep the unrelated draft"
+            );
+        }
+    }
+
+    #[test]
     fn lead_review_a_discarded_draft_belongs_to_its_campaign() {
         // Lookup keeps its reader across a campaign change. A draft let go in one campaign
         // offers its Undo discard (and its lost-note warning) only there.
@@ -2358,7 +2480,27 @@ mod tests {
             reader.discarded_shows(&other, open, &other_index).is_none(),
             "owner-other"
         );
-        reader.end(super::super::Slot::Discarded(home.id, id));
+        // A press queued before the campaign switch must leave the ticket
+        // available back home, even with a different note on screen.
+        let ticket = |reader: &Reader| {
+            reader
+                .held
+                .results
+                .get(&super::super::Slot::Discarded(home.id, id))
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        reader.undo_result(ticket(&reader), Some(open), &other);
+        assert!(
+            !reader.edits.contains_key(&id),
+            "refuse a different campaign"
+        );
+        reader.undo_result(ticket(&reader), Some(vell), &home);
+        assert_eq!(
+            reader.edits.get(&id).map(EditDraft::typed),
+            Some("gone"),
+            "restore the missing note's draft"
+        );
     }
 
     #[test]

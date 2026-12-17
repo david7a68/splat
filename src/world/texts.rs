@@ -403,6 +403,18 @@ pub struct ExternalEdit {
 }
 
 impl ExternalEdit {
+    pub fn owner(&self) -> (Uuid, Uuid) {
+        (self.campaign, self.id)
+    }
+
+    pub fn can_retry(&self, texts: &Texts) -> bool {
+        texts
+            .store
+            .borrow_mut()
+            .find(self.campaign, self.id)
+            .is_some_and(|text| text.draft.can_save())
+    }
+
     pub fn words(&self, texts: &Texts, path: &Path) -> Option<String> {
         let store = texts.store.borrow();
         let text = store.texts.iter().find(|text| {
@@ -982,7 +994,7 @@ impl Texts {
         })
     }
 
-    /// `Reload and lose my draft`: the file's words; the draft's wait for `Undo reload` until the
+    /// `Use disk version`: the file's words; the draft's wait for `Undo reload` until the
     /// DM types again.
     pub fn reload(&self, campaign: Uuid, id: Uuid) -> Result<(), String> {
         let mut store = self.store.borrow_mut();

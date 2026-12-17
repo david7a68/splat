@@ -282,7 +282,9 @@ impl Kept for MovedRow {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum LinkEdit {
+pub(super) enum NoteEdit {
+    Scene,
+    Reminder,
     Remove,
     Plan,
     Notes,
@@ -291,7 +293,7 @@ pub(super) enum LinkEdit {
 /// A plan or notes insertion, or a removal. The result and its
 /// checked Undo stay with that note, including while another session is open.
 pub(super) struct NoteChange {
-    pub edit: LinkEdit,
+    pub edit: NoteEdit,
     pub session: OfSession,
     pub name: String,
     pub undo: crate::sessions::NoteUndo,
@@ -308,12 +310,10 @@ impl Kept for NoteChange {
 
 /// `Links now say “<title>”.` and `Undo link update`, or why no link changed: the page's last
 /// link update, with all of its state, which is held here only. A new update replaces it; its
-/// Undo, its expiry (`Sessions::expire_event_link_undo`) and a campaign switch end it.
+/// Undo, a new write to the affected notes or a campaign switch ends it.
 pub(super) struct LinkUpdate {
     pub page: Page,
     pub title: String,
-    /// The notes and events right after the update: an edit of them since ends it.
-    pub witness: super::LinkUndoState,
     pub state: LinkState,
 }
 
@@ -321,35 +321,39 @@ pub(super) struct LinkUpdate {
 pub(super) enum LinkState {
     /// No note was written, and why: a note was blocked, or its write failed. It has no Undo.
     Blocked(String),
-    /// Notes were written. Their Undo waits, and `retry` says whether the result outlives the
-    /// usual expiry.
-    Written { writes: LinkWrites, retry: Retry },
-}
-
-/// Whether a written link update's result outlives the usual expiry, so the DM can retry.
-pub(super) enum Retry {
-    /// The whole update was written: the usual expiry ends it.
-    No,
-    /// The update stopped part way: the warning that names the notes it wrote. The result stays
-    /// until its Undo.
-    Partial(String),
-    /// An Undo left notes as they were (its refusal is on the entry). The result stays, so the
-    /// DM can press Undo again.
-    UndoRefused,
+    /// A partial update names the notes already written.
+    Written {
+        writes: LinkWrites,
+        partial: Option<String>,
+    },
 }
 
 /// The notes a link update wrote that its Undo has not put back: at least one. Only `new`
 /// makes one, so a written update always has an Undo to do.
-pub(super) struct LinkWrites(Vec<super::LinkWrite>);
+pub(super) struct LinkWrites {
+    notes: Vec<super::LinkWrite>,
+    warning: Option<String>,
+}
 
 impl LinkWrites {
     /// The writes, or `None` when there are none.
     pub fn new(writes: Vec<super::LinkWrite>) -> Option<Self> {
-        (!writes.is_empty()).then_some(Self(writes))
+        let warning = Self::warning(&writes);
+        (!writes.is_empty()).then_some(Self {
+            notes: writes,
+            warning,
+        })
+    }
+
+    fn warning(writes: &[super::LinkWrite]) -> Option<String> {
+        writes
+            .iter()
+            .find_map(|write| write.saved.act().warning())
+            .map(str::to_owned)
     }
 
     pub fn as_slice(&self) -> &[super::LinkWrite] {
-        &self.0
+        &self.notes
     }
 }
 
@@ -359,8 +363,11 @@ impl LinkUpdate {
         match &mut self.state {
             LinkState::Blocked(_) => true,
             LinkState::Written { writes, .. } => {
-                writes.0.retain(|write| !write.saved.act().superseded());
-                !writes.0.is_empty()
+                writes.notes.retain(|write| !write.saved.act().superseded());
+                if writes.warning.is_some() {
+                    writes.warning = LinkWrites::warning(&writes.notes);
+                }
+                !writes.notes.is_empty()
             }
         }
     }
@@ -378,117 +385,33 @@ impl LinkUpdate {
         match &self.state {
             LinkState::Blocked(why)
             | LinkState::Written {
-                retry: Retry::Partial(why),
-                ..
+                partial: Some(why), ..
             } => Some(why),
-            LinkState::Written { writes, .. } => writes
-                .as_slice()
-                .iter()
-                .find_map(|write| write.saved.act().warning()),
+            LinkState::Written { writes, .. } => writes.warning.as_deref(),
         }
-    }
-
-    /// Whether the usual expiry ends it: not while notes wait for a retried Undo.
-    pub fn expires(&self) -> bool {
-        !matches!(
-            self.state,
-            LinkState::Written {
-                retry: Retry::Partial(_) | Retry::UndoRefused,
-                ..
-            }
-        )
     }
 }
 
 impl Kept for LinkUpdate {
     type Owner = Page;
-    // A new update ends it. Note or Timeline edits and leaving Timeline also end it
-    // unless a partial update or refused Undo still needs a retry.
     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> Page {
         self.page.clone()
     }
 }
 
-/// One kind of the plan's kept result. One of each kind per campaign: a new act of a kind
-/// replaces the last one's result, with its data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PlanKind {
-    SceneAdded,
-    SceneRemoved,
-    DeletedRun,
+/// The deleted run replaces its event's removal result while both still stand.
+pub(super) struct DeletedRun {
+    pub page: Page,
+    pub deleted: crate::encounter_run::DeletedRun,
+    pub replaces: Option<u64>,
 }
 
-/// Whose plan result it is: the campaign's session folder and its kind. A campaign switch hides
-/// it, and ends its data (`open_campaign`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PlanOwner {
-    pub root: PathBuf,
-    pub kind: PlanKind,
-}
-
-result_scope!(PlanOwner, root: Path);
-
-/// A plan result in the plan's store: the campaign's session folder and the data of its act,
-/// which is held here only. The entry is the result: its footer order (issued at the act), the
-/// press's ticket, its words and its Undo all come from it, so a result cannot stand without
-/// its data, nor its data without a result. Whatever ends the data (an Undo, the note's next
-/// edit, another act of the kind, a campaign switch) ends the entry.
-pub(super) struct PlanMark {
-    pub root: PathBuf,
-    pub held: Held,
-}
-
-/// The data of one plan result, by its kind (`Held::kind`).
-pub(super) enum Held {
-    /// A scene or rest reminder. The same words can come from either action.
-    SceneAdded {
-        undo: crate::sessions::NoteUndo,
-        words: String,
-        from_field: bool,
-    },
-    /// A scene taken out of tonight: its words and its Undo.
-    SceneRemoved {
-        words: String,
-        undo: crate::sessions::NoteUndo,
-    },
-    /// A saved run the DM deleted from the plan, with the removal action it replaces in the
-    /// plan (the book's removal of that run's own event when the deletion happened).
-    DeletedRun {
-        deleted: crate::encounter_run::DeletedRun,
-        replaces: Option<u64>,
-    },
-}
-
-impl Held {
-    pub fn kind(&self) -> PlanKind {
-        match self {
-            Self::SceneAdded { .. } => PlanKind::SceneAdded,
-            Self::SceneRemoved { .. } => PlanKind::SceneRemoved,
-            Self::DeletedRun { .. } => PlanKind::DeletedRun,
-        }
-    }
-
-    /// A scene act's Undo, for a kind that holds one.
-    pub fn scene_undo(&self) -> Option<&crate::sessions::NoteUndo> {
-        match self {
-            Self::SceneAdded { undo, .. } | Self::SceneRemoved { undo, .. } => Some(undo),
-            Self::DeletedRun { .. } => None,
-        }
-    }
-}
-
-impl Kept for PlanMark {
-    type Owner = PlanOwner;
-    // Its data was dropped (`end_plan_marks`).
-    // A reload keeps the data it undoes; the data's own checks end it.
-    // Its Undo puts its data back; it leaves only when that was done.
+impl Kept for DeletedRun {
+    type Owner = Page;
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> PlanOwner {
-        PlanOwner {
-            root: self.root.clone(),
-            kind: self.held.kind(),
-        }
+    fn owner(&self) -> Page {
+        self.page.clone()
     }
 }
 

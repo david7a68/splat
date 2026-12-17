@@ -1288,6 +1288,23 @@ pub(super) fn write(entry: &Entry, fields: &Mapping, body: &str) -> Result<Strin
 }
 
 pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, String> {
+    patch_lists(text, changes, None)
+}
+
+/// Keep each existing choice on its task. Return the input indices in the order a reload
+/// will see them, including newly ticked tasks and additions at the end.
+pub fn patch_packages(text: &str, packages: Vec<Value>) -> Result<(String, Vec<usize>), String> {
+    let mut order: Vec<_> = (0..packages.len()).collect();
+    let changes = [("splat_packages", Some(Value::Sequence(packages)))];
+    let after = patch_lists(text, &changes, Some(&mut order))?;
+    Ok((after, order))
+}
+
+fn patch_lists(
+    text: &str,
+    changes: &[(&str, Option<Value>)],
+    mut package_order: Option<&mut [usize]>,
+) -> Result<String, String> {
     let original = Entry::parse("note.md", text)?;
     let mut expected = (*original.fields).clone();
     for (key, value) in changes {
@@ -1328,7 +1345,9 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                 .and_then(Value::as_sequence)
                 .into_iter()
                 .flatten()
+                .enumerate()
                 .collect();
+            let mut positions = vec![usize::MAX; wanted.len()];
             // read_packages emits one choice per enabled, readable task in file order.
             // Keep that pairing even when a name gains an id or occurs twice.
             let mut choices = original
@@ -1353,7 +1372,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             for (task, old) in tasks {
                 let selected = wanted
                     .iter()
-                    .position(|p| {
+                    .position(|(_, p)| {
                         if task.id.is_empty() {
                             words(p, "name") == task.name
                                 || words(&p["package"], "link") == task.name
@@ -1366,9 +1385,10 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                     let tick = if task.enabled { " " } else { "x" };
                     patches.push((task.tick..task.tick + 1, tick.to_owned()));
                 }
-                let Some(package) = selected else {
+                let Some((index, package)) = selected else {
                     continue;
                 };
+                positions[index] = task.tick;
                 let id = words(&package["package"], "id");
                 if task.id.is_empty() && !id.is_empty() {
                     let at = task.label.end;
@@ -1391,10 +1411,19 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             for (range, value) in patches.into_iter().rev() {
                 after.replace_range(range, &value);
             }
-            for package in wanted {
+            for (_, package) in wanted {
                 let task = package_markdown(package)?;
                 let at = package_list_end(&after);
                 after.insert_str(at, &task);
+            }
+            if let Some(order) = package_order.as_deref_mut()
+                && let Some(packages) = expected.get_mut(*key).and_then(Value::as_sequence_mut)
+            {
+                order.sort_by_key(|&index| positions[index]);
+                *packages = order
+                    .iter()
+                    .map(|&index| std::mem::take(&mut packages[index]))
+                    .collect();
             }
         } else if ["splat_run_storage", "splat_session_storage"].contains(key) {
             after = patch_fields(
@@ -1672,6 +1701,15 @@ pub fn write_references<'a>(
 
 /// Save with a load's existing index, shared across the notes in a batch.
 pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
+    write_resolved_except(text, entries, &Default::default())
+}
+
+/// Leave the Only lines of unresolved name-only tasks exactly as the DM wrote them.
+pub fn write_resolved_except(
+    text: &str,
+    entries: &formats::Readable,
+    unresolved: &std::collections::BTreeSet<&str>,
+) -> Result<String, String> {
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
@@ -1726,12 +1764,22 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     }
     // Only: cells use the same catalogue labels as roster cells.
     if entry.kind == "campaign" {
+        let preserved: std::collections::BTreeSet<_> = package_tasks(text)
+            .into_iter()
+            .filter(|task| {
+                !task.enabled || (task.id.is_empty() && unresolved.contains(task.name.as_str()))
+            })
+            .flat_map(|task| task.lines.into_iter().skip(1).map(|line| line.start))
+            .collect();
         for cell in package_section_lines(text) {
             let PackageLine::Only(only) = package_line(&cell.value) else {
                 continue;
             };
             let start = cell.range.start + cell.value.len() - only.len();
             let refs = only_references(only.trim())?;
+            if preserved.contains(&cell.range.start) {
+                continue;
+            }
             let mut shown = Vec::new();
             for reference in refs {
                 let target = resolve_reference(&reference, entries)

@@ -432,6 +432,18 @@ fn ledger_body(
     let blocks = visible.blocks.clone();
     let first = visible.first;
     let pinned = (visible.section, visible.counts);
+    let paused = visible.paused.map(|(count, first)| {
+        let run = row_id(Slot::Run(first), ledger);
+        kit::button::inset_toolbar(
+            kit::Button::quiet("show-paused", format!("Show {count} fights in progress"))
+                .density(Density::Read)
+                .icon(icons::RUN)
+                .on_click(kit::clicked(cx, move |root| {
+                    select_section(root, Section::Ready);
+                    root.pages.encounters.selections[Section::Ready as usize] = run.clone();
+                })),
+        )
+    });
     let columns = kept.columns.clone();
     let natural = columns.natural;
     let list = kept.list.clone();
@@ -546,6 +558,7 @@ fn ledger_body(
         .child(super::common::room_probe(list_width))
         .child(search_line(&words, &keys, cx))
         .child(tabs(pinned.0, pinned.1, cx))
+        .children(paused)
         .child(div().flex_1().min_h_0().child(ledger_list));
     let panes = if width < LEDGER_COLUMNS {
         // Keep the same ceiling through a search. A short ledger leaves more room
@@ -925,6 +938,7 @@ const SECTIONS: [Section; 3] = [Section::Ready, Section::Groups, Section::Histor
 struct Layout {
     section: Section,
     counts: [usize; 3],
+    paused: Option<(usize, usize)>,
     blocks: Rc<[Slot]>,
     first: Option<usize>,
 }
@@ -961,6 +975,15 @@ fn slots(
     {
         section = first;
     }
+    let paused = if let [Slot::Run(first), _, ..] = runs.as_slice()
+        && section != Section::Ready
+    {
+        let paused = Some((runs.len(), *first));
+        runs.clear();
+        paused
+    } else {
+        None
+    };
     if !runs.is_empty() || ledger.in_progress_reason.is_some() || !unread.is_empty() {
         slots.push(Slot::InProgress(runs.len()));
         if ledger.in_progress_reason.is_some() {
@@ -998,6 +1021,9 @@ fn slots(
                     crate::design::no_matches!("groups")
                 }));
             }
+            if !groups.is_empty() {
+                slots.push(Slot::Heading);
+            }
             for (i, rows) in groups.chunk_by(|a, b| a.0 == b.0).enumerate() {
                 slots.push(Slot::Set {
                     at: rows[0].0,
@@ -1034,12 +1060,19 @@ fn slots(
     Layout {
         section,
         counts,
+        paused,
         blocks: slots.into(),
         first,
     }
 }
 
 const TABS: &str = "encounters-sections";
+
+fn select_section(root: &mut SplatRoot, section: Section) {
+    root.app.encounter_search_origin = None;
+    root.app.encounter_section = section;
+    root.pages.encounters.ledger_keys.reset();
+}
 
 fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Div {
     let choices = SECTIONS
@@ -1054,14 +1087,10 @@ fn tabs(section: Section, counts: [usize; 3], cx: &mut Context<SplatRoot>) -> Di
             };
             (name, label)
         });
-    let tabs = kit::Segmented::keyed(TABS, choices, section as usize).on_select(kit::on_edit(
-        cx,
-        |root: &mut SplatRoot, at: &usize| {
-            root.app.encounter_search_origin = None;
-            root.app.encounter_section = SECTIONS[*at];
-            root.pages.encounters.ledger_keys.reset();
-        },
-    ));
+    let tabs = kit::Segmented::keyed(TABS, choices, section as usize)
+        .on_select(kit::on_edit(cx, |root: &mut SplatRoot, at: &usize| {
+            select_section(root, SECTIONS[*at])
+        }));
     kit::v_flex().pt(S).pb(S).child(tabs).child(kit::rule())
 }
 

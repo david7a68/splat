@@ -318,13 +318,16 @@ fn encounter_list() {
     // does not. A name that two Ready encounters share names neither, as in the plan.
     let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
     let folder = crate::sessions::folder(&campaign).unwrap();
+    let session_text = |number: u32, id: u128, plan: &str| {
+        format!(
+            "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
+            uuid::Uuid::from_u128(id),
+        )
+    };
     let session = |shell: &mut Shell, number: u32, plan: &str| {
         std::fs::write(
             folder.join(format!("Session {number}.md")),
-            format!(
-                "---\nsession_id: {}\nsession_number: {number}\nsession_title: Plans\nsession_date: 2026-02-0{number}\n---\n\n## Plan for tonight\n\n{plan}\n",
-                uuid::Uuid::from_u128(u128::from(number) + 9000),
-            ),
+            session_text(number, u128::from(number) + 9000, plan),
         )
         .unwrap();
         shell.update_app(|app| app.sessions.refresh());
@@ -408,7 +411,19 @@ fn encounter_list() {
         ["Planned in Sessions 2 and 5"],
         "a task line that starts with the fight's path link plans it"
     );
+    shell.click("Select Shrine of Cinders");
     shell.capture("encounter-build__01b-search-and-plans__1200x800");
+    shell.click("Session 5");
+    assert_eq!(
+        shell.read_app(|app| (app.page, app.sessions.selected())),
+        (Page::Sessions, Some(uuid::Uuid::from_u128(9005))),
+        "the link opens the right session"
+    );
+    shell.press("alt-left");
+    shell.expect_bounds(
+        "Session 2",
+        "Back restores the selected encounter and its plans",
+    );
     // Narrow a different selection to one Ready fight. Enter needs no arrow first.
     shell.click("Select Bridge Ambush");
     shell.type_in("Search encounters, groups and fights by name", "Shrine");
@@ -429,7 +444,62 @@ fn encounter_list() {
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
+    // Save as new can leave two sessions with the same number, date and title.
+    // One lands in the first three links and the other in the menu.
+    let folder = crate::sessions::folder(&shell.campaign()).unwrap();
+    let file = "The long road through the marshes to the ruined temple of the drowned king.md";
+    let other = std::path::Path::new("After the flood").join(file);
+    std::fs::create_dir_all(folder.join("After the flood")).unwrap();
+    for (number, id, path) in [
+        (2, 9002, std::path::Path::new("Session 2.md")),
+        (3, 9003, std::path::Path::new("Session 3.md")),
+        (5, 9005, std::path::Path::new(file)),
+        (5, 9015, other.as_path()),
+    ] {
+        std::fs::write(
+            folder.join(path),
+            session_text(number, id, "- [[Shrine of Cinders]]"),
+        )
+        .unwrap();
+    }
+    shell.update_app(|app| app.sessions.refresh());
+    assert_eq!(
+        plans(&mut shell),
+        ["Planned in 4 sessions"],
+        "count both sessions with the same number"
+    );
+    shell.expect_unclipped(format!("Session 5 · {file}").as_str());
+    shell.click("1 more");
+    let item = format!("Session 5 · {}", other.display());
+    shell.expect_unclipped(Query::menu(&item));
+    shell.capture("encounter-build__01i-plan-names__960x640");
+    shell.click(Query::menu(&item));
+    assert_eq!(
+        shell.read_app(|app| (app.page, app.sessions.selected())),
+        (Page::Sessions, Some(uuid::Uuid::from_u128(9015))),
+        "the menu opens the session in the named folder"
+    );
+    shell.press("alt-left");
+    std::fs::rename(folder.join(file), folder.join("Before the flood.md")).unwrap();
+    shell.update_app(|app| app.sessions.refresh());
+    shell.expect_unclipped("Session 5 · Before the flood.md");
     shell.click("Groups");
+    shell.press("ctrl-n");
+    shell.expect_unclipped("Group name");
+    // Another campaign has both groups and paused fights.
+    let mut shell = Shell::small("encounter-build", Seed::Campaign);
+    ready(&mut shell);
+    shell.update_app(|app| {
+        app.encounters.simulate_scale(12, 10);
+    });
+    shell.click_starting("Groups");
+    shell.expect_unclipped("Show 6 fights in progress");
+    shell.expect_unclipped("Select Scale group 0");
+    shell.capture("encounter-build__01c-collapsed-fights__960x640");
+    shell.click("Show 6 fights in progress");
+    let resume = shell.target_starting("id:detail-resume:");
+    shell.expect_unclipped(&resume);
+    shell.click_starting("Groups");
     shell.press("ctrl-n");
     shell.expect_unclipped("Group name");
     // Preview at each size. A selection changes the note and leaves the editor closed.
@@ -658,6 +728,8 @@ fn history_opens_a_run_in_place() {
     } else {
         shell.expect_unclipped("Continue fight");
     }
+    shell.expect_unclipped("Edit selected encounter");
+    assert!(shell.shows_text("You cannot start another fight. Add participants first."));
     shell.capture("encounter-history__02-history-open__1200x800");
     let open = shell
         .read(|_| crate::gui::kit::probe::names())
@@ -910,6 +982,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert!(shown(&mut shell, "Party in roster"));
     shell.capture("encounter-build__02b-party-source__1200x800");
     let party = roster_len(&mut shell);
+    shell.press("down enter");
+    assert_eq!(
+        roster_len(&mut shell),
+        party,
+        "Enter can only add a party member"
+    );
     shell.click("Remove Brannoch Vale from roster");
     shell.expect_bounds("Add Brannoch Vale", "the member can return");
     assert_eq!(roster_len(&mut shell), party - 1);
@@ -947,6 +1025,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         shell.expect_unclipped("Find a creature or party member")
     );
     shell.expect_unclipped("Clear creature search");
+    shell.expect_unclipped("Best match");
     // Each result's facts are whole: Add starts `L` after the widest of them, here Cinder
     // Wolf's package, never over it.
     let source = shell.expect_bounds("Ashen Marches", "Cinder Wolf's package");
@@ -984,6 +1063,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "Find a creature or party member",
         "id:encounter-search-clear",
     ]);
+    shell.expect_unclipped("Name");
     let by_name = ratings(&mut shell);
     assert!(
         by_name
@@ -1657,6 +1737,20 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let moved = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
     assert_eq!(moved[1], names[0], "Move down swaps the first two rows");
     assert_eq!(moved[0], names[1]);
+    let other = shell.read_app(|app| app.encounters.roster_slots()[0].0.clone());
+    shell.update_app(|app| {
+        app.encounters
+            .edit_draft(|draft| draft.initiative_group(&other, "Keep this"))
+    });
+    shell.click(&format!("Undo move {}", names[0]));
+    let restored = shell.read_app(|app| app.encounters.roster_slots());
+    assert_eq!(
+        (&restored[1].0, restored[1].1.as_deref()),
+        (&other, Some("Keep this")),
+        "Undo move keeps the other row's edit"
+    );
+    open_first_roster_menu(&mut shell);
+    shell.click("Move down");
     shell.drag_target("Drag row 1", "Drag row 2");
     assert_eq!(
         shell.read_app(|app| app.encounters.roster_names().unwrap()),
@@ -1679,6 +1773,14 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.click("Duplicate");
     assert_eq!(roster_len(&mut shell), names.len() + 1);
     let duplicated = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
+    shell.click(&format!("Undo add {}", duplicated[monster]));
+    assert_eq!(
+        shell.read_app(|app| app.encounters.roster_names().unwrap()),
+        moved,
+        "Undo removes the whole duplicate"
+    );
+    shell.click(&format!("id:roster-menu:{key}-button"));
+    shell.click("Duplicate");
     shell.press("alt-down");
     let shifted = shell.read_app(|app| app.encounters.roster_names().unwrap_or_default());
     assert_eq!(
@@ -1726,7 +1828,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         &format!("Undo remove {a_name}"),
         "an older result starts folded",
     );
-    shell.click("1 older result");
+    shell.click("3 older results");
     assert!(
         shown(&mut shell, &format!("Removed “{a_name}”.")),
         "removing another row keeps the first row's result"
@@ -1923,6 +2025,10 @@ fn a_group_is_edited_and_saved() {
         count.top() < facts.bottom() && edit.top() < facts.bottom(),
         "count and Edit share the member row"
     );
+    shell.click_through(&["id:member-menu-0-button", "Open in Lookup"]);
+    shell.expect_index();
+    shell.expect_bounds("Close Lookup", "the renamed member opens its creature");
+    shell.click("Close Lookup");
     let members = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
     assert!(
         shell.shows_text(&format!("{} Rivals", crate::gui::icons::GROUP)),
@@ -1940,6 +2046,16 @@ fn a_group_is_edited_and_saved() {
         members,
         "the dragged member keeps keyboard focus"
     );
+    shell.click("id:member-count-1-more");
+    shell.click("Undo move Rival Captain");
+    let restored = shell.read_app(|app| app.encounters.group_members().unwrap());
+    assert_eq!(
+        (&restored[0].0, restored[0].1),
+        (&members[1].0, members[1].1 + 1),
+        "Undo move keeps the other member's count"
+    );
+    shell.click("id:member-count-0-less");
+    shell.drag_target("Drag row 2", "Drag row 1");
     shell.click("id:member-count-0-more");
     let more = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
     assert_eq!(more[0].1, members[0].1 + 1, "+ adds one to the count");
@@ -2230,6 +2346,7 @@ fn the_editors_at_the_smallest_window() {
     });
     shell.expect_unclipped(&format!("id:roster-edit:{key}"));
     shell.click(&format!("id:roster-edit:{key}"));
+    shell.expect_unclipped("Pinned difficulty");
     let side = format!("id:roster-side:{key}");
     let (field, view) =
         crate::gui::kit::probe::find_in_view(&side).expect("the opened form’s first field");
@@ -2411,7 +2528,7 @@ fn the_editors_at_the_smallest_window() {
             .find(|(text, _)| text == words)
             .map(|(_, seen)| *seen)
     };
-    let (copy, hp) = (cell("Party copy"), cell("HP 62"));
+    let (copy, hp) = (cell("Party copy"), cell("HP 62 max"));
     let word = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, "Party copy")
     });
@@ -2475,7 +2592,10 @@ fn the_editors_at_the_smallest_window() {
     shell.capture("encounter-groups__02-group-editor__960x640");
     other_side(&mut shell, "id:group-side:", "watch");
     shell.settle();
-    shell.expect_bounds("Hostile to the party: watch", "a custom side has a choice");
+    shell.expect_bounds(
+        "All members of Watch are hostile to the party",
+        "a custom side has a choice",
+    );
     shell.capture("encounter-groups__02a-hostile-side__960x640");
     compact_adds(&mut shell);
     let add = shell.expect_unclipped("Add Adult Black Dragon");
@@ -2683,7 +2803,7 @@ fn a_rows_changes_are_edited_in_its_form() {
     let hostile =
         |shell: &mut Shell| shell.read_app(|app| app.encounters.hostility(None, "night watch"));
     assert_eq!(hostile(&mut shell), Some(true), "new sides start hostile");
-    shell.click("Hostile to the party: night watch");
+    shell.click("All members of Night watch are hostile to the party");
     assert_eq!(hostile(&mut shell), Some(false), "the side is now neutral");
     shell.capture("run-overrides__03a-neutral-side__1200x800");
     let form_sides = shell.update(|root, _, _| {
@@ -2718,6 +2838,27 @@ fn a_rows_changes_are_edited_in_its_form() {
     let (_, _, after) = form(&mut shell).unwrap();
     let ac = after.iter().find(|(label, ..)| *label == "AC").unwrap();
     assert_eq!(ac.2, 2, "+ adds one to the amount");
+    let inherited = shell.read_app(|app| {
+        app.encounters
+            .changes_form(&ChangesOf::Row(key.clone()))
+            .unwrap()
+            .rows
+            .into_iter()
+            .find(|row| row.label == "AC")
+            .unwrap()
+            .inherited
+            .unwrap()
+    });
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Set to"));
+    let (_, _, set) = form(&mut shell).unwrap();
+    assert_eq!(
+        set.iter().find(|row| row.0 == "AC").unwrap().2,
+        inherited + 2,
+        "Set keeps the effective AC"
+    );
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Add"));
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));
     shell.click("Done with changes");
     assert!(form(&mut shell).is_some(), "the block stays");
@@ -2774,6 +2915,30 @@ fn a_rows_changes_are_edited_in_its_form() {
         rows.iter().any(|(name, _)| name == "Captain Rook"),
         "the row shows its changed name: {rows:?}"
     );
+    let limit = "あ".repeat(120);
+    let over = format!("{limit}x");
+    shell.click(&change);
+    shell.type_text(&over);
+    shell.press("ctrl-s");
+    shell = shell.reopen("run-overrides");
+    ready(&mut shell);
+    assert_eq!(
+        form(&mut shell).unwrap().1,
+        over,
+        "a long display name stays in the local draft"
+    );
+    if !shell.has_target("Done with changes") {
+        shell.click(&change);
+    }
+    shell.click("Display name");
+    shell.press("ctrl-a");
+    shell.type_text(&limit);
+    shell.press("ctrl-s");
+    reads_done(&mut shell);
+    assert!(
+        !shell.encounter_dirty(),
+        "the corrected 120-character name saves"
+    );
 }
 
 /// A group's member: its change words open its Changes; a member whose creature is gone
@@ -2808,7 +2973,7 @@ fn a_members_changes_and_its_replacement() {
         }
     });
     assert_eq!(side, "night watch", "the member's changed side");
-    shell.click("Hostile to the party: night watch");
+    shell.click("All members of Night watch are hostile to the party");
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
     other_side(&mut shell, "id:group-side:", "night watch");
     let side = shell.update_app(|app| {
@@ -2880,6 +3045,33 @@ fn a_members_changes_and_its_replacement() {
     assert_eq!(back, members, "Undo puts the old creature back");
 }
 
+#[test]
+fn group_finder_with_eligibility_and_members() {
+    let views = crate::gui::harness::layout(
+        "encounter-group-members",
+        Seed::OwnedGroups,
+        |shell| {
+            ready(shell);
+            open_encounter(shell, "Shrine of Cinders");
+            shell.click("id:participant-groups");
+            shell.click("Who can join from Lost Patrol");
+        },
+        |shell| {
+            shell.expect_unclipped("Who can join from Lost Patrol");
+            shell.expect_unclipped("Add Lost Patrol");
+            shell.expect_unclipped("Copy Lost Patrol for later");
+            shell.expect_unclipped("Matching groups").size
+        },
+    );
+    assert!(
+        views.minimum.height < views.narrow.height
+            && views.compact.height < views.desktop.height
+            && views.desktop.height < views.tall.height
+            && views.full_4k.height >= views.tall.height,
+        "{views:?}"
+    );
+}
+
 /// Groups for this encounter: the cards, a new group that takes the search's creatures,
 /// Save encounter, and the card's menu. With party sync on, a party row shows the sheet's HP.
 #[test]
@@ -2901,7 +3093,13 @@ fn an_encounters_own_groups() {
     assert_eq!(shell.clipboard_text().as_deref(), Some("rival"));
     let before = roster_len(&mut shell);
     let before_xp = roster_difficulty(&mut shell);
+    let add = shell.expect_bounds("Add Rival Team", "the group can join");
     shell.click("Who can join from Rival Team");
+    assert_eq!(
+        shell.bounds("Add Rival Team"),
+        Some(add),
+        "the details open below Add"
+    );
     assert!(shell.read(|root| root.pages.encounters.group_preview.is_some()));
     shell.click("Add Rival Team");
     let starting_xp = roster_difficulty(&mut shell);
@@ -4267,7 +4465,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     let xp = |shell: &mut Shell| roster_difficulty(shell);
     let without = xp(&mut shell);
-    assert_eq!(without, "XP 400 + 1 not known");
+    assert_eq!(without, "XP 400 · 1 creature has unknown XP");
     shell.capture("encounter-build__15c-set-cr__1200x800");
     // An outside edit between the read and the press must survive Undo.
     let original_file = std::fs::read_to_string(&file).unwrap();
@@ -4469,8 +4667,13 @@ fn a_changed_file_shows_the_draft_beside_it() {
         "Save found the change on disk"
     );
     assert!(shell.has_target("Overwrite with my draft"));
-    assert!(shell.has_target("Reload and lose my draft"));
+    assert!(shell.has_target("Use disk version"));
     shell.capture("encounter-build__16-encounter-changed-on-disk__1200x800");
+    shell.click("Copy my draft");
+    assert_eq!(
+        shell.clipboard_text(),
+        shell.read_app(|app| app.encounters.encounter_disk().map(|view| view.draft))
+    );
     assert!(!shell.shows_text("In the file now"));
     shell.click("Compare source text");
     assert!(shell.shows_text("This includes differences in spacing and formatting."));
@@ -4486,10 +4689,50 @@ fn a_changed_file_shows_the_draft_beside_it() {
     }
     assert!(shell.shows_text("An outside edit."));
     shell.capture("encounter-build__16b-compare-source__1200x800");
-    shell.click("Overwrite with my draft");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
     assert!(shell.read_app(|app| app.encounters.encounter_disk().is_none()));
     assert!(!shell.encounter_dirty(), "Overwrite saved the draft");
     assert!(std::fs::read_to_string(&path).unwrap().contains(" again"));
+}
+
+#[test]
+fn source_comparison_uses_the_available_height() {
+    let views = crate::gui::harness::layout(
+        "encounter-comparison",
+        Seed::Campaign,
+        |shell| {
+            ready(shell);
+            open_encounter(shell, "");
+            let path = shell.read_app(|app| {
+                app.campaigns
+                    .active_campaign()
+                    .unwrap()
+                    .path
+                    .join(app.encounters.draft_path().unwrap())
+            });
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            text.push_str(&"\nAnother line outside Splat.".repeat(100));
+            std::fs::write(path, text).unwrap();
+            shell.click("Encounter name");
+            shell.press("end");
+            shell.type_text(" again");
+            shell.click("Save encounter");
+            shell.click("Compare source text");
+        },
+        |shell| {
+            shell
+                .expect_bounds("Encounter comparison", "the source is open")
+                .size
+        },
+    );
+    assert!(
+        views.minimum.height < views.narrow.height
+            && views.compact.height < views.desktop.height
+            && views.desktop.height < views.tall.height
+            && views.desktop.width > views.narrow.width
+            && views.full_4k.width >= views.tall.width,
+        "{views:?}"
+    );
 }
 
 /// Issue #1209: a roster creature's file is deleted outside Splat after the editor read the
@@ -5277,7 +5520,8 @@ fn the_editor_says_the_rosters_difficulty() {
     open_encounter(&mut shell, "Nameless Visitor");
     let words = roster_difficulty(&mut shell);
     assert!(
-        words == "XP 0 + 1 not known" && shell.has_target("Set the CR of Nameless Thing"),
+        words == "XP 0 · 1 creature has unknown XP"
+            && shell.has_target("Set the CR of Nameless Thing"),
         "the total counts the unknown, and its own row offers repair: {words}"
     );
     shell.capture("encounter-difficulty__05-editor-unknown__1200x800");
@@ -5533,7 +5777,7 @@ fn an_npc_is_found_and_added_by_its_name() {
 }
 
 /// No creature matches as typed, but a package the campaign does not use has one: the search
-/// says so with `Use it`, which asks to use that package's entry (`use_package_entry`).
+/// says so with `Choose for this campaign`, which asks to use that package's entry (`use_package_entry`).
 #[test]
 fn use_it_offers_a_creature_from_an_unused_package() {
     // The fixture's unchosen Ash Wraith shares its words with the SRD's Wraith, which the
@@ -5582,14 +5826,44 @@ fn use_it_offers_a_creature_from_an_unused_package() {
         "the search names the unused package's creature: {unused:?}"
     );
     // The page says one thing: the offer, with no empty state that nothing matched.
-    shell.expect_no_target("No creatures match", "Use it and the empty state both show");
+    shell.expect_no_target(
+        "No creatures match",
+        "The package choice and the empty state both show",
+    );
     shell.capture("encounter-build__17-use-it__1200x800");
-    shell.click_starting("Use it: Gloam Stalker");
+    let manifest = shell.campaign().path.join("Campaign.md");
+    let before = std::fs::read(&manifest).unwrap();
+    shell.update(|root, _, cx| {
+        let missing = uuid::Uuid::nil();
+        root.ctx
+            .set(crate::requests::USE_PACKAGE_ENTRY, (missing, missing));
+        cx.notify();
+    });
+    shell.settle();
+    assert!(
+        shell.shows_text("Package is no longer registered."),
+        "a refusal stays in the builder"
+    );
+    shell.click("Choose for this campaign: Gloam Stalker");
     // The campaign now uses the entry, and the search reads its creatures again.
     reads_done(&mut shell);
     assert!(
         shell.read_app(|app| app.encounters.searchable_creature("Gloam Stalker")),
-        "Use it puts the creature in the campaign's search"
+        "Choose puts the creature in the campaign's search"
+    );
+    shell.click("Encounter name");
+    shell.press("ctrl-a");
+    shell.type_text("Still preparing");
+    shell.click("Undo package choice");
+    reads_done(&mut shell);
+    assert_eq!(
+        std::fs::read(&manifest).unwrap(),
+        before,
+        "Undo restores the campaign choices byte for byte"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.encounters.draft_name()).as_deref(),
+        Some("Still preparing")
     );
 }
 

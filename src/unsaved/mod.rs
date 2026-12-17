@@ -11,7 +11,6 @@ mod settings;
 use crate::gui::{SplatRoot, pages};
 use crate::{
     CampaignTab, Page, PageTab, SettingsTab, Splat, StateContext,
-    copy_dialog::CopyDialog,
     design::{Status, colors, icons},
     encounters, party, sessions, timeline, world,
 };
@@ -40,7 +39,7 @@ macro_rules! editors {
 
 editors! {
     Campaigns, Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
-    SlashNpcs, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
+    NoteLinks, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
 }
 
 pub(crate) use close::CloseWork;
@@ -326,7 +325,7 @@ fn register(editor: Editor) -> Registration {
             forms: |app, _, forms| {
                 if app.library.package_draft() {
                     forms.at(Forms::Library).push((
-                        CloseWork::new("Library", Decision, |root| {
+                        CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
                             if !root.app.library.forms().0 {
                                 root.app.library.toggle_package_form();
@@ -338,7 +337,7 @@ fn register(editor: Editor) -> Registration {
                 }
                 if app.library.entry_draft() {
                     forms.at(Forms::Library).push((
-                        CloseWork::new("Library", Decision, |root| {
+                        CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
                             root.app.library.open_new_entry();
                         }),
@@ -367,7 +366,8 @@ fn register(editor: Editor) -> Registration {
             switch: None,
             reader: None,
             recover: checkpoint!(ActiveOrGlobal(|app, d, ctx| {
-                CopyDialog::recover(&mut app.copy_dialog, d, &app.campaigns, ctx)
+                app.copy_drafts
+                    .recover(&mut app.copy_dialog, d, &app.campaigns, ctx)
             })),
             flush: None,
             lock: |_, _| None,
@@ -426,7 +426,7 @@ fn register(editor: Editor) -> Registration {
                         "Resolve the unsaved session file to change campaigns.",
                     ))
                 } else {
-                    changes(switching && app.sessions.holds_campaign())
+                    changes(switching && app.sessions.holds_files())
                 }
             },
             forms: |app, switching, forms| {
@@ -462,7 +462,7 @@ fn register(editor: Editor) -> Registration {
                     app.sessions
                         .close_items()
                         .into_iter()
-                        .map(|(line, work)| (line, session(work))),
+                        .map(|(line, work, remedy)| (line, session(work).remedy(remedy))),
                 );
                 if app.sessions.recording() {
                     rows.at(Close::Jobs).push((
@@ -667,11 +667,11 @@ fn register(editor: Editor) -> Registration {
                 }
             },
         },
-        SlashNpcs => Registration {
+        NoteLinks => Registration {
             files: None,
             switch: None,
             reader: None,
-            recover: checkpoint!(Campaign(|app, pages, d, _| pages.slash_npcs.recover(d))),
+            recover: checkpoint!(Campaign(|app, pages, d, _| pages.editor_drafts.recover(d))),
             flush: None,
             lock: |_, _| None,
             forms: |_, _, _| {},
@@ -776,9 +776,14 @@ fn register(editor: Editor) -> Registration {
             })),
             flush: None,
             lock: |app, _| {
-                app.encounters
-                    .has_run()
-                    .then_some((Block::Fight, "Close the fight to change campaigns."))
+                app.encounters.run().map(|run| {
+                    let reason = if run.state().phase == crate::encounter_run::Phase::Running {
+                        crate::campaigns::PAUSE_TO_SWITCH
+                    } else {
+                        crate::campaigns::CLOSE_TO_SWITCH
+                    };
+                    (Block::Fight, reason)
+                })
             },
             forms: |_, _, _| {},
             close: |app, rows| {
@@ -882,13 +887,8 @@ fn register(editor: Editor) -> Registration {
                 }
                 for sheet in app.party.pending_sheets() {
                     rows.at(Close::Party).push((
-                        format!(
-                            "{} · {}. {}",
-                            sheet.name,
-                            sheet.values.join(" · "),
-                            sheet.advice
-                        ),
-                        review_sheet(),
+                        format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
+                        review_sheet().remedy(Some(sheet.advice.to_owned())),
                     ));
                 }
             },
@@ -952,7 +952,11 @@ fn timeline_file() -> CloseWork {
     )
 }
 
-fn add_campaign() -> CloseWork {
+pub(crate) fn recording_settings() -> CloseWork {
+    SettingsForm::Recording.destination(Draft(key::RECORDING))
+}
+
+pub(crate) fn add_campaign() -> CloseWork {
     CloseWork::new(
         "Add campaign in Settings",
         Draft(key::CAMPAIGN_ADD),
@@ -1123,6 +1127,16 @@ impl Splat {
         forms.finish()
     }
 
+    pub(crate) fn library_forms(&self) -> Lines {
+        let mut forms = Rows::new();
+        (register(Editor::Library).forms)(self, true, &mut forms);
+        forms
+            .finish()
+            .into_iter()
+            .map(|(work, label, _)| (label.to_owned(), work))
+            .collect()
+    }
+
     pub(crate) fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         let block = registrations()
             .filter_map(|editor| (editor.lock)(self, switching))
@@ -1134,7 +1148,7 @@ impl Splat {
         }
         self.pending_forms(switching)
             .into_iter()
-            .next()
+            .find(|(work, _, _)| !switching || !work.parked(self))
             .map(|(_, _, reason)| reason)
             .or_else(|| block.map(|(_, words)| words))
     }

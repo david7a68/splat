@@ -38,7 +38,9 @@ pub(crate) use parse::{heading_type, relative_note};
 pub(crate) use placed::{
     CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
 };
+mod card;
 mod controls;
+pub(crate) use card::{CardHits, card};
 pub(crate) mod found;
 pub(crate) use found::Match;
 pub(crate) mod select;
@@ -52,9 +54,10 @@ pub(crate) use tile::TileProse;
 mod viewer;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
+pub use viewer::image_preview;
 
 use crate::gui::icons;
-use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::kit::{flex_row, measure, v_flex, wrapping_row};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL,
     READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
@@ -117,7 +120,7 @@ pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
 /// Where a press on a link goes: the host's handlers and the app's state context.
 #[derive(Clone, Default)]
 struct Follow {
-    roll_source: Option<RollSource>,
+    roll_source: Option<(RollSource, Option<usize>)>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnNote>,
@@ -199,7 +202,7 @@ pub struct Markdown {
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<Landing>,
     entry: Option<SharedString>,
-    roll_source: Option<RollSource>,
+    roll_source: Option<(RollSource, Option<usize>)>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
@@ -801,8 +804,8 @@ impl Markdown {
     }
 
     /// An entry's Markdown, numbers and tiles share one preview.
-    pub(crate) fn roll_source(mut self, source: RollSource) -> Self {
-        self.roll_source = Some(source);
+    pub(crate) fn roll_source(mut self, source: RollSource, roller: Option<usize>) -> Self {
+        self.roll_source = Some((source, roller));
         self
     }
 
@@ -1256,7 +1259,7 @@ struct Prepared {
     /// Keep the active table's column widths across edits in the same space.
     editing: Option<(usize, Pixels, Rc<table::Laid>)>,
     /// Where each linked paragraph's links were laid out, for their targets.
-    links: HashMap<usize, words::LinkBoxes>,
+    links: HashMap<Control, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
     /// The control a held left press is on (`hold`, `release`).
@@ -1268,10 +1271,10 @@ struct Prepared {
     /// place: a note link's are found in the link index, so they are kept with the blocks (made
     /// again with them, when the words, the document or the index change), not found on each
     /// frame.
-    words: HashMap<(usize, usize), KeptLink>,
+    words: HashMap<Control, KeptLink>,
     /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
     /// with the blocks: an unchanged redraw builds none of it again.
-    targets: HashMap<usize, Rc<Targets>>,
+    targets: HashMap<Control, Rc<Targets>>,
     /// The matches of the find's words, while its bar is open (`KeptFound`).
     found: Option<KeptFound>,
     /// The foldable callouts held another way than written (`Folds`).
@@ -2740,10 +2743,7 @@ fn short_links(blocks: &mut [Block], entries: bool, repair: bool, window: &Windo
                 line: words.line,
                 source: None,
             };
-            window
-                .text_system()
-                .shape_line(part.text.clone().into(), size, &runs(&part), None)
-                .width
+            measure::runs_width(window, size, &part.text, &runs(&part))
         };
         if entries {
             for index in 0..paragraph.links.len() {
@@ -2787,11 +2787,7 @@ fn short_links(blocks: &mut [Block], entries: bool, repair: bool, window: &Windo
                 line: paragraph.words.line,
                 source: None,
             };
-            window
-                .text_system()
-                .shape_line(probe.text.clone().into(), size, &runs(&probe), None)
-                .width
-                .max(px(1.0))
+            measure::runs_width(window, size, &probe.text, &runs(&probe)).max(px(1.0))
         };
         for index in (0..paragraph.links.len()).rev() {
             let range = paragraph.links[index].range.clone();
@@ -3807,8 +3803,10 @@ impl Draw {
         if let Some(checking) = self.checking_text.borrow_mut().as_mut() {
             checking.push(styled.layout().clone());
         }
-        let mut words_part =
-            words::Words::new(self.part(Part::Words(at)), text.clone(), styled, at);
+        let mut words_part = words::Words::new(
+            self.part(Part::Words(at)),
+            select::cell(text.clone(), styled, at, 0, None),
+        );
         if let Some((presses, block)) = recording {
             words_part = words_part.source(presses, block.range.clone(), words.source.clone());
         }
@@ -3818,14 +3816,37 @@ impl Draw {
         if paragraph.links.is_empty() {
             return block.child(words_part).into_any_element();
         }
-        let kept = self.kept.read(cx).targets.get(&at).cloned();
+        let words_part = self.linked_words(
+            (at, hidden),
+            &paragraph.links,
+            &text,
+            words_part,
+            window,
+            cx,
+        );
+        // The harness finds a linked paragraph by its words.
+        super::target(block.child(words_part), text).into_any_element()
+    }
+
+    /// A cell and a paragraph both place links over the actual shaped words. The
+    /// first control identifies the run of links for this preparation.
+    fn linked_words(
+        &self,
+        (at, hidden): (usize, bool),
+        links: &[parse::Link],
+        text: &SharedString,
+        words_part: words::Words,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> words::Words {
+        let key = links[0].control;
+        let kept = self.kept.read(cx).targets.get(&key).cloned();
         let targets = match kept {
             Some(targets) => targets,
             None => {
                 #[cfg(test)]
                 TARGET_BUILDS.with(|count| count.set(count.get() + 1));
-                let (places, mut ranges): (Vec<usize>, Vec<_>) = paragraph
-                    .links
+                let (places, mut ranges): (Vec<usize>, Vec<_>) = links
                     .iter()
                     .enumerate()
                     .filter(|(_, link)| {
@@ -3847,7 +3868,7 @@ impl Draw {
                 // The warning and the label form a single target. Keep the
                 // icon and the short-link padding out of its accessible name.
                 for (&index, range) in places.iter().zip(&mut ranges) {
-                    if matches!(paragraph.links[index].target, LinkTarget::Missing(_))
+                    if matches!(links[index].target, LinkTarget::Missing(_))
                         && let Some(before) =
                             text[..range.start].trim_end().strip_suffix(icons::WARN)
                     {
@@ -3860,26 +3881,23 @@ impl Draw {
                     words,
                 });
                 self.kept.update(cx, |kept, _| {
-                    kept.targets.insert(at, targets.clone());
+                    kept.targets.insert(key, targets.clone());
                 });
                 targets
             }
         };
         let boxes = self
             .kept
-            .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
+            .update(cx, |kept, _| kept.links.entry(key).or_default().clone());
         if hidden {
             // Measured, with no target.
-            let words_part = words_part.links(targets.ranges.clone(), boxes, None);
-            return block.child(words_part).into_any_element();
+            return words_part.links(targets.ranges.clone(), boxes, None);
         }
         let links = targets
             .places
             .iter()
             .zip(&targets.words)
-            .map(|(index, words)| {
-                self.link_target((at, *index), &paragraph.links[*index], words, window, cx)
-            })
+            .map(|(index, words)| self.link_target(at, &links[*index], words, window, cx))
             .collect::<Vec<_>>();
         // The words place each link's target where they lay the link out (`words::Words`).
         let place: words::PlaceLinks = Rc::new(move |boxes| {
@@ -3889,17 +3907,15 @@ impl Draw {
                 .flat_map(|(link, lines)| link(lines))
                 .collect()
         });
-        let words_part = words_part.links(targets.ranges.clone(), boxes, Some(place));
-        // The harness finds a linked paragraph by its words.
-        super::target(block.child(words_part), text).into_any_element()
+        words_part.links(targets.ranges.clone(), boxes, Some(place))
     }
 
-    /// The target of the link `index` of paragraph `at`, built from the boxes its words take in
+    /// The target of a link, built from the boxes its words take in
     /// this frame (`words::Words`): one box over each line. The first box takes the keyboard; the
     /// ring shows on every box while it has it.
     fn link_target(
         &self,
-        (at, index): (usize, usize),
+        _at: usize,
         link: &parse::Link,
         words: &SharedString,
         window: &mut Window,
@@ -3912,7 +3928,7 @@ impl Draw {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let reveal = self.reveal_on_tab(id, &focus, window, cx);
         let view = Arc::new(self.id.clone());
-        let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
+        let kept = self.kept.read(cx).words.get(&control).cloned();
         let KeptLink { tip, name, to } = match kept {
             Some(kept) => kept,
             None => {
@@ -3930,7 +3946,7 @@ impl Draw {
                     },
                 };
                 self.kept.update(cx, |kept, _| {
-                    kept.words.insert((at, index), made.clone());
+                    kept.words.insert(control, made.clone());
                 });
                 made
             }
@@ -3950,6 +3966,23 @@ impl Draw {
             .ctx
             .clone()
             .filter(|_| matches!(target, LinkTarget::Roll(_)));
+        let modes = match target {
+            LinkTarget::Roll(link @ splat::content::dice_text::RollLink::D20 { .. })
+                if self.follow.on_target.is_none() =>
+            {
+                let from = From {
+                    file: self.file.as_ref(),
+                    entry: self.entry.as_ref(),
+                };
+                let source = self.follow.roll_source(from);
+                Some(crate::rolls::Ask {
+                    intent: crate::rolls::Intent::Number,
+                    roller: self.follow.roll_source.as_ref().and_then(|(_, row)| *row),
+                    ..crate::rolls::Ask::action(None, &source, link.clone(), None)
+                })
+            }
+            _ => None,
+        };
         let press: super::OnAct = {
             let repair = self.on_missing_link.clone();
             let byte = control.source().0;
@@ -3984,7 +4017,7 @@ impl Draw {
         // than none.
         let stop = self.column.is_some();
         #[cfg(test)]
-        let stop_row = self.stop_row(at);
+        let stop_row = self.stop_row(_at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
         let editable = presses.is_some() && target.editable();
         let words = words.clone();
@@ -4049,6 +4082,15 @@ impl Draw {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
+                        if let Some(ask) = &modes {
+                            element = super::roll_link::modes(
+                                element,
+                                link_id.clone(),
+                                ask.clone(),
+                                Some(focus.clone()),
+                                answer.as_ref().is_some_and(crate::rolls::inspired),
+                            );
+                        }
                         if reveal {
                             element =
                                 element.child(super::reveal::reveal(super::reveal::Align::Least));
@@ -4255,7 +4297,7 @@ impl Draw {
             )
             .child(super::target(
                 div().child(table::draw(
-                    (self.part(Part::Table(at)), at),
+                    (self, at),
                     table,
                     laid,
                     result.as_ref().and_then(crate::roll_table::RollResult::row),
@@ -4453,7 +4495,10 @@ impl Draw {
                         .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.part(Part::Typed(id)), typed)
+                        super::TextField::new(self.part(Part::Typed(id)), typed.clone())
+                            .when(!typed.trim().is_empty(), |field| {
+                                field.trailing(super::secondary_text("Enter"))
+                            })
                             .on_focused(typed_focused)
                             // The DM's own dice: the words say whose roll it is, and the field
                             // shows the row it lands on.
@@ -4499,7 +4544,9 @@ impl Draw {
                                 .flex()
                                 .items_center()
                                 .child(super::target(
-                                    super::text::one_line(Type::Body, c.text, result),
+                                    super::text::one_line(Type::Body, c.text, result.clone())
+                                        .id(self.part(Part::Result(id)))
+                                        .tooltip(super::tooltip::tip(result.into())),
                                     words,
                                 )),
                             ROLL_RESULT,
@@ -4586,6 +4633,7 @@ enum Part {
     Card(ControlId),
     Figure(ControlId),
     Roll(ControlId),
+    Result(ControlId),
     Typed(ControlId),
     /// `Add to roll tables` under a table that rolls with no marker.
     Mark(ControlId),
@@ -4613,6 +4661,7 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Card(id) => format!("card-{id}"),
         Part::Figure(id) => format!("figure-{id}"),
         Part::Roll(id) => format!("roll-{id}"),
+        Part::Result(id) => format!("roll-result-{id}"),
         Part::Typed(id) => format!("typed-{id}"),
         Part::Mark(id) => format!("mark-table-{id}"),
         Part::Copy(id) => format!("copy-roll-{id}"),
@@ -4665,6 +4714,27 @@ fn warning(words: &str) -> AnyElement {
 struct From<'a> {
     file: Option<&'a NoteFile>,
     entry: Option<&'a SharedString>,
+}
+
+impl Follow {
+    fn roll_source(&self, from: From<'_>) -> RollSource {
+        if let Some((source, _)) = &self.roll_source {
+            return source.clone();
+        }
+        let name = from
+            .entry
+            .map(|name| name.as_ref())
+            .or_else(|| {
+                std::path::Path::new(from.file?.path())
+                    .file_stem()?
+                    .to_str()
+            })
+            .unwrap_or("Note");
+        match from.file {
+            Some(file) => RollSource::file(name, crate::lookup::Folder::Campaign, file.clone()),
+            None => RollSource::text(name),
+        }
+    }
 }
 
 /// Follow a pressed link: the caller's handler, else the reader's routing. `to` is where its
@@ -4758,25 +4828,7 @@ fn follow(
         }
         LinkTarget::Roll(link) => {
             if let Some(ctx) = ctx {
-                // Entry readers supply their own source. A plain document or an embed
-                // belongs to the campaign file it shows.
-                let source = handlers.roll_source.clone().unwrap_or_else(|| {
-                    let name = from
-                        .entry
-                        .map(|name| name.as_ref())
-                        .or_else(|| {
-                            std::path::Path::new(from.file?.path())
-                                .file_stem()?
-                                .to_str()
-                        })
-                        .unwrap_or("Note");
-                    match from.file {
-                        Some(file) => {
-                            RollSource::file(name, crate::lookup::Folder::Campaign, file.clone())
-                        }
-                        None => RollSource::text(name),
-                    }
-                });
+                let source = handlers.roll_source(from);
                 let keys = window.modifiers();
                 crate::rolls::ask_pressed(
                     ctx,

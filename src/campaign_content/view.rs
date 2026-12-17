@@ -80,7 +80,7 @@ pub struct PackageRow {
     /// `All chosen · 42 entries`, after a fault mark.
     pub detail: String,
     /// The fault mark's icon and words, when its manifest has a fault.
-    pub mark: Option<(&'static str, &'static str)>,
+    pub mark: Option<(crate::design::Tone, &'static str)>,
     /// `Ember Cultist uses its entries.` (`users_words`)
     pub note: Option<String>,
     pub note_short: Option<String>,
@@ -109,7 +109,7 @@ pub struct PackageView {
     pub chosen: bool,
 }
 
-/// One row of `Needed by your entries`.
+/// One row of `Included automatically`.
 pub struct NeededRow {
     pub id: Uuid,
     pub name: String,
@@ -137,6 +137,7 @@ pub struct ReviewRows {
     pub rows: Vec<ReviewRow>,
     /// Available changes come first. Show the rest under their own heading.
     pub available: usize,
+    pub chosen_rows: usize,
     /// The keys of the ticked changes that can apply: what Apply sends, and what its label
     /// counts (two rows can share a key). Each check or tick makes a new revision,
     /// even when two checks return the same keys.
@@ -185,6 +186,7 @@ pub struct ReviewRow {
     pub name: String,
     /// Why this change is unavailable.
     pub blocked: Option<String>,
+    pub review_file: Option<(Uuid, String)>,
     /// Ticked: Apply carries it out.
     pub chosen: bool,
 }
@@ -343,15 +345,7 @@ impl CampaignContent {
     /// The save row above the package list.
     pub fn save_bar(&mut self) -> Option<SaveBar> {
         let snapshot = self.snapshot.as_mut()?;
-        let document = &snapshot.document;
-        if document.recount && snapshot.closure.0 != document.selections {
-            let selections = document.selections.clone();
-            let closure = snapshot
-                .catalogue
-                .closure(&selections, document.campaign.id);
-            snapshot.close(selections, closure);
-        }
-        snapshot.document.recount = false;
+        snapshot.refresh();
         let document = &snapshot.document;
         let changed = document.changed(&self.saved_selections);
         if changed {
@@ -430,7 +424,7 @@ impl CampaignContent {
             .collect();
         let catalogue = &snapshot.catalogue;
         let document = &snapshot.document;
-        let closure = &snapshot.closure.1;
+        let closure = &snapshot.closure;
         let affected: Vec<_> = snapshot.counted.affected.clone();
         let flags: Vec<(String, bool)> = catalogue
             .entries
@@ -573,7 +567,7 @@ impl CampaignContent {
                     .flatten();
                 PackageRow {
                     id: module.id,
-                    name: module.name.clone(),
+                    name: snapshot.label(module.id),
                     checked,
                     indeterminate,
                     selected: !self.dependencies && self.module == Some(module.id),
@@ -593,7 +587,7 @@ impl CampaignContent {
             return;
         };
         let catalogue = &snapshot.catalogue;
-        let document = &mut snapshot.document;
+        let document = &snapshot.document;
         if campaign != document.campaign.id {
             return;
         }
@@ -614,6 +608,8 @@ impl CampaignContent {
         }) {
             return;
         }
+        let label = snapshot.label(module);
+        let document = &mut snapshot.document;
         let before = existing.map(|i| (i, document.selections.remove(i)));
         if enabled {
             let at = existing.unwrap_or(document.selections.len());
@@ -630,9 +626,13 @@ impl CampaignContent {
             self,
             Payload::Package {
                 module,
-                name,
+                name: label,
                 before,
-                whole: enabled,
+                action: if enabled {
+                    super::PackageAction::Whole
+                } else {
+                    super::PackageAction::Clear
+                },
             },
         );
     }
@@ -643,12 +643,12 @@ impl CampaignContent {
         self.dependencies = false;
     }
 
-    /// `Needed by your entries`.
+    /// `Included automatically`.
     pub fn select_needed(&mut self) {
         self.dependencies = true;
     }
 
-    /// The right column shows `Needed by your entries`.
+    /// The right column shows `Included automatically`.
     pub fn needed_shown(&self) -> bool {
         self.dependencies
     }
@@ -657,7 +657,7 @@ impl CampaignContent {
     pub fn needed_count(&self) -> usize {
         self.snapshot
             .as_ref()
-            .map_or(0, |snapshot| snapshot.closure.1.required.len())
+            .map_or(0, |snapshot| snapshot.closure.required.len())
     }
 
     /// The search of the right column.
@@ -669,33 +669,25 @@ impl CampaignContent {
         self.search = words.to_owned();
     }
 
-    /// `Needed by your entries` that hold the search's words, in name order: worked out once
+    /// `Included automatically` that hold the search's words, in name order: worked out once
     /// for the closure and the words (`Needed::holding`), so the list draws only the rows in
     /// view (`needed_row`).
-    pub fn needed_found(&mut self) -> splat_content::matching::Shown {
+    pub fn needed_found(&mut self) -> Arc<Vec<Uuid>> {
         let words = self.search.to_lowercase();
         match self.snapshot.as_mut() {
             Some(snapshot) => snapshot.needed.holding(words),
-            None => splat_content::matching::NameList::default().holding(""),
+            None => Arc::default(),
         }
     }
 
     /// Row `row` of `found` (`needed_found`).
-    pub fn needed_row(
-        &self,
-        found: &splat_content::matching::Shown,
-        row: usize,
-    ) -> Option<NeededRow> {
+    pub fn needed_row(&self, found: &[Uuid], row: usize) -> Option<NeededRow> {
         let snapshot = self.snapshot.as_ref()?;
-        let id = *snapshot.needed.ids.get(found.at(row)?)?;
+        let id = *found.get(row)?;
         let catalogue = &snapshot.catalogue;
-        let reasons = snapshot.closure.1.required.get(&id)?;
+        let reasons = snapshot.closure.required.get(&id)?;
         let entry = catalogue.entries.get(&id)?;
-        let owner = if entry.private {
-            "Campaign".to_owned()
-        } else {
-            catalogue.package_name(entry.owner)
-        };
+        let owner = snapshot.entry_owner(entry);
         Some(NeededRow {
             id,
             name: entry.entry.name.clone(),
@@ -705,6 +697,46 @@ impl CampaignContent {
                 needed_by(reasons.iter().cloned())
             ),
         })
+    }
+
+    /// The users of one automatically included entry. Names alone can refer to several files.
+    pub fn needed_users(&self, id: Uuid) -> Vec<(Uuid, String)> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let users = snapshot.closure.users.get(&id).into_iter().flatten();
+        Self::user_labels(snapshot, users)
+    }
+
+    pub(super) fn user_labels<'a>(
+        snapshot: &super::Snapshot,
+        users: impl Iterator<Item = &'a Uuid>,
+    ) -> Vec<(Uuid, String)> {
+        let mut users = users
+            .filter_map(|user| {
+                let entry = &snapshot.catalogue.entries.get(user)?.entry;
+                Some((*user, format!("{} · {}", entry.name, entry.path)))
+            })
+            .collect::<Vec<_>>();
+        users.sort_by(|a, b| a.1.cmp(&b.1));
+        // The row menu uses each command's words as its key. Only equal names
+        // and paths need the same source label as the row above the menu.
+        let mut shown = std::collections::HashSet::new();
+        for group in users.chunk_by_mut(|a, b| a.1 == b.1) {
+            let shared = group.len() > 1;
+            for (user, name) in group {
+                if shared {
+                    let owner = snapshot.entry_owner(&snapshot.catalogue.entries[user]);
+                    *name = format!("{owner} · {name}");
+                }
+                // A package can itself be named Campaign.
+                if shown.contains(name.as_str()) {
+                    *name = format!("{name} · {user}");
+                }
+                shown.insert(name.as_str());
+            }
+        }
+        users
     }
 
     /// The package on the right (the chosen one, else the first).
@@ -726,7 +758,7 @@ impl CampaignContent {
             selection_index.is_some_and(|i| document.selections[i].selection == Selection::All);
         let view = PackageView {
             id: module.id,
-            name: module.name.clone(),
+            name: snapshot.label(module.id),
             count: counts.total,
             all,
             required: counts.required,
@@ -793,7 +825,7 @@ impl CampaignContent {
     pub fn entry_row(&self, id: Uuid) -> Option<EntryRow> {
         let snapshot = self.snapshot.as_ref()?;
         let entry = &snapshot.catalogue.entries.get(&id)?.entry;
-        let closure = &snapshot.closure.1;
+        let closure = &snapshot.closure;
         let required = closure.required.get(&id);
         Some(EntryRow {
             id,
@@ -817,55 +849,99 @@ impl CampaignContent {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return;
         };
+        snapshot.refresh();
         let catalogue = &snapshot.catalogue;
         let document = &mut snapshot.document;
         let Some(package) = catalogue.modules.iter().find(|m| m.id == module) else {
             return;
         };
-        if !package.entries.contains(&id) || snapshot.closure.1.required.contains_key(&id) {
+        let Some(entry) = catalogue
+            .entries
+            .get(&id)
+            .filter(|entry| entry.owner == module && !entry.private && catalogue.selectable(id))
+        else {
+            return;
+        };
+        if snapshot.closure.required.contains_key(&id)
+            || snapshot.closure.direct.contains(&id) == checked
+        {
             return;
         }
+        let selection_index = document
+            .selections
+            .iter()
+            .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module));
         end_results(
             &mut self.results,
             document.campaign.id,
             |payload| matches!(payload, Payload::Package { module: own, .. } if *own == module),
         );
-        let entry_ids: Vec<Uuid> = package
-            .entries
-            .iter()
-            .copied()
-            .filter(|id| catalogue.selectable(*id))
-            .collect();
-        let selection_index = document
-            .selections
-            .iter()
-            .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module));
-        let mut selected = match selection_index.map(|i| &document.selections[i].selection) {
-            Some(Selection::All) => entry_ids
-                .iter()
-                .map(|id| EntryRef::id(*id))
-                .collect::<Vec<_>>(),
-            Some(Selection::Selected { entries }) => entries.clone(),
-            None => Vec::new(),
-        };
-        selected.retain(|r| catalogue.resolve_ref(r).ok() != Some(id));
-        if checked {
-            selected.push(EntryRef::id(id));
-        }
-        let empty = selected.is_empty();
-        let selection = Selection::Selected { entries: selected };
-        if empty {
-            if let Some(i) = selection_index {
-                document.selections.remove(i);
+        let mut before = None;
+        match selection_index {
+            Some(at) => {
+                match &mut document.selections[at].selection {
+                    Selection::All => {
+                        before = Some((at, document.selections[at].clone()));
+                        document.selections[at].selection = Selection::Selected {
+                            entries: package
+                                .entries
+                                .iter()
+                                .copied()
+                                .filter(|other| *other != id && catalogue.selectable(*other))
+                                .map(EntryRef::id)
+                                .collect(),
+                        };
+                    }
+                    Selection::Selected { entries } if checked => entries.push(EntryRef::id(id)),
+                    Selection::Selected { entries } => {
+                        entries.retain(|r| catalogue.resolve_ref(r).ok() != Some(id))
+                    }
+                }
+                if matches!(&document.selections[at].selection, Selection::Selected { entries } if entries.is_empty())
+                {
+                    document.selections.remove(at);
+                }
             }
-        } else if let Some(i) = selection_index {
-            document.selections[i].selection = selection;
-        } else {
-            document.selections.push(PackageSelection {
+            None if checked => document.selections.push(PackageSelection {
                 name: Some(package.name.clone()),
                 package: EntryRef::id(module),
-                selection,
-            });
+                selection: Selection::Selected {
+                    entries: vec![EntryRef::id(id)],
+                },
+            }),
+            None => return,
+        }
+        if before.is_some() {
+            let name = snapshot.label(module);
+            super::new_result_of(
+                self,
+                Payload::Package {
+                    module,
+                    name,
+                    before,
+                    action: super::PackageAction::Manual,
+                },
+            );
+            return;
+        }
+        // A leaf without users can change only its own direct choice and the two counts.
+        if !snapshot.closure.users.contains_key(&id)
+            && matches!(splat::content::required_references(&entry.entry),
+                splat::content::Requirements::Known(refs) if refs.is_empty())
+            && let Some(counts) = snapshot.counted.packages.get_mut(&module)
+        {
+            #[cfg(any(test, feature = "test-support"))]
+            CATALOGUE_READ.with(|count| count.set(count.get() + 1));
+            if checked {
+                snapshot.closure.direct.insert(id);
+                counts.ticked += 1;
+                snapshot.counted.chosen += 1;
+            } else {
+                snapshot.closure.direct.remove(&id);
+                counts.ticked -= 1;
+                snapshot.counted.chosen -= 1;
+            }
+            document.recount = false;
         }
     }
 
@@ -1052,6 +1128,7 @@ impl CampaignContent {
                         words: review_words(proposal),
                         name: proposal.name.clone(),
                         blocked: proposal.blocked.clone(),
+                        review_file: proposal.review_file.clone(),
                         chosen: proposal.blocked.is_none()
                             && !reconcile.declined.contains(&proposal.key),
                     })
@@ -1064,6 +1141,7 @@ impl CampaignContent {
                     .collect();
                 Arc::new(ReviewRows {
                     available: changes.available,
+                    chosen_rows: rows.iter().filter(|row| row.chosen).count(),
                     rows,
                     chosen: Revised::new(chosen),
                 })
@@ -1073,7 +1151,7 @@ impl CampaignContent {
         let refusal = if self.reconcile.pending.is_some() {
             Some("Checking the campaign package…")
         } else if rows.available == 0 {
-            Some("Use Open campaign entries to review these notes in the Library.")
+            Some("Resolve the issues above before applying these changes.")
         } else if self.selections_changed() {
             Some("Save or discard your selection changes first.")
         } else if count == 0 {
@@ -1110,14 +1188,25 @@ impl CampaignContent {
         let Some(row) = shown.rows.get(at).filter(|row| row.blocked.is_none()) else {
             return;
         };
+        self.select_rows(shown, std::slice::from_ref(row), !row.chosen);
+    }
+
+    /// Change only the eligible rows in this review. Keep decisions about held rows.
+    pub fn select_changes(&mut self, shown: &ReviewRows, selected: bool) {
+        self.select_rows(shown, &shown.rows[..shown.available], selected);
+    }
+
+    fn select_rows(&mut self, shown: &ReviewRows, rows: &[ReviewRow], selected: bool) {
         let Some(changes) = self.current_review(shown) else {
             return;
         };
         changes.rows = None;
-        if row.chosen {
-            self.reconcile.declined.insert(row.key.clone());
-        } else {
-            self.reconcile.declined.remove(&row.key);
+        for row in rows {
+            if selected {
+                self.reconcile.declined.remove(&row.key);
+            } else {
+                self.reconcile.declined.insert(row.key.clone());
+            }
         }
     }
 

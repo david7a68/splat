@@ -124,11 +124,11 @@ pub struct RunFolder {
     pub unread: Vec<UnreadRunFile>,
 }
 
-fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
-    splat_campaign::encounter_run::read_saved(path, campaign)
-}
+#[path = "encounter_run/index.rs"]
+mod index;
 pub use ad_hoc::RunCreature;
 pub use effect::Condition;
+pub(crate) use index::RunIndex;
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::inspiration::Inspiration;
 #[cfg(test)]
@@ -634,6 +634,7 @@ mod page;
 pub use page::RunPage;
 
 pub struct Run {
+    pub(crate) run_index: RunIndex,
     draft_editor: splat_content::recovery::Editor,
     fight: Fight,
     pub page: RunPage,
@@ -1281,7 +1282,7 @@ enum DraftInput {
     Outcome,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum RowDraft {
     Note,
     Tag,
@@ -1346,6 +1347,7 @@ impl Run {
 
     fn from_state(id: Uuid, name: String, state: State, setup_details: String) -> Self {
         Self {
+            run_index: RunIndex::default(),
             page: RunPage::new(&state.phase),
             fight: Fight::new(state),
             name,
@@ -1491,11 +1493,11 @@ impl Run {
         !self.draft_inputs().is_empty()
     }
 
-    pub fn draft_fields(&self) -> String {
-        let fields = self
-            .draft_inputs()
-            .into_iter()
-            .map(|input| match input {
+    pub fn draft_locations(
+        &self,
+    ) -> impl Iterator<Item = (String, String, impl Fn(&mut Run) + use<>)> {
+        self.draft_inputs().into_iter().map(|input| {
+            let label = match input {
                 DraftInput::Row(index, field) => {
                     let name = self.fight.rows()[index].shown_name();
                     let field = match field {
@@ -1539,19 +1541,50 @@ impl Run {
                     label
                 }
                 DraftInput::Outcome => "outcome".to_owned(),
+            };
+            // A delayed press must still point to the same participant after initiative changes.
+            let (id, participant) = match input {
+                DraftInput::Row(index, field) => {
+                    let key = self.fight.rows()[index].key.clone();
+                    (format!("{field:?}-{key}"), Some((key, field)))
+                }
+                DraftInput::Creature => ("creature".to_owned(), None),
+                DraftInput::Outcome => ("outcome".to_owned(), None),
+            };
+            (label, id, move |run: &mut Run| {
+                if let Some((key, field)) = &participant {
+                    if let Some(index) = run.fight.rows().iter().position(|row| &row.key == key) {
+                        run.review_input(DraftInput::Row(index, *field));
+                    }
+                } else {
+                    run.review_input(input);
+                }
             })
+        })
+    }
+
+    pub fn draft_fields(&self) -> String {
+        let fields = self
+            .draft_locations()
+            .map(|(label, _, _)| label)
             .collect::<Vec<_>>();
         splat_campaign::and_list(&fields)
     }
 
     /// Return to a draft only on an explicit Keep running. Never act on it.
     pub fn review_draft(&mut self) {
+        if let Some(input) = self.draft_inputs().first().copied() {
+            self.review_input(input);
+        }
+    }
+
+    fn review_input(&mut self, input: DraftInput) {
         if self.ended() {
             return;
         }
         self.page.request_close_lookup();
-        match self.draft_inputs().first().copied() {
-            Some(DraftInput::Row(index, field)) => {
+        match input {
+            DraftInput::Row(index, field) => {
                 self.select(index);
                 self.page.focus = None;
                 self.page.show(Panel::Record);
@@ -1574,8 +1607,8 @@ impl Run {
                     RowDraft::Rest => {}
                 }
             }
-            Some(DraftInput::Creature) => self.show_arrivals(),
-            Some(DraftInput::Outcome) if self.fight.state().phase == Phase::Running => {
+            DraftInput::Creature => self.show_arrivals(),
+            DraftInput::Outcome if self.fight.state().phase == Phase::Running => {
                 self.move_dialog(DialogMove::End);
             }
             _ => {}
@@ -3550,15 +3583,8 @@ impl Run {
         let latest = storage
             .path
             .parent()
-            .and_then(|parent| fs::read_dir(parent).ok())
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .filter(|file| file.path().extension().is_some_and(|ext| ext == "json"))
-            .filter_map(|file| read_saved(&file.path(), storage.campaign).ok())
-            .map(|saved| saved.recovery.closed_order)
-            .max()
-            .unwrap_or(0);
+            .and_then(|directory| self.run_index.latest(directory, storage.campaign).ok())
+            .unwrap_or(self.recovery.closed_order);
         self.recovery.closed_order = latest.saturating_add(1);
         self.changed();
     }
@@ -3814,8 +3840,11 @@ impl Run {
             .map(|reason| reason.reason().to_string())
     }
 
-    pub fn folder_warning(&self) -> Option<&str> {
-        self.fight.saving().warning()
+    pub fn folder_warning(&self) -> Option<String> {
+        self.fight
+            .saving()
+            .warning()
+            .map(|warning| format!("“{}” · {warning}", self.name))
     }
 }
 
@@ -3875,15 +3904,10 @@ impl Run {
             .next()
             .unwrap_or(&self.name)
             .to_owned();
-        let copy_number = fs::read_dir(directory)
-            .map_err(splat_content::file_fault::on_read(directory))?
-            .filter_map(Result::ok)
-            .filter_map(|file| read_saved(&file.path(), storage.campaign).ok())
-            .filter(|saved| saved.name.split(" · saved ").next() == Some(base_name.as_str()))
-            .map(|saved| saved.recovery.number(&saved.name))
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
+        let copy_number = self
+            .run_index
+            .next_copy(directory, storage.campaign, &base_name)
+            .map_err(|error| error.message())?;
         // Hold both files during the write. A refusal drops only the candidate.
         let mut copy = Storage::new(path, storage.root.clone(), storage.campaign, None);
         if storage.hold.is_some() {
@@ -4029,101 +4053,11 @@ impl Run {
         run.reopened = true;
         Ok((run, saved_undo))
     }
-    /// The campaign's saved runs, or why the folder cannot be listed (R41: a folder that is not
-    /// there against one that is there and cannot be read). A file that does not read is kept
-    /// apart from the runs (`RunFolder::unread`), so no list can leave it out unnamed and no
-    /// count of runs holds it (#1165).
+    #[cfg(test)]
     pub fn list(directory: &Path, campaign: Uuid) -> Result<RunFolder, RunFolderFault> {
-        let unreadable = |error: std::io::Error| RunFolderFault::unreadable(directory, &error);
-        let entries = RunFolderFault::read(directory)?;
-        let mut runs = Vec::new();
-        let mut unread = Vec::new();
-        let mut close_order = BTreeMap::new();
-        let mut copy_numbers = BTreeMap::new();
-        let mut changed_elsewhere = BTreeSet::new();
-        for file in entries {
-            let path = file.map_err(unreadable)?.path();
-            if path.extension().is_some_and(|e| e == "json") {
-                let modified = crate::hermetic::file_time(&path);
-                // A row needs no Undo steps, so the list does not rebuild them.
-                match RunFile::read(&path, campaign) {
-                    RunFile::Read(run) => {
-                        close_order.insert(path.clone(), run.recovery.closed_order);
-                        copy_numbers.insert(path.clone(), run.recovery.number(&run.name));
-                        if let Some(original) = run.recovery.copied_from {
-                            changed_elsewhere.insert(original);
-                        }
-                        runs.push(run.info(path, modified, true));
-                    }
-                    RunFile::Unread(file) => unread.push(file),
-                }
-            }
-        }
-        unread.sort_by(|a: &UnreadRunFile, b| a.path.cmp(&b.path));
-        let after_copy = |run: &SavedRunInfo| {
-            copy_numbers
-                .get(&run.path)
-                .filter(|number| **number > 0)
-                .map_or(0, |number| format!("Copy {number} · ").len())
-        };
-        for run in &mut runs {
-            if run.id.is_some_and(|id| changed_elsewhere.contains(&id)) {
-                run.label.insert_str(
-                    after_copy(run),
-                    &format!(
-                        "{} · ",
-                        crate::design::save_row::SaveWord::ChangedOnDisk.words()
-                    ),
-                );
-            }
-        }
-        let mut identities = BTreeMap::<Uuid, Vec<PathBuf>>::new();
-        for run in &runs {
-            if let Some(id) = run.id {
-                identities.entry(id).or_default().push(run.path.clone());
-            }
-        }
-        for run in &mut runs {
-            if let Some(paths) = run
-                .id
-                .and_then(|id| identities.get(&id))
-                .filter(|paths| paths.len() > 1)
-            {
-                run.label = format!(
-                    "Duplicate identity: {} · {}",
-                    paths
-                        .iter()
-                        .map(|path| path.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    run.label
-                );
-            }
-        }
-        // The run closed last owns Resume, including recovery copies. Q-o: the list's heading
-        // says the order (`Arranged::in_progress_order`); no row carries an order word.
-        runs.sort_by(|a, b| {
-            close_order
-                .get(&b.path)
-                .cmp(&close_order.get(&a.path))
-                .then_with(|| b.saved_at.cmp(&a.saved_at))
-                .then_with(|| a.encounter.cmp(&b.encounter))
-                .then_with(|| a.label.cmp(&b.label))
-                .then_with(|| a.path.cmp(&b.path))
-        });
-        let all_recent = runs
-            .iter()
-            .filter(|run| run.standing == Standing::Unfinished)
-            .all(|run| run.label.contains(" · Saved just now"));
-        if all_recent {
-            for run in &mut runs {
-                if run.standing == Standing::Unfinished {
-                    run.label = run.label.replace(" · Saved just now", "");
-                }
-            }
-        }
-        Ok(RunFolder { runs, unread })
+        RunIndex::default().list(directory, campaign)
     }
+
     /// This run as a row on the Encounters page, as it is now and not as its file has it.
     pub fn live_info(&self) -> Option<SavedRunInfo> {
         let path = self.path()?.to_path_buf();
@@ -4131,12 +4065,6 @@ impl Run {
         Some(self.info(path, saved_at, false))
     }
     pub fn info(&self, path: PathBuf, saved_at: Option<u64>, paused: bool) -> SavedRunInfo {
-        let saved = saved_at.map_or_else(String::new, |at| {
-            format!(
-                " · Saved {}",
-                crate::party::fetch_age(crate::hermetic::now().saturating_sub(at))
-            )
-        });
         let standing = if matches!(self.fight.state().phase, Phase::Ended { .. }) {
             Standing::Ended
         } else {
@@ -4159,7 +4087,7 @@ impl Run {
             let last = last.strip_prefix(&round_prefix).unwrap_or(last);
             label.push_str(&format!(" · {LAST_CHANGE}{last}"));
         }
-        label.push_str(&saved);
+        index::append_age(&mut label, saved_at);
         let legacy = self.name.split_once(" · saved ");
         let copy_number = self.recovery.number(&self.name);
         if copy_number > 0 {
@@ -8297,7 +8225,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), before, "r3-undo");
     }
 
-    fn started_run_in(directory: &Path, campaign: Uuid) -> Run {
+    pub(super) fn started_run_in(directory: &Path, campaign: Uuid) -> Run {
         let mut run = run();
         for index in 0..3 {
             run.play(Command::Initiative(index, Some(10)));
@@ -11898,6 +11826,20 @@ mod tests {
             ghost.count = "2".into();
             ghost
         };
+        let limit = "é".repeat(120);
+        run.ad_hoc = form(&format!("{limit}y"), "22");
+        run.add_creature_from_form();
+        let refused = run.state().participants.len() == before
+            && run.ad_hoc.query == format!("{limit}y")
+            && run
+                .creature_add()
+                .blocked()
+                .is_some_and(|why| why.contains("120"));
+        run.ad_hoc.query.pop();
+        assert!(
+            refused && run.creature_add().blocked().is_none(),
+            "keep 121 characters for correction, accept 120"
+        );
         let ghost = ghosts();
         let first = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_owned();

@@ -77,6 +77,22 @@ const TOP_ROWS: u32 = 3;
 const BOTTOM_ROWS: u32 = 4;
 pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
 
+impl Grid {
+    /// Match the built-in cells regardless of names, tab changes or file order.
+    /// The screen rejects overlaps, so each place can occur only once.
+    pub(crate) fn has_starter_layout(&self) -> bool {
+        static PLACES: std::sync::LazyLock<Vec<Place>> = std::sync::LazyLock::new(|| {
+            built_in().grids()[0]
+                .tiles()
+                .iter()
+                .map(|tile| tile.place)
+                .collect()
+        });
+        self.tiles().len() == PLACES.len()
+            && self.tiles().iter().all(|tile| PLACES.contains(&tile.place))
+    }
+}
+
 /// The DM screen of a campaign that has no `DM screen.json`. Keep the IDs stable
 /// across changes to the labels. The DM's first arrange act writes the layout.
 pub fn built_in() -> Screen {

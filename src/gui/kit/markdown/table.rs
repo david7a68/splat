@@ -68,11 +68,7 @@ pub(crate) fn cell_menu(
     separate: bool,
 ) -> menu::LayerMenu {
     for (how, key, label) in INSERTIONS {
-        let blocked = match how {
-            Insert::Above if cell.row == 0 => Some("The header must stay first."),
-            Insert::Left | Insert::Right if !rectangular => Some("Edit uneven rows as source."),
-            _ => None,
-        };
+        let blocked = how.blocked(cell, rectangular);
         let act = editor.act.clone();
         let item = menu::MenuItem::new(label);
         let item = if separate && how == Insert::Above {
@@ -241,45 +237,12 @@ fn run(text: &str, role: Type) -> Vec<TextRun> {
     }]
 }
 
-pub(super) fn cell_runs(
-    table: &Table,
-    row: usize,
-    position: usize,
-    role: Type,
-    editable: bool,
-) -> Vec<TextRun> {
+pub(super) fn cell_runs(table: &Table, row: usize, position: usize, role: Type) -> Vec<TextRun> {
     let looks = table.cell_looks(row, position);
     if looks.is_empty() {
         return run(table.cell(row, position), role);
     }
-    let mut runs = super::look_runs(looks);
-    // Only an editable cell has a way to follow its links. Other tables
-    // allow text selection only, including those in embedded previews.
-    if !editable {
-        for run in &mut runs {
-            if run.underline.take().is_some() {
-                run.color = colors().text;
-            }
-        }
-    }
-    runs
-}
-
-/// The width `text` takes on one line in `role`.
-fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
-    if text.is_empty() {
-        return px(0.0);
-    }
-    window
-        .text_system()
-        .shape_line(
-            SharedString::from(text.to_owned()),
-            role.size_px(),
-            &run(text, role),
-            None,
-        )
-        .width
-        .ceil()
+    super::look_runs(looks)
 }
 
 /// Fit columns to their words without breaking a word; a table that cannot fit those widths
@@ -310,7 +273,7 @@ pub(super) fn lay_out(
             slot: px(0.0),
         };
     }
-    let measure = |text: &str| line_width(text, Type::StatLabel, window) + XS;
+    let measure = |text: &str| kit::measure::width(window, Type::StatLabel, text) + XS;
     let mut natural = vec![px(1.0); count];
     let mut floor = vec![px(1.0); count];
     for row in 0..table.rows.len() {
@@ -360,24 +323,8 @@ pub(super) fn lay_out(
     };
     // A rollable table's first column holds the dice mark's slot before its words.
     let slot = if table.rolls.is_some() {
-        let font = Type::icons();
-        let glyph = window
-            .text_system()
-            .shape_line(
-                SharedString::new_static(icons::DICE),
-                Type::Stat.size_px(),
-                &[TextRun {
-                    len: icons::DICE.len(),
-                    font,
-                    color: colors().text,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width;
-        (glyph + line_width(" ", Type::Stat, window).max(px(3.0))).ceil()
+        let glyph = kit::measure::shaped(window, Type::icons(), Type::Stat.size_px(), icons::DICE);
+        (glyph + kit::measure::width(window, Type::Stat, " ").max(px(3.0))).ceil()
     } else {
         px(0.0)
     };
@@ -388,7 +335,8 @@ pub(super) fn lay_out(
             } else {
                 Type::Stat
             };
-            widths[0] = widths[0].max(line_width(table.cell(row, 0), role, window) + slot + XS);
+            widths[0] =
+                widths[0].max(kit::measure::width(window, role, table.cell(row, 0)) + slot + XS);
         }
     }
     let heights = (0..table.rows.len())
@@ -408,7 +356,7 @@ pub(super) fn lay_out(
                     crate::gui::kit::measure::lines(
                         table.cell(row, position),
                         role,
-                        &cell_runs(table, row, position, role, edit),
+                        &cell_runs(table, row, position, role),
                         if edit {
                             width - buttons(row, position) - XS * 2.
                         } else {
@@ -436,13 +384,13 @@ pub(super) fn lay_out(
 
 /// The table, drawn from its layout. `matched` is the rolled row (0 is the header).
 pub(super) fn draw(
-    (id, at): (ElementId, usize),
+    (draw, at): (&super::Draw, usize),
     table: &Table,
     laid: &Laid,
     matched: Option<usize>,
     source: Option<(&super::source::Recorder, &super::source::BlockSource)>,
     (editor, area, spelling): (Option<&Editor>, Option<AnyElement>, bool),
-    (window, cx): (&Window, &App),
+    (window, cx): (&mut Window, &mut App),
 ) -> AnyElement {
     let c = colors();
     if laid.widths.is_empty() {
@@ -483,22 +431,15 @@ pub(super) fn draw(
             None => cell,
         }
     };
-    let cell = |row: usize, position: usize| -> Div {
+    let mut cell = |row: usize, position: usize| -> Div {
         let role = if row == 0 {
             Type::StatLabel
         } else {
             Type::Stat
         };
         let words = SharedString::from(table.cell(row, position).to_owned());
-        let styled = || {
-            StyledText::new(words.clone()).with_runs(cell_runs(
-                table,
-                row,
-                position,
-                role,
-                editing.is_some(),
-            ))
-        };
+        let styled =
+            || StyledText::new(words.clone()).with_runs(cell_runs(table, row, position, role));
         if let Some((editor, grid, recorder)) = editing
             && let Some(content) = grid.words(grid.cell(row, position))
         {
@@ -610,53 +551,41 @@ pub(super) fn draw(
                 .map(|map| map.skip_spelling.clone())
                 .unwrap_or_default()
         });
-        if position == 0 && laid.slot > px(0.0) {
-            // The rolled row's mark sits in the slot; every row's range starts after it.
-            return div()
-                .w(laid.widths[0])
-                .flex_none()
-                .flex()
-                .flex_row()
-                .child(
-                    div()
-                        .w(laid.slot)
-                        .flex_none()
-                        .when(matched == Some(row) && row > 0, |slot| {
-                            slot.child(super::super::icon(icons::DICE, Type::Stat, c.text))
-                        }),
-                )
-                .child(div().flex_1().min_w_0().ty(role).text_color(c.text).child({
-                    let shown = div().child(super::select::cell(
-                        words.clone(),
-                        styled(),
-                        at,
-                        row * table.columns.len() + position,
-                        skip,
-                    ));
-                    #[cfg(test)]
-                    let shown = super::super::shown_text(shown, &words);
-                    shown
-                }));
-        }
+        let index = row * table.columns.len() + position;
+        let label = super::select::cell(words.clone(), styled(), at, index, skip);
+        let shown = if let Some(links) = table.links.get(&(row, table.columns[position])) {
+            let id = draw.part(super::Part::Words(at));
+            let label = super::words::Words::new(
+                ElementId::NamedChild(std::sync::Arc::new(id), format!("cell-{index}").into()),
+                label,
+            );
+            div()
+                .relative()
+                .child(draw.linked_words((at, false), links, &words, label, window, cx))
+        } else {
+            div().child(label)
+        };
+        #[cfg(test)]
+        let shown = kit::shown_text(shown, &words);
+        let slot = position == 0 && laid.slot > px(0.);
         div()
             .w(laid.widths[position])
             .flex_none()
             .ty(role)
             .text_color(c.text)
-            .child({
-                let shown = div().child(super::select::cell(
-                    words.clone(),
-                    styled(),
-                    at,
-                    row * table.columns.len() + position,
-                    skip,
-                ));
-                #[cfg(test)]
-                let shown = super::super::shown_text(shown, &words);
-                shown
+            .when(slot, |cell| {
+                cell.flex().flex_row().child(
+                    div()
+                        .w(laid.slot)
+                        .flex_none()
+                        .when(matched == Some(row) && row > 0, |slot| {
+                            slot.child(kit::icon(icons::DICE, Type::Stat, c.text))
+                        }),
+                )
             })
+            .child(shown.when(slot, |cell| cell.flex_1().min_w_0()))
     };
-    let row = |row: usize, positions: std::ops::Range<usize>| -> Div {
+    let mut row = |row: usize, positions: std::ops::Range<usize>| -> Div {
         flex_row()
             .gap(TABLE_GAP)
             .when(editing.is_none() || laid.scrolls, |d| d.h(height(row)))
@@ -750,7 +679,7 @@ pub(super) fn draw(
     } else {
         lane
     };
-    let columns = |range: std::ops::Range<usize>| Pinned {
+    let mut columns = |range: std::ops::Range<usize>| Pinned {
         header: row(0, range.clone()).into_any_element(),
         rows: v_flex()
             .children(rows.clone().skip(1).map(|at| row(at, range.clone())))
@@ -772,7 +701,7 @@ pub(super) fn draw(
                 .min_w_0()
                 .pl(TABLE_GAP)
                 .child(super::super::scroll::sideways(
-                    id,
+                    draw.part(super::Part::Table(at)),
                     v_flex().pb(lane).child(columns(1..count)),
                 )),
         );

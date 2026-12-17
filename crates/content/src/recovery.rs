@@ -14,6 +14,8 @@ pub mod key {
     pub const CAMPAIGN_ADD: &str = "campaign-add";
     pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
+    pub const JOURNEY_LENGTHS: &str = "journey-lengths";
+    pub const LIBRARY_FORMS: &str = "library-forms";
     pub const LIBRARY_SOURCE: &str = "library-source/";
     pub const LOOKUP_NPC: &str = "lookup-npc";
     pub const LOOKUP_READER: &str = "lookup-reader";
@@ -22,6 +24,11 @@ pub mod key {
     pub const PARTY_CHARACTER: &str = "party/character";
     pub const RECORDING: &str = "recording";
     pub const RUN_SETTINGS: &str = "run-settings";
+    pub const SCREEN_SETTINGS: &str = "screen-settings";
+    pub const ENTRY_NAMES: &str = "entry-names";
+    pub const SLASH_NPCS: &str = "slash-npcs";
+    pub const TRACKER_CHOICES: &str = "tracker-choices";
+    pub const WORLD_THREADS: &str = "world-threads";
     pub const SESSION_FOLDER: &str = "session-folder";
     pub const SESSION_FORM: &str = "session-form";
     pub const SESSION_NOTE: &str = "session-note";
@@ -63,23 +70,24 @@ impl Kind {
     pub const CAMPAIGN_IMPORT: Self = Self(Cow::Borrowed("campaign-import"));
     pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
     pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
-    pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed("journey-lengths"));
+    pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed(key::JOURNEY_LENGTHS));
     pub const LIBRARY_COPY: Self = Self(Cow::Borrowed("library-copy"));
-    pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed("library-forms"));
+    pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed(key::LIBRARY_FORMS));
     pub const LOOT: Self = Self(Cow::Borrowed("loot"));
     pub const PACKAGE_REVIEW: Self = Self(Cow::Borrowed("package-review"));
     pub const PARTY_SHEET_EDITS: Self = Self(Cow::Borrowed("party/sheet-edits"));
-    pub const SCREEN_SETTINGS: Self = Self(Cow::Borrowed("screen-settings"));
+    pub const SCREEN_SETTINGS: Self = Self(Cow::Borrowed(key::SCREEN_SETTINGS));
     pub const CANVAS: Self = Self(Cow::Borrowed("canvas"));
-    pub const SLASH_NPCS: Self = Self(Cow::Borrowed("slash-npcs"));
-    pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed("tracker-choices"));
+    pub const ENTRY_NAMES: Self = Self(Cow::Borrowed(key::ENTRY_NAMES));
+    pub const SLASH_NPCS: Self = Self(Cow::Borrowed(key::SLASH_NPCS));
+    pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed(key::TRACKER_CHOICES));
     pub const WORLD_ANSWER: Self = Self(Cow::Borrowed("world-answer"));
     pub const WORLD_ANSWERS_KEPT: Self = Self(Cow::Borrowed("world-answers-kept"));
     pub const WORLD_NEW: Self = Self(Cow::Borrowed("world-new"));
     pub const WORLD_NEW_KEPT: Self = Self(Cow::Borrowed("world-new-kept"));
     pub const WORLD_NEW_PLACE: Self = Self(Cow::Borrowed("world-new-place"));
     pub const WORLD_RENAMES: Self = Self(Cow::Borrowed("world-renames"));
-    pub const WORLD_THREADS: Self = Self(Cow::Borrowed("world-threads"));
+    pub const WORLD_THREADS: Self = Self(Cow::Borrowed(key::WORLD_THREADS));
 
     pub fn details(id: Uuid) -> Self {
         Self(format!("{}{id}", key::CAMPAIGN_DETAILS).into())

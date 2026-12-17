@@ -131,7 +131,7 @@ pub enum Recorder {
     Looking,
     /// No recorder is installed.
     None(String),
-    /// Found: its words, and the inputs when it can choose one.
+    /// Show the chooser also when a saved input needs to be cleared.
     Found {
         help: String,
         inputs: Option<Vec<(Option<String>, String)>>,
@@ -241,6 +241,27 @@ pub struct ServiceChoice {
     preset: Option<&'static Preset>,
 }
 
+/// A destination edit never carries a key. The original editor and edit count
+/// identify the paste whose loss the DM agreed to.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ServiceEdit {
+    Provider(ServiceChoice),
+    Field(Setting, String),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChangeService {
+    input: KeyInput,
+    edits: u64,
+    change: ServiceEdit,
+}
+
+impl ChangeService {
+    pub fn slot(&self) -> KeySlot {
+        self.input.slot
+    }
+}
+
 impl ServiceChoice {
     fn presets(slot: KeySlot) -> &'static [Preset] {
         match slot {
@@ -279,14 +300,19 @@ impl ProcessingSettings {
                 Recorder::None(SettingsFault::NoRecorder.cause().as_str().to_owned())
             }
             Some(Probe {
-                tool: Some(tool),
-                inputs,
-            }) => Recorder::Found {
-                help: format!(
+                tool: Some(tool), ..
+            }) => {
+                let mut help = format!(
                     "Records with {} as 16 kHz mono WAV. Audio goes to Recordings in the session folder.",
                     tool.name()
-                ),
-                inputs: tool.can_choose_input().then(|| {
+                );
+                let choose = tool.can_choose_input();
+                let repair = self.input().is_some() || self.chosen_input().is_some();
+                if !choose && repair {
+                    help.push_str(" This recorder uses only the system default. Choose System default and save settings to use it.");
+                }
+                let inputs = (choose || repair).then(|| {
+                    let inputs = self.available_inputs();
                     let mut choices = vec![(None, "System default".to_owned())];
                     choices.extend(
                         inputs
@@ -299,12 +325,13 @@ impl ProcessingSettings {
                         .clone()
                         .filter(|name| !inputs.iter().any(|input| input.name == *name))
                     {
-                        let words = format!("{name} (not found now)");
+                        let words = format!("{name} (unavailable)");
                         choices.push((Some(name), words));
                     }
                     choices
-                }),
-            },
+                });
+                Recorder::Found { help, inputs }
+            }
         }
     }
 
@@ -332,6 +359,47 @@ impl ProcessingSettings {
         self.edit(|draft| draft.input = input);
     }
 
+    /// Only an explicit confirmation can replace a destination with an unsaved key.
+    pub fn edit_service(&mut self, change: ServiceEdit) -> Option<ChangeService> {
+        let slot = match &change {
+            ServiceEdit::Provider(choice) if *choice != self.selected_service(choice.slot) => {
+                Some(choice.slot)
+            }
+            ServiceEdit::Field(setting, words) if words != self.setting(*setting) => {
+                match setting {
+                    Setting::SpeechUrl => Some(KeySlot::Speech),
+                    Setting::LlmUrl => Some(KeySlot::Llm),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(slot) = slot.filter(|&slot| self.key(slot).pasted()) {
+            return Some(ChangeService {
+                input: self.key_input(slot),
+                edits: self.key(slot).edits,
+                change,
+            });
+        }
+        self.apply_service(change);
+        None
+    }
+
+    pub fn confirm_service(&mut self, pending: ChangeService) {
+        if self.key_input(pending.slot()) == pending.input
+            && self.key(pending.slot()).edits == pending.edits
+        {
+            self.apply_service(pending.change);
+        }
+    }
+
+    fn apply_service(&mut self, change: ServiceEdit) {
+        match change {
+            ServiceEdit::Provider(choice) => self.select_service(choice),
+            ServiceEdit::Field(setting, words) => self.apply_setting(setting, &words),
+        }
+    }
+
     pub fn selected_service(&self, slot: KeySlot) -> ServiceChoice {
         let (provider, address) = self.draft.service(slot);
         let preset = ServiceChoice::presets(slot)
@@ -349,7 +417,7 @@ impl ProcessingSettings {
     }
 
     /// Preserve only non-secret settings while trying other services.
-    pub fn select_service(&mut self, chosen: ServiceChoice) {
+    fn select_service(&mut self, chosen: ServiceChoice) {
         let slot = chosen.slot;
         let current = self.selected_service(slot);
         if chosen == current {
@@ -411,7 +479,12 @@ impl ProcessingSettings {
     }
 
     /// An edit of a text setting changes the draft.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_setting(&mut self, setting: Setting, words: &str) {
+        self.apply_setting(setting, words);
+    }
+
+    fn apply_setting(&mut self, setting: Setting, words: &str) {
         self.edit(|draft| {
             *match setting {
                 Setting::SpeechUrl => &mut draft.speech_url,
@@ -620,7 +693,7 @@ impl ProcessingSettings {
         self.saved = config.clone();
         self.choices.clear();
         self.clear_focus();
-        self.draft = config;
+        self.swap_draft(config);
         self.just_saved = true;
         self.discards.owner_changed(&RecordingForm);
         for slot in [KeySlot::Speech, KeySlot::Llm] {
@@ -648,7 +721,7 @@ impl ProcessingSettings {
 
     /// Discard only the form edits. Neither temporary nor saved keys belong to Undo.
     pub fn discard_settings(&mut self) {
-        let draft = std::mem::replace(&mut self.draft, self.saved.clone());
+        let draft = self.swap_draft(self.saved.clone());
         self.choices.clear();
         self.speech_key.clear();
         self.llm_key.clear();

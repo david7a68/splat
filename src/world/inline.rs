@@ -276,10 +276,11 @@ impl Reader {
         self.inline.focus = first;
     }
 
-    pub fn set_field_text(&mut self, field: InlineField, words: &str) {
+    pub fn set_field_text(&mut self, campaign: Uuid, field: InlineField, words: &str) {
         if let Some(id) = self.showing
             && self.inline.edit(id, field, words, Instant::now())
         {
+            self.end(Slot::Discarded(campaign, id));
             self.end_field_reload(id);
         }
     }

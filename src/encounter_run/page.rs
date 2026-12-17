@@ -10,6 +10,8 @@ pub struct RunPage {
     /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
     keyboard_row: Option<String>,
     pub focus: Option<FocusTarget>,
+    /// The first press on Next turn must start a new click sequence after Start.
+    pub started_by_click: bool,
     selected: usize,
     /// More targets for one amount, beside the selected row. Never saved.
     also: BTreeSet<usize>,
@@ -37,6 +39,7 @@ pub struct RunPage {
     wants_sign_in: bool,
     wants_packages: bool,
     wants_new_group: bool,
+    pub group_search: String,
     wants_group_editor: Option<String>,
     /// Whether the panel beside the run is Notes, where words typed in Amount belong.
     notes_open: bool,
@@ -67,6 +70,8 @@ impl RunPage {
             wants_sign_in: false,
             wants_packages: false,
             wants_new_group: false,
+            started_by_click: false,
+            group_search: String::new(),
             wants_group_editor: None,
             notes_open: false,
             sheet_page: 0,
@@ -179,7 +184,8 @@ impl RunPage {
     pub fn request_sign_in(&mut self) {
         self.wants_sign_in = true;
     }
-    pub fn request_new_group(&mut self) {
+    pub fn request_new_group(&mut self, name: String) {
+        self.group_search = name;
         self.wants_new_group = true;
     }
     pub(super) fn request_packages(&mut self) {
@@ -198,9 +204,9 @@ impl RunPage {
     pub fn take_unend(&mut self) -> Option<Unend> {
         self.wants_unend.take()
     }
-    pub fn take_group_requests(&mut self) -> (bool, bool, Option<String>) {
+    pub fn take_group_requests(&mut self) -> (Option<String>, bool, Option<String>) {
         (
-            std::mem::take(&mut self.wants_new_group),
+            std::mem::take(&mut self.wants_new_group).then(|| self.group_search.clone()),
             std::mem::take(&mut self.wants_packages),
             self.wants_group_editor.take(),
         )
@@ -269,25 +275,9 @@ impl RunPage {
             self.halved.remove(&row);
         }
     }
-    /// A manual target can join or leave independently of a save.
-    pub(super) fn toggle_target(&mut self, index: usize) {
-        if index == self.selected {
-            if let Some(next) = self.also.pop_first() {
-                self.selected = next;
-            }
-            self.halved.remove(&index);
-        } else if !self.also.remove(&index) {
-            self.also.insert(index);
-        } else {
-            self.halved.remove(&index);
-        }
-        // A lone manual target has no half to choose.
-        if self.also.is_empty() {
-            self.halved.clear();
-        }
-    }
-    /// A save keeps its last target, including a half earned on the roll.
-    pub(super) fn remove_save_target(&mut self, row: usize) -> bool {
+    /// Manual and rolled shares belong to the row. Removing another target
+    /// never changes them, even when only one target remains.
+    pub(super) fn remove_target(&mut self, row: usize) -> bool {
         if self.selected == row {
             let Some(next) = self.also.pop_first() else {
                 return false;
@@ -414,7 +404,7 @@ mod tests {
         page.request_sign_in();
         page.request_lookup(file.clone());
         page.request_unend(Unend::Undo);
-        page.request_new_group();
+        page.request_new_group("Reserves".into());
         page.request_packages();
         page.request_group_editor("Wave".into());
         page.scroll();
@@ -440,7 +430,11 @@ mod tests {
                     first.then(|| file.clone()),
                     first.then_some(Unend::Undo),
                     first,
-                    (first, first, first.then(|| "Wave".into())),
+                    (
+                        first.then(|| "Reserves".into()),
+                        first,
+                        first.then(|| "Wave".into())
+                    ),
                     first,
                     first.then_some(&FocusTarget::Side)
                 ),
@@ -530,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn page_moves_distinguish_a_save_from_manual_targets() {
+    fn page_moves_keep_each_surviving_target_and_share() {
         let mut page = RunPage::new(&Phase::Setup);
         page.point_keyboard(Some("hero".into()));
         page.select_row(3);
@@ -558,7 +552,7 @@ mod tests {
             let mut half = also.clone();
             half.insert(3);
             page.restore_targets(3, also, half);
-            let removed = page.remove_save_target(remove);
+            let removed = page.remove_target(remove);
             assert_eq!(
                 (removed, targets(&page)),
                 (changed, (selected, [].into(), [selected].into())),
@@ -566,20 +560,19 @@ mod tests {
             );
         }
         page.restore_targets(3, [1, 2].into(), [1, 2, 3].into());
-        page.toggle_target(3);
+        page.remove_target(3);
         assert_eq!(
             (page.selected(), page.also().clone()),
             (1, [2].into()),
             "a toggle promotes the smallest extra target"
         );
-        page.toggle_target(2);
+        page.remove_target(2);
         assert_eq!(
             targets(&page),
-            (1, [].into(), [].into()),
+            (1, [].into(), [1].into()),
             "manual lone target"
         );
-        page.toggle_target(2);
-        page.mark_half(1, true);
+        page.add_target(2);
         page.mark_half(1, false);
         assert_eq!(
             targets(&page),

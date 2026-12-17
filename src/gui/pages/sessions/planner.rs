@@ -313,6 +313,13 @@ pub(super) fn jump_to_heading(
     let Some(editor) = super::note::handle(root, view) else {
         return;
     };
+    if view != super::NoteView::Panel
+        && let Some(id) = root.app.sessions.gv_selected()
+    {
+        let state = &mut root.pages.sessions.planner;
+        state.chosen = Some(state.outline(id, &s).scene(at));
+        state.error = None;
+    }
     root.app.sessions.gv_cancel_note_jump();
     editor.follow(&s, window, cx);
     let heading = &headings.as_slice()[at];
@@ -335,9 +342,6 @@ fn choose(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let state = &mut root.pages.sessions.planner;
-    state.chosen = Some(model.scene(at));
-    state.error = None;
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }
@@ -501,16 +505,21 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             .density(Density::Read)
             .hint("Turn the unfinished scene at the cursor into a linked World note")
             .on_click(cx.listener(move |root, _, window, cx| {
-                let opened = super::note::page_editor(root).is_some_and(|note| {
-                    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
-                        return false;
-                    };
-                    s.revision == base
-                        && sessions::thread_at(&h, note.caret(cx))
-                            .is_some_and(|range| note.story_title(&s.words, range, window, cx))
-                });
-                root.pages.sessions.planner.error =
-                    (!opened).then(|| "Put the cursor on an unfinished scene first.".to_owned());
+                let mut open = || {
+                    let missing = sessions::StoryTask::NO_TASK;
+                    let note = super::note::page_editor(root).ok_or(missing)?;
+                    let (s, h) = root
+                        .app
+                        .sessions
+                        .gv_note_headings()
+                        .filter(|(s, _)| s.revision == base)
+                        .ok_or(missing)?;
+                    let task = sessions::StoryTask::at(&h, note.caret(cx))?;
+                    note.story_title(&s.words, task, window, cx)
+                        .then_some(())
+                        .ok_or(missing)
+                };
+                root.pages.sessions.planner.error = open().err().map(str::to_owned);
                 cx.notify();
             })),
     );
@@ -756,13 +765,8 @@ fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
     let blocked = sessions.resume_blocked(offer.session);
     let shown = offer.clone();
     let prompt = kit::h_flex()
-        .pl(L)
         .gap(S)
-        .child(
-            kit::text::one_line(Type::Body, colors().text, words)
-                .min_w_0()
-                .flex_1(),
-        )
+        .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0())
         .child(
             kit::Button::secondary("resume-session", "Resume session")
                 .density(Density::Read)
@@ -841,6 +845,8 @@ pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
 
 /// The reader keeps the whole source so Markdown references outside the section resolve.
 pub(crate) struct LiveSection {
+    pub(crate) label: String,
+    pub(crate) revision: BodyRevision,
     pub(crate) scene: Scene,
     pub(crate) words: Arc<str>,
     pub(crate) body: std::ops::Range<usize>,
@@ -859,12 +865,17 @@ pub(crate) fn live_section(
     })?;
     let body = model.headings.as_slice()[at].lines.end..model.headings.section_end(at);
     let reminder = root.app.lookup.index().and_then(|index| {
-        root.pages
-            .world
-            .scene
-            .live(&index, model.revision, at, model.section(at), cx)
+        root.pages.world.scene.live(
+            &index,
+            model.revision,
+            model.scene(at),
+            model.section(at),
+            cx,
+        )
     });
     Ok(LiveSection {
+        label: model.label(at),
+        revision: model.revision,
         scene: model.scene(at),
         words: model.words.clone(),
         body,

@@ -7,7 +7,7 @@ use splat_content_ui::{
         spells::{caster, groups, line, ordered_actions, references},
         view::Links,
     },
-    lookup::ContentIndex,
+    lookup::{ContentIndex, Folder, Origin, entry_origin},
     rolls::{Chip, tile_words},
 };
 use std::{
@@ -34,12 +34,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         json!({ "label": chip.label, "numbers": numbers, "facts": facts })
     };
     let mut written = 0;
-    for item in index
+    // The --owner filter takes the package name, without a display-only folder.
+    let names: std::collections::HashMap<_, _> =
+        modules.iter().map(|m| (m.id, m.name.as_str())).collect();
+    for (at, item) in index
         .items
         .iter()
-        .filter(|item| item.entry.kind == "creature")
+        .enumerate()
+        .filter(|(_, item)| item.entry.kind == "creature")
     {
         let entry = &item.entry;
+        let owner = match index.folder_of(at) {
+            Folder::Package(id) => names.get(&id).copied(),
+            Folder::Builtin | Folder::Campaign => None,
+        }
+        .filter(|_| entry_origin(Some(entry), false) == Origin::Book)
+        .unwrap_or(&item.owner);
         let references = references(entry, &index);
         let groups: Vec<_> = groups(&entry.body)
             .into_iter()
@@ -82,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "name": entry.name,
             "key": entry.key,
             "path": entry.path,
-            "owner": item.owner,
+            "owner": owner,
             "actions": ordered_actions(entry, None).iter().map(&tile).collect::<Vec<_>>(),
             "spellcasting": groups,
             "run_order": ordered_actions(entry, Some(&index))
@@ -91,7 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Vec<_>>(),
             "references": references
                 .iter()
-                .map(|found| found.as_ref().map(|(_, name)| name.clone()))
+                .map(|found| found.as_ref().ok().map(|(_, name)| name.clone()))
                 .collect::<Vec<_>>(),
             "body": entry.body,
         });

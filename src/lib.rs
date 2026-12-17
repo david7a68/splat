@@ -30,7 +30,7 @@ pub mod auth {
 }
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::campaigns;
-mod canvas;
+use splat_content_ui::canvas;
 #[cfg(test)]
 use splat_party::combat_sync;
 mod commands;
@@ -172,6 +172,7 @@ struct Splat {
     library: library::Library,
     campaign_content: campaign_content::CampaignContent,
     copy_dialog: Option<copy_dialog::CopyDialog>,
+    copy_drafts: copy_dialog::CopyDrafts,
     settings: settings::Settings,
     campaigns: campaigns::Campaigns,
     dndbeyond: dndbeyond::DndBeyond,
@@ -232,6 +233,7 @@ impl Default for Splat {
             library: library::Library::default(),
             campaign_content: Default::default(),
             copy_dialog: None,
+            copy_drafts: Default::default(),
             settings: Default::default(),
             campaigns: Default::default(),
             dndbeyond: Default::default(),
@@ -549,7 +551,7 @@ impl Splat {
             windows: Default::default(),
             // With a run open, the page it began on: Close fight goes back there after a restart.
             page: Some(
-                if self.page == Page::Run {
+                if self.encounters.has_run() {
                     self.run_origin
                 } else {
                     self.page
@@ -694,9 +696,9 @@ impl Splat {
         self.encounters.carry = carry;
     }
 
-    /// The page the rail marks.
-    fn visible_page(&self) -> Option<Page> {
-        Some(self.page)
+    /// During campaign setup the rail still names the page, but its data and keys are absent.
+    fn content_page(&self) -> Option<Page> {
+        (!self.page.needs_campaign() || self.campaigns.active_id().is_some()).then_some(self.page)
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
@@ -803,8 +805,10 @@ impl Splat {
         }
         // A field due on the frame that starts play must see the new session.
         let played = self.sessions.current_link();
+        let played_id = self.sessions.gv_played();
         for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
             reader.played.clone_from(&played);
+            reader.played_id = played_id;
         }
         // Keep the same explicit clock control as the body editor in tests.
         // A field continues to save while its reader shows another note.
@@ -1010,7 +1014,7 @@ impl Splat {
         };
         self.encounters
             .start_fight_with(fight, &campaign, self.campaigns.modules());
-        if !self.encounters.go_to_run {
+        if self.encounters.go_to_run.is_none() {
             self.page = Page::Encounters;
         }
     }
@@ -1030,12 +1034,13 @@ impl Splat {
     /// `Add to Timeline` after a tracker act: a second act, a Major event with the act's label
     /// and its line in the session being played, with the Timeline's own `Undo add`.
     fn add_tracker_act_to_timeline(&mut self) {
-        if let Some((entry, title)) = self.trackers.wants_timeline.take() {
+        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take() {
             let event = self
                 .timeline
                 .add(timeline::Kind::Event, self.trackers.played);
             if let Some(added) = self.timeline.event_mut(&event) {
                 added.title = title.clone();
+                added.notes = notes;
             }
             // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
             self.trackers.added =
@@ -1180,10 +1185,10 @@ impl Splat {
             && run.page.hide_panel()
         {
             // The requested card needs its space back. Keep a reference beside
-            // the card when both fit. Lookup retains its entry for reopening.
+            // the card when both fit. Preserve the reference and its reading room.
             self.sessions.notes_open = false;
             self.notes_gave_way = false;
-            self.lookup.close();
+            self.lookup.make_room_for_run();
         }
     }
 
@@ -1253,9 +1258,6 @@ impl Splat {
             self.library.edit_copy(entry.id);
             self.page = Page::Library;
         }
-        if let Some(id) = dialog.add_to_draft.take() {
-            self.encounters.add_copy_to_draft(id, dialog.name().trim());
-        }
         if let Some((made, name, destination)) = dialog.made.take() {
             self.library.copy_made(made, name, destination);
         }
@@ -1266,14 +1268,7 @@ impl Splat {
             self.lookup.refresh();
         }
         if !open {
-            if let Some(file) = self
-                .recovery
-                .campaign
-                .as_mut()
-                .or(self.recovery.global.as_mut())
-            {
-                dialog.dismiss(&mut file.drafts);
-            }
+            self.copy_drafts.pause(dialog);
             self.copy_dialog = None;
         }
     }
@@ -1313,20 +1308,8 @@ impl Splat {
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
         {
-            match self
-                .campaigns
-                .choose_in_campaign(campaign.id, package, Some(entry))
-            {
-                Ok(_) => {
-                    self.library
-                        .refresh_destination(&campaign.path, ctx, &self.campaigns);
-                    self.campaign_content.refresh_destination(&campaign.path);
-                    self.lookup.refresh();
-                }
-                Err(error) => {
-                    self.library.report_error(error);
-                }
-            }
+            self.encounters
+                .choose_entry(ctx, &campaign, &self.campaigns, package, entry);
         }
         if let Some(root) = self
             .campaign_content
@@ -1550,15 +1533,18 @@ impl Splat {
             }
             // Give the answer to the plan or tile that asked to open the fight.
             if asked && asker.is_none() && self.page == Page::Sessions {
-                let why = (!self.encounters.go_to_run)
+                let why = self
+                    .encounters
+                    .go_to_run
+                    .is_none()
                     .then(|| self.encounters.take_refusal())
                     .flatten();
-                if !self.encounters.go_to_run && why.is_none() {
+                if self.encounters.go_to_run.is_none() && why.is_none() {
                     // Whole run opened the read-only record in History.
                     self.page = Page::Encounters;
                 }
                 self.sessions.plan_fight_answer(why);
-            } else if asked && !self.encounters.go_to_run {
+            } else if asked && self.encounters.go_to_run.is_none() {
                 match asker {
                     Some(key) => {
                         let words = screen::FreeWords::of(
@@ -1616,11 +1602,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_destination(&to);
         }
-        if std::mem::take(&mut self.encounters.go_to_run) {
-            if std::mem::take(&mut self.encounters.run_from_session) {
-                self.run_origin = Page::Sessions;
-            } else if self.page != Page::Run {
-                self.run_origin = self.page;
+        if let Some(entry) = self.encounters.go_to_run.take() {
+            match entry {
+                encounters::RunEntry::FromSession => self.run_origin = Page::Sessions,
+                encounters::RunEntry::Open if self.page != Page::Run => self.run_origin = self.page,
+                _ => {}
             }
             self.page = Page::Run;
         }
@@ -1652,8 +1638,8 @@ impl Splat {
                 let _ = self.encounters.open_group_in_plan(&path, campaign);
                 self.page = Page::Encounters;
             }
-            if new_group {
-                let _ = self.encounters.new_group_in_plan();
+            if let Some(name) = new_group {
+                self.encounters.new_group_from_run(&name);
                 self.page = Page::Encounters;
             }
         }
@@ -1697,24 +1683,30 @@ impl Splat {
             self.timeline.open(None);
         }
         if let Some(source) = self.library.copy.take() {
-            let mut dialog = copy_dialog::CopyDialog::new(source, &self.campaigns, ctx);
-            if let Some(package) = self.library.copy_to_package.take() {
-                dialog.prefer_package(package);
-            }
-            self.copy_dialog = Some(dialog);
+            self.copy_dialog = Some(self.copy_drafts.open(
+                source,
+                self.library.copy_to_package.take(),
+                &self.campaigns,
+                ctx,
+            ));
         }
         match self.lookup.open_written.take() {
-            Some(lookup::WrittenIn::Session(id)) => {
+            Some((lookup::WrittenIn::Session(id), excerpt)) => {
                 self.sessions.open(id);
+                if let Some(excerpt) = excerpt {
+                    self.sessions.gv_show_excerpt(id, &excerpt);
+                } else {
+                    self.sessions.gv_show_match(id, self.lookup.query());
+                }
                 self.page = Page::Sessions;
             }
-            Some(lookup::WrittenIn::Event(id)) => {
+            Some((lookup::WrittenIn::Event(id), _)) => {
                 self.timeline_page.reveal(&id, &self.timeline);
                 self.page = Page::Timeline;
             }
             None => {}
         }
-        if let Some(entry) = self.lookup.open_in_library.take() {
+        if let Some((entry, file)) = self.lookup.open_in_library.take() {
             // Lookup offers this for typed World notes and plain ones alike.
             if (entry.kind == "world" || entry.kind == world::NOTE_KIND)
                 && let Some(campaign) = self.campaigns.active_campaign()
@@ -1727,14 +1719,8 @@ impl Splat {
                 self.page = Page::World;
             } else if !self.library.dirty() {
                 self.page = Page::Library;
-                let file = self.lookup.index().and_then(|index| {
-                    let lookup::panel_view::Showing::Entry(at) = self.lookup.showing() else {
-                        return None;
-                    };
-                    index.entry_file(at)
-                });
                 self.library
-                    .read_from_lookup(file, &entry, self.campaigns.active_id());
+                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id());
                 self.lookup.close();
             }
         }
@@ -1840,8 +1826,6 @@ impl Splat {
         let open = self.campaigns.active_campaign();
         self.timeline.run_open = self.encounters.has_run();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
-        self.sessions
-            .expire_event_link_undo(self.page == Page::Timeline, &self.timeline);
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

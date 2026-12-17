@@ -413,7 +413,7 @@ impl TextField {
         self
     }
 
-    /// Faint words while the field is empty. Set it once: the field keeps its first placeholder.
+    /// Faint words while the field is empty. A new hint preserves typing history.
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
         self
@@ -542,7 +542,12 @@ impl RenderOnce for TextField {
             state.follow(&value, on_change, false, window, cx)
         });
         let input = state.read(cx).input.clone();
-        input.update(cx, |input, cx| input.set_disabled(self.disabled, cx));
+        input.update(cx, |input, cx| {
+            input.set_disabled(self.disabled, cx);
+            if input.presentation().placeholder() != &self.placeholder {
+                input.set_placeholder(self.placeholder.clone(), window, cx);
+            }
+        });
         match self.focus {
             Some(FocusAt::End) => input.update(cx, |input, cx| input.focus(window, cx)),
             Some(FocusAt::All) => {
@@ -719,6 +724,14 @@ impl RenderOnce for TextField {
         let keyboard = input.read(cx).focus_handle(cx);
         let frame =
             super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));
+        // Read the placeholder of the drawn control, independently of keyboard focus.
+        #[cfg(test)]
+        let frame = if value.is_empty() && !self.placeholder.is_empty() {
+            let hint = input.read(cx).presentation().placeholder().clone();
+            target(frame, format!("Hint for {name}: {hint}"))
+        } else {
+            frame
+        };
         let frame = target(target(frame, name), element_name(&self.id));
         let Some((caption, suggestions, exact)) = self.suggestions else {
             return frame.into_any_element();
@@ -744,9 +757,9 @@ impl RenderOnce for TextField {
             let mut names = suggestions.into_iter();
             if let Some(first) = names.next() {
                 heading = heading.child(
-                    super::Button::quiet(
+                    super::Button::secondary(
                         ElementId::NamedChild(id.clone(), "first".into()),
-                        first.clone(),
+                        format!("Use {first}"),
                     )
                     .density(density)
                     .fit()

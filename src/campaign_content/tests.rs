@@ -123,8 +123,18 @@ fn iter8_e_campaign_deleted_manifest_action_does_not_guess_a_filename() {
         empty.toggle_package(active.id, module.id, false);
         assert!(!row(&empty).checked);
         fs::remove_file(module.path.join(filename)).unwrap();
+        let malformed = temp.path().join("unreadable");
+        let bad = crate::library::create_module(&malformed, "Test", "malformed").unwrap();
+        campaigns.register_module(bad.clone()).unwrap();
+        fs::write(
+            malformed.join("Package.md"),
+            "---\nsplat_schema: 2\nsplat_id: [\n---\n",
+        )
+        .unwrap();
+        let missing = module.id;
+        let invalid = bad.id;
         let content = CampaignContent {
-            snapshot: Some(load_snapshot(&active, &[module]).1.unwrap()),
+            snapshot: Some(load_snapshot(&active, &[module, bad]).1.unwrap()),
             ..Default::default()
         };
         // Round 26 FD1: the page's footer says the warnings; the package list's rows follow.
@@ -133,6 +143,15 @@ fn iter8_e_campaign_deleted_manifest_action_does_not_guess_a_filename() {
         content.package_messages(&mut messages, &campaigns, &unavailable);
         let lines = messages.into_plain();
         let rows = content.package_rows(&campaigns);
+        let mark = |id| rows.iter().find(|row| row.id == id).unwrap().mark;
+        assert_eq!(
+            mark(missing),
+            Some((design::Tone::Warning, "Manifest deleted"))
+        );
+        assert_eq!(
+            mark(invalid),
+            Some((design::Tone::Error, "Manifest cannot be read"))
+        );
         let rendered = lines
             .iter()
             .flat_map(|line| {
@@ -349,6 +368,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let Some(view::Review::List { rows: current, .. }) = content.review() else {
         panic!("the new check is ready");
     };
+    content.select_changes(&rows, false);
     content.toggle_change(&rows, 0);
     content.toggle_change(&current, 1);
     assert!(
@@ -356,6 +376,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
         "only current, available rows can change"
     );
     content.toggle_change(&current, 0);
+    content.select_changes(&current, true);
     finished(&mut content, Checked::review(Err("Check failed".into())));
     assert!(content.review().is_none() && content.review_detail().is_none());
     content.recover(&mut drafts);
@@ -508,14 +529,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let load = || {
         let mut content = page();
         let bar = content.save_bar().expect("a save row");
-        let required = content
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .closure
-            .1
-            .required
-            .clone();
+        let required = content.snapshot.as_ref().unwrap().closure.required.clone();
         (content.repairs.len(), bar, required)
     };
     let note = |name: &str, fields: &str| {
@@ -731,16 +745,15 @@ fn closure_follows_a_selection_change() {
     let frame = |content: &mut CampaignContent| {
         let _ = content.save_bar();
     };
-    let kept = |content: &CampaignContent| content.snapshot.as_ref().unwrap().closure.0.as_ptr();
-    let before = kept(&content);
+    let before = view::CATALOGUE_READ.get();
     frame(&mut content);
     assert_eq!(
-        kept(&content),
+        view::CATALOGUE_READ.get(),
         before,
         "the same selections keep the closure"
     );
     let direct =
-        |content: &CampaignContent| content.snapshot.as_ref().unwrap().closure.1.direct.len();
+        |content: &CampaignContent| content.snapshot.as_ref().unwrap().closure.direct.len();
     assert!(
         direct(&content) > 0,
         "a new campaign uses the built-in package"
@@ -758,7 +771,7 @@ fn closure_follows_a_selection_change() {
     let model = catalogue.modules[0]
         .entries
         .iter()
-        .find(|id| catalogue.selectable(**id))
+        .find(|id| catalogue.selectable(**id) && matches!(splat::content::required_references(&catalogue.entries[id].entry), splat::content::Requirements::Known(refs) if refs.is_empty()))
         .map(|id| catalogue.entries[id].clone())
         .expect("an entry to copy");
     let names_read = || view::NAMES_READ.get();
@@ -791,18 +804,35 @@ fn closure_follows_a_selection_change() {
         // A reload: the snapshot, and its index of each package, made once in the load.
         content.snapshot = Some(Snapshot::new(document.into_inner(), catalogue));
         content.module = Some(package);
+        let independent = Uuid::from_u128(1 << 100);
+        let reads = view::CATALOGUE_READ.get();
+        for checked in [true, false] {
+            content.toggle_entry(package, independent, checked);
+            frame(&mut content);
+            assert_eq!(
+                (
+                    direct(&content),
+                    content.entry_row(independent).unwrap().checked
+                ),
+                (usize::from(checked), checked)
+            );
+        }
+        assert_eq!(
+            view::CATALOGUE_READ.get() - reads,
+            2,
+            "one visit per independent choice at {size}"
+        );
         // Every entry of the package is needed by the campaign's entries: "Find a needed entry"
         // reads the needed names' index, made with the closure (`Snapshot::close`).
         let snapshot = content.snapshot.as_mut().unwrap();
-        let mut closure = std::mem::take(&mut snapshot.closure.1);
+        let mut closure = std::mem::take(&mut snapshot.closure);
         for id in &snapshot.catalogue.modules[0].entries {
             closure
                 .required
                 .insert(*id, ["Harbour Watch".to_owned()].into());
         }
-        let selections = snapshot.closure.0.clone();
         tested();
-        snapshot.close(selections, closure);
+        snapshot.close(closure);
         assert_eq!(
             tested(),
             size as usize + 3,
@@ -814,7 +844,11 @@ fn closure_follows_a_selection_change() {
             assert_eq!(content.package_view().unwrap().count, size as usize + 3);
             assert_eq!(
                 content.context(),
-                design::count(size as usize + 3, "entry available", "entries available")
+                design::count(
+                    size as usize + 3,
+                    "package entry available",
+                    "package entries available"
+                )
             );
         }
         assert_eq!(
@@ -835,7 +869,6 @@ fn closure_follows_a_selection_change() {
             let snapshot = content.snapshot.as_ref().unwrap();
             let mut every: Vec<&str> = snapshot
                 .closure
-                .1
                 .required
                 .keys()
                 .map(|id| snapshot.catalogue.entries[id].entry.name.as_str())

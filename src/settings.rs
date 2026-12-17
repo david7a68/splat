@@ -92,7 +92,7 @@ impl Default for Settings {
             generation: 0,
             account_epoch: 0,
             initialized: false,
-            remember: true,
+            remember: false,
             error: None,
             warning: None,
             saved_session: false,

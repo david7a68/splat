@@ -166,9 +166,17 @@ fn run_rolls() {
     shell.press("enter escape");
     assert!(shell.read_run(|run| run.armed().is_none()));
     shell.click(ATTACKER);
-    // Bite armed with advantage by a Shift+click on its tile (a tile has no mode menu yet:
-    // docs/design-system.md, Known gaps).
     let bite = shell.target_starting("Bite");
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("run-rolls__04-source-modes__1200x800");
+    shell.click("Roll with advantage");
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| a.mode)),
+        Some(crate::rolls::Mode::Advantage),
+        "the source menu arms the attack"
+    );
+    shell.press("escape");
     let tile = shell.bounds(&bite).expect("the Bite tile");
     shell.click_at_with(
         tile.center(),
@@ -261,6 +269,29 @@ fn run_rolls() {
         assert_eq!(run.page.halved(), &[target].into(), "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
+    let pending = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            (
+                run.targets(),
+                run.page.halved().clone(),
+                run.amount().to_owned(),
+                run.save_caster(),
+            )
+        })
+    };
+    let ready = pending(&mut shell);
+    shell.press("c");
+    assert_eq!(
+        shell.read_run(|run| run.page.panel()),
+        Panel::Conditions,
+        "C opens Conditions during a save"
+    );
+    shell.press("escape");
+    assert_eq!(
+        (shell.read_run(|run| run.page.panel()), pending(&mut shell)),
+        (Panel::Reference, ready),
+        "leaving Conditions keeps the outstanding save"
+    );
     shell.click("Half damage for Cinder Wolf 2");
     assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
     assert!(shell.read_run(|run| run.page.halved().is_empty()));
@@ -324,6 +355,24 @@ fn run_rolls() {
     // 10: a roll made for a player, then the row's menu offers inspiration's reroll of each die.
     select(&mut shell, HERO);
     shell.click("id:run-sheet-pages-Actions");
+    let rule = on_run(&mut shell, |run| {
+        let rule = run.inspiration;
+        run.set_inspiration(Some(splat::content::inspiration::Inspiration::Advantage));
+        rule
+    });
+    let sword = shell.target_starting("Longsword");
+    shell.right_click(&sword);
+    let choice = "Roll with inspiration (advantage)";
+    shell.expect_unclipped(choice);
+    shell.capture("run-rolls__09a-sheet-modes__1200x800");
+    shell.click(choice);
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| (a.actor, a.inspired))),
+        Some((index(&mut shell, HERO), true)),
+        "the sheet menu arms the hero with inspiration"
+    );
+    shell.click("Stop");
+    on_run(&mut shell, |run| run.set_inspiration(rule));
     shell.click_starting("Longsword");
     shell.click(ATTACKER);
     shell.click("Roll for them");
@@ -406,17 +455,24 @@ fn run_rolls() {
         );
         shell.click_at_with(at, keys);
         assert!(!shell.has_text(|words| words.contains("Escape stops.")));
-        let hint = match mode {
-            crate::rolls::Mode::Advantage => "Click a target with advantage.",
-            _ => "Click a target with disadvantage.",
+        let title = match mode {
+            crate::rolls::Mode::Advantage => "Cinder Wolf 1 · Bite · Advantage",
+            _ => "Cinder Wolf 1 · Bite · Disadvantage",
         };
-        assert!(shell.shows_text(hint));
+        assert!(shell.shows_text(title), "the mode stays with the attack");
+        assert!(shell.shows_text("Click a target."));
         shell.expect_unclipped("Stop");
         assert_eq!(
             shell.read_run(|run| run.armed().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
             "the compact Bite reads {keys:?}"
         );
+        shell.replace_in("Amount", "17");
+        assert!(
+            shell.shows_text("Enter applies Amount."),
+            "the pending step comes first"
+        );
+        shell.press("ctrl-a backspace");
         on_run(&mut shell, Run::disarm);
     }
     select(&mut shell, CASTER);
@@ -517,6 +573,17 @@ fn run_rolls() {
     shell.click("Stop");
     select(&mut shell, PLAYER);
     open_lookup(&mut shell);
+    let dagger = shell.target_starting("Dagger");
+    shell.right_click(&dagger);
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("run-rolls__09c-compact-modes__960x640");
+    shell.click("Roll with disadvantage");
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| (a.actor, a.mode))),
+        Some((index(&mut shell, PLAYER), crate::rolls::Mode::Disadvantage)),
+        "the compact menu arms the player beside Lookup"
+    );
+    shell.click("Stop");
     shell.click_starting("Dagger");
     shell.click(ATTACKER);
     shell.expect_unclipped("Roll for them");
@@ -554,7 +621,7 @@ fn save_damage_keyboard_targets() {
     let full = shell.read_run(|run| run.amount().parse::<i64>().unwrap());
     assert_eq!(
         shell.read_run(|run| run.row_badge(target)),
-        Some(format!("{full} damage"))
+        Some("Save needed".into())
     );
     shell.press("h");
     let half = full / 2;
@@ -674,8 +741,8 @@ fn save_damage_layout() {
             views.tall.2,
             views.full_4k.2
         ],
-        [false, false, false, false, false, true],
-        "only 4K also fits the Log next to the caster’s card"
+        [false, false, false, true, true, true],
+        "desktop and wider also fit the Log next to the caster’s card"
     );
 }
 
@@ -734,6 +801,10 @@ fn reader_drags(shell: &mut Shell) {
             (false, log),
             "drag on {label}"
         );
+        // The right click can now open a mode menu. Close it before selecting text.
+        if shell.has_target("Roll with advantage") {
+            shell.press("escape");
+        }
         if label == "Init +2" {
             let button = shell.bounds(&name).unwrap();
             shell.drag(
@@ -1483,8 +1554,7 @@ fn run_add_creature() {
     });
     shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
-    // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
-    // new one is a new field).
+    // The chosen Wolf's HP is the new default.
     assert!(
         shell.has_target("id:run-creature-hp-11"),
         "HP shows the Wolf’s 11: {:?}",
@@ -1512,8 +1582,14 @@ fn run_add_creature() {
     shell.type_text("wolf");
     shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
-    shell.click("New creature initiative total");
-    shell.press("ctrl-a backspace");
+    shell.click("Close Add to fight");
+    shell.press("ctrl-g");
+    shell.click("Reset to defaults");
+    assert!(
+        shell.read_run(|run| run.ad_hoc.picked.is_some() && !run.ad_hoc.has_overrides()),
+        "reset removes retained edits and keeps the new source"
+    );
+    shell.type_in("New creature count", "2");
 
     let before = count(&mut shell);
     shell.click("Add Wolf to the initiative list");
@@ -1819,11 +1895,7 @@ fn run_edge_states() {
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
-    if shell.has_target("Read all conditions") {
-        shell.click("Read all conditions");
-    } else {
-        on_run(&mut shell, Run::open_conditions_tab);
-    }
+    shell.click("Conditions for this participant");
     assert_eq!(
         shell.read_run(|run| run.page.panel()),
         Panel::Conditions,
@@ -1848,6 +1920,10 @@ fn run_edge_states() {
             .iter()
             .any(|label| crowded.contains(&label.center())),
         "Kestrel’s conditions leave her attendance visible"
+    );
+    assert!(
+        shell.shows_text("Choose Mark present from a row menu."),
+        "show how to resume the fight"
     );
     shell.capture("run-edge-states__05-all-absent__1200x800");
     shell.show_page(Page::Encounters);
@@ -1983,6 +2059,12 @@ fn run_edge_states() {
     let mut shell = Shell::small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
     shell.capture("run-edge-states__01-long-effect-text__960x640");
+    on_run(&mut shell, |run| {
+        for at in 0..run.state().participants.len() {
+            run.run_command(Command::Presence(at, false));
+        }
+    });
+    shell.capture("run-edge-states__05-all-absent__960x640");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2023,8 +2105,13 @@ fn run_effects() {
     // The counts act from their rows, as the DM's clicks do.
     shell.click(&format!("Spend one use of Legendary actions of {ATTACKER}"));
     assert!(row_text(&mut shell, ATTACKER).contains("2 of 3"));
+    shell.replace_in("Dice", "2d8");
     shell.click_through(&["Mark Fire Breath spent", "Roll 1d6. 5–6 makes it ready"]);
     assert!(row_text(&mut shell, CASTER).contains("Fire Breath"));
+    assert!(
+        shell.shows_text("Recharge d6") && shell.read_run(|run| run.dice == "2d8"),
+        "identify the counter’s die and keep Dice"
+    );
     shell.capture("run-effects__02-effects-on-rows__1200x800");
 
     // Beside Lookup: an effect added from Conditions.
@@ -2032,7 +2119,11 @@ fn run_effects() {
     open_lookup(&mut shell);
     shell.type_text("frightened");
     select(&mut shell, ISELLE);
-    effect(&mut shell, ISELLE, "Frightened 10 rounds");
+    effect(
+        &mut shell,
+        ISELLE,
+        &format!("Frightened 10 rounds, end of {CASTER}’s turn"),
+    );
     if !shell.lookup_open() {
         shell.press("ctrl-k");
     }
@@ -2053,10 +2144,30 @@ fn run_effects() {
     // panel know these effects even when the roster folds both away.
     shell.expect_unclipped("Rule: Frightened");
     shell.expect_unclipped("Wis save DC 15…");
-    assert_eq!(kit::probe::find_all("1\u{a0}more").len(), 2);
+    // Both formerly folded counts have room for the effect itself.
+    shell.expect_unclipped("Bless");
+    shell.expect_unclipped("Hold Person");
+    let clock = format!("goes down at the end of {CASTER}’s turn");
+    let before = shell.shows_text(&clock);
     shell.capture("run-effects__04-effects-in-conditions__1200x800");
     on_run(&mut shell, |run| run.page.show(Panel::Log));
     shell.capture("run-effects__05-log__1200x800");
+    let caster = index(&mut shell, CASTER);
+    on_run(&mut shell, |run| {
+        for _ in 0..run.state().order.len() {
+            let at = run.current();
+            run.next_turn();
+            if at == Some(caster) {
+                break;
+            }
+        }
+    });
+    select(&mut shell, ISELLE);
+    on_run(&mut shell, Run::open_conditions_tab);
+    assert!(
+        before && shell.shows_text(&clock) && shell.has_target("Frightened 9"),
+        "Frightened counts down on the caster’s turn"
+    );
 
     let mut shell = Shell::small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
@@ -2181,6 +2292,7 @@ fn run_lookup_layout() {
         |shell| {
             shell.expect_unclipped(CASTER);
             shell.expect_unclipped("Selected: Ember Cultist");
+            shell.expect_unclipped("Acting: Ember Cultist · Ember Burst");
             shell.expect_unclipped("Amount");
             let stop = shell.expect_unclipped("Stop");
             if shell.read_run(|run| run.page.hide_panel()) {
@@ -2201,6 +2313,23 @@ fn run_lookup_layout() {
             let hidden = shell.read_run(|run| run.page.hide_panel());
             shell.click("Stop");
             shell.type_in(crate::lookup::SEARCH_NAME, "fireball");
+            if hidden {
+                shell.press("ctrl-shift-d");
+                shell.expect_unclipped("Roll dice");
+                let window = shell.size();
+                shell.capture(&format!(
+                    "run-lookup-dock__temp-dice__{}x{}",
+                    f32::from(window.width),
+                    f32::from(window.height)
+                ));
+                let lines = shell.read_run(Run::log_len);
+                shell.press("enter enter escape");
+                assert_eq!(
+                    shell.read_run(Run::log_len),
+                    lines + 2,
+                    "the temporary roller keeps focus"
+                );
+            }
             shell.press("enter");
             let reading = shell.read_app(|app| app.lookup.current_id().expect("the spell"));
             let scroll = shell.update(|root, _, _| root.pages.lookup.jump.scroll(reading));
@@ -2219,6 +2348,10 @@ fn run_lookup_layout() {
             shell.expect_unclipped("Blinded");
             if hidden {
                 open_lookup(shell);
+                assert!(
+                    !shell.read_app(|app| app.lookup.results_shown()),
+                    "the reference stays folded after Conditions"
+                );
             } else {
                 shell.click("Correct");
                 assert!(shell.lookup_open());
@@ -2331,7 +2464,7 @@ fn run_lookup() {
     // Lookup does not touch the draft.
     const DRAFT_WORDS: &str = "Unfinished ruling. ";
     library_entry(&mut shell, "Ash Exposure");
-    shell.click_through(&["Source", "Markdown editor"]);
+    shell.click_through(&["Edit Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     assert!(shell.library_dirty(), "a draft");
@@ -2726,7 +2859,7 @@ fn run_large_roster() {
                 "a condition cannot move the next row"
             );
             if shell.size().width == px(960.0) {
-                compact_name(shell, "Cinder Wolf 12", "Ci", " 12");
+                compact_name(shell, "Cinder Wolf 12", "Cinder", " 12");
             }
         },
         |shell| shell.read(|root| root.pages.run.roster_scroll.bounds().size),
@@ -2817,6 +2950,19 @@ fn run_large_roster() {
         shell.has_target("Copy 50"),
         "the row the keys reached is built"
     );
+    open_lookup(&mut shell);
+    shell.press("escape");
+    let row = index(&mut shell, "Copy 50");
+    on_run(&mut shell, |run| {
+        run.run_command(Command::Condition(row, "Blinded".into()))
+    });
+    shell.press("shift-f10 end enter");
+    let opened = shell.lookup_open();
+    shell.press("escape");
+    assert!(
+        opened && !shell.lookup_open() && selected(&mut shell) == "Copy 50",
+        "read a rule from a row initially off screen and return by keyboard"
+    );
     // The ended view's final state is a virtual list too, and keeps its plan while nothing it
     // reads changes: a quiet frame builds only the rows near the view and fits none again.
     let live_fits = made();
@@ -2898,12 +3044,47 @@ fn run_absent_player() {
     );
     shell.click("Undo: NPC initiative roll");
 
-    shell.click("Start round 1");
+    let start = shell.expect_unclipped("Start round 1").center();
+    shell.click_at_count(start, 1);
     assert_eq!(phase(&mut shell), Phase::Running);
+    let first = shell.read_run(Run::current);
+    shell.click_at_count(start, 2);
+    assert_eq!(
+        shell.read_run(Run::current),
+        first,
+        "double-clicking Start keeps the first turn"
+    );
     shell.capture("run-absent-player__02-began-without-them__1200x800");
 
-    shell.click("Next turn");
+    let next = shell.expect_unclipped("Next turn").center();
+    shell.click_at_count(next, 1);
+    let second = shell.read_run(Run::current);
+    shell.click_at_count(next, 2);
+    assert_ne!(
+        shell.read_run(Run::current),
+        second,
+        "a repeated Next turn still acts"
+    );
+    shell.press("ctrl-z");
     let at = index(&mut shell, ABSENT);
+    let turn = shell.read_run(Run::current);
+    shell.press("ctrl-g");
+    shell.type_in(&format!("Initiative total for {ABSENT}"), "23");
+    shell.press("enter");
+    let joined = shell.read_run(|run| {
+        let player = &run.state().participants[at];
+        player.present && player.initiative == Some(23) && run.current() == turn
+    });
+    shell.click("id:run-undo");
+    assert!(
+        joined
+            && shell.read_run(|run| {
+                let player = &run.state().participants[at];
+                !player.present && player.initiative.is_none() && run.current() == turn
+            }),
+        "arrival with a total and its Undo keep the turn"
+    );
+    shell.click("Close Add to fight");
     shell.right_click(ABSENT);
     shell.expect_unclipped("Mark present");
     shell.click("Mark present");
@@ -2986,6 +3167,24 @@ fn run_restart() {
         "the saved turn comes back"
     );
     shell.capture("run-restart__06-paused-run-resumed__1200x800");
+    let file = shell.read_run(|run| run.path().unwrap().to_owned());
+    shell.click("Pause fight");
+    shell.show_page(Page::Sessions);
+    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
+    shell.update_and_notify(|root| root.app.encounters.open_saved_run(&file, &campaign));
+    shell.click("View encounters");
+    shell.click_starting("id:resume-open:");
+    shell.click("Pause fight");
+    let from_row = shell.page();
+    shell.update_and_notify(|root| root.app.encounters.open_saved_run(&file, &campaign));
+    shell.show_page(Page::Timeline);
+    let mut resumed = shell.restart("run-restart", crate::gui::harness::Exit::Crash);
+    resumed.click_through(&["View encounters", "id:run-strip-back", "Pause fight"]);
+    assert_eq!(
+        (from_row, resumed.page()),
+        (Page::Sessions, Page::Sessions),
+        "row and strip keep the original return page across a restart"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3146,11 +3345,12 @@ fn run_roster_conflict() {
 
     select(&mut shell, LOADED_ROW);
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
-    if shell.has_target("Read all conditions") {
-        shell.click("Read all conditions");
-    } else {
-        on_run(&mut shell, Run::open_conditions_tab);
-    }
+    shell.click(&format!("Read all conditions for {LOADED_ROW}"));
+    assert_eq!(
+        shell.read_run(|run| run.page.panel()),
+        Panel::Conditions,
+        "open the crowded row’s conditions"
+    );
     shell.capture("run-roster-conflict__03-all-conditions-from-summary__1200x800");
 
     select(&mut shell, ONE_MORE_LINE);
@@ -3631,7 +3831,7 @@ fn live_spellbook() {
                 .text_bounds(|s| s.contains("12d6") && s.contains("DC 17"))
                 .expect("the current cast");
             assert!(card.contains(&summary.center()));
-            assert!(shell.shows_text("Read spell"));
+            assert!(shell.shows_text("Press the name to read the spell."));
             assert!(shell.shows_text("Printed rules · Level 3"));
             capture(&mut shell, "05-bolt-card");
         }
@@ -3645,7 +3845,7 @@ fn live_spellbook() {
             dice.bottom() <= time.top(),
             "the cast comes before the reference facts"
         );
-        shell.expect_unclipped("Choose a target for Lightning Bolt");
+        shell.expect_unclipped("Choose targets for Lightning Bolt");
         let remaining = |run: &Run, row: usize, name: &str| {
             run.state().participants[row]
                 .conditions
@@ -3672,16 +3872,31 @@ fn live_spellbook() {
         shell.expect_unclipped("Roll result");
         assert!(shell.read_run(|run| run.dock_roll().is_none()));
         shell.click("id:run-transfer");
+        capture(&mut shell, "06a-choose-recipient");
+        shell.click(&format!("Put {result} in Amount for Cinder Wolf 2"));
         assert_eq!(
             shell.read_run(|run| run.amount().to_owned()),
             result.to_string()
         );
+        assert_eq!(
+            shell.read_run(|run| run.state().participants[run.page.selected()].shown_name()),
+            "Cinder Wolf 2"
+        );
+        on_run(&mut shell, |run| run.select(mage));
+        assert!(
+            shell.read_run(|run| run.amount().is_empty()),
+            "selecting a new target retires copied damage"
+        );
+        shell.click(Query::under("run-reader", "Lightning Bolt"));
+        shell.click("12d6");
+        shell.click("id:run-transfer");
+        let total = shell.read_run(|run| run.card_roll().unwrap().total);
+        shell.click(&format!("Put {total} in Amount for Archmage"));
         shell.click("12d6");
         assert!(
             shell.read_run(|run| run.amount().is_empty()),
             "a new result retires copied damage"
         );
-        shell.click("id:run-transfer");
         shell.replace_in("Amount", "17");
         shell.click("12d6");
         assert_eq!(
@@ -3739,8 +3954,8 @@ fn live_spellbook() {
         shell.click(Query::under("run-reader", "Lightning Bolt"));
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
-        shell.scroll_into_view("Choose a target for Lightning Bolt");
-        shell.click("Choose a target for Lightning Bolt");
+        shell.scroll_into_view("Choose targets for Lightning Bolt");
+        shell.click("Choose targets for Lightning Bolt");
         let armed = shell.read_run(|run| {
             run.armed_view()
                 .expect("the lich targets a spell")
@@ -3790,7 +4005,7 @@ fn live_spellbook() {
         );
         shell.click(Query::under("run-reader", "Fireball").role(gpui::Role::Button));
         shell.expect_unclipped("Spend Fireball · 1 of 1 left");
-        shell.expect_unclipped("Choose a target for Fireball");
+        shell.expect_unclipped("Choose targets for Fireball");
         capture(&mut shell, "11-fireball");
         if w == 1200 {
             // The claw’s secondary save can be targeted without rolling the attack.

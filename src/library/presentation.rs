@@ -38,7 +38,7 @@ impl Section {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All entries",
+            Self::All => "All kinds",
             Self::Creatures => "Creatures",
             Self::Spells => "Spells",
             Self::Items => "Items",

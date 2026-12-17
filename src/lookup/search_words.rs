@@ -93,9 +93,11 @@ impl Lookup {
 
     /// A worker can supply matches, but only the current request can open one.
     pub(super) fn open_requested_match(&mut self) {
-        if !matches!(self.waiting_for, Some(WaitingFor::Search)) {
-            return;
-        }
+        let accept = match self.waiting_for {
+            Some(WaitingFor::Search) => false,
+            Some(WaitingFor::AcceptSearch) => true,
+            _ => return,
+        };
         self.waiting_for = None;
         if !self.reader.link_choices().is_empty() {
             return;
@@ -107,8 +109,13 @@ impl Lookup {
         }
         if !self.preview_row(0) {
             self.show_nothing_typed();
+            return;
         }
         self.remember_result(0);
+        if accept {
+            self.close_results();
+            self.focus_search = super::super::SearchFocus::Reader;
+        }
     }
 
     pub(super) fn preview_row(&mut self, row: usize) -> bool {

@@ -54,6 +54,13 @@ impl Status {
         )
     }
 
+    /// One line of a status link, including its icon, gap and both hit margins.
+    pub fn link_width(&self, window: &Window) -> gpui::Pixels {
+        super::measure::icon_width(window, Type::Small, &self.icon)
+            + super::measure::width(window, Type::Small, &self.word)
+            + XS * 3.
+    }
+
     /// The icon in its own colour.
     pub fn icon_color(mut self, color: Hsla) -> Self {
         self.icon_color = Some(color);

@@ -132,10 +132,10 @@ pub(super) fn render(
     let c = colors();
     let live = run.state().phase == Phase::Running;
     let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
-    let index = if panel == Panel::Reference {
-        run.panel_row()
-    } else {
-        run.page.selected()
+    let index = match panel {
+        Panel::Reference => run.panel_row(),
+        Panel::Conditions => run.key_row(),
+        _ => run.page.selected(),
     };
     let Some(p) = run.state().participants.get(index) else {
         return div().into_any_element();
@@ -179,6 +179,12 @@ pub(super) fn render(
         }
         if fight || panel == Panel::Record {
             top = top.child(heading(panel, cx));
+        } else if panel == Panel::Conditions && index != run.page.selected() {
+            top = top.child(kit::text(
+                Type::Heading,
+                c.text,
+                format!("Conditions for {title}"),
+            ));
         }
         top
     } else {
@@ -265,7 +271,7 @@ pub(super) fn render(
         Panel::Reference => body.child(reference(root, run, index, cx)),
         Panel::Conditions => {
             if run.page.wants_row(&p.key, RowFocus::Conditions)
-                && let Some(handle) = &root.pages.run.conditions_focus
+                && let Some(handle) = root.pages.run.conditions_focus.first()
             {
                 window.focus(handle, cx);
             }
@@ -273,7 +279,7 @@ pub(super) fn render(
                 run,
                 index,
                 inner - theme::SCROLL_BAR_WIDTH,
-                root.pages.run.conditions_focus.as_ref(),
+                &root.pages.run.conditions_focus,
                 cx,
             ))
         }
@@ -670,58 +676,48 @@ fn sheet(
     }
     column = column.children(changes_block(p));
     let freshness = crate::party::freshness(record, run.connected);
-    // The sheet is older than what the DM just set here, so say which is which. While sync
-    // reads this sheet, the copy's age says nothing about these values.
     let sync = run.syncs().get(&index);
-    let failed = sync.is_some_and(|sync| sync.enabled && sync.error.is_some());
-    let ready = !failed && sync.is_some_and(|sync| sync.ready());
-    let (word, age) = if ready {
-        ("Connected".to_owned(), String::new())
-    } else {
-        let (word, age) = freshness
-            .word
-            .split_once(" · ")
-            .unwrap_or((&freshness.word, ""));
-        (word.to_owned(), age.to_owned())
+    let age = splat_party::party::record_age(record);
+    let facts = format!(" · Last read {age} · HP from this fight");
+    let status = match sync.map(|s| s.state()) {
+        Some(state @ (SyncState::Error | SyncState::Conflict | SyncState::ReadOnly)) => {
+            super::roster::sync_status(state)
+        }
+        _ if sync.is_some_and(|s| s.ready()) => {
+            kit::Status::new(freshness.icon, "Combat sync", theme::color(freshness.color))
+        }
+        _ => kit::Status::new(
+            freshness.icon,
+            if run.connected {
+                "Connected"
+            } else {
+                "Not connected"
+            },
+            theme::color(freshness.color),
+        ),
     };
-    let facts = if ready {
-        " · Combat sync · HP from this fight".to_owned()
-    } else {
-        format!(" · {age} · HP from this fight")
-    };
-    // Beside an open conflict, green words would say the opposite of what matters.
-    if !run
-        .syncs()
-        .get(&index)
-        .is_some_and(|sync| sync.state() == SyncState::Conflict)
-    {
-        let art = run.row_art(&root.ctx, p);
-        column = column.child(
-            kit::flex_row()
-                .items_start()
-                .gap(theme::S)
-                .children(art.map(|path| {
-                    kit::portrait(
-                        Some(path.as_path()),
-                        &record.definition.splat_name,
-                        theme::XXL,
-                    )
-                }))
-                .child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .child(kit::status(&if failed {
-                            super::roster::sync_status(SyncState::Error)
-                        } else {
-                            kit::Status::new(freshness.icon, word, theme::color(freshness.color))
-                        }))
-                        .child(kit::secondary_text(facts)),
-                ),
-        );
-    }
+    let art = run.row_art(&root.ctx, p);
+    column = column.child(
+        kit::flex_row()
+            .items_start()
+            .gap(theme::S)
+            .children(art.map(|path| {
+                kit::portrait(
+                    Some(path.as_path()),
+                    &record.definition.splat_name,
+                    theme::XXL,
+                )
+            }))
+            .child(
+                kit::flex_row()
+                    .flex_wrap()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .child(kit::status(&status))
+                    .child(kit::secondary_text(facts)),
+            ),
+    );
     // A sheet with no spells has no Spells page.
     let spells = crate::party::has_spells(record);
     let pages: Vec<(usize, &'static str)> = crate::party::SHEET_PAGES
@@ -754,6 +750,10 @@ fn sheet(
             })),
         )
         .child(kit::rule());
+    if page == 2 {
+        column = column
+            .child(crate::gui::pages::party::sheet::SpellHost::Run.field(root, record, false, cx));
+    }
     let reader = Reader {
         key: "run",
         entries: crate::gui::pages::party::sheet::entries(root, record, page),
@@ -761,7 +761,7 @@ fn sheet(
         roller: Some(index),
         actions: (page == 1).then(|| {
             let spells = crate::gui::pages::party::sheet::entries(root, record, 2);
-            tile_list(run, index, &spells, cx)
+            tile_list(run, index, &spells)
         }),
     };
     column
@@ -777,7 +777,6 @@ fn tile_list(
     run: &Run,
     index: usize,
     spells: &[splat_party::party::SheetEntry],
-    cx: &mut Context<SplatRoot>,
 ) -> (usize, AnyElement) {
     let c = colors();
     let chips = run.chips(index);
@@ -801,6 +800,7 @@ fn tile_list(
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let style = kit::action_tile::appearance(marked);
+        let ask = chip_ask(&chip, index, &name);
         let tile = div()
             .id(id.clone())
             .role(gpui::Role::Button)
@@ -833,7 +833,14 @@ fn tile_list(
             )
             .child(kit::secondary_text(detail.clone()))
             .children(facts.clone().map(kit::secondary_text))
-            .on_click(chip_click(cx, &chip, index, &name));
+            .on_click(kit::roll_link::press(ask.clone(), None));
+        let tile = kit::roll_link::modes(
+            tile.relative(),
+            id.clone(),
+            ask,
+            None,
+            run.can_buy_advantage(index),
+        );
         let tile = kit::target(tile, chip.label);
         let name = rolls::link_label(&chip.link);
         column = if let Some(display) = spell_for[at] {
@@ -845,11 +852,12 @@ fn tile_list(
                 kit::spell::Preview {
                     action: kit::spell::Action::Target,
                     roll: Some(detail),
-                    hint: String::new(),
+                    hint: rolls::with_mode_hint(&chip.link, String::new()),
                 },
             ))
         } else {
-            let tile = kit::WithTooltip::with_tooltip(tile, chip.text);
+            let tile =
+                kit::WithTooltip::with_tooltip(tile, rolls::with_mode_hint(&chip.link, chip.text));
             column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
         };
     }
@@ -869,32 +877,17 @@ fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
     }
 }
 
-/// A sheet action uses the actor and spell occurrence of the tile or compact chip that was pressed.
-fn chip_click(
-    cx: &mut Context<SplatRoot>,
-    chip: &rolls::Chip,
-    row: usize,
-    entry: &str,
-) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let link = chip.link.clone();
-    let occurrence = chip.spell_occurrence;
-    let entry = entry.to_owned();
-    cx.listener(move |root, event: &ClickEvent, window, cx| {
-        kit::link_card::followed(window, cx);
-        let keys = event.modifiers();
-        if let Some(run) = root.app.encounters.run_mut() {
-            run.roll_link(Ask {
-                intent: rolls::Intent::Action,
-                mode: Mode::from_held(&link, keys.shift, keys.secondary(cx)),
-                link: link.clone(),
-                occurrence,
-                roller: Some(row),
-                entry: rolls::RollSource::text(&entry),
-                inspired: false,
-            });
-        }
-        cx.notify();
-    })
+/// Capture the participant and spell occurrence before a different reader draws.
+fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
+    Ask {
+        roller: Some(row),
+        ..Ask::action(
+            None,
+            &rolls::RollSource::text(entry),
+            chip.link.clone(),
+            chip.spell_occurrence,
+        )
+    }
 }
 
 /// A roll has the same place on a sheet and a stat block. Save hints have two
@@ -956,13 +949,22 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
                         .with_tooltip(roll.line()),
                 )
                 .when(run.copyable_roll() == Some(total), |line| {
-                    line.child(
-                        kit::Button::secondary("run-transfer", format!("Use {total}"))
+                    let mut menu = kit::MenuButton::new(
+                        "run-transfer-menu",
+                        kit::Button::secondary("run-transfer", format!("Apply {total} to…"))
                             .density(Density::Read)
-                            .name(format!("Put {total} in Amount"))
-                            .hint("Copy this total to Amount")
-                            .on_click(on_run(cx, move |run| run.copy_roll(total))),
-                    )
+                            .hint("Choose who gets this damage. Enter applies it."),
+                    );
+                    for &index in &run.state().order {
+                        let target = run.shown_row(index);
+                        let p = &run.state().participants[index];
+                        let name = p.shown_name();
+                        let item = kit::MenuItem::keyed(p.key.clone(), name.clone())
+                            .accessible_name(format!("Put {total} in Amount for {name}"))
+                            .on_click(on_run(cx, move |run| run.copy_roll(total, target)));
+                        menu = menu.item(item);
+                    }
+                    line.child(menu)
                 }),
         );
     }
@@ -1000,13 +1002,22 @@ pub(super) fn compact_actions(
     let actor = &run.state().participants[row];
     if let Some(armed) = run.armed_view() {
         let name = actor.shown_name();
-        let title = format!("{name} · {}", rolls::link_label(&armed.link));
+        let mode = match run.target_mode() {
+            Some(Mode::Advantage) => " · Advantage",
+            Some(Mode::Disadvantage) => " · Disadvantage",
+            _ => "",
+        };
+        let title = format!("{name} · {}{mode}", rolls::link_label(&armed.link));
         let player_target = armed
             .actions
             .iter()
             .any(|(_, action)| *action == rolls::ArmedAction::RollForThem);
-        if (armed.actions.len() == 1 || player_target) && run.hit_offer().is_none() {
-            let hint = if !run.amount().trim().is_empty() {
+        let has_amount = !run.amount().trim().is_empty();
+        if (armed.actions.len() == 1 || player_target)
+            && run.hit_offer().is_none()
+            && !(has_amount && run.save_caster().is_some())
+        {
+            let hint = if has_amount {
                 "Enter applies Amount."
             } else if player_target {
                 "Type the damage."
@@ -1014,11 +1025,6 @@ pub(super) fn compact_actions(
                 "Click each target."
             } else {
                 "Click a target."
-            };
-            let hint = match run.armed().map(|action| action.mode) {
-                Some(Mode::Advantage) => "Click a target with advantage.",
-                Some(Mode::Disadvantage) => "Click a target with disadvantage.",
-                _ => hint,
             };
             return kit::h_flex()
                 .gap(theme::S)
@@ -1106,21 +1112,20 @@ pub(super) fn compact_actions(
         }
     }
     for (at, chip) in chips.iter().take(shown).enumerate() {
-        // Framed: a press rolls.
-        line = line.child(
-            action(
-                ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into()),
-                chip,
-            )
-            .hint(chip.text.clone())
-            .on_click(chip_click(cx, chip, row, &actor.name)),
-        );
+        let id = ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into());
+        line = line.child(kit::roll_link::button(
+            action(id, chip).hint(rolls::with_mode_hint(&chip.link, chip.text.clone())),
+            chip_ask(chip, row, &actor.name),
+            run.can_buy_advantage(row),
+        ));
     }
     if shown < chips.len() {
         let mut menu = kit::MenuButton::new(("run-compact-menu", row), more(chips.len() - shown));
         for (at, chip) in chips.iter().enumerate().skip(shown) {
-            let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
-                .on_click(chip_click(cx, chip, row, &actor.name));
+            let mut item =
+                kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone()).on_click(
+                    kit::roll_link::press(chip_ask(chip, row, &actor.name), None),
+                );
             if at < 9 {
                 item = item.key(format!("Ctrl+{}", at + 1));
             }
@@ -1137,7 +1142,7 @@ fn conditions(
     run: &Run,
     index: usize,
     width: Pixels,
-    first_focus: Option<&gpui::FocusHandle>,
+    focus: &[gpui::FocusHandle],
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1148,42 +1153,75 @@ fn conditions(
     } else {
         width
     };
+    let columns = if choice_width == width { 1 } else { 2 };
     let mut grid = kit::flex_row()
+        .on_key_down(super::keys::listener(cx, move |root, event, window, cx| {
+            let key = &event.keystroke;
+            if key.modifiers.modified() {
+                return;
+            }
+            let handles = &root.pages.run.conditions_focus;
+            let Some(at) = handles.iter().position(|handle| handle.is_focused(window)) else {
+                return;
+            };
+            let next = match key.key.as_str() {
+                "up" => at.checked_sub(columns).unwrap_or(at),
+                "down" => at + columns,
+                "left" => at.saturating_sub(1),
+                "right" => at + 1,
+                _ => {
+                    let names = splat_party::combat_sync::CONDITIONS;
+                    let Some(next) = kit::focus::type_ahead(key, at, names.len(), |row| {
+                        kit::focus::initial(names[row].1)
+                    }) else {
+                        return;
+                    };
+                    next
+                }
+            };
+            if let Some(handle) = handles.get(next) {
+                window.focus(handle, cx);
+            }
+            cx.stop_propagation();
+        }))
         .flex_wrap()
         .gap(theme::XS)
         .max_w(theme::FORM_WIDTH);
-    for (at, (_, name)) in splat_party::combat_sync::CONDITIONS.iter().enumerate() {
-        let label = view::condition_label(p, name);
-        let selected = label.is_some();
-        let shown = label.unwrap_or_else(|| (*name).to_owned());
-        let command = view::condition_press(p, index, name);
-        grid = grid.child(
-            div().w(choice_width).flex_none().child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("run-condition-{name}").into()),
-                    shown,
-                )
-                .icon(if selected { icons::OK } else { icons::ADD })
-                .name(*name)
-                .density(Density::Read)
-                .selected(selected)
-                .when_some(first_focus.filter(|_| at == 0), |button, handle| {
-                    button.focus_handle(handle)
-                })
-                .on_click(on_command(cx, command)),
-            ),
-        );
-    }
-    let mut column = kit::v_flex().gap(theme::XS);
-    let counts = true;
-    let custom = view::other_effects(p, counts, |key| {
+    let name_of = |key: &str| {
         run.state()
             .participants
             .iter()
             .find(|other| other.key == key)
-            .map(crate::encounter_run::Participant::shown_name)
-    });
-    column = column.child(grid);
+            .map(Participant::shown_name)
+    };
+    for (at, (_, name)) in splat_party::combat_sync::CONDITIONS.iter().enumerate() {
+        let (condition, command) = view::condition_toggle(p, index, name);
+        let selected = condition.is_some();
+        let counted = condition.filter(|condition| condition.count().is_some());
+        let shown = counted.map_or_else(|| (*name).to_owned(), |condition| condition.words());
+        let clock = counted.and_then(|condition| condition.clock_words(name_of));
+        grid = grid.child(
+            kit::v_flex()
+                .w(choice_width)
+                .flex_none()
+                .items_start()
+                .child(
+                    kit::Button::quiet(
+                        ElementId::Name(format!("run-condition-{name}").into()),
+                        shown,
+                    )
+                    .icon(if selected { icons::OK } else { icons::ADD })
+                    .name(*name)
+                    .density(Density::Read)
+                    .selected(selected)
+                    .focus_handle(&focus[at])
+                    .on_click(on_command(cx, command)),
+                )
+                .children(clock.map(kit::secondary_text)),
+        );
+    }
+    let mut column = kit::v_flex().gap(theme::XS).child(grid);
+    let custom = view::other_effects(p, name_of);
     // One Exhaustion level, a stepper: each step replaces the last.
     if let Some(at) = p
         .conditions
@@ -1309,6 +1347,9 @@ fn conditions(
     column.into_any_element()
 }
 
+/// The label and its gap before a stepper, shared by local and linked corrections.
+const CORRECTION_LABEL: Pixels = px(114.0);
+
 /// The Correct tab (`record_tab`): HP, initiative, the DM's notes and the sheet's sync.
 fn record(
     run: &Run,
@@ -1382,7 +1423,7 @@ fn record(
         .syncs()
         .get(&index)
         .filter(|sync| sync.ready() && (run.connected || run.simulate_connection))
-        .and_then(|sync| sync_editor::run_life(index, sync, window, cx));
+        .and_then(|sync| sync_editor::run_life(index, sync, (CORRECTION_LABEL, well), window, cx));
     if let Some(fields) = synced {
         column = column.child(fields);
     } else {
@@ -1473,25 +1514,34 @@ fn record(
         };
         column = column
             .child(
-                kit::h_flex()
+                kit::wrapping_row()
                     .gap(theme::XS)
-                    .child(div().w(px(110.0)).child(kit::secondary_text("Initiative")))
                     .child(
-                        div().key_context("RunField").w(px(72.0)).child(
-                            kit::TextField::new(
-                                ElementId::Name(format!("run-correct-initiative-{}", p.key).into()),
-                                text,
-                            )
-                            .placeholder("Total")
-                            .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
-                            .name(format!("Initiative for {}", p.name))
-                            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.edit_correct_total(index, words);
-                                }
-                            }))
-                            .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
-                        ),
+                        div()
+                            .w(CORRECTION_LABEL - theme::XS + kit::stepper::well_offset())
+                            .child(kit::secondary_text("Initiative")),
+                    )
+                    .child(
+                        div()
+                            .key_context("RunField")
+                            .w(kit::stepper::well_for(window, 3))
+                            .child(
+                                kit::TextField::new(
+                                    ElementId::Name(
+                                        format!("run-correct-initiative-{}", p.key).into(),
+                                    ),
+                                    text,
+                                )
+                                .placeholder("Total")
+                                .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
+                                .name(format!("Initiative for {}", p.name))
+                                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                                    if let Some(run) = root.app.encounters.run_mut() {
+                                        run.edit_correct_total(index, words);
+                                    }
+                                }))
+                                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
+                            ),
                     )
                     .child(
                         kit::Button::secondary("run-set-initiative", "Set initiative")
@@ -1738,9 +1788,12 @@ fn number_row(
             cx.notify();
         }
     };
-    let row = kit::h_flex()
-        .gap(theme::XS)
-        .child(div().w(px(110.0)).child(kit::secondary_text(label)));
+    let row = kit::h_flex().gap(theme::XS).child(
+        div()
+            .w(CORRECTION_LABEL - theme::XS)
+            .flex_none()
+            .child(kit::secondary_text(label)),
+    );
     match value {
         Some(number) => {
             let mut stepper = kit::Stepper::new(id, label, number, range)
@@ -2089,7 +2142,7 @@ fn arrivals_top(
                         kit::Button::quiet("run-new-group", "New group")
                             .opens_form()
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.page.request_new_group())),
+                            .on_click(on_run(cx, |run| run.page.request_new_group(String::new()))),
                     ),
             )
             .into_any_element();
@@ -2108,13 +2161,20 @@ fn arrivals_top(
                 cx,
             )
             .search_name("Search groups")
+            .initial_search(run.page.group_search.clone())
+            .create("New group")
             .placeholder("Find a group…")
             .width(block)
             .on_pick(|root, pick, _, cx| {
-                if let kit::picker::Pick::Row(id) = pick
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
-                    run.pick_group(id);
+                if let Some(run) = root.app.encounters.run_mut() {
+                    match pick {
+                        kit::picker::Pick::Row(id) => {
+                            run.page.group_search.clear();
+                            run.pick_group(id);
+                        }
+                        kit::picker::Pick::Create(name) => run.page.request_new_group(name),
+                        kit::picker::Pick::Clear => {}
+                    }
                 }
                 cx.notify();
                 kit::Answer::Took
@@ -2200,54 +2260,55 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                     "Not in this fight"
                 })),
         );
-        line = match join.absent {
-            Some(_) => line.child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("run-member-present-{id}").into()),
-                    "Mark present",
-                )
-                .name(format!("Mark {name} present"))
-                .density(Density::Read)
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
-                ),
-            ),
-            None => {
-                let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
-                let enter = add;
-                line.child(kit::secondary_text("Initiative"))
-                    .child(
-                        div().key_context("RunField").w(px(72.0)).flex_none().child(
-                            kit::TextField::new(
-                                ElementId::Name(format!("run-member-total-{id}").into()),
-                                typed,
-                            )
-                            .placeholder("Roll")
-                            .name(format!("Initiative total for {name}"))
-                            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.member_totals.insert(id, words.to_owned());
-                                }
-                            }))
-                            .on_escape(escape_arrival(cx, move |run| {
-                                run.member_totals
-                                    .remove(&id)
-                                    .is_some_and(|words| !words.is_empty())
-                            }))
-                            .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
-                        ),
-                    )
-                    .child(
-                        kit::Button::row_add(ElementId::Name(
-                            format!("run-member-add-{id}").into(),
-                        ))
-                        .name(format!("Add {name} to the initiative list"))
-                        .on_click(cx.listener(
-                            move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx),
-                        )),
-                    )
-            }
+        let absent = join.absent.is_some();
+        let missing = join
+            .absent
+            .is_none_or(|index| run.state().participants[index].initiative.is_none());
+        let action = if absent {
+            kit::Button::quiet(
+                ElementId::Name(format!("run-member-present-{id}").into()),
+                "Mark present",
+            )
+            .name(format!("Mark {name} present"))
+            .density(Density::Read)
+        } else {
+            kit::Button::row_add(ElementId::Name(format!("run-member-add-{id}").into()))
+                .name(format!("Add {name} to the initiative list"))
         };
+        let mut controls = kit::h_flex().gap(theme::XS);
+        if missing {
+            let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
+            let enter = add;
+            controls = controls.child(kit::secondary_text("Initiative")).child(
+                div().key_context("RunField").w(px(72.0)).flex_none().child(
+                    kit::TextField::new(
+                        ElementId::Name(format!("run-member-total-{id}").into()),
+                        typed,
+                    )
+                    .placeholder(if absent { "Last" } else { "Roll" })
+                    .name(format!("Initiative total for {name}"))
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.member_totals.insert(id, words.to_owned());
+                        }
+                    }))
+                    .on_escape(escape_arrival(cx, move |run| {
+                        run.member_totals
+                            .remove(&id)
+                            .is_some_and(|words| !words.is_empty())
+                    }))
+                    .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
+                ),
+            );
+        }
+        controls = controls.child(action.on_click(
+            cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
+        ));
+        if absent && missing {
+            column = column.child(line).child(controls);
+            continue;
+        }
+        line = line.child(controls);
         column = column.child(line);
     }
     Some(column.child(kit::rule()).into_any_element())
@@ -2635,8 +2696,7 @@ fn creature_form(
         column = column.child(kit::secondary_text("Made up here. It stays in this fight."));
     }
     // A field fits its placeholder whole (`Needed`, a stat block's `11`): the words, the
-    // field's frame and padding, and the caret. A field keeps its first placeholder, so a new
-    // one is a new field.
+    // field's frame and padding, and the caret.
     let fits = |hint: &str, least: f32| {
         (f32::from(super::measure::width(window, Type::Body, hint)) + FIELD_CHROME).max(least)
     };
@@ -2745,11 +2805,26 @@ fn creature_form(
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)
+                .fit()
                 .name(format!("Add {} to the initiative list", add.name))
                 .density(Density::Read)
                 .blocked(add.blocked())
                 .on_click(on_run(cx, |run| run.add_creature_from_form())),
-        );
+        )
+        .when(form.has_overrides(), |column| {
+            column.child(
+                kit::wrapping_row()
+                    .gap(theme::S)
+                    .child(kit::secondary_text(
+                        "Edits carry over when you change creatures.",
+                    ))
+                    .child(
+                        kit::Button::quiet("run-creature-reset", "Reset to defaults")
+                            .density(Density::Read)
+                            .on_click(on_run(cx, |run| run.ad_hoc.reset_overrides())),
+                    ),
+            )
+        });
     column.into_any_element()
 }
 

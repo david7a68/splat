@@ -52,15 +52,13 @@ impl PartyHeader {
         let selected = party.selected_sheet().filter(|_| showing_sheet);
         let sync = selected.and_then(|id| party.combat_for(id));
         use splat_party::combat_sync::SyncState;
-        let failed = reader.error.is_some()
-            || selected.is_some_and(|id| reader.errors.contains_key(id))
-            || sync.is_some_and(|s| s.read_failed());
+        let failed =
+            reader.error.is_some() || selected.is_some_and(|id| party.sheet_read_failed(id));
         let sync_error = sync.is_some_and(|s| s.enabled && s.error.is_some());
         let state = sync.map(|s| s.state());
         let ready = sync.is_some_and(|s| s.ready());
         let fetched = selected
             .and_then(|id| most_recent_sheet(party, id))
-            .filter(|_| !ready || failed || sync_error)
             .map(|record| format!(" · Last read {}", record_age(record)))
             .unwrap_or_default();
         let refresh_reason = reader.refresh_wait();
@@ -69,6 +67,8 @@ impl PartyHeader {
                 (icons::OFFLINE, "Not connected · Sync paused")
             } else if !connected {
                 (icons::OFFLINE, "Not connected")
+            } else if !linked {
+                (icons::OFFLINE, "Campaign not linked")
             } else if reader.loading() {
                 (icons::BUSY, "Reading…")
             } else if failed {
@@ -100,7 +100,7 @@ impl PartyHeader {
             context: format!("{word}{fetched}{writer}"),
             icon,
             refresh_reason,
-            connect: linked && !connected && reader.conflicts.is_empty(),
+            connect: !connected && reader.conflicts.is_empty(),
             refresh: linked && connected,
         }
     }
@@ -391,15 +391,7 @@ impl design::outcome::Fault for PartyFault<'_> {
 }
 
 pub fn most_recent_sheet<'a>(party: &'a PartyState, id: &str) -> Option<&'a EntitySnapshot> {
-    match (
-        party.combat_for(id).and_then(|sync| sync.record()),
-        party.reader.sheet(id),
-    ) {
-        (Some(live), Some(saved)) if saved.source.fetched_at > live.source.fetched_at => {
-            Some(saved)
-        }
-        (live, saved) => live.or(saved),
-    }
+    party.most_recent_sheet(id)
 }
 
 /// The way to connect, wherever the party asks the DM to.

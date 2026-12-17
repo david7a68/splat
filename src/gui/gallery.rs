@@ -76,6 +76,7 @@ pub(crate) struct Gallery {
     receipt: Option<&'static str>,
     campaign: usize,
     spell_open: bool,
+    map: Option<tempfile::TempDir>,
     comparison: kit::comparison::Review,
     sample_versions: splat_content_ui::note_editor::history::Versions,
     pub name: String,
@@ -375,6 +376,50 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(div().flex_1().min_h_0().child(content))
 }
 
+/// An original map for the gallery and the viewer layout test. The small label reads FORD.
+pub(crate) fn ford() -> Option<tempfile::TempDir> {
+    let folder = tempfile::tempdir().ok()?;
+    let mut map = image::RgbImage::from_fn(3200, 1800, |x, y| {
+        image::Rgb(
+            if y.abs_diff((900. + 42. * (x as f32 / 90.).sin()) as u32) < 36 {
+                [92u8, 153, 171]
+            } else if x.abs_diff(1590 + y / 12) < 9 {
+                [163, 107, 64]
+            } else if x % 120 < 2 || y % 120 < 2 {
+                [184, 173, 132]
+            } else {
+                [225, 213, 171]
+            },
+        )
+    });
+    for (y, row) in [
+        "####  ##  ###  ### ",
+        "#    #  # #  # #  #",
+        "###  #  # ###  #  #",
+        "#    #  # # #  #  #",
+        "#     ##  #  # ### ",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (x, byte) in row.bytes().enumerate() {
+            if byte == b'#' {
+                for i in 0..4 {
+                    for j in 0..4 {
+                        map.put_pixel(
+                            1550 + x as u32 * 4 + i,
+                            810 + y as u32 * 4 + j,
+                            image::Rgb([41, 34, 25]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    map.save(folder.path().join("Ford.png")).ok()?;
+    Some(folder)
+}
+
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let c = colors();
     let row = || wrapping_row().gap(theme::S);
@@ -407,19 +452,42 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     .on_click(cx.listener(press("Remove"))),
             ),
     );
+    // A long drop-down demonstrates the scroll lane and the focused choice after a wheel turn.
+    const KINDS: [(&str, &str); 13] = [
+        ("Creature", "A monster or ally"),
+        ("Spell", "A magical effect"),
+        ("Item", "Equipment or treasure"),
+        ("Condition", "An effect on a creature"),
+        ("Action", "A move during a turn"),
+        ("Feat", "A special talent"),
+        ("Background", "Life before adventuring"),
+        ("Class", "A character’s calling"),
+        ("Species", "A character’s ancestry"),
+        ("NPC", "Someone in the world"),
+        ("Location", "A place to visit"),
+        ("Organization", "A group in the world"),
+        ("Storyline", "A thread to follow"),
+    ];
     let fields = row()
         .items_start()
         .child(
-            div().w(px(280.0)).child(kit::field(
-                "Campaign name",
-                Some("The name shows in the rail.".into()),
-                None,
+            div().w(px(280.0)).child(
                 kit::TextField::new("g-name", gallery.name.clone())
-                    .placeholder("Campaign name")
+                    .name("Name")
+                    .placeholder(gallery.kind.unwrap_or("Choose a kind"))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.gallery_mut().name = words.to_owned();
-                    })),
-            )),
+                    }))
+                    .suggestion_field(
+                        "Name",
+                        match gallery.kind {
+                            Some("Spell") => vec!["Light".into()],
+                            Some("Item") => vec!["Lantern".into()],
+                            _ => vec!["Lantern fish".into()],
+                        },
+                        None,
+                    ),
+            ),
         )
         .child(
             div().w(px(280.0)).child(kit::field(
@@ -439,16 +507,12 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 "Kind",
                 None,
                 None,
-                kit::Dropdown::new(
-                    "g-kind",
-                    "Kind",
-                    ["Creature", "Spell", "Item"],
-                    gallery.kind,
-                )
-                .placeholder("Choose a kind")
-                .on_select(kit::on_edit(cx, |root, kind: &&str| {
-                    root.gallery_mut().kind = Some(*kind);
-                })),
+                kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
+                    .placeholder("Choose a kind")
+                    .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
+                    .on_select(kit::on_edit(cx, |root, kind: &&str| {
+                        root.gallery_mut().kind = Some(*kind);
+                    })),
             )),
         );
     let fights = div().w(px(240.0)).child(kit::field(
@@ -498,6 +562,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 gallery.rematch,
             )
             .search_name("Find a rematch")
+            .initial_search(match &gallery.picked {
+                Some(kit::Pick::Create(words)) => words.clone(),
+                _ => String::new(),
+            })
             .clear("No rematch")
             .on_pick(|root, pick, _, cx| {
                 root.gallery_mut().rematch = match pick {
@@ -626,9 +694,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let undo_save = kit::on_edit(cx, |root, _: &()| {
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
+    let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
     let revision = gallery.sample_versions.revision();
     let compare = gallery.comparison.action(1, revision);
-    let disk = "Mira waits by the ford.";
+    let disk = "Ira\nBridge\nDusk";
     let messages = saved
         .column()
         .gap(theme::S)
@@ -663,7 +732,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .child(kit::button::line([compare.button("g-compare").on_click(
             kit::clicked(cx, move |root| {
                 root.gallery_mut().comparison =
-                    compare.apply(1, revision, "Mira waits by the bridge.".into(), disk);
+                    compare.apply(1, revision, "Mira\nBridge\nDawn".into(), disk);
             }),
         )]))
         .children(gallery.comparison.shown(1).map(|review| {
@@ -679,17 +748,35 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::hp::readout(Some(30), Some(30), Type::Small))
                 .child(kit::hp::readout(Some(12), Some(30), Type::Small)),
         )
-        // Too narrow for both choices on one line: the one that loses data wraps to the text.
+        // A wrapped destructive choice still starts at the message text.
+        .child(
+            div().w(px(320.0)).child(
+                kit::Message::new(kit::Tone::Warning, "Mira has unsaved changes.")
+                    .action(
+                        kit::Button::secondary("g-narrow-keep", "Keep editing")
+                            .on_click(kit::clicked(cx, show("Keep editing"))),
+                    )
+                    .action(
+                        kit::Button::destructive("g-narrow-lose", "Close and discard changes")
+                            .on_click(kit::clicked(cx, show("Close and discard changes"))),
+                    ),
+            ),
+        )
+        // A narrow conflict wraps the choices to the text edge.
         .child(
             div().w(px(320.0)).child(
                 kit::Message::new(kit::Tone::Warning, "Mira changed on disk.")
-                    .action(
-                        kit::Button::secondary("g-narrow-keep", "Keep my draft")
-                            .on_click(kit::clicked(cx, show("Keep my draft"))),
-                    )
-                    .action(
-                        kit::Button::destructive("g-narrow-lose", "Reload and lose my draft")
-                            .on_click(kit::clicked(cx, show("Reload and lose my draft"))),
+                    .copy_draft("g-narrow-copy", "Mira stays in the village.")
+                    .draft_choices(
+                        ("g-overwrite", crate::design::OVERWRITE_DRAFT),
+                        ("g-reload", crate::design::RELOAD_DRAFT),
+                        kit::outcome::DraftRisk::Write,
+                        kit::on_edit(cx, |root, choice| {
+                            root.gallery_mut().record(match choice {
+                                crate::design::DraftChoice::Keep => crate::design::OVERWRITE_DRAFT,
+                                crate::design::DraftChoice::Discard => crate::design::RELOAD_DRAFT,
+                            });
+                        }),
                     ),
             ),
         )
@@ -701,11 +788,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     c.document.unsaved,
                 )))
                 .child(
-                    kit::status_link(
-                        "g-status",
-                        kit::Status::new(icons::WARN, "Session folder not found", c.result.warning),
-                    )
-                    .on_click(kit::clicked(cx, show("Session folder"))),
+                    div().w(warning.link_width(window)).child(
+                        kit::status_link("g-status", warning)
+                            .on_click(kit::clicked(cx, show("Session folder"))),
+                    ),
                 ),
         );
     let spell_id = gpui::ElementId::from("g-spell");
@@ -734,6 +820,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             sample.spell_open = !sample.spell_open;
         }),
         None,
+    );
+    let dagger = splat::content::dice_text::RollLink::d20(
+        splat::content::dice_text::D20::Attack,
+        5,
+        "Dagger",
     );
     let lists = div()
         .w(px(200.0))
@@ -765,6 +856,36 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::body_text("Hollow Keep"))
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().campaign = 2)),
         )
+        .child(
+            kit::h_flex()
+                .gap(theme::S)
+                .mt(L)
+                .child(kit::body_text("Strength"))
+                .child(
+                    kit::RollNumber::new(
+                        "g-strength",
+                        "+3",
+                        Type::Numeral,
+                        splat::content::dice_text::RollLink::d20(
+                            splat::content::dice_text::D20::Check,
+                            3,
+                            "Strength",
+                        ),
+                        crate::rolls::RollSource::text("Scout"),
+                    )
+                    .score("16"),
+                ),
+        )
+        .child(kit::roll_link::button(
+            kit::Button::secondary("g-attack", "Dagger +5").hint(crate::rolls::hint(&dagger)),
+            crate::rolls::Ask::action(
+                None,
+                &crate::rolls::RollSource::text("Scout"),
+                dagger,
+                None,
+            ),
+            false,
+        ))
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
         .child(kit::text(Type::Heading, c.text, "Level 6").mb(theme::XS))
         .child(spell)
@@ -791,18 +912,24 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .on_click(kit::clicked(cx, show("Prestidigitation"))),
         )
         .child(kit::secondary_text(
-            "Tab to the link. Try Page Down, then scroll over the link. Escape closes the card.",
+            "Tab to preview the spell. Press the name to read. Page Down scrolls the card. Escape closes it.",
         ));
     let repair = cx.weak_entity();
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
-    ).on_missing_link(move |_, _, cx| {
+        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
+    ).read_note().on_missing_link(move |_, _, cx| {
         let _ = repair.update(cx, |root, cx| {
             root.gallery_mut().receipt = Some("Create a note or choose an existing one");
             cx.notify();
         });
-    }));
+    })).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
+        "g-map".into(), folder.path().join("Ford.png"), "The ford".into(), theme::XXL * 3.,
+    )));
+    let preview = div().w(px(276.)).max_w_full().child(kit::markdown::card(
+        "## Crossing\n\nFollow the ferry upstream to **Ash Bank** before the tide turns.\n\nAsk the boatman who paid.",
+        px(276.), theme::XL * 3., &mut Default::default(), window,
+    ));
     // A footer line's Undo: under its help it starts its line at the text; with no help it
     // follows the words. Each is in a pane of its own, with a button in its body: Ctrl+Z
     // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
@@ -817,13 +944,23 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .gap(theme::XL)
                 .child(v_flex().gap(theme::S).child(messages).child(ash_pane))
                 .child(lists)
-                .child(v_flex().min_w_0().gap(L).child(markdown).child(rook_pane)),
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap(L)
+                        .child(markdown)
+                        .child(rook_pane)
+                        .child(preview),
+                ),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,
             "Nothing planned yet",
             "Plan a fight to see it here.",
-            None::<AnyElement>,
+            Some(
+                kit::Button::secondary("g-plan", "Plan a fight")
+                    .on_click(kit::clicked(cx, show("Plan a fight"))),
+            ),
         ));
     if gallery.dialog {
         let close = cx.listener(|root, _, _, cx| {

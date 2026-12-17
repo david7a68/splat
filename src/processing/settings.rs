@@ -610,8 +610,14 @@ struct ServiceDraft {
     model: String,
 }
 
+enum SoundCheck {
+    Listening(mpsc::Receiver<Option<bool>>),
+    Result(&'static str),
+}
+
 #[derive(Default)]
 pub struct ProcessingSettings {
+    sound: Option<SoundCheck>,
     draft_editor: splat_content::recovery::Editor,
     store: Store,
     /// The settings as saved: what recording and processing use (`in_use`). The Settings form
@@ -680,6 +686,7 @@ impl ProcessingSettings {
             return;
         }
         if self.probing.is_none() {
+            self.sound = None;
             self.probing = Some(recording::probe());
             self.probed = Some(std::time::Instant::now());
         }
@@ -701,8 +708,54 @@ impl ProcessingSettings {
         } else if self.probing.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        if let Some(SoundCheck::Listening(reply)) = &self.sound {
+            let result = match reply.try_recv() {
+                Ok(Some(true)) => Some("Heard sound."),
+                Ok(Some(false)) => Some("No sound. Check the microphone and try again."),
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    Some("Could not check this input. Refresh and try again.")
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(words) = result {
+                self.sound = Some(SoundCheck::Result(words));
+            }
+        }
         self.speech_key.poll();
         self.llm_key.poll();
+    }
+
+    pub fn sound_status(&self) -> Option<&'static str> {
+        match &self.sound {
+            Some(SoundCheck::Listening(_)) => Some("Listening for two seconds…"),
+            Some(SoundCheck::Result(words)) => Some(words),
+            None => None,
+        }
+    }
+
+    pub fn sound_lock(&self) -> Option<&'static str> {
+        if self.recording_now {
+            Some("A session is recording.")
+        } else if self.probing() {
+            Some("Looking for recording devices.")
+        } else if self.missing_input(self.chosen_input()) {
+            Some("The selected input is unavailable. Refresh the device list.")
+        } else if matches!(self.sound, Some(SoundCheck::Listening(_))) {
+            Some("Already checking this input.")
+        } else {
+            None
+        }
+    }
+
+    pub fn check_sound(&mut self, ctx: &StateContext) {
+        if self.sound_lock().is_none()
+            && let Some(tool) = self.tool()
+        {
+            let input = self.chosen_input().map(str::to_owned);
+            self.sound = Some(SoundCheck::Listening(
+                ctx.background(move || tool.check_input(input.as_deref())),
+            ));
+        }
     }
 
     fn check_keys(&mut self, slot: KeySlot) {
@@ -732,14 +785,21 @@ impl ProcessingSettings {
         }
     }
 
-    /// Every way the form can change, including a file merge and Undo.
+    /// Discard, Undo, saves and file merges all change the same input.
+    fn swap_draft(&mut self, draft: Config) -> Config {
+        if self.draft.input != draft.input {
+            self.sound = None;
+        }
+        std::mem::replace(&mut self.draft, draft)
+    }
+
     fn replace_draft(&mut self, draft: Config) {
         for slot in [KeySlot::Speech, KeySlot::Llm] {
             if self.draft.service(slot) != draft.service(slot) {
                 self.field(slot).clear();
             }
         }
-        self.draft = draft;
+        self.swap_draft(draft);
     }
 
     pub fn tool(&self) -> Option<recording::Tool> {
@@ -751,19 +811,53 @@ impl ProcessingSettings {
         self.probing.is_some()
     }
 
-    /// The input to record from: the DM's saved choice, if the recorder can use one.
+    /// Only a saved choice of System default permits recording from the default input.
     pub fn input(&self) -> Option<&str> {
-        self.saved
-            .input
-            .as_deref()
-            .filter(|_| self.tool().is_some_and(recording::Tool::can_choose_input))
+        self.saved.input.as_deref()
+    }
+
+    /// The same check applies to Record and to a restart after a stall.
+    pub(crate) fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
+        if self.probing() {
+            return Err("Looking for a recorder.");
+        }
+        let tool = self.tool().ok_or("No recorder found. See Settings.")?;
+        if self.input_missing() {
+            return Err("The input chosen in Settings is unavailable.");
+        }
+        Ok(tool)
+    }
+
+    fn available_inputs(&self) -> &[recording::Input] {
+        self.probe
+            .as_ref()
+            .filter(|probe| probe.tool.is_some_and(recording::Tool::can_choose_input))
+            .map_or(&[], |probe| probe.inputs.as_slice())
+    }
+
+    /// Use the device the saved settings will record, even with an unsaved Settings draft.
+    pub fn recording_input_label(&self) -> &str {
+        let Some(name) = self.input() else {
+            return "System default";
+        };
+        self.probe
+            .as_ref()
+            .and_then(|probe| probe.inputs.iter().find(|input| input.name == name))
+            .map_or(name, |input| input.description.as_str())
     }
 
     /// The chosen input is gone. Recording stops here, not on another microphone.
     pub fn input_missing(&self) -> bool {
-        let chosen = self.input();
-        let inputs = self.probe.as_ref().map_or(&[][..], |probe| &probe.inputs);
-        chosen.is_some_and(|name| !inputs.iter().any(|input| input.name == name))
+        self.missing_input(self.input())
+    }
+
+    fn missing_input(&self, chosen: Option<&str>) -> bool {
+        chosen.is_some_and(|name| {
+            !self
+                .available_inputs()
+                .iter()
+                .any(|input| input.name == name)
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1774,6 +1868,44 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_microphone_needs_a_recorder_that_can_use_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
+        settings.set_input(Some("table.mic".into()));
+        settings.save_settings();
+        // The system can list microphones even if the installed recorder cannot select one.
+        let mut probe = recording::probe().recv().unwrap();
+        probe.tool = Some(recording::Tool::Arecord);
+        settings.probe = Some(probe);
+        assert!(
+            settings.ready_recorder().is_err() && settings.sound_lock().is_some(),
+            "a named input cannot silently fall back to the default"
+        );
+        let view::Recorder::Found { inputs, .. } = settings.recorder() else {
+            panic!("the recorder is installed");
+        };
+        assert_eq!(
+            inputs,
+            Some(vec![
+                (None, "System default".into()),
+                (Some("table.mic".into()), "table.mic (unavailable)".into()),
+            ]),
+            "offer the default without listing unsupported devices"
+        );
+        settings.set_input(None);
+        assert!(
+            settings.ready_recorder().is_err() && settings.sound_lock().is_none(),
+            "only Check input uses the unsaved default"
+        );
+        settings.save_settings();
+        assert_eq!(
+            settings.ready_recorder(),
+            Ok(recording::Tool::Arecord),
+            "saving the default makes recording available"
+        );
+    }
+
+    #[test]
     fn a_complete_transcript_skips_the_speech_key() {
         use crate::processing::{AudioPlan, Request};
         let dir = tempfile::tempdir().unwrap();
@@ -1844,7 +1976,22 @@ mod tests {
         let old_input = settings.key_view(Speech).input;
         settings.set_setting(view::Setting::SpeechModel, "other model");
         assert_eq!(settings.key_view(Speech).typing, "speech");
-        settings.set_setting(view::Setting::SpeechUrl, "https://speech.example");
+        let address =
+            view::ServiceEdit::Field(view::Setting::SpeechUrl, "https://speech.example".into());
+        let stale = settings
+            .edit_service(address.clone())
+            .expect("ask about the paste");
+        settings.set_key_typing(Speech, "replacement");
+        settings.confirm_service(stale);
+        assert_eq!(
+            settings.key_view(Speech).typing,
+            "replacement",
+            "a stale confirmation cannot drop a later paste"
+        );
+        let current = settings
+            .edit_service(address)
+            .expect("ask about the new paste");
+        settings.confirm_service(current);
         assert!(
             settings.key_view(Speech).typing.is_empty(),
             "the address changed"

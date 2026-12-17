@@ -319,6 +319,14 @@ impl AdHoc {
         self.side.as_deref().unwrap_or(DEFAULT_SIDE)
     }
 
+    pub fn reset_overrides(&mut self) {
+        self.count.clear();
+        self.hp.clear();
+        self.ac.clear();
+        self.total.clear();
+        self.side = None;
+    }
+
     pub fn has_overrides(&self) -> bool {
         self.side.is_some()
             || [&self.count, &self.hp, &self.ac, &self.total]
@@ -389,7 +397,10 @@ impl AdHoc {
                 overrides,
             });
         }
-        let name: String = self.query.trim().chars().take(MAX_NAME).collect();
+        let name = self.query.trim();
+        if name.chars().count() > MAX_NAME {
+            return Err(format!("Use at most {MAX_NAME} characters for the name."));
+        }
         if name.is_empty() {
             return Err("Find or name a creature first.".into());
         }
@@ -398,7 +409,7 @@ impl AdHoc {
         }
         Ok(Checked {
             definition: Definition::MadeUp,
-            name,
+            name: name.to_owned(),
             count,
             hp,
             ac,
@@ -700,7 +711,9 @@ impl Run {
         else {
             return;
         };
-        if let Some(index) = join.absent {
+        if let Some(index) = join.absent
+            && self.state().participants[index].initiative.is_some()
+        {
             self.run_command(Command::Presence(index, true));
             return;
         }
@@ -712,6 +725,22 @@ impl Run {
                 return;
             }
         };
+        if let Some(index) = join.absent {
+            let present = Command::Presence(index, true);
+            let command = match total {
+                Some(value) => {
+                    Command::Several(vec![Command::Initiative(index, Some(value)), present])
+                }
+                None => present,
+            };
+            if self.try_command(command) {
+                self.member_totals.remove(&id);
+                if total.is_some() {
+                    self.setup_inputs.remove(&index);
+                }
+            }
+            return;
+        }
         let entry = join.member.entry.clone();
         let group = RunGroup::empty(
             crate::hermetic::new_uuid(),

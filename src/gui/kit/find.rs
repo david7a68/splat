@@ -1268,6 +1268,11 @@ impl FindHandle {
         self.open_state().is_some_and(|open| open.take_keyboard)
     }
 
+    /// Source byte of the match in a single-document reader.
+    pub(crate) fn current_source(&self) -> Option<usize> {
+        Some(self.held()?.at.start())
+    }
+
     #[cfg(test)]
     pub(crate) fn current(&self) -> Option<usize> {
         self.open_state().and_then(|open| open.current.index())
@@ -1487,7 +1492,10 @@ impl RenderOnce for FindBar {
             .on_action(move |_: &ReplaceAll, window, cx| on_all.replace_all(window, cx))
             .flex()
             .flex_col()
-            .w_full();
+            .w_full()
+            .when(self.editable, |bar| {
+                bar.max_w(crate::gui::theme::LIST_MEASURE)
+            });
         if self.stacked {
             return bar
                 .gap(XS)
@@ -1765,6 +1773,9 @@ mod tests {
         };
         let text = "xa-a-a. A-a";
         let needle = Needle::with_options("a-a", whole);
+        let overlapping_word = 3..6;
+        assert_eq!(needle.matches("xa-A-a", 0..6), [overlapping_word]);
+        assert!(needle.matches("xa-A-a", 1..4).is_empty());
         assert_eq!(needle.matches(text, 0..text.len()), [3..6, 8..11]);
         let exact = Needle::with_options(
             "a-a",

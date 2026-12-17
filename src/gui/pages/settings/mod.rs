@@ -75,6 +75,8 @@ pub(crate) enum Reveal {
     /// The rail's failed switch leads to the reason below the campaign list.
     CampaignResults,
     Touchpad,
+    Instructions,
+    SavedKeys,
 }
 
 /// `Connect…` and the add form's `connect your account`: the account group shows its
@@ -114,6 +116,25 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     archives::poll(root, kit::menu::any_open(window, cx));
 }
 
+fn start_session(root: &SplatRoot) -> bool {
+    let sessions = &root.app.sessions;
+    !sessions.folder_missing()
+        && !sessions.gv_locked()
+        && sessions.gv_notes().is_empty()
+        && !sessions.gv_form_open()
+}
+
+fn session_action(root: &SplatRoot) -> &'static str {
+    let sessions = &root.app.sessions;
+    if sessions.folder_missing() || sessions.gv_locked() {
+        "Open Session"
+    } else if start_session(root) {
+        "New session"
+    } else {
+        "Continue session"
+    }
+}
+
 /// The campaign messages of a footer (`Campaigns::footer_messages`), then the account's
 /// (`with_account`, the narrow Settings tab's one footer), then D&D Beyond's, as plain lines in the
 /// footer's order. `list`: Settings, where the add results belong. `link`: the open campaign on
@@ -129,7 +150,7 @@ pub(crate) fn campaign_lines(
     let mut messages = Messages::<CampaignAct>::new();
     root.app
         .campaigns
-        .footer_messages(frame, &mut messages, list, blocked);
+        .footer_messages(frame, &mut messages, list, blocked, session_action(root));
     if with_account {
         root.app.settings.footer_messages(&mut messages);
     }
@@ -167,7 +188,23 @@ pub(crate) fn footer(
         scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
-            if press.id == CampaignAct::UndoLink {
+            if matches!(
+                press.id,
+                CampaignAct::RegisterAsNew(_) | CampaignAct::UndoRegister | CampaignAct::UndoRemove
+            ) && (campaign_list::list_lock(root).is_some() || !root.can_leave_campaign())
+            {
+                cx.notify();
+                return;
+            }
+            if let CampaignAct::Session(owner) = press.id {
+                if root.app.campaigns.active_id() == Some(owner) {
+                    root.app.sessions.gv_show_notes();
+                    if start_session(root) {
+                        super::sessions::new_item(root);
+                    }
+                    root.show_page(crate::Page::Sessions, cx);
+                }
+            } else if press.id == CampaignAct::UndoLink {
                 if let Some(ticket) = press.ticket {
                     let crate::Splat {
                         dndbeyond,
@@ -237,6 +274,17 @@ pub(crate) fn render_account(
         .child(body)
         .children(dialog)
         .into_any_element()
+}
+
+/// Keep the sample reachable from either tab, including when the account is below the fold.
+pub(crate) fn preferences(cx: &Context<SplatRoot>) -> kit::Button {
+    kit::Button::quiet("settings-preferences", "App preferences")
+        .hint("Touchpad scrolling speed and sample")
+        .on_click(kit::clicked(cx, |root| {
+            root.app.settings_tab = crate::SettingsTab::Account;
+            root.pages.settings.touchpad_open = true;
+            root.pages.settings.reveal = Some(Reveal::Touchpad);
+        }))
 }
 
 /// About Splat, at the end of the account column: `Splat 0.1.0`, then `Keys` (the Keys panel,

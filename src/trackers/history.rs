@@ -149,6 +149,17 @@ fn removed_words(rules: &Rules, ledger: &Ledger, press: &[Entry]) -> String {
     }
 }
 
+/// Use a member's display name even when its definition does not parse.
+pub fn member_problem(rules: &Rules, note: Uuid, key: &str, error: &str) -> (String, bool, String) {
+    let (name, pin) = rules
+        .member_names
+        .get(&(note, key.to_owned()))
+        .cloned()
+        .unwrap_or_else(|| (key.to_owned(), false));
+    let words = format!("{name}: {error}");
+    (name, pin, words)
+}
+
 /// The problems list, each with the note it belongs to: a note in play that cannot be used, a
 /// member that cannot be used, a ledger row that counts for nothing, and a value below its `min`
 /// (an edit in Obsidian can force one; Splat changes nothing).
@@ -166,13 +177,40 @@ pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
     }
     for tracker in &rules.trackers {
         if let Err(error) = &tracker.def {
-            out.push((Some(tracker.note), format!("{}: {error}", tracker.key)));
+            out.push((
+                Some(tracker.note),
+                member_problem(rules, tracker.note, &tracker.key, error).2,
+            ));
         }
     }
     for mark in &rules.day_marks {
         if let Err(error) = &mark.def {
-            out.push((Some(mark.note), format!("{}: {error}", mark.key)));
+            out.push((
+                Some(mark.note),
+                member_problem(rules, mark.note, &mark.key, error).2,
+            ));
         }
+    }
+    for ((key, line), count) in &state.missing_lines {
+        let note = rules
+            .trackers
+            .iter()
+            .find(|tracker| tracker.key == *key)
+            .map(|t| t.note);
+        let place = place_name(rules, key, line.as_deref());
+        let missing = if line.is_some() {
+            "no longer has this name"
+        } else {
+            "now needs a name"
+        };
+        out.push((
+            note,
+            format!(
+                "{place} {missing}. Splat did not count {} in {}.",
+                design::count(*count, "entry", "entries"),
+                ledger::FILE
+            ),
+        ));
     }
     for id in &state.overflowed {
         out.push((
@@ -254,9 +292,15 @@ impl Trackers {
 }
 
 impl Trackers {
+    /// An unstamped change is not part of an active session. Its menu can
+    /// preview a deletion even if a newer change is first in the Undo order.
+    fn played_entry(&self, entry: &Entry) -> bool {
+        self.played.is_some() && entry.session == self.played
+    }
+
     /// Work this out for the open menu only, once per ledger revision.
     pub fn deletion(&self, row: &Row) -> Option<Deletion> {
-        if row.entry.session == self.played {
+        if self.played_entry(&row.entry) {
             return None;
         }
         Some(self.preview(self.history_owner()?, row.note, &row.entry))
@@ -405,8 +449,7 @@ impl Trackers {
     /// The menu can outlive a session or campaign switch. A change in the played session
     /// belongs to Undo in Trackers, even when a menu used to allow Delete.
     pub fn remove_shown(&mut self, shown: &Deletion) {
-        if self.history_owner().as_ref() != Some(&shown.owner) || shown.drawn.session == self.played
-        {
+        if self.history_owner().as_ref() != Some(&shown.owner) || self.played_entry(&shown.drawn) {
             return;
         }
         self.remove_entries(shown);

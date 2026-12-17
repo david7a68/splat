@@ -835,6 +835,14 @@ fn written_markdown_keeps_the_source_line_positions() {
         top("One bird"),
         "a blank run can take a hole of the same height without moving later text"
     );
+    shell.update(|_, window, _| {
+        let width = |words| kit::measure::width(window, Type::Prose, words);
+        assert_eq!(
+            width("A\nThe old mill\nB"),
+            width("The old mill"),
+            "measure the widest line between explicit breaks"
+        );
+    });
 }
 
 fn div_positions(shell: &mut Shell) -> impl Fn(&str) -> gpui::Pixels + use<> {
@@ -1006,6 +1014,61 @@ fn map_figure(shell: &mut Shell, width: u32, height: u32) -> tempfile::TempDir {
     root
 }
 
+#[test]
+fn inspect_a_map() {
+    let folder = crate::gui::gallery::ford().unwrap();
+    let open = |shell: &mut Shell| {
+        let path = folder.path().join("Ford.png");
+        shell.show_preview(Rc::new(move |_, _, _| {
+            kit::markdown::image_preview("map".into(), path.clone(), "The ford".into(), px(96.))
+                .into_any_element()
+        }));
+        shell.click("The ford");
+    };
+    let full = kit::markdown::FULL_SIZE;
+    let sizes = crate::gui::harness::layout("reader-map", Seed::Empty, open, |shell| {
+        shell.expect_unclipped(full).size.width
+    });
+    assert!(
+        sizes.minimum <= sizes.narrow
+            && sizes.narrow < sizes.compact
+            && sizes.compact < sizes.desktop
+            && sizes.desktop < sizes.tall
+            && sizes.tall < sizes.full_4k,
+        "the map gains detail with room on either axis: {sizes:?}"
+    );
+    let mut shell = Shell::sized("inspect-map", Seed::Empty, 960., 640.);
+    open(&mut shell);
+    let picture = |shell: &mut Shell| shell.expect_bounds(full, "the viewer remains open");
+    let fit = picture(&mut shell);
+    shell.click("100%");
+    let actual = picture(&mut shell);
+    shell.capture("reader-map__actual__960x640");
+    shell.press("right");
+    let right = picture(&mut shell);
+    let by = gpui::point(px(60.), px(70.));
+    shell.drag(fit.center(), fit.center() + by);
+    let dragged = picture(&mut shell);
+    shell.scroll(
+        fit.center(),
+        gpui::ScrollDelta::Lines(gpui::point(0., 1.)),
+        Default::default(),
+    );
+    let zoom = picture(&mut shell);
+    shell.press("0 escape enter");
+    assert_eq!(
+        (
+            actual.size.width,
+            right.left() < actual.left(),
+            dragged.origin - right.origin,
+            zoom.size.width > actual.size.width,
+            picture(&mut shell)
+        ),
+        (px(3200.), true, by, true, fit),
+        "100%, arrows, drag, wheel and return"
+    );
+}
+
 fn add_far_figure(shell: &mut Shell) -> gpui::ScrollHandle {
     // Tab stops at the top and the bottom, the figure in the middle.
     let source = format!(
@@ -1124,6 +1187,8 @@ fn a_figure_opens_full_size() {
         "shift-tab",
         "tab",
         "shift-tab",
+        "shift-tab",
+        // Fit now follows Close. Step back to Close before pressing Enter.
         "shift-tab",
     ] {
         shell.press(key);
@@ -1303,9 +1368,20 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             gpui::size(px(window.0), px(window.1)),
         );
         // The note runs past the column, so a wheel step can move it down.
-        let note = format!("{TABLE}{}", "More words below.\n\n".repeat(60));
-        let column = show_scrolled(&mut shell, width, move |_| {
+        let note = format!("{TABLE}{}", "More words below.\n\n".repeat(60))
+            .replacen("Level", "[Level](https://example.org/level)", 1)
+            .replacen(
+                "Memorize Spell",
+                "[Memorize Spell](https://example.org/spell)",
+                1,
+            );
+        let presses = Rc::new(std::cell::Cell::new(0));
+        let on_link = presses.clone();
+        let column = show_scrolled(&mut shell, width, move |column| {
+            let on_link = on_link.clone();
             kit::Markdown::new("table", note.clone())
+                .jump_in(column)
+                .on_target(move |_, _, _| on_link.set(on_link.get() + 1))
                 .wide_tables()
                 .into_any_element()
         });
@@ -1325,6 +1401,24 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             "Level\tProficiency Bonus\tFeatures\tCantrips\tPrepared Spells\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\n5\t+3\tMemorize Spell\t4\t9\t4\t3\t2\t0\t0\t0\t0\t0\tNinth-slot\n"
         );
         shell.capture(&name.replace("01-wide-table-in-library", "02-selected-table"));
+        let after_drag = presses.get();
+        let ring = format!("{}Level", kit::markdown::FOCUSED);
+        for _ in 0..80 {
+            shell.press("tab");
+            if shell.has_target(&ring) {
+                break;
+            }
+        }
+        shell.expect_unclipped(&ring);
+        shell.press("enter");
+        shell.click(Query::link("Level"));
+        let pinned = presses.get();
+        shell.click(Query::link("Memorize Spell"));
+        assert_eq!(
+            (after_drag, pinned, presses.get()),
+            (0, 2, 3),
+            "drag selects, click and Enter follow each cell link"
+        );
         shell.click_at(below.center());
         if scrolls {
             // A plain wheel over the table moves down the note, and the table stays; Shift+wheel

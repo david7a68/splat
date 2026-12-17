@@ -114,6 +114,24 @@ pub struct Party {
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
 impl Party {
+    pub fn sheet_read_failed(&self, id: &str) -> bool {
+        self.reader.errors.contains_key(id)
+            || self.combat_for(id).is_some_and(|sync| sync.read_failed())
+    }
+
+    /// The newest full read, from the sync editor or from the campaign.
+    pub fn most_recent_sheet(&self, id: &str) -> Option<&EntitySnapshot> {
+        match (
+            self.combat_for(id).and_then(|sync| sync.record()),
+            self.reader.sheet(id),
+        ) {
+            (Some(live), Some(saved)) if saved.source.fetched_at > live.source.fetched_at => {
+                Some(saved)
+            }
+            (live, saved) => live.or(saved),
+        }
+    }
+
     /// A read of the party is running. The rail shows a spinner beside Connected.
     pub fn busy(&self) -> bool {
         self.reader.loading()
@@ -338,6 +356,7 @@ impl Party {
                     id: member.id.clone(),
                     by_hand: false,
                     name: member.name.clone(),
+                    first_name: String::new(),
                     short_name: String::new(),
                     portrait: record.and_then(|record| {
                         crate::party_sync::portrait_path(self.reader.local_scope()?, record)
@@ -377,6 +396,7 @@ impl Party {
                     id: member.id.to_string(),
                     by_hand: true,
                     name: facts.name.clone(),
+                    first_name: String::new(),
                     short_name: String::new(),
                     portrait: member.portrait.clone(),
                     hp,
@@ -437,6 +457,7 @@ impl Party {
                 } else {
                     "After the long rest".to_owned()
                 },
+                compact: None,
                 short: if mixed { "Mixed HP" } else { "Long rest" },
                 color: c.muted,
             };
@@ -449,6 +470,7 @@ impl Party {
                 } else {
                     "From the open fight".to_owned()
                 },
+                compact: None,
                 short: if mixed {
                     "Fight and sheets"
                 } else {
@@ -467,6 +489,7 @@ impl Party {
                 } else {
                     format!("After {name}")
                 },
+                compact: None,
                 short: if mixed {
                     "Fights and sheets"
                 } else {
@@ -475,17 +498,23 @@ impl Party {
                 color: c.muted,
             };
         }
-        match self
-            .reader
-            .sheets
-            .values()
+        match glances
+            .iter()
+            .filter(|g| !g.by_hand)
+            .filter_map(|g| self.most_recent_sheet(&g.id))
             .min_by_key(|record| record.source.fetched_at)
         {
             Some(oldest) => {
                 let fresh = freshness(oldest, self.connected);
                 crate::party_bar::Source {
                     icon: fresh.icon,
-                    word: format!("Sheets last read {}", record_age(oldest)),
+                    word: format!("Oldest sheet read {}", record_age(oldest)),
+                    compact: Some(format!(
+                        "Sheets · {}",
+                        compact_age(
+                            crate::hermetic::now().saturating_sub(oldest.source.fetched_at)
+                        )
+                    )),
                     short: "Sheets",
                     color: fresh.color,
                 }
@@ -493,12 +522,14 @@ impl Party {
             None if !self.by_hand.members().is_empty() => crate::party_bar::Source {
                 icon: icons::PARTY,
                 word: "From the Party page".to_owned(),
+                compact: None,
                 short: "Party page",
                 color: c.muted,
             },
             None => crate::party_bar::Source {
                 icon: icons::WARN,
                 word: "No sheets yet".to_owned(),
+                compact: None,
                 short: "No sheets",
                 color: c.muted,
             },
@@ -683,7 +714,7 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
         .min_by_key(|record| record.source.fetched_at)?;
     let now: Vec<SheetNow> = sheets.iter().map(|record| SheetNow::of(record)).collect();
     let mut parts = vec![format!(
-        "Party now: HP {}",
+        "Saved sheets · HP {}",
         crate::combat_sync::fraction(
             now.iter().map(|sheet| sheet.hp).sum::<i64>(),
             now.iter().map(|sheet| sheet.max_hp).sum::<i64>(),
@@ -798,6 +829,15 @@ pub fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
+fn compact_age(seconds: u64) -> String {
+    match seconds {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+
 /// `DEX` or `dexterity` as the book names it.
 fn ability_name(short: &str) -> Option<&'static str> {
     splat::content::dice_text::ABILITIES
@@ -858,7 +898,7 @@ pub struct SheetEntry {
 }
 
 /// Exact filters take precedence over a mention in a name or description.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpellFilter {
     Prepared,
     Preparation(Preparation),
@@ -867,15 +907,35 @@ pub enum SpellFilter {
 }
 
 impl SpellFilter {
+    pub const CHOICES: [(&'static str, Option<Self>); 7] = [
+        ("All spells", None),
+        ("Prepared", Some(Self::Prepared)),
+        (
+            "Always prepared",
+            Some(Self::Preparation(Preparation::Always)),
+        ),
+        (
+            "Not prepared",
+            Some(Self::Preparation(Preparation::Unprepared)),
+        ),
+        (
+            "Preparation unknown",
+            Some(Self::Preparation(Preparation::Unknown)),
+        ),
+        ("Ritual", Some(Self::Ritual)),
+        ("Concentration", Some(Self::Concentration)),
+    ];
+
     pub fn parse(search: &str) -> Option<Self> {
         match search.trim() {
-            "prepared" => Some(Self::Prepared),
-            "always prepared" => Some(Self::Preparation(Preparation::Always)),
-            "not prepared" | "unprepared" => Some(Self::Preparation(Preparation::Unprepared)),
-            "unknown" | "preparation unknown" => Some(Self::Preparation(Preparation::Unknown)),
-            "ritual" => Some(Self::Ritual),
-            "concentration" => Some(Self::Concentration),
-            _ => None,
+            "unprepared" => Some(Self::Preparation(Preparation::Unprepared)),
+            "unknown" => Some(Self::Preparation(Preparation::Unknown)),
+            words => {
+                Self::CHOICES
+                    .into_iter()
+                    .find(|(label, _)| label.eq_ignore_ascii_case(words))?
+                    .1
+            }
         }
     }
 
@@ -1285,7 +1345,7 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
             label: name,
             ability: ability.to_owned(),
             dc,
-            half: false,
+            success: splat::content::dice_text::OnSave::Unknown,
             damage: parts,
         }
     } else if !parts.is_empty() {
@@ -1607,7 +1667,7 @@ mod sheet_now_tests {
         let older = wizard(5);
         let line = party_line(&[&record, &older], false).unwrap();
         assert!(
-            line.starts_with("Party now: HP 34/50 · Slots 2/4 · Not connected"),
+            line.starts_with("Saved sheets · HP 34/50 · Slots 2/4 · Not connected"),
             "{line}"
         );
         assert_eq!(party_line(&[], true), None);

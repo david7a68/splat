@@ -385,6 +385,7 @@ fn card_view(
         .children(kit::npc_card::npc_parts(
             ("world-npc-name".into(), "world-npc-reroll".into()),
             &card.npc,
+            &card.destination,
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
             }),
@@ -469,6 +470,81 @@ pub(super) fn answer_button(
         }))
 }
 
+fn answer_editor(
+    draft: &crate::world::page::AnswerDraft,
+    from_note: bool,
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let (_, _, words) = draft.words();
+    let id = draft.id();
+    let expected = words.to_owned();
+    kit::v_flex()
+        .gap(theme::XS)
+        .on_action(act::<crate::gui::Save>(
+            cx,
+            move |root, campaign, index, _, _| {
+                root.app
+                    .world_page
+                    .answer_action(id, AnswerAction::Save(index, campaign));
+            },
+        ))
+        .child(
+            kit::TextField::new(
+                gpui::ElementId::Name(format!("world-decision-{}", id.field()).into()),
+                words.to_owned(),
+            )
+            .name("Your answer")
+            .placeholder("What did you decide?")
+            .focus(focus)
+            .on_change(on_words(cx, move |root, words| {
+                root.app
+                    .world_page
+                    .answer_action(id, AnswerAction::Edit(words))
+            }))
+            .on_enter(on_key(cx, move |root, campaign, index, _, _| {
+                root.app
+                    .world_page
+                    .answer_action(id, AnswerAction::Save(index, campaign))
+            }))
+            .on_escape(on_key(cx, move |root, _, _, _, _| {
+                root.app.world_page.answer_action(id, AnswerAction::Leave)
+            })),
+        )
+        .child({
+            let back = kit::Button::quiet(
+                "world-answer-list",
+                if from_note {
+                    "Back to note"
+                } else {
+                    "All questions"
+                },
+            )
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.world_page.answer_action(id, AnswerAction::Leave)
+            }));
+            let discard = (!words.is_empty()).then(|| {
+                kit::Button::quiet("world-answer-discard", "Discard")
+                    .name("Discard answer draft")
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app
+                            .world_page
+                            .answer_action(id, AnswerAction::Discard(&expected));
+                    }))
+            });
+            let save = kit::Button::secondary("world-answer-save", "Save answer")
+                .blocked(words.trim().is_empty().then_some("Type an answer first."))
+                .on_click(act(cx, move |root, campaign, index, _, _| {
+                    root.app
+                        .world_page
+                        .answer_action(id, AnswerAction::Save(index, campaign))
+                }));
+            kit::button::line(std::iter::once(back).chain(discard).chain([save]))
+        })
+        .relative()
+        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+}
+
 /// A question uses the same box and Answer command in the list and in the reader.
 pub(super) fn question_row(
     page: &crate::world::page::WorldPage,
@@ -476,9 +552,11 @@ pub(super) fn question_row(
     line: &crate::world::checks::Found,
     at: usize,
     words: impl IntoElement,
+    focus: &mut bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let tick = page.question(index, line);
+    let active = page.inline_answer(index, line);
     let resolved = tick
         .as_ref()
         .is_some_and(crate::world::page::Tick::reopening);
@@ -488,13 +566,14 @@ pub(super) fn question_row(
         "world-question-{}-{at}",
         index.items[line.page].entry.id
     ));
-    row.items_start()
+    let row = row
+        .items_start()
         .child(
             div()
                 .w(theme::XXL)
                 .flex_none()
                 .when_some(tick.clone(), |slot, tick| {
-                    let action = if resolved { "Reopen" } else { "Open" };
+                    let action = if resolved { "Reopen" } else { "Resolve" };
                     slot.child(
                         kit::Checkbox::new(("world-tick", at), "", resolved)
                             .name(format!("{action}: {}", line.words))
@@ -508,18 +587,28 @@ pub(super) fn question_row(
         .when_some(tick.filter(|_| !resolved), |row, tick| {
             row.child(answer_button(tick, at, &line.words, cx))
         })
-        .when_some(page.answer_for(index, line), |row, target| {
-            row.child(
-                kit::Button::quiet(("world-resume-question", at), "Resume…")
-                    .name(format!("Resume answer to {}", line.words))
-                    .on_click(kit::clicked(cx, move |root| {
-                        if root.app.world_page.resume_answer(&target) {
-                            root.pages.world.focus_answer = true;
-                        }
-                    })),
-            )
-        })
-        .into_any_element()
+        .when_some(
+            page.answer_for(index, line).filter(|_| active.is_none()),
+            |row, target| {
+                row.child(
+                    kit::Button::quiet(("world-resume-question", at), "Resume…")
+                        .name(format!("Resume answer to {}", line.words))
+                        .on_click(kit::clicked(cx, move |root| {
+                            if root.app.world_page.resume_answer(&target) {
+                                root.pages.world.focus_answer = true;
+                            }
+                        })),
+                )
+            },
+        );
+    if let Some(draft) = active {
+        kit::v_flex()
+            .child(row)
+            .child(answer_editor(draft, true, std::mem::take(focus), cx))
+            .into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 /// A separate cursor per section. The object name disambiguates controls on one page.
@@ -537,6 +626,13 @@ fn problem_controls<K: Clone + 'static>(
                 choose(&mut root.app.world_page.problem_pages, target.clone());
             }))
     })
+}
+
+pub(super) struct QuestionMatches {
+    generation: u64,
+    resolved: bool,
+    query: String,
+    found: crate::world::checks::Findings,
 }
 
 /// The checks views: Open questions (with a box to tick each) and Things to check.
@@ -568,7 +664,12 @@ fn checks(
             }
         })
     };
-    let mut column = kit::v_flex().gap(theme::XS).max_w(theme::READER_MEASURE);
+    let preview = root.pages.world.preview_questions && view == View::Questions;
+    let mut column = kit::v_flex().gap(theme::XS).max_w(if preview {
+        theme::READER_MEASURE * 2. + theme::L
+    } else {
+        theme::READER_MEASURE
+    });
     // One page's lines, then its name.
     let by_page = |column: gpui::Div,
                    found: &crate::world::checks::Findings,
@@ -578,29 +679,38 @@ fn checks(
         let mut column = column;
         let mut place = 0usize;
         for group in found.groups_from(current).take(ROWS) {
+            let mut source = kit::v_flex().gap(theme::XS).min_w_0().flex_1();
             for line in group {
                 let id = index.items[line.page].entry.id;
-                let source = line.source;
+                let excerpt = line.source;
                 let link = kit::Link::new(("world-check-line", place), line.words.clone())
                     .wrap()
                     .on_click(act(cx, move |root, _, index, _, _| {
                         if index.position(id).is_some() {
                             root.app.world_page.open_passage(
                                 id,
-                                Some(crate::world::Passage::Excerpt(source, None)),
+                                Some(crate::world::Passage::Excerpt(excerpt, None)),
                             );
                         }
                     }));
                 let row = if questions {
-                    question_row(&root.app.world_page, index, line, place, link, cx)
+                    question_row(
+                        &root.app.world_page,
+                        index,
+                        line,
+                        place,
+                        link,
+                        &mut false,
+                        cx,
+                    )
                 } else {
                     link.into_any_element()
                 };
-                column = column.child(row);
+                source = source.child(row);
                 place += 1;
             }
             let page = group[0].page;
-            column = column.child(
+            source = source.child(
                 kit::h_flex()
                     .when(questions, |line| line.pl(theme::XXL))
                     .child(note("In ".to_owned()))
@@ -615,6 +725,25 @@ fn checks(
                     )
                     .pb(theme::S),
             );
+            let summary = if preview {
+                index.items[page].summary()
+            } else {
+                ""
+            };
+            column = column.child(
+                kit::flex_row()
+                    .items_start()
+                    .gap(theme::L)
+                    .child(source)
+                    .when(!summary.is_empty() && summary != group[0].words, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(note(summary.chars().take(200).collect())),
+                        )
+                    }),
+            );
         }
         column
     };
@@ -626,68 +755,39 @@ fn checks(
         } else {
             &checks.questions
         };
+        let query = &page.question_search;
+        let found = if query.trim().is_empty() {
+            found
+        } else {
+            let cache = &mut root.pages.world.questions;
+            cache.take_if(|kept| {
+                kept.generation != index.generation()
+                    || kept.resolved != resolved
+                    || kept.query != *query
+            });
+            &cache
+                .get_or_insert_with(|| QuestionMatches {
+                    generation: index.generation(),
+                    resolved,
+                    query: query.clone(),
+                    found: found.matching(index, query),
+                })
+                .found
+        };
         if view == View::Answer
             && let Some(draft) = page.answer()
         {
-            let (owner, question, words) = draft.words();
-            let id = draft.id();
-            let expected = words.to_owned();
+            let (owner, question, _) = draft.words();
             column = column
                 .child(kit::text(theme::Type::Display, c.text, "Answer"))
                 .child(kit::secondary_text(owner.to_owned()))
                 .child(kit::body_text(question.to_owned()))
-                .child(
-                    kit::TextField::new(
-                        gpui::ElementId::Name(format!("world-decision-{}", id.field()).into()),
-                        words.to_owned(),
-                    )
-                    .name("Your answer")
-                    .placeholder("What did you decide?")
-                    .focus(std::mem::take(&mut root.pages.world.focus_answer))
-                    .on_change(on_words(cx, move |root, words| {
-                        root.app
-                            .world_page
-                            .answer_action(id, AnswerAction::Edit(words))
-                    }))
-                    .on_enter(on_key(cx, move |root, campaign, index, _, _| {
-                        root.app
-                            .world_page
-                            .answer_action(id, AnswerAction::Save(index, campaign))
-                    }))
-                    .on_escape(on_key(cx, move |root, _, _, _, _| {
-                        root.app.world_page.answer_action(id, AnswerAction::Leave)
-                    })),
-                )
-                .child({
-                    let back = kit::Button::quiet(
-                        "world-answer-list",
-                        if page.answering_from_note() {
-                            "Back to note"
-                        } else {
-                            "All questions"
-                        },
-                    )
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.world_page.answer_action(id, AnswerAction::Leave)
-                    }));
-                    let discard = (!words.is_empty()).then(|| {
-                        kit::Button::quiet("world-answer-discard", "Discard")
-                            .name("Discard answer draft")
-                            .on_click(kit::clicked(cx, move |root| {
-                                root.app
-                                    .world_page
-                                    .answer_action(id, AnswerAction::Discard(&expected));
-                            }))
-                    });
-                    let save = kit::Button::secondary("world-answer-save", "Save answer")
-                        .blocked(words.trim().is_empty().then_some("Type an answer first."))
-                        .on_click(act(cx, move |root, campaign, index, _, _| {
-                            root.app
-                                .world_page
-                                .answer_action(id, AnswerAction::Save(index, campaign))
-                        }));
-                    kit::button::line(std::iter::once(back).chain(discard).chain([save]))
-                });
+                .child(answer_editor(
+                    draft,
+                    page.answering_from_note(),
+                    std::mem::take(&mut root.pages.world.focus_answer),
+                    cx,
+                ));
             return pane("world-answer", footer, column);
         }
         column = column
@@ -703,8 +803,23 @@ fn checks(
                 )
                 .on_select(kit::on_edit(cx, |root, at: &usize| {
                     root.app.world_page.show_resolved = *at == 1;
-                    root.app.world_page.question_page = 0;
+                    root.app.world_page.question_page = (0, 0);
                 })),
+            )
+            .child(
+                div()
+                    .max_w(theme::READER_MEASURE)
+                    .child(kit::TextField::search_for(
+                        "world-question-filter",
+                        query.clone(),
+                        "Filter questions",
+                        "Find a question or its source…",
+                        cx,
+                        |root: &mut SplatRoot, words| {
+                            words.clone_into(&mut root.app.world_page.question_search);
+                            root.app.world_page.question_page = (0, 0);
+                        },
+                    )),
             )
             .child(kit::gap(theme::S));
         if let Some(draft) = page.answer() {
@@ -735,7 +850,9 @@ fn checks(
         }
         if found.is_empty() {
             column = column.child(note(
-                if resolved {
+                if !query.trim().is_empty() {
+                    "No questions match."
+                } else if resolved {
                     "No resolved questions."
                 } else {
                     "No open questions."
@@ -743,13 +860,31 @@ fn checks(
                 .to_owned(),
             ));
         }
-        let (previous, current, next) = found.page_starts(page.question_page, ROWS);
+        let (cursor, offset) = page.question_page;
+        let (previous, current, next) = found.page_starts(cursor, ROWS);
         if previous.is_some() || next.is_some() {
-            column = column.child(kit::Pager::new("world-questions", previous, next).on_turn(
-                kit::on_edit(cx, |root, &target| {
-                    root.app.world_page.question_page = target
-                }),
-            ));
+            let total = found.groups().len();
+            let start = if previous.is_none() {
+                0
+            } else if next.is_none() {
+                total - found.groups_from(current).take(ROWS).count()
+            } else {
+                // Page turns retain their source cursor even when another note changes.
+                offset
+            };
+            let previous = previous.map(|at| (at, start.saturating_sub(ROWS)));
+            let next = next.map(|at| (at, start + ROWS));
+            column = column.child(
+                kit::Pager::new("world-questions", previous, next)
+                    .count(format!(
+                        "Notes {}–{} of {total}",
+                        start + 1,
+                        (start + ROWS).min(total)
+                    ))
+                    .on_turn(kit::on_edit(cx, |root, &target| {
+                        root.app.world_page.question_page = target
+                    })),
+            );
         }
         column = by_page(column, found, current, true, cx);
         return pane("world-questions", footer, column);
@@ -1099,6 +1234,7 @@ fn repair(
                     "world-conflict-reload".into(),
                 ),
                 view.text.clone(),
+                kit::outcome::DraftRisk::Write,
                 None,
                 cx,
                 |root, campaign, _, choice, _, _| {
@@ -1218,11 +1354,12 @@ fn repair(
         .into_any_element()
 }
 
-/// A disk conflict's message and its two choices: keep the draft, or reload and lose it.
+/// Copy and resolve a changed World file, including a repair or a field edit.
 pub(super) fn conflict_message(
     words: impl Into<SharedString>,
     (copy, overwrite, reload): (gpui::ElementId, gpui::ElementId, gpui::ElementId),
     draft: impl Into<SharedString>,
+    risk: kit::outcome::DraftRisk,
     compare: Option<kit::Button>,
     cx: &mut Context<SplatRoot>,
     choose: impl Fn(
@@ -1240,8 +1377,9 @@ pub(super) fn conflict_message(
         None => message,
     };
     message.draft_choices(
-        (overwrite, "Overwrite with my draft"),
-        (reload, "Reload and lose my draft"),
+        (overwrite, crate::design::OVERWRITE_DRAFT),
+        (reload, crate::design::RELOAD_DRAFT),
+        risk,
         cx.listener(
             move |root, choice: &crate::design::DraftChoice, window, cx| {
                 if let Some((campaign, index)) = super::world(root) {
@@ -1350,6 +1488,7 @@ pub(super) fn review_draft(
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
+            kit::outcome::DraftRisk::Undo,
             None,
             cx,
             move |root, campaign, index, choice, _, _| {

@@ -7,10 +7,11 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::gui::pages::screen) enum Field {
     Name(GridId),
     NewSection(GridId),
+    NewQuick(GridId),
     AddSection(GridId, TileId),
     Tab(GridId, TileId, TabId, SettingsKind),
 }
@@ -20,6 +21,7 @@ impl Field {
         match self {
             Self::Name(grid)
             | Self::NewSection(grid)
+            | Self::NewQuick(grid)
             | Self::AddSection(grid, _)
             | Self::Tab(grid, ..) => grid,
         }
@@ -60,6 +62,10 @@ impl Form {
                 Value::Name(open.pending.draft().clone()),
             ),
             Self::Settings(open) => match &open.draft {
+                Draft::NewQuick { pending, .. } => (
+                    Value::Quick(Vec::new()),
+                    Value::Quick(pending.draft().chosen.as_slice().to_vec()),
+                ),
                 Draft::QuickActions(pending) => (
                     Value::Quick(pending.was()?.held().as_slice().to_vec()),
                     Value::Quick(pending.draft().chosen.as_slice().to_vec()),
@@ -82,6 +88,176 @@ impl Form {
 }
 
 impl State {
+    pub(crate) fn draft_fields(
+        &self,
+        campaign: uuid::Uuid,
+        screen: &crate::screen::DmScreen,
+    ) -> impl Iterator<Item = (String, crate::unsaved::CloseWork)> {
+        use crate::unsaved::CloseWork;
+        use std::collections::HashMap;
+        let loaded = self
+            .loaded
+            .as_ref()
+            .filter(|loaded| loaded.campaign == Some(campaign) && !loaded.edits.is_empty());
+        // Use the positions the DM sees now, even after a move. Only the IDs
+        // stored in the field can open the editor.
+        let mut grids = HashMap::new();
+        let mut tiles = HashMap::new();
+        let mut tabs = HashMap::new();
+        if loaded.is_some()
+            && let Ok(screen) = screen.screen()
+        {
+            for (grid, name) in screen.named_grids() {
+                grids.insert(&grid.id, name);
+                for (at, tile) in grid.reading_order().into_iter().enumerate() {
+                    tiles.insert((&grid.id, &tile.id), at + 1);
+                    for (i, tab) in tile.tabs().as_slice().iter().enumerate() {
+                        let number = if tile.tabs().has_strip() {
+                            Some(i + 1)
+                        } else {
+                            None
+                        };
+                        tabs.insert(
+                            (&grid.id, &tile.id, tab.id()),
+                            (number, SettingsKind::of(tab.kind())),
+                        );
+                    }
+                }
+            }
+        }
+        loaded
+            .into_iter()
+            .flat_map(|loaded| loaded.edits.keys())
+            .map(move |field| {
+                let grid = field.grid();
+                let name = grids.get(grid).unwrap_or(&grid.0);
+                let unavailable = if screen.screen().is_err() {
+                    Some("Fix DM screen.json to open this draft.")
+                } else if !grids.contains_key(grid) {
+                    Some("Restore this grid in DM screen.json to open the draft.")
+                } else {
+                    match field {
+                        Field::AddSection(_, tile) | Field::Tab(_, tile, ..)
+                            if !tiles.contains_key(&(grid, tile)) =>
+                        {
+                            Some("Restore this tile in DM screen.json to open the draft.")
+                        }
+                        Field::Tab(_, tile, tab, kind)
+                            if !tabs
+                                .get(&(grid, tile, tab))
+                                .is_some_and(|(_, now)| *now == Some(*kind)) =>
+                        {
+                            Some("Restore the original tab in DM screen.json to open the draft.")
+                        }
+                        _ => None,
+                    }
+                };
+                let tile_name = |tile: &TileId| {
+                    tiles.get(&(grid, tile)).map_or_else(
+                        || format!("Missing tile {}", tile.0),
+                        |number| format!("Tile {number}"),
+                    )
+                };
+                let label = match field {
+                    Field::Name(_) => "Grid name".to_owned(),
+                    Field::NewSection(_) => "New section tile".to_owned(),
+                    Field::NewQuick(_) => "New quick actions tile".to_owned(),
+                    Field::AddSection(_, tile) => format!("{} · New section tab", tile_name(tile)),
+                    Field::Tab(_, tile, tab, kind) => {
+                        let setting = match kind {
+                            SettingsKind::Section => "Section settings",
+                            SettingsKind::QuickActions => "Quick actions",
+                        };
+                        let place = tile_name(tile);
+                        match tabs.get(&(grid, tile, tab)) {
+                            Some((Some(n), _)) => format!("{place} · Tab {n} · {setting}"),
+                            Some((None, _)) => format!("{place} · {setting}"),
+                            None => format!("{place} · Tab {} · {setting}", tab.as_str()),
+                        }
+                    }
+                };
+                let requested = field.clone();
+                let work = CloseWork::local(
+                    "DM screen",
+                    splat_content::recovery::key::SCREEN_SETTINGS,
+                    format!("{field:?}"),
+                    move |root| {
+                        if let Some(loaded) = &mut root.pages.screen.loaded
+                            && loaded.campaign == Some(campaign)
+                            && loaded.edits.contains_key(&requested)
+                        {
+                            loaded.resume = Some(requested.clone());
+                            root.app.page = crate::Page::Screen;
+                        }
+                    },
+                );
+                let work = match unavailable {
+                    Some(reason) => work.unavailable(reason),
+                    None => work,
+                };
+                (format!("DM screen · {name} · {label}"), work)
+            })
+    }
+
+    /// Wait until the close prompt or rail menu releases the keyboard, then
+    /// reopen the original form through the same checks as its ordinary button.
+    pub(in crate::gui::pages::screen) fn open_draft(
+        root: &mut crate::gui::SplatRoot,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<crate::gui::SplatRoot>,
+    ) {
+        use super::{SectionFor, arrange, tabs};
+        use crate::gui::pages::screen;
+        let Some(loaded) = &mut root.pages.screen.loaded else {
+            return;
+        };
+        let (Some(field), Some(campaign)) = (loaded.resume.take(), loaded.campaign) else {
+            return;
+        };
+        screen::show_grid(root, campaign, field.grid());
+        arrange::go(root, crate::screen::Move::Arrange, window, cx);
+        let Some(crate::screen::View::Grid(shown)) = screen::view(root) else {
+            return;
+        };
+        match &field {
+            _ if &shown.grid.id != field.grid() => {}
+            Field::Name(_) => arrange::open_rename(root, shown.grid_key(), false, window, cx),
+            Field::NewQuick(_) => super::add_quick(root, &shown.grid_key(), window, cx),
+            Field::NewSection(_) => {
+                super::choose_section(root, SectionFor::NewTile(&shown.grid_key()), window, cx)
+            }
+            Field::AddSection(_, tile) => {
+                if let Some(key) = shown.tile_key(tile) {
+                    super::choose_section(root, SectionFor::Add(&key), window, cx);
+                }
+            }
+            Field::Tab(_, tile, id, kind) => {
+                if let Some(key) = shown.tile_key(tile)
+                    && let Some(tab) = shown
+                        .grid
+                        .tile(tile)
+                        .and_then(|t| t.tabs().as_slice().iter().find(|tab| tab.id() == id))
+                    && SettingsKind::of(tab.kind()) == Some(*kind)
+                    && tabs::choose(root, &key.tab_key(tab), window, cx)
+                {
+                    super::open(
+                        root,
+                        &key.tab_key(tab),
+                        tab.kind().title().to_string(),
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
+        // The file can change after the press but before this frame.
+        if root.pages.screen.mode.last().form().is_none() {
+            root.pages.screen.arrange.hint = Some(arrange::Hint::Layout(
+                "Check DM screen.json, then reopen the draft.".to_owned(),
+            ));
+        }
+    }
+
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(loaded) = &mut self.loaded else {
             return;
@@ -159,6 +335,10 @@ impl State {
             }
             (Form::Settings(open), value) => {
                 match (&mut open.draft, value) {
+                    (Draft::NewQuick { pending, .. }, Value::Quick(actions)) => {
+                        pending.draft_mut().chosen =
+                            QuickActions::from_list(actions.clone()).held().clone();
+                    }
                     (Draft::QuickActions(pending), Value::Quick(actions)) => {
                         // The file still owns the entries past nine.
                         pending.draft_mut().chosen =
@@ -174,5 +354,140 @@ impl State {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saved_settings_name_the_grid_tile_and_tab_to_resume() {
+        use crate::fixtures::Seed;
+        use crate::gui::harness::Shell;
+        use crate::screen::{Section, Target};
+        let name = "saved-screen-settings";
+        let mut shell = Shell::small(name, Seed::Campaign);
+        shell.click("DM screen");
+        // Two grids have the same name. The second tile in the file is first on screen.
+        let original = br#"{"version":2,"grids":[
+        {"id":"table","name":"Table","tiles":[
+            {"id":"right","col":6,"row":0,"cols":6,"rows":5,"tabs":[
+                {"id":"first","kind":"section","heading":"Recap"},
+                {"id":"second","kind":"section","heading":"Log"}]},
+            {"id":"left","col":0,"row":0,"cols":6,"rows":5,"tabs":[
+                {"id":"keys","kind":"quick-actions"}]}]},
+        {"id":"other","name":"Table","tiles":[]}
+    ]}"#;
+        shell.outside_change(original);
+        shell.update_and_notify(|root| {
+            let grid = &root.app.screen.screen().unwrap().grids()[0];
+            let edits = &mut root.pages.screen.loaded.as_mut().unwrap().edits;
+            let section = |heading: &str| {
+                Value::Section(tiles::section::Settings::of(&Section {
+                    target: Target::ThisSession,
+                    heading: heading.to_owned(),
+                }))
+            };
+            for tile in grid.tiles() {
+                for tab in tile.tabs().as_slice() {
+                    let kind = SettingsKind::of(tab.kind()).unwrap();
+                    let key = Field::Tab(grid.id.clone(), tile.id.clone(), tab.id().clone(), kind);
+                    let edit = match tab.kind() {
+                    crate::screen::Kind::Section(old) => {
+                        (section(&old.heading), section(&format!("{} draft", old.heading)))
+                    }
+                    crate::screen::Kind::QuickActions(_) => (
+                        Value::Quick(Vec::new()),
+                        Value::Quick(serde_json::from_str(
+                            r#"[{"tracker":"race_clock","label":"Enter room","does":{"add":10}}]"#,
+                        ).unwrap()),
+                    ),
+                    _ => unreachable!(),
+                };
+                    edits.insert(key, edit);
+                }
+            }
+            edits.insert(
+                Field::NewSection(grid.id.clone()),
+                (section(""), section("A new tile")),
+            );
+            edits.insert(
+                Field::AddSection(grid.id.clone(), grid.tiles()[0].id.clone()),
+                (section(""), section("A new tab")),
+            );
+        });
+        let mut shell = shell.reopen(name);
+        shell.expect_index();
+        shell.click("Draft saved locally");
+        for entry in [
+            "New section tile",
+            "Tile 1 · Quick actions",
+            "Tile 2 · New section tab",
+            "Tile 2 · Tab 1 · Section settings",
+            "Tile 2 · Tab 2 · Section settings",
+        ] {
+            shell.expect_unclipped(&format!("DM screen · 1 · Table · {entry}"));
+        }
+        shell.capture("screen-draft-menu__settings__960x640");
+        // A different editor enters above the active row. Its position changes,
+        // but the keyboard must still be on the second section.
+        let log = "DM screen · 1 · Table · Tile 2 · Tab 2 · Section settings";
+        shell.press("end");
+        shell.update_and_notify(|root| {
+            root.app.sessions.gv_new_template();
+            root.app.sessions.gv_set_new_template_name("Camp");
+        });
+        shell.expect_unclipped("Resume Template draft");
+        let focused = |shell: &mut Shell, name: &str| {
+            let row = shell.expect_unclipped(name);
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| row.contains(&focus.center()))
+        };
+        assert!(
+            focused(&mut shell, log),
+            "the active draft follows its owner"
+        );
+        shell.update_and_notify(|root| root.app.sessions.gv_cancel_new_template());
+
+        // Sync removed the active tab and the left tile, and changed the
+        // first tab to another kind. Only the two Add forms can still open.
+        shell.outside_change(
+            br#"{"version":2,"grids":[
+            {"id":"table","name":"Table","tiles":[
+                {"id":"right","col":6,"row":0,"cols":6,"rows":5,"tabs":[
+                    {"id":"first","kind":"quick-actions"}]}]},
+            {"id":"other","name":"Table","tiles":[]}
+        ]}"#,
+        );
+        shell.settle();
+        shell.expect_no_target(
+            "DM screen · 1 · Table · New section tile",
+            "removing the focused tab closes the menu",
+        );
+        let trigger = "id:rail-saved-drafts-trigger";
+        shell.click(trigger);
+        assert!(shell.shows_text("Restore this tile in DM screen.json to open the draft."));
+        assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
+        shell.press("end");
+        assert!(
+            focused(
+                &mut shell,
+                "DM screen · 1 · Table · Tile 1 · New section tab"
+            ),
+            "unavailable drafts do not take the keyboard"
+        );
+        shell.press("escape");
+        shell
+            .outside_change(br#"{"version":2,"grids":[{"id":"other","name":"Table","tiles":[]}]}"#);
+        shell.click(trigger);
+        assert!(shell.shows_text("Restore this grid in DM screen.json to open the draft."));
+        shell.press("escape");
+
+        // The original field still owns its words when the grid returns.
+        shell.outside_change(original);
+        shell.click_through(&[trigger, log]);
+        shell.click("id:screen-section-heading");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Log draft"));
     }
 }

@@ -309,9 +309,6 @@ pub struct DmScreen {
     /// The bytes Splat read: `None` while it has not read the file, `Some(None)` when there was
     /// no file.
     pub(super) bytes: Option<Option<Vec<u8>>>,
-    /// The layout started without a file in this campaign. The first local
-    /// write must not resize every tile during a drag or a rename.
-    fit_starter: bool,
     follow: Follow,
     /// Advances each time what was read changes, so the window's state kept for its tiles is
     /// matched to it again (`DmScreen::holds`).
@@ -335,7 +332,6 @@ impl Default for DmScreen {
             read: Ok(file::built_in()),
             temporary: None,
             bytes: None,
-            fit_starter: false,
             follow: Follow::default(),
             revision: crate::design::memo::Revised::new(0),
             history: Default::default(),
@@ -410,7 +406,6 @@ impl DmScreen {
         }
         // A transient read failure keeps the tickets. Different bytes end them together.
         self.history.read(bytes.as_deref());
-        self.fit_starter = bytes.is_none();
         self.take(bytes);
     }
 
@@ -450,11 +445,6 @@ impl DmScreen {
     /// The revision of what was read.
     pub fn revision(&self) -> crate::design::memo::Revision {
         self.revision.revision()
-    }
-
-    /// Keep the original sizing mode until another layout is loaded.
-    pub fn fits_window(&self) -> bool {
-        self.temporary() || self.fit_starter
     }
 
     /// Use the starter grid without replacing or ignoring changes to the broken file.

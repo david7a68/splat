@@ -88,7 +88,7 @@ impl InlineField {
         if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
             return splat::content::formats::one_or_many(value)
                 .into_iter()
-                .map(|word| word.replace('\\', "\\\\").replace(';', "\\;"))
+                .map(escape_item)
                 .collect::<Vec<_>>()
                 .join("; ");
         }
@@ -124,6 +124,18 @@ impl InlineField {
     pub(super) fn unread(self, entry: &Entry) -> Option<&str> {
         unread_field(entry, self.key())
     }
+}
+
+fn escape_item(words: &str) -> String {
+    words.replace('\\', "\\\\").replace(';', "\\;")
+}
+
+/// Complete the last role with a picker link. Leave the next role ready to type.
+pub fn add_relationship(words: &str, link: &str) -> Option<String> {
+    let words = words.trim_end();
+    let completed = format!("{words} {}; ", escape_item(link));
+    named_relationship(list_items(&completed).last()?)?;
+    Some(completed)
 }
 
 // Preserve a literal semicolon in an existing alias or a link's file name.
@@ -192,6 +204,7 @@ pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
 macro_rules! link_fields {
     ($($key:literal => $label:literal, $inverse:literal, $suggested:ident,)+) => {
         pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
+        pub(super) const CREATION_FIELDS: &[&str] = &["in", "home", "part_of", $($key,)+];
         /// Every relationship offers its most common target type first.
         pub fn field_creation(key: &str) -> Option<WorldDefinition> {
             Some(match key {

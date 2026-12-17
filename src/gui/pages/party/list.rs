@@ -25,7 +25,7 @@ pub(crate) struct Ribbon {
     keys: kit::KeyList,
     index: kit::KeptIndex,
     choices: ChoiceList<String>,
-    choices_of: Option<Roster>,
+    choices_of: Option<(Roster, Revision)>,
     selected: Option<String>,
     pub(super) selected_in_view: bool,
 }
@@ -174,7 +174,7 @@ fn inventory(
                 return "Empty".to_owned();
             }
             [
-                crate::design::count(n - bags, "item", "items"),
+                crate::design::count(n - bags, "stack", "stacks"),
                 crate::design::count(bags, "container", "containers"),
             ]
             .into_iter()
@@ -240,9 +240,7 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
                 .unwrap_or_default();
             kit::Status::new(icons::ERROR, format!("{word}{age}"), c.result.error)
         };
-        let mut attention = if reader.errors.contains_key(&member.id)
-            || sync.is_some_and(|s| s.read_failed())
-        {
+        let mut attention = if party.sheet_read_failed(&member.id) {
             Some(stale("Read failed"))
         } else if sync.is_some_and(|sync| sync.enabled && sync.error.is_some()) {
             Some(stale(
@@ -325,7 +323,9 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
             max_hp: record.and_then(|r| r.stat("max_hp")),
             ac: record.and_then(|r| r.stat("armor_class")),
             temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
-            conditions: record.map_or_else(Vec::new, splat_party::party::sheet_conditions),
+            conditions: record.map_or_else(Vec::new, |r| {
+                super::conditions(root, r.definition.splat_id, Some(r))
+            }),
             attention,
             guest: false,
             manual: false,
@@ -356,7 +356,7 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
             max_hp: facts.max_hp,
             ac: facts.armor_class,
             temp: from_fights.map_or(0, |(_, temp)| temp),
-            conditions: Vec::new(),
+            conditions: super::conditions(root, member.id, None),
             attention: None,
             guest: member.guest,
             manual: !reader.members.is_empty(),
@@ -467,7 +467,7 @@ impl RowData {
         words
     }
 
-    fn subtitle(&self) -> gpui::Div {
+    fn subtitle(&self, condition: Option<&String>) -> gpui::Div {
         let c = colors();
         let mut line = kit::h_flex()
             .h(Type::Small.line_px())
@@ -486,13 +486,20 @@ impl RowData {
         if self.manual {
             line = line.child(kit::icon(icons::EDIT, Type::Small, c.muted))
         }
+        if let Some(condition) = condition {
+            return line.child(kit::target(
+                kit::text::one_line(Type::Small, c.participant.condition, condition.clone())
+                    .min_w_0(),
+                format!("{} first condition", self.name),
+            ));
+        }
         // During a session the HP source takes the class line. The full
         // class and level stay in the card's label, tooltip and picker.
         let summary = self.source.as_ref().unwrap_or(&self.summary);
         line.child(kit::text::one_line(Type::Small, c.muted, summary.clone()).min_w_0())
     }
 
-    fn health(&self, room: Pixels, window: &Window) -> gpui::Div {
+    fn health(&self, conditions: &[String], room: Pixels, window: &Window) -> gpui::Div {
         let c = colors();
         let temp = (self.temp > 0).then(|| format!("+{}", self.temp));
         let ac = format!("AC {}", known(self.ac));
@@ -528,7 +535,7 @@ impl RowData {
         let mut space = room - spent;
         if let Some((icon, word, color)) = kit::hp::word(self.hp, self.max_hp) {
             let need = kit::measure::width(window, Type::Small, word);
-            let extra = self.conditions.first().map_or(Pixels::ZERO, |s| {
+            let extra = conditions.first().map_or(Pixels::ZERO, |s| {
                 kit::measure::width(window, Type::Small, s) + XS
             });
             if need + extra <= space || self.hp == Some(0) {
@@ -542,14 +549,10 @@ impl RowData {
                 }
             }
         }
-        if !self.conditions.is_empty() && space > XS {
+        if !conditions.is_empty() && space > XS {
             line = line.child(kit::target(
-                kit::text::one_line(
-                    Type::Small,
-                    c.participant.condition,
-                    self.conditions.join(" · "),
-                )
-                .min_w_0(),
+                kit::text::one_line(Type::Small, c.participant.condition, conditions.join(" · "))
+                    .min_w_0(),
                 format!("{} conditions", self.name),
             ));
         }
@@ -600,12 +603,17 @@ fn card(
                     format!("{} {word}", data.name),
                 )
             }));
+    // Keep the first condition clear of HP. Read errors and pending changes take priority.
+    let (condition, rest) = match data.conditions.split_first() {
+        Some((first, rest)) if data.attention.is_none() => (Some(first), rest),
+        _ => (None, data.conditions.as_slice()),
+    };
     let column = kit::v_flex()
         .w_full()
         .whitespace_nowrap()
         .child(name)
-        .child(data.subtitle())
-        .child(data.health(room, window))
+        .child(data.subtitle(condition))
+        .child(data.health(rest, room, window))
         .child(kit::hp::bar(data.hp, data.max_hp, data.temp, room))
         .child(stats);
     let element = ElementId::Name(SharedString::from(format!("party-member-{}", data.id)));
@@ -645,8 +653,8 @@ pub(super) fn jump(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     const PICKER: &str = "party-find-member";
-    let revision = roster(root);
-    let n = revision.2;
+    let revision = choices_revision(root);
+    let n = revision.0.2;
     // Index only what the picker can find, and only once it is opened.
     // The rows read current HP as they draw, without rebuilding the index.
     if kit::menu::is_open(&PICKER.into(), window, cx)
@@ -659,19 +667,30 @@ pub(super) fn jump(
         }));
         root.pages.party.members.choices_of = Some(revision);
     }
-    kit::Picker::new(PICKER, "Find a party member", members(), cx)
-        .chosen(n.to_string(), selected(root))
-        .width(px(60.))
-        .choices_width(LIST_MEASURE)
-        .search_name("Find a character, class or condition")
-        .on_pick(|root, pick, _, cx| {
-            if let kit::Pick::Row(id) = pick {
-                // Also reveal a reselected card after scrolling away.
-                root.pages.party.members.reset();
-                super::open_member(root, id, cx);
-            }
-            kit::Answer::Took
-        })
+    let wide = window.viewport_size().width >= px(1200.);
+    let label = if wide {
+        format!("Find member · {n}")
+    } else {
+        n.to_string()
+    };
+    kit::h_flex()
+        .gap(XS)
+        .child(kit::icon(icons::SEARCH, Type::Body, colors().muted))
+        .child(
+            kit::Picker::new(PICKER, "Find a party member", members(), cx)
+                .chosen(label, selected(root))
+                .width(if wide { px(154.) } else { px(54.) })
+                .choices_width(LIST_MEASURE)
+                .search_name("Find a character, class or condition")
+                .on_pick(|root, pick, _, cx| {
+                    if let kit::Pick::Row(id) = pick {
+                        // Also reveal a reselected card after scrolling away.
+                        root.pages.party.members.reset();
+                        super::open_member(root, id, cx);
+                    }
+                    kit::Answer::Took
+                }),
+        )
         .into_any_element()
 }
 
@@ -687,11 +706,17 @@ fn roster(root: &SplatRoot) -> Roster {
     )
 }
 
+fn choices_revision(root: &SplatRoot) -> (Roster, Revision) {
+    (roster(root), root.pages.party.fight.revision())
+}
+
 fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {
     kit::picker::Indexed::new(|root: &SplatRoot| {
         // A key can land between a sync and the next draw.
         let ribbon = &root.pages.party.members;
-        let revision = ribbon.choices_of.filter(|stamp| *stamp == roster(root))?;
+        let revision = ribbon
+            .choices_of
+            .filter(|stamp| *stamp == choices_revision(root))?;
         Some((revision, &ribbon.choices))
     })
     .row_at(|root, at| {

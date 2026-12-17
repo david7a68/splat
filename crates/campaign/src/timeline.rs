@@ -83,7 +83,7 @@ pub struct Event {
     session: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Uuid>,
-    /// The marker this came from, so that a rename does not offer it again.
+    /// The original recording suggestion, independent of edits to this event.
     #[serde(default, skip_serializing_if = "is_empty")]
     pub marker: String,
     /// The DM said this long rest brought everyone back to full. It records their ruling.
@@ -288,8 +288,8 @@ impl Event {
         added || changed_order
     }
 
-    /// The event's own name: its title, unless that is empty or only says its kind (the plan
-    /// gives a new event its kind as its title, `Day` or `Travel`). Every place that shows the
+    /// The event's own name: its title, unless that is empty or only says its kind.
+    /// Every place that shows the
     /// kind beside the name asks this one question, so no line says the kind twice (round 28
     /// FL8, FN3, FH7).
     pub fn own_title(&self) -> Option<&str> {
@@ -690,7 +690,21 @@ impl Marker {
     }
 
     /// Which marker this is, across the times a recording's list is read.
-    pub fn key(&self, recording: &str) -> String {
+    pub fn key(&self, session: Uuid, recording: &str) -> String {
+        serde_json::json!([
+            session,
+            recording,
+            self.at,
+            self.kind,
+            self.title,
+            self.place,
+            self.duration
+        ])
+        .to_string()
+    }
+
+    /// Older Timeline files only identified a marker by these four fields.
+    pub fn legacy_key(&self, recording: &str) -> String {
         format!(
             "{recording} {} {} {}",
             self.at,

@@ -23,6 +23,8 @@ actions!(
     [
         /// F1: the Keys panel, open or closed.
         ToggleKeys,
+        /// Ctrl+Shift+R stops capture without moving the keyboard.
+        StopRecording,
         /// Ctrl+Q: close the window through its close path (`SplatRoot::should_close`).
         Quit,
         /// Ctrl+,: Settings.
@@ -51,7 +53,8 @@ kit::key_table::actions! {
             "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
              In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
-            "Open or close Notes. On Session, go to What happened",
+            "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
+        StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
@@ -144,6 +147,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Keys => one(Box::new(ToggleKeys), None),
         AppKey::Lookup => one(Box::new(super::ToggleLookup), None),
         AppKey::Notes => one(Box::new(super::ToggleNotes), None),
+        AppKey::StopRecording => one(Box::new(StopRecording), None),
         AppKey::Rolls => one(Box::new(super::ToggleRolls), None),
         AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
         AppKey::Find => one(Box::new(kit::find::Find), None),
@@ -244,8 +248,9 @@ pub(crate) fn page_sections(page: Page) -> Vec<Section> {
 
 /// Every section of the Keys panel on `page`: the page's own keys first, where a short window
 /// shows them without a scroll, then the app's.
-pub(crate) fn sections(page: Page) -> Vec<Section> {
-    let mut all = page_sections(page);
+pub(crate) fn sections(page: impl Into<Option<Page>>) -> Vec<Section> {
+    let page = page.into();
+    let mut all = page.map(page_sections).unwrap_or_default();
     all.push(
         Section::new("On every page", APP_KEYS)
             .orders(ORDERED)
@@ -256,12 +261,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     // actual shortcuts, including disabled commands and their reasons.
     if matches!(
         page,
-        Page::Encounters
-            | Page::Sessions
-            | Page::Timeline
-            | Page::World
-            | Page::Party
-            | Page::Campaign
+        Some(
+            Page::Encounters
+                | Page::Sessions
+                | Page::Timeline
+                | Page::World
+                | Page::Party
+                | Page::Campaign
+        )
     ) {
         use kit::RowGesture;
         let shared: Vec<_> = kit::ROW_KEYS
@@ -307,7 +314,7 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
             "a note’s words have the keyboard",
             kit::note_editor::KEYS,
         )
-        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down."),
+        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
     );
     all
 }
@@ -421,6 +428,18 @@ pub(crate) fn previous_pane(
     step_pane(root, false, window, cx);
 }
 
+pub(crate) fn stop_recording(
+    root: &mut SplatRoot,
+    _: &StopRecording,
+    _: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if root.app.sessions.recording() {
+        root.app.sessions.gv_stop_recording(&root.ctx);
+        cx.notify();
+    }
+}
+
 /// Ctrl+,: Settings, as the rail's `Settings` shows it.
 pub(crate) fn open_settings(
     root: &mut SplatRoot,
@@ -468,7 +487,7 @@ pub(crate) fn layer(
 /// Read down the first column and then the second. Keep each group together.
 fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let mut keys = sections(root.app.page);
+    let mut keys = sections(root.app.content_page());
     if root.keys_for_note {
         // The menu has focus now. Put the shortcuts for the editor it came from first.
         if let Some(at) = keys

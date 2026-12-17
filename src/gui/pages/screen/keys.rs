@@ -23,6 +23,7 @@ use gpui::{Context, KeyDownEvent, Window};
 pub(crate) enum Act {
     /// Tile N, by the key's digit.
     Tile,
+    WriteNotes,
     NextGrid,
     PreviousGrid,
     Pan,
@@ -37,6 +38,11 @@ pub(crate) enum Act {
 
 /// The DM screen's keys in Play and in Arrange, in the order the page tries them.
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
+    KeyRow::new(
+        Act::WriteNotes,
+        &[Chord::CtrlShift("j")],
+        "Write at the end of the visible What happened tile",
+    ),
     KeyRow::new(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
     KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
     KeyRow::new(Act::PreviousGrid, &[Chord::Ctrl("pageup")], "Previous grid"),
@@ -173,6 +179,9 @@ pub(crate) fn key_down(
     // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
     let field_types = || typed(key) && !m.control && !m.alt && kit::field::typing(window);
     let took = match act_for(key, m, arranging) {
+        Some(Act::WriteNotes) => {
+            !arranging && tiles::section::write_notes(root, &shown, window, cx)
+        }
         Some(Act::Tile) => focus_tile(root, &shown.tiles(), number.unwrap_or(1) - 1, window, cx),
         Some(Act::NextGrid) => show_grid(root, &shown, shown.at + 1),
         Some(Act::PreviousGrid) => match shown.at.checked_sub(1) {

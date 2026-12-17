@@ -33,6 +33,78 @@ fn a_failed_first_campaign_draft_leads_back_to_its_name() {
 }
 
 #[test]
+fn keep_a_conflict_until_next_time() {
+    use super::pages::sessions::tests::{new_session_on_page, note_words, session_file};
+    const NAME: &str = "keep-conflict";
+    let mut shell = Shell::small(NAME, Seed::Campaign);
+    new_session_on_page(&mut shell, "Bridge");
+    let path = session_file(&mut shell);
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+    let outside = std::fs::read(&path).unwrap();
+    let mine = note_words(&mut shell);
+    shell.press("ctrl-q");
+    let size = shell.size();
+    assert!(shell.click_to_close("Keep draft and close"));
+    let mut shell = shell.restart_after_close(NAME, size);
+    shell.show_page(crate::Page::Sessions);
+    assert_eq!(note_words(&mut shell), mine);
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    assert_eq!(std::fs::read(&path).unwrap(), outside);
+    shell.press("ctrl-q");
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::write(&local, "another copy").unwrap();
+    assert!(!shell.click_to_close("Keep draft and close"));
+    shell.settle();
+    shell.expect_no_target("Keep draft and close", "the reviewed local copy is gone");
+    assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
+}
+
+#[test]
+fn close_rechecks_a_hidden_package_draft() {
+    let mut shell = Shell::new("hidden-package-at-close", Seed::Campaign);
+    shell.click_through(&["Library", "Manage packages…"]);
+    shell.type_in("Package folder", "Sources/Weather");
+    shell.press("escape");
+    shell.update_and_notify(|root| root.checkpoint());
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::write(&local, "another copy").unwrap();
+    assert!(!shell.close_window(), "the hidden package needs a decision");
+    shell.click_through(&["Keep editing", "Package folder"]);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Sources/Weather"));
+    shell.press("ctrl-q");
+    assert!(shell.click_to_close("Close and lose changes"));
+    assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
+}
+
+#[test]
+fn a_session_decision_does_not_cover_a_lost_settings_draft() {
+    for action in ["Keep draft and close", "Close and lose changes"] {
+        let mut shell = Shell::new("settings-at-close", Seed::Campaign);
+        super::pages::sessions::tests::new_session_on_page(&mut shell, "Bridge");
+        shell.update_app(|app| {
+            app.sessions.simulate_conflict();
+            app.processing.set_input(Some("table.mic".into()));
+        });
+        shell.press("ctrl-q");
+        let global = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
+        std::fs::write(&global, "outside").unwrap();
+        assert!(
+            !shell.click_to_close(action),
+            "{action} would lose settings"
+        );
+        shell.settle();
+        shell.click("Keep editing");
+        assert_eq!(shell.page(), crate::Page::Settings, "{action}");
+        assert_eq!(
+            std::fs::read_to_string(global).unwrap(),
+            "outside",
+            "{action}"
+        );
+    }
+}
+
+#[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     use super::pages::{
         lookup::tests::world_entry,
@@ -105,7 +177,9 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart(NAME, Exit::Crash);
     shell.click_through(&["DM screen", "Resume session"]);
-    show(&mut shell, ira);
+    shell.reload_index(None);
+    shell.click("Draft saved locally");
+    shell.click_starting("Thread · Ira · ");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -122,7 +196,12 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    show(&mut shell, esen);
+    shell.click("Draft saved locally");
+    shell.expect_bounds(
+        "Thread · Esen · Session 1: The crossing",
+        "Esen’s session is named",
+    );
+    shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
     assert!(
@@ -175,6 +254,9 @@ fn a_recovered_length_follows_the_moved_folder_and_only_its_current_editor() {
             file.save(None);
         });
         let mut shell = shell.restart(name, Exit::Crash);
+        shell.click("Draft saved locally");
+        shell.click_starting("Timeline · How long · ");
+        shell.expect_unclipped("How long");
         let path = shell.read_app(|app| {
             let book = &app.timeline;
             let path = book.path().unwrap();
@@ -215,7 +297,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Source",
+        "Edit Markdown",
         "Markdown editor",
     ]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());
@@ -235,12 +317,17 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     // A normal quit also keeps both drafts. It must never publish the valid source.
     shell.click("Library");
     loaded(&mut shell);
-    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(
+        shell.library_draft(),
+        draft,
+        "the Library recovers its own draft after a crash"
+    );
     assert_eq!(
         shell
             .read_run(|run| run.note_fields.get(&key).cloned())
             .as_deref(),
-        Some(NOTE)
+        Some(NOTE),
+        "the fight recovers the participant’s note after a crash"
     );
     let mut shell = shell.restart(NAME, Exit::Quit);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);

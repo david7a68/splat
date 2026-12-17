@@ -58,6 +58,7 @@ pub struct State {
     detail_owner: Option<gpui::SharedString>,
     selections: [Option<gpui::SharedString>; 3],
     history_recap: Option<list::HistoryRecap>,
+    copied_rewards: Option<crate::gui::kit::Copied<(uuid::Uuid, String)>>,
     loot_source: Option<(
         gpui::ElementId,
         std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
@@ -96,6 +97,7 @@ pub struct State {
     group_words: String,
     party_words: String,
     group_preview: Option<(usize, uuid::Uuid)>,
+    group_list: Option<gpui::ListState>,
     /// The search results' keys and scroll (`kit::KeyList`).
     pub results: crate::gui::kit::KeyList,
     /// The results by their creatures (`editor::results_index`).

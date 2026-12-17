@@ -897,12 +897,13 @@ type RowMenu = Box<dyn Fn(&SharedString) -> bool>;
 pub struct Keys<V> {
     owner: Rc<dyn Fn(&mut V) -> &mut KeyList>,
     act: RowAct<V>,
+    toggle: Option<RowAct<V>>,
     count: usize,
     page: usize,
     rows: Option<Rc<Rows<V>>>,
     start: Option<SharedString>,
     /// What a move does to the row it lands on (`opens_as_it_moves`).
-    live: Option<RowAct<V>>,
+    live: Option<(usize, RowAct<V>)>,
     tree: Option<Rc<Tree<V>>>,
 }
 
@@ -911,6 +912,7 @@ impl<V> Clone for Keys<V> {
         Self {
             owner: Rc::clone(&self.owner),
             act: Rc::clone(&self.act),
+            toggle: self.toggle.clone(),
             count: self.count,
             page: self.page,
             rows: self.rows.clone(),
@@ -973,6 +975,7 @@ impl<V: 'static> Keys<V> {
         Self {
             owner: Rc::new(owner),
             act: Rc::new(act),
+            toggle: None,
             count,
             page,
             rows: None,
@@ -980,6 +983,15 @@ impl<V: 'static> Keys<V> {
             live: None,
             tree: None,
         }
+    }
+
+    /// Rows with a separate checkbox use Space for the box. Enter still opens the row.
+    pub fn toggle_on_space(
+        mut self,
+        toggle: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        self.toggle = Some(Rc::new(toggle));
+        self
     }
 
     /// Follow objects by identity even when this list has no row commands.
@@ -1042,11 +1054,13 @@ impl<V: 'static> Keys<V> {
 
     /// Each move opens the row it lands on with `open` (Lookup's results: the reader shows each
     /// match as the arrows reach it, and the list stays open). The keyboard stays where it is.
+    /// When only a prefix is listed, `open` reveals the rest on reaching a row beyond it.
     pub fn opens_as_it_moves(
         mut self,
+        total: usize,
         open: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        self.live = Some(Rc::new(open));
+        self.live = Some((total, Rc::new(open)));
         self
     }
 
@@ -1378,23 +1392,39 @@ impl<V: 'static> Keys<V> {
         if let Some(row) = start {
             // The first move starts at the open object's row.
             self.set_active(view, row);
-            if let Some(open) = self.live.clone() {
+            if let Some((_, open)) = &self.live {
                 open(view, row, window, cx);
             }
             return true;
         }
         let list = (self.owner)(view);
-        match list.key(keystroke, self.count, self.page, from_field) {
+        let count = self.live.as_ref().map_or(self.count, |(total, _)| *total);
+        match list.key(keystroke, count, self.page, from_field) {
             None => return false,
             Some(ListEffect::Select(row)) => {
                 let down = !matches!(keystroke.key.as_str(), "up" | "pageup" | "home");
-                let row = self.object_row(view, row, down);
-                self.set_active(view, row);
-                if let Some(open) = self.live.clone() {
+                // A row beyond the preview has no object in this frame's index.
+                // The live list binds it in the expanded index on the next draw.
+                let row = if row < self.count {
+                    let row = self.object_row(view, row, down);
+                    self.set_active(view, row);
+                    row
+                } else {
+                    row
+                };
+                if let Some((_, open)) = &self.live {
                     open(view, row, window, cx);
                 }
             }
-            Some(ListEffect::Open(row)) => self.act_on(view, row, window, cx),
+            Some(ListEffect::Open(row)) => {
+                if keystroke.key == "space"
+                    && let Some(toggle) = &self.toggle
+                {
+                    toggle(view, row, window, cx);
+                } else {
+                    self.act_on(view, row, window, cx);
+                }
+            }
         }
         true
     }

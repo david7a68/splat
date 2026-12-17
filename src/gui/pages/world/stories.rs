@@ -1,5 +1,6 @@
 //! One reminder at a time, from the same index in World, Lookup and live scenes.
 use super::{act, reader::Host};
+use crate::gui::pages::sessions::planner::Scene as LiveScene;
 use crate::{
     gui::{SplatRoot, kit, theme},
     lookup::ContentIndex,
@@ -14,7 +15,8 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default)]
 pub(crate) struct Scene {
-    key: Option<(u64, BodyRevision, usize)>,
+    key: Option<(u64, BodyRevision, LiveScene)>,
+    prompt: Option<(uuid::Uuid, Reminder)>,
     cues: Vec<Cue>,
     selected: usize,
 }
@@ -25,12 +27,12 @@ impl Scene {
         &mut self,
         index: &ContentIndex,
         revision: BodyRevision,
-        at: usize,
+        scene: LiveScene,
         section: &str,
         cx: &mut Context<SplatRoot>,
     ) -> Option<AnyElement> {
-        let key = (index.generation(), revision, at);
-        if self.key != Some(key) {
+        let key = (index.generation(), revision, scene);
+        if self.key.as_ref() != Some(&key) {
             let mut targets = BTreeSet::new();
             for (_, embed, name) in crate::world::visible_links(section) {
                 if !embed && let Go::Item(target, _) = index.resolve_link(&name, None) {
@@ -41,10 +43,27 @@ impl Scene {
                 .into_iter()
                 .flat_map(|target| index.stories.at(target))
                 .collect();
-            self.key = Some(key);
-            self.selected = 0;
+            // A revision can change far from this scene. Index positions and
+            // bullet offsets may move too, so keep the story and the cue itself.
+            let previous = self
+                .prompt
+                .take()
+                .filter(|_| self.key.as_ref().is_some_and(|old| old.2 == key.2));
+            self.selected = self
+                .cues
+                .iter()
+                .position(|&(at, i)| {
+                    let item = &index.items[at];
+                    previous.as_ref().is_some_and(|(id, reminder)| {
+                        *id == item.entry.id && reminder.same_prompt(&item.reminders[i])
+                    })
+                })
+                .unwrap_or(0);
+            self.key = Some(key.clone());
         }
         let cue = *self.cues.get(self.selected)?;
+        let item = &index.items[cue.0];
+        self.prompt = Some((item.entry.id, item.reminders[cue.1].clone()));
         let line = reminder(index, cue, None, 0, cx);
         let count = self.cues.len();
         if count == 1 {
@@ -59,7 +78,7 @@ impl Scene {
         .density(theme::Density::Read)
         .on_click(kit::clicked(cx, move |root| {
             let scene = &mut root.pages.world.scene;
-            if scene.key == Some(key) {
+            if scene.key.as_ref() == Some(&key) {
                 scene.selected = next;
             }
         }));

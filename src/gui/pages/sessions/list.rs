@@ -24,6 +24,7 @@ fn row_height() -> Pixels {
 fn keys(
     root: &mut SplatRoot,
     model: &std::rc::Rc<crate::sessions::page::gpui_facade::ListModel>,
+    temporary: bool,
 ) -> kit::Keys<SplatRoot> {
     let sessions = &mut root.app.sessions;
     let open = sessions
@@ -49,6 +50,9 @@ fn keys(
             if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
                 super::choose_draft(root, id);
                 root.app.sessions.gv_show_list_match(id);
+                if temporary && root.app.sessions.gv_selected() == Some(id) {
+                    root.app.sessions.gv_hide_panel();
+                }
             }
             cx.notify();
         },
@@ -228,6 +232,7 @@ fn row(
 pub(super) fn render(
     root: &mut SplatRoot,
     width: Pixels,
+    temporary: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -236,7 +241,7 @@ pub(super) fn render(
     let count = model.len();
     // The active row is its session's (`keys`, by the session's id): when the list is made
     // again (a note came or went), it follows its session, or goes when the session went.
-    let keys = keys(root, &model);
+    let keys = keys(root, &model, temporary);
     let search = search(root, &keys, cx);
     let body = if model.nothing_found {
         kit::text(Type::Body, c.muted, crate::design::no_matches("sessions"))

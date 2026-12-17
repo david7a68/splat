@@ -11,6 +11,265 @@ use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window};
 use kit::v_flex;
 use theme::RAIL_ITEM_GAP;
 
+/// The rail resolves names only while its menu is open. Quit uses the same
+/// destinations when a local write fails, including page-owned editors.
+pub(super) fn saved_drafts(
+    root: &mut SplatRoot,
+    status: kit::Status,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> gpui::AnyElement {
+    const MENU: &str = "rail-saved-drafts";
+    let mut menu = kit::StatusMenu::new(MENU, status).hint("Resume a local draft");
+    if kit::menu::is_open(&MENU.into(), window, cx) {
+        let mut entries = switch_drafts(root, cx);
+        let owner = root.app.campaigns.active_id();
+        for (label, work) in root.app.local_drafts(&root.pages, false) {
+            let item = match work.local_choice() {
+                // A disabled explanation replaces the action. The kit retires
+                // the old keyboard stop if it was selected when the file changed.
+                Some((id, reason)) => kit::MenuItem::keyed(
+                    format!("local-{owner:?}-{}-{id}", reason.is_some()),
+                    label,
+                )
+                .blocked(reason.map(str::to_owned)),
+                None => kit::MenuItem::new(label),
+            };
+            entries.push(item.on_click(kit::clicked(cx, move |root| {
+                if root.app.campaigns.active_id() == owner {
+                    resume(root, &work);
+                }
+            })));
+        }
+        if root.app.party.unconfirmed() {
+            entries.push(
+                kit::MenuItem::new("Review sheet changes")
+                    .on_click(kit::clicked(cx, pages::party::review_changes)),
+            );
+        }
+        if entries.is_empty() {
+            entries.push(
+                kit::MenuItem::new("Open the original editor to restore its draft")
+                    .blocked(Some("The editor is not open.")),
+            );
+        }
+        for entry in entries {
+            menu = menu.item(entry);
+        }
+    }
+    kit::layer::in_window(menu).into_any_element()
+}
+
+impl Splat {
+    pub(super) fn local_drafts(
+        &mut self,
+        pages: &pages::States,
+        failed_only: bool,
+    ) -> Vec<(String, CloseWork)> {
+        use super::links::Host;
+        use splat_content::recovery::key;
+        let mut rows = Vec::new();
+        let open = |key: &str| {
+            self.recovery.files().any(|file| {
+                (!failed_only || file.failure().is_some() && file.drafts.changed())
+                    && file.drafts.is_open(key)
+            })
+        };
+        if !failed_only && open(key::CAMPAIGN_ADD) {
+            rows.push((
+                "New campaign · Settings".to_owned(),
+                crate::unsaved::add_campaign(),
+            ));
+        }
+        if open(key::LIBRARY_FORMS) && failed_only {
+            rows.extend(self.library_forms());
+        }
+        if !failed_only && self.processing.settings_draft() {
+            rows.push((
+                "Recording settings".to_owned(),
+                crate::unsaved::recording_settings(),
+            ));
+        }
+        let Some(campaign) = self.campaigns.active_id() else {
+            return rows;
+        };
+        if failed_only
+            && !self
+                .recovery
+                .campaign
+                .as_ref()
+                .is_some_and(|f| f.failure().is_some() && f.drafts.changed())
+        {
+            return rows;
+        }
+        if let Some(run) = self.encounters.run() {
+            let owner = run.id();
+            for (label, field, review) in run.draft_locations() {
+                rows.push((
+                    format!("Fight · {label}"),
+                    CloseWork::local("Run", "run/", format!("{owner}-{field}"), move |root| {
+                        let app = &mut root.app;
+                        if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner)
+                        {
+                            review(run);
+                            app.page = Page::Run;
+                            app.lookup.open = false;
+                            app.sessions.notes_open = false;
+                        }
+                    }),
+                ));
+            }
+        }
+        for id in self.timeline.length.journeys() {
+            let Some(at) = self.timeline.position(id) else {
+                continue;
+            };
+            let title = &self.timeline.events()[at].title;
+            let id = id.to_owned();
+            rows.push((
+                format!("Timeline · How long · {title}"),
+                CloseWork::local("Timeline", key::JOURNEY_LENGTHS, id.clone(), move |root| {
+                    let app = &mut root.app;
+                    app.page = Page::Timeline;
+                    app.timeline_page.reveal(&id, &app.timeline);
+                }),
+            ));
+        }
+        if open(key::TRACKER_CHOICES) {
+            rows.push((
+                "Trackers · Changes left unchecked".into(),
+                CloseWork::local("Trackers", key::TRACKER_CHOICES, String::new(), |root| {
+                    pages::trackers::show(root, None);
+                }),
+            ));
+        }
+        rows.extend(pages.screen.draft_fields(campaign, &self.screen));
+        let index = self.lookup.index();
+        let entry_name = |id| {
+            index.as_ref().and_then(|index| {
+                index
+                    .position(id)
+                    .map(|at| index.items[at].entry.name.clone())
+            })
+        };
+        let mut session_name = |id| {
+            self.sessions
+                .gv_note_of(id)
+                .map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
+        };
+        for (entry, session) in pages.world.thread_drafts(campaign) {
+            let name = entry_name(entry).unwrap_or_else(|| "World note".to_owned());
+            let label = format!("Thread · {name} · {}", session_name(session));
+            rows.push((
+                label,
+                CloseWork::local(
+                    "World",
+                    key::WORLD_THREADS,
+                    format!("{entry}-{session}"),
+                    move |root| {
+                        root.app.page = Page::World;
+                        root.app.world_page.press_note(entry);
+                        root.pages.world.focus_thread(campaign, entry, session);
+                    },
+                ),
+            ));
+        }
+        for held in pages.editor_drafts.held(campaign) {
+            let host = held.host;
+            let draft = held.label;
+            let key = if held.name.is_some() {
+                key::ENTRY_NAMES
+            } else {
+                key::SLASH_NPCS
+            };
+            let (place, name) = match &host {
+                Host::Session(id) => ("Session", id.map(&mut session_name).unwrap_or_default()),
+                Host::Template(path) => (
+                    "Templates",
+                    path.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                Host::World(id) => ("World", entry_name(*id).unwrap_or_default()),
+                Host::Encounter(id) => (
+                    "Encounters",
+                    self.encounters
+                        .encounter_name(*id)
+                        .or_else(|| self.encounters.group_name(*id))
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+                Host::Event(id) => (
+                    "Timeline",
+                    self.timeline
+                        .position(id)
+                        .map(|at| self.timeline.events()[at].title.clone())
+                        .unwrap_or_default(),
+                ),
+            };
+            let label = if name.is_empty() {
+                format!("{draft} · {place}")
+            } else if matches!(host, Host::Session(_)) {
+                format!("{draft} · {name}")
+            } else {
+                format!("{draft} · {place} · {name}")
+            };
+            rows.push((
+                label,
+                CloseWork::local(
+                    place,
+                    key,
+                    format!("{host:?}-{:?}", held.name),
+                    move |root| {
+                        let app = &mut root.app;
+                        if let Some((kind, task)) = &held.name {
+                            root.pages
+                                .editor_drafts
+                                .request_name(campaign, (host.clone(), kind.clone(), task.clone()));
+                            app.lookup.close();
+                            app.sessions.notes_open = false;
+                        }
+                        app.page = match &host {
+                            Host::Session(id) => {
+                                if let Some(id) = id {
+                                    app.sessions.open(*id);
+                                }
+                                Page::Sessions
+                            }
+                            Host::World(id) => {
+                                app.world_page.press_note(*id);
+                                Page::World
+                            }
+                            Host::Template(_) => {
+                                app.sessions
+                                    .keep_editing(crate::sessions::page::CloseWork::Template);
+                                app.sessions.gv_choose_template(&name);
+                                Page::Sessions
+                            }
+                            Host::Event(id) => {
+                                app.timeline_page.reveal(id, &app.timeline);
+                                Page::Timeline
+                            }
+                            Host::Encounter(id) => {
+                                if let Some(active) = app.campaigns.active_campaign() {
+                                    if app.encounters.group_name(*id).is_some() {
+                                        app.encounters.return_to_group(*id, &active);
+                                    } else {
+                                        let _ = app.encounters.edit_from_plan(*id, None, &active);
+                                    }
+                                }
+                                Page::Encounters
+                            }
+                        };
+                    },
+                ),
+            ));
+        }
+        rows
+    }
+}
+
 /// A locked switcher lists the same owners as the rail. Only an open menu enumerates drafts.
 pub(in crate::gui) fn switch_drafts(
     root: &SplatRoot,
@@ -19,6 +278,12 @@ pub(in crate::gui) fn switch_drafts(
     use RailAction::Resume;
     let app = &root.app;
     let mut entries = Vec::new();
+    if app.encounters.has_run() {
+        entries.push(
+            kit::MenuItem::new(crate::encounters::BACK_TO_FIGHT)
+                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Run, cx))),
+        );
+    }
     let resume = |label: String, action: RailAction| {
         kit::MenuItem::new(format!("Resume {label}")).on_click(cx.listener(
             move |root, _, _, cx| {

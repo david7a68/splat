@@ -96,14 +96,11 @@ impl Sheet<'_> {
             };
             let attack = entry.attack.and_then(|i| attacks.get_mut(i)?.take());
             let matched = entry.matching_fact(self.search);
-            let shown = if let Some(filter) = self.filter {
-                filter.matches(entry)
-            } else {
-                matched.is_some()
+            let shown = self.filter.is_none_or(|filter| filter.matches(entry))
+                && (matched.is_some()
                     || self.entry_matches(entry)
                     || self.matches(&level_name(entry.level))
-                    || attack.as_ref().is_some_and(|a| self.matches(&a.view.label))
-            };
+                    || attack.as_ref().is_some_and(|a| self.matches(&a.view.label)));
             if shown {
                 count += usize::from(attack.as_ref().is_some_and(|a| a.chip.can_preview()));
                 let key = self.key(&format!("spell-{at}-{:?}-{:?}", entry.name, entry.level));
@@ -122,7 +119,7 @@ impl Sheet<'_> {
                 continue;
             }
             let level = pool.level.and_then(|n| u64::try_from(n).ok());
-            if self.search.is_empty() || levels.contains_key(&level) {
+            if (self.search.is_empty() && self.filter.is_none()) || levels.contains_key(&level) {
                 levels
                     .entry(level)
                     .or_default()
@@ -135,7 +132,6 @@ impl Sheet<'_> {
             .flatten()
             .filter(|a| self.filter.is_none() && self.matches(&a.view.label))
             .collect();
-        count += attacks.iter().filter(|a| a.chip.can_preview()).count();
         (attacks, levels, count)
     }
 
@@ -191,7 +187,7 @@ impl Sheet<'_> {
         action_tile::compact(
             id,
             attack.view,
-            action_tile::Press::Roll {
+            action_tile::Press {
                 link: attack.chip.link,
                 occurrence: attack.chip.spell_occurrence,
             },
@@ -242,17 +238,21 @@ impl Sheet<'_> {
     fn actions(
         &self,
         attacks: Vec<Attack>,
-        count: usize,
+        spells: usize,
         cx: &Context<SplatRoot>,
     ) -> Option<gpui::Div> {
+        let count = spells + attacks.iter().filter(|a| a.chip.can_preview()).count();
         let entries = self.entries(1);
-        let filtered = !self.search.is_empty();
+        let filtered = !self.search.is_empty() || self.filter.is_some();
         if count == 0 && attacks.is_empty() && entries.is_empty() && filtered {
             return None;
         }
         let key = self.key("actions");
         let open = self.open(&key);
         let mut header = title("Actions").child(count_label("Attacks", count));
+        if spells > 0 {
+            header = header.child(kit::secondary_text(format!("{spells} under Spellcasting")));
+        }
         if filtered {
             header = header.child(count_label("Action descriptions", entries.len()));
         } else if !entries.is_empty() {
@@ -311,37 +311,12 @@ impl Sheet<'_> {
         Some(kit::target(column, "Party actions"))
     }
 
-    fn filters(&self, cx: &Context<SplatRoot>) -> kit::MenuButton {
-        let trigger = Link::new(id(self.key("filter")), "Filters")
-            .small()
-            .name("Filter spells");
-        let mut menu = kit::MenuButton::link(id(self.key("filter-menu")), trigger);
-        for words in [
-            "Prepared",
-            "Always prepared",
-            "Not prepared",
-            "Preparation unknown",
-            "Ritual",
-            "Concentration",
-        ] {
-            let item = kit::MenuItem::new(words).on_click(kit::clicked(cx, move |root| {
-                root.pages.party.search = words.to_owned()
-            }));
-            menu = menu.item(if words == "Prepared" {
-                item.detail("Includes always prepared spells. Cantrips need no preparation.")
-            } else {
-                item
-            });
-        }
-        menu
-    }
-
     fn casting(
         &self,
         mut levels: BTreeMap<Option<u64>, Level>,
         cx: &Context<SplatRoot>,
     ) -> (Option<gpui::Div>, Option<AnyElement>) {
-        let filtered = !self.search.is_empty();
+        let filtered = !self.search.is_empty() || self.filter.is_some();
         let casting = &self.record.character.casting;
         let bonuses = ["spellAttacks", "saveDcs", "modifiers"]
             .iter()
@@ -359,13 +334,16 @@ impl Sheet<'_> {
                 }
                 _ => "Casting details".to_owned(),
             };
-            header = header
-                .child(
-                    FoldHeading::new(id(key.clone()), "Casting details", open)
-                        .on_toggle(toggle(key, cx))
-                        .child(kit::text(Type::Small, colors().accent, text)),
-                )
-                .child(self.filters(cx));
+            header = header.child(
+                FoldHeading::new(id(key.clone()), "Casting details", open)
+                    .on_toggle(toggle(key, cx))
+                    .child(kit::text(Type::Small, colors().accent, text)),
+            );
+            if self.root.pages.party.filter == Filter::Closed
+                && self.root.pages.party.search.is_empty()
+            {
+                header = header.child(SpellHost::Party.filters(self.root, cx));
+            }
         }
         let mut column = kit::v_flex().gap(XS).child(header);
         if open && !filtered {
@@ -589,7 +567,7 @@ impl Sheet<'_> {
     /// Leave weapons with their attacks. Equipment keeps the full list, coins
     /// and attunement even when the item has no imported description.
     fn equipped(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        if !self.search.is_empty() {
+        if !self.search.is_empty() || self.filter.is_some() {
             return None;
         }
         let weapons: HashSet<_> = self
@@ -691,7 +669,7 @@ fn title(name: &'static str) -> gpui::Div {
     kit::wrapping_row()
         .gap_x(S)
         .min_h(MIN_TARGET)
-        .child(kit::text::stat_heading(name).flex_grow(1.))
+        .child(kit::text::stat_heading(name))
 }
 
 fn count_label(title: &'static str, count: usize) -> gpui::Div {
@@ -713,18 +691,18 @@ fn level_name(level: Option<u64>) -> String {
 pub(super) fn body(
     root: &SplatRoot,
     record: &EntitySnapshot,
-    search: &str,
     room: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<AnyElement>) {
+    let (search, filter) = root.pages.party.search.query();
     let sheet = Sheet {
         root,
         record,
-        search: search.trim(),
-        filter: SpellFilter::parse(search),
+        search: &search,
+        filter,
     };
-    let (attacks, levels, count) = sheet.groups();
-    let actions = sheet.actions(attacks, count, cx);
+    let (attacks, levels, spells) = sheet.groups();
+    let actions = sheet.actions(attacks, spells, cx);
     let (casting, reader) = sheet.casting(levels, cx);
     let traits = sheet.traits(room, cx);
     let equipped = sheet.equipped(cx);

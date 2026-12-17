@@ -153,11 +153,23 @@ pub(super) fn render(
         keys.suggest(root, clear.then_some(0), true);
     }
     let close = cx.weak_entity();
+    let adding = matches!(
+        root.pages.canvas.mode,
+        super::Mode::Search {
+            placement: super::Placement::Add(_),
+            ..
+        }
+    );
+    let prompt = if adding {
+        "Find or create a note"
+    } else {
+        "Find a World note"
+    };
     let field = kit::TextField::search_for(
         "canvas-find",
         words.clone(),
-        "Find a World note",
-        "Find a World note…",
+        prompt,
+        format!("{prompt}…"),
         cx,
         |root: &mut SplatRoot, words| {
             let search = &mut root.pages.canvas.actions;
@@ -188,6 +200,15 @@ pub(super) fn render(
         ))
         .children(actions);
     if matches.is_empty() {
+        if words.trim().is_empty() {
+            return content
+                .child(kit::secondary_text(if adding {
+                    "Type a name to create your first note."
+                } else {
+                    "No World notes to reconnect. Restore the note or create one first."
+                }))
+                .into_any_element();
+        }
         if can_create {
             return content
                 .child(kit::secondary_text("No matches. Create a note above."))
@@ -378,16 +399,19 @@ fn create(
         kind,
         "",
     )?;
-    let path = made.relative.clone();
-    let id = root.app.world_page.creations.record(&campaign, made, None);
     root.app
         .lookup
-        .files_written(crate::lookup::Changed::note(campaign.id, &path));
+        .files_written(crate::lookup::Changed::note(campaign.id, &made.relative));
     root.app.lookup.files_changed = true;
     window.focus(&root.focus, cx);
-    super::place(
+    let placement = super::place(
         root,
-        super::Source::Created(&path, (!kind.is_none()).then_some(id)),
+        super::Source::Created(&made.relative, (!kind.is_none()).then_some(made.id)),
+    );
+    root.app.world_page.creations.record(
+        &campaign,
+        made,
+        placement.map(world::creation::SavedCard::Canvas),
     );
     Ok(())
 }

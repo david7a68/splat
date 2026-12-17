@@ -240,6 +240,11 @@ pub(super) fn body_term<'a>(note: &Note, query: &'a str) -> Option<&'a str> {
 /// Use the line's original byte position. Lowercasing can change a word's
 /// byte length, so an offset in the folded text is not a caret position.
 pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)> {
+    matching_passage(body, needle, 16)
+}
+
+/// Keep the match near the left edge even in a narrow event row.
+pub fn matching_passage(body: &str, needle: &str, context: usize) -> Option<(usize, String)> {
     let mut start = 0;
     for line in body.split_inclusive('\n') {
         let lower = line.to_lowercase();
@@ -255,7 +260,7 @@ pub(super) fn matching_line(body: &str, needle: &str) -> Option<(usize, String)>
             let from = line[..at]
                 .char_indices()
                 .rev()
-                .nth(15)
+                .nth(context.saturating_sub(1))
                 .map_or(0, |(at, _)| at);
             let prefix = if from > 0 { "…" } else { "" };
             let fragment: String = line[from..].trim().chars().take(120).collect();
@@ -511,12 +516,17 @@ impl SessionFolder {
         unreadable.sort();
         self.unreadable = unreadable;
         self.remember_due = true;
-        self.follow_plans();
+        self.follow_plans(folder);
     }
 
     /// The session notes, in the list's order (`order_notes`).
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// For naming a missing note after a scan has removed its row.
+    pub(super) fn last_path(&self, id: Uuid) -> Option<&Path> {
+        self.known.paths.get(&id).map(PathBuf::as_path)
     }
 
     /// The listed sessions whose label, date or note words hold every run of letters and digits
@@ -581,9 +591,8 @@ impl SessionFolder {
         self.planned.revise(|planned| changed(planned.clear()));
     }
 
-    /// Each listed note's plan lines, from its row's file: a note whose lines are the same
-    /// (the same read) changes nothing, and only a changed or gone note is counted again.
-    fn follow_plans(&mut self) {
+    /// Follow plan lines and file moves. Only changed lines or numbers need a recount.
+    fn follow_plans(&mut self, folder: &Path) {
         let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
         self.planned.revise(|planned| {
             let mut any = false;
@@ -594,7 +603,8 @@ impl SessionFolder {
                     ..
                 }) = found
                 {
-                    any |= planned.put(note.id, note.number, plans.clone());
+                    let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
+                    any |= planned.put(note.id, note.number, file, plans.clone());
                 }
             }
             any |= planned.keep_only(|id| {

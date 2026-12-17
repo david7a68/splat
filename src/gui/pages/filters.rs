@@ -61,18 +61,32 @@ pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> 
 /// World already has a Filter menu. Give it a Search section after the facts.
 pub(super) fn world(
     mut field: kit::TextField,
+    bar: kit::FilterBar,
     keys: &kit::Keys<SplatRoot>,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement) {
+) -> (AnyElement, kit::FilterBar) {
     let edit = field.search_edit(window, cx);
     let mut menu = kit::v_flex()
         .items_start()
-        .child(kit::secondary_text("Search"));
+        .child(kit::secondary_text("Edit search"));
+    let query = Rc::new(Query::parse(&edit.words));
+    for (at, filter) in query.filters.iter().enumerate() {
+        let input = edit.clone();
+        let parsed = query.clone();
+        menu = menu.child(
+            creature_filter::chip(Host::World.id(&format!("chip-{at}")), &filter.label()).on_click(
+                move |_, window, cx| {
+                    kit::menu::close_open_popup(window, cx);
+                    input.replace(parsed.without(at), window, cx);
+                },
+            ),
+        );
+    }
     for op in Op::ALL {
         let label = if op == Op::Type {
-            "Search by type"
+            "Insert type filter"
         } else {
             op.label()
         };
@@ -88,7 +102,7 @@ pub(super) fn world(
     }
     (
         controls(Host::World, field, edit, Some(keys), width, cx),
-        menu.into_any_element(),
+        bar.search_actions(menu, query.filters.len()),
     )
 }
 
@@ -119,18 +133,25 @@ fn controls(
         let name = if host == Host::Canvas {
             "Filter notes on canvas"
         } else {
-            "Filter Lookup"
+            "Filter World notes"
         };
         let trigger = host.id("filter");
         let menu = host.id("menu");
         let mut button = if in_menu {
             kit::MenuButton::new(
                 menu,
-                kit::Button::quiet(trigger, query.filters.len().to_string())
-                    .icon(icons::FILTER)
-                    .name(name)
-                    .hint(name)
-                    .selected(true),
+                kit::Button::quiet(
+                    trigger,
+                    if host == Host::Tile {
+                        format!("World · {}", query.filters.len())
+                    } else {
+                        query.filters.len().to_string()
+                    },
+                )
+                .icon(icons::FILTER)
+                .name(name)
+                .hint(name)
+                .selected(true),
             )
         } else {
             kit::MenuButton::icon(menu, kit::IconButton::new(trigger, icons::FILTER, name))
@@ -178,8 +199,11 @@ fn controls(
         field,
         width,
     });
-    if !in_menu && query.filtered() {
+    if host != Host::World && !in_menu && query.filtered() {
         let mut chips = kit::wrapping_row().gap(XS).min_w_0();
+        if host == Host::Lookup {
+            chips = chips.child(kit::secondary_text("World notes"));
+        }
         for (at, clause) in query.filters.iter().enumerate() {
             let words = clause.label();
             let input = edit.clone();

@@ -293,13 +293,13 @@ fn build_layout(trackers: &Trackers, revision: Revision, window: &Window) -> Lai
             let def = match &tracker.def {
                 Ok(def) => def,
                 Err(error) => {
-                    let fault = format!("{}: {error}", tracker.key);
-                    inline.insert((Some(tracker.note), fault.clone()));
-                    let (name, pin) = rules
-                        .member_names
-                        .get(&(tracker.note, tracker.key.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| (tracker.key.clone(), false));
+                    let (name, pin, fault) = crate::trackers::history::member_problem(
+                        rules,
+                        tracker.note,
+                        &tracker.key,
+                        error,
+                    );
+                    inline.insert((Some(tracker.note), fault));
                     return TrackerView {
                         key: tracker.key.clone(),
                         note: tracker.note,
@@ -308,7 +308,7 @@ fn build_layout(trackers: &Trackers, revision: Revision, window: &Window) -> Lai
                         pin,
                         lines: Vec::new(),
                         actions: Vec::new(),
-                        fault: Some(format!("Tracker {fault}")),
+                        fault: Some(error.clone()),
                     };
                 }
             };
@@ -384,6 +384,12 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     state.start_at_top();
 }
 
+pub(crate) fn resume_amount(root: &mut SplatRoot) {
+    show(root, None);
+    root.pages.trackers.more_folded = false;
+    root.app.trackers.resume_asking();
+}
+
 /// The visible values in the Arrange preview. Never open an amount field or consume a jump.
 pub(crate) fn preview_data(root: &mut SplatRoot, window: &Window, limit: usize) -> Vec<String> {
     let state = &mut root.pages.trackers;
@@ -422,7 +428,15 @@ pub(crate) fn toggle(root: &mut SplatRoot) {
     root.app.lookup.toggle_trackers();
     let state = &mut root.pages.trackers;
     state.jump = None;
-    state.keyboard.resume.set(root.app.lookup.on_trackers());
+    let amount =
+        root.app.lookup.on_trackers() && root.app.trackers.takes_escape(&AskedIn::Trackers);
+    if amount {
+        root.app.trackers.resume_asking();
+    }
+    state
+        .keyboard
+        .resume
+        .set(root.app.lookup.on_trackers() && !amount);
     state.hold.held.take();
 }
 
@@ -448,7 +462,9 @@ pub(crate) fn press_footer(
         root.pages.trackers.hold.press();
     }
     let asker = root.app.trackers.asker(from);
-    if let Some(notice) = root.app.trackers.press_footer(press, ticket, asker) {
+    if let Some(notice) = root.app.trackers.press_footer(press, ticket, asker, |id| {
+        root.app.sessions.gv_note_of(id).map(|note| note.number)
+    }) {
         show(root, Some(notice));
     }
 }
@@ -541,6 +557,13 @@ pub(crate) fn render_body(
 ) -> AnyElement {
     let footer = footer(root, window, cx);
     let trackers = &root.app.trackers;
+    let setup = |button: kit::Button, window: &mut Window, cx: &mut Context<SplatRoot>| {
+        let focus = kit::focus::own_stop(&ElementId::from("trackers-setup"), window, cx);
+        if root.pages.trackers.keyboard.resume.replace(false) {
+            window.focus(&focus, cx);
+        }
+        button.focus_handle(&focus)
+    };
     let body = if root.app.campaigns.active_id().is_none() {
         let add = root.app.campaigns.all().is_empty();
         let button = kit::Button::secondary(
@@ -566,7 +589,7 @@ pub(crate) fn render_body(
                 icons::BELL,
                 "No campaign open",
                 "Open a campaign to use its trackers.",
-                Some(button),
+                Some(setup(button, window, cx)),
             ))
             .into_any_element()
     } else if !trackers.in_play() {
@@ -590,7 +613,12 @@ pub(crate) fn render_body(
         };
         div()
             .pt(S)
-            .child(kit::empty_state(icons::BELL, title, words, Some(button)))
+            .child(kit::empty_state(
+                icons::BELL,
+                title,
+                words,
+                Some(setup(button, window, cx)),
+            ))
             .into_any_element()
     } else {
         root.pages.trackers.hold.frame(&root.pages.trackers.scroll);
@@ -614,6 +642,29 @@ pub(crate) fn render_body(
             kit::panes::message_footer("trackers-scroll", footer).map(|footer| footer.px(sides)),
         )
         .into_any_element()
+}
+
+/// Both places that make a rule use the same result and Library source editor.
+pub(crate) fn rule_press(
+    root: &mut SplatRoot,
+    active: &crate::persistence::Campaign,
+    press: crate::design::outcome::Press<crate::encounters::FooterPress>,
+    cx: &mut Context<SplatRoot>,
+) {
+    let SplatRoot { app, ctx, .. } = root;
+    if let Some(id) = app
+        .encounters
+        .run_settings_press(ctx, active, &app.campaigns, press)
+    {
+        app.library
+            .refresh_destination(&active.path, ctx, &app.campaigns);
+        app.library.edit_copy(id);
+        root.show_page(crate::Page::Library, cx);
+    } else if app.encounters.has_made_rule() && app.page != crate::Page::Campaign {
+        app.set_campaign_tab(crate::CampaignTab::RunSettings);
+        root.show_page(crate::Page::Campaign, cx);
+    }
+    cx.notify();
 }
 
 /// The footer's messages (`view::messages`): why the last act recorded nothing, then the last
@@ -658,14 +709,7 @@ fn footer(
             "trackers-made-rule",
             lines,
             kit::messages::handler(cx, move |root, press, _, cx| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.encounters
-                    .run_settings_press(ctx, &active, &app.campaigns, press);
-                if app.encounters.has_made_rule() {
-                    app.set_campaign_tab(crate::CampaignTab::RunSettings);
-                    root.show_page(crate::Page::Campaign, cx);
-                }
-                cx.notify();
+                rule_press(root, &active, press, cx);
             }),
         ));
     }
@@ -711,6 +755,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let focus = root.app.trackers.take_focus_asking(&AskedIn::Trackers);
     let trackers = &root.app.trackers;
     let mut column = kit::v_flex().w_full();
+    if trackers.due_incomplete() {
+        column = column.child(div().pt(S).child(fault_message(
+            &TrackerFault::Problem("Some notices may be missing. Check the rules below.".into()),
+            true,
+        )));
+    }
     // A day count that is not known shows no day notice, never an old one, and says why.
     let banner = trackers.state.clock_not_read.clone();
     if let Some(why) = &banner {
@@ -789,8 +839,18 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .iter()
         .filter_map(|day| {
             let mark = day.def.as_ref().ok()?;
-            (matches(mark.title()) && !due_keys.contains(day.key.as_str()))
-                .then(|| (day, trackers.next_day(mark)))
+            (matches(mark.title()) && !due_keys.contains(day.key.as_str())).then(|| {
+                let (group, status) = if let (Some(at), Some(result)) =
+                    (mark.at, trackers.state.finished_days.get(&day.key))
+                {
+                    ("Finished", Some(format!("Day {at} · {result}")))
+                } else if let Some(next) = trackers.next_day(day) {
+                    ("Coming up", Some(format!("Next on Day {next}")))
+                } else {
+                    ("Day marks", None)
+                };
+                (day, group, status)
+            })
         })
         .collect();
     if pinned.is_empty()
@@ -831,19 +891,25 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             column = column.child(tracker_lines(laid, tracker, filter, &controls, window, cx));
         }
     }
-    if query.is_empty() && laid.trackers.is_empty() && laid.due.is_empty() && banner.is_none() {
+    if query.is_empty()
+        && laid.trackers.is_empty()
+        && laid.due.is_empty()
+        && banner.is_none()
+        && !trackers.due_incomplete()
+    {
         column = column.child(kit::body_text("Nothing is due"));
     }
-    if !scheduled.is_empty() {
-        let heading = if scheduled.iter().all(|(_, next)| next.is_some()) {
-            "Coming up"
-        } else {
-            "Day marks"
-        };
-        column = column.child(kit::group_heading(heading, 0, false));
-    }
-    for (day, next) in scheduled {
-        column = column.child(day_heading(day, next, &controls, window, cx));
+    for heading in ["Coming up", "Finished", "Day marks"] {
+        let mut group = scheduled
+            .iter()
+            .filter(|(_, label, _)| *label == heading)
+            .peekable();
+        if group.peek().is_some() {
+            column = column.child(kit::group_heading(heading, 0, false));
+        }
+        for (day, _, status) in group {
+            column = column.child(day_heading(day, status.clone(), &controls, window, cx));
+        }
     }
     for (note, name) in &trackers.rules.empty_notes {
         let note = *note;
@@ -854,27 +920,23 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 .child(kit::body_text(format!(
                     "{name} has no trackers or day marks."
                 )))
-                .child(kit::button::line([kit::Button::quiet(
-                    ElementId::Name(format!("trackers-empty-{note}").into()),
-                    "Open note",
-                )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.lookup.open_id(note)
-                }))])),
+                .child(kit::button::line([open_note("empty", note, None, cx)])),
         );
     }
     // Each bad definition already has its own line beside its name.
-    for (_, problem) in trackers
+    for (at, (note, problem)) in trackers
         .problems()
         .iter()
         .filter(|problem| !laid.inline.contains(*problem))
+        .enumerate()
     {
-        column = column.child(
-            div()
-                .pt(XS)
-                .child(fault_message(&TrackerFault::Problem(problem.clone()), true)),
-        );
+        let mut message = fault_message(&TrackerFault::Problem(problem.clone()), true);
+        if let Some(note) = *note
+            && trackers.rules.trackers.iter().any(|t| t.note == note)
+        {
+            message = message.action(open_note(&format!("problem-{at}"), note, None, cx));
+        }
+        column = column.child(div().pt(XS).child(message));
     }
     column.into_any_element()
 }
@@ -963,9 +1025,9 @@ fn due_row(
                     })),
             );
         }
-        if row.notice.days.len() > 1 {
+        if let Some(label) = &parts.dismiss_series {
             let (all, all_by) = (row.notice.clone(), asker.clone());
-            menu = menu.item(kit::MenuItem::new("Dismiss all").on_click(kit::clicked(
+            menu = menu.item(kit::MenuItem::new(label.clone()).on_click(kit::clicked(
                 cx,
                 move |root| {
                     root.app
@@ -980,7 +1042,7 @@ fn due_row(
             .gap(XS)
             .child(done)
             .when(
-                !parts.checks.is_empty() || row.notice.days.len() > 1,
+                !parts.checks.is_empty() || parts.dismiss_series.is_some(),
                 |finish| finish.child(menu),
             )
             .children(reveal.map(kit::reveal::reveal))
@@ -1026,6 +1088,9 @@ fn due_row(
             .children(roll.blocked.map(kit::secondary_text))
             .children(reveal.map(kit::reveal::reveal)),
         );
+        if let Some(progress) = &roll.progress {
+            block = block.child(kit::secondary_text(progress.clone()));
+        }
         if let Some(names) = &roll.for_names {
             block = block.child(kit::secondary_text(names.clone()));
         }
@@ -1063,13 +1128,16 @@ struct Controls<'a> {
 /// A reminder keeps the same name and History target when it moves to Due.
 fn day_heading(
     day: &crate::trackers::Dated,
-    next: Option<u64>,
+    status: Option<String>,
     controls: &Controls<'_>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
+    let name = day
+        .def
+        .as_ref()
+        .map_or(day.key.as_str(), |mark| mark.title());
     let (note, key) = (day.note, day.key.clone());
-    let name = day.def.as_ref().expect("a usable day mark").title();
     let id = ElementId::Name(format!("trackers-history-{note}-{key}").into());
     let handle = controls.keyboard.control(&id, window, cx);
     let back = controls
@@ -1086,7 +1154,7 @@ fn day_heading(
                 .flex_1()
                 .min_w_0()
                 .child(kit::text(Type::Strong, colors().text, name.to_owned()))
-                .children(next.map(|day| kit::secondary_text(format!("Next on Day {day}")))),
+                .children(status.map(kit::secondary_text)),
         )
         .child(history_button(id, name, &handle, note, key, cx))
         .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Top)))
@@ -1112,6 +1180,23 @@ fn history_button(
         }))
 }
 
+fn open_note(
+    id: &str,
+    note: uuid::Uuid,
+    member: Option<String>,
+    cx: &Context<SplatRoot>,
+) -> kit::Button {
+    kit::Button::quiet(
+        ElementId::Name(format!("trackers-note-{note}-{id}").into()),
+        "Open note",
+    )
+    .density(Density::Read)
+    .on_click(kit::clicked(cx, move |root| match &member {
+        Some(key) => root.app.lookup.open_tracker_history(note, key.clone()),
+        None => root.app.lookup.open_id(note),
+    }))
+}
+
 /// One name and value above each group of quick actions, also for an instance under a title.
 fn tracker_lines(
     laid: &Laid,
@@ -1127,7 +1212,14 @@ fn tracker_lines(
         return kit::v_flex()
             .pb(S)
             .child(kit::text(Type::Strong, c.text, tracker.name.clone()))
-            .child(fault_message(&TrackerFault::Problem(fault.clone()), true));
+            .child(
+                fault_message(&TrackerFault::Problem(fault.clone()), true).action(open_note(
+                    &tracker.key,
+                    tracker.note,
+                    Some(tracker.key.clone()),
+                    cx,
+                )),
+            );
     }
     let indent = if tracker.grouped { L } else { px(0.0) };
     let (note, member) = (tracker.note, tracker.key.clone());
@@ -1235,7 +1327,7 @@ fn tracker_lines(
             kit::focus::stop(button, value_id, Some(focus), kit::focus::Ring::Edge)
                 .into_any_element()
         };
-        let actions = words.actions.iter().map(|(at, action)| {
+        let actions = words.actions.iter().map(|(at, action, effects)| {
             // A line that `per` names twice draws the field once, on its first line.
             let here = asking.filter(|ask| ask.asked.amount() == Some(action));
             let id = ElementId::Name(
@@ -1273,6 +1365,10 @@ fn tracker_lines(
                     root.pages.trackers.hold.press();
                     root.app.trackers.press_quick(&action, by.clone());
                 }));
+            let button = match effects {
+                Some(words) => button.hint(words.clone()),
+                None => button,
+            };
             quick_button(button, Some(width))
         });
         let row = kit::h_flex()

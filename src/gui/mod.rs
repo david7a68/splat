@@ -152,9 +152,10 @@ fn window_bounds(cx: &App) -> WindowBounds {
             (bounds, place.state)
         })
         .filter(|(bounds, _)| {
-            cx.displays()
-                .iter()
-                .any(|display| display.bounds().intersects(bounds))
+            can_restore(
+                *bounds,
+                cx.displays().iter().map(|display| display.bounds()),
+            )
         });
     use crate::ui_state::WindowState;
     match kept {
@@ -163,6 +164,27 @@ fn window_bounds(cx: &App) -> WindowBounds {
         Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
         None => default_bounds(cx),
     }
+}
+
+/// The title bar and at least the minimum working area must still be reachable.
+/// A window can straddle displays. Count adjacent screens together, and mirrors once.
+fn can_restore(
+    window: Bounds<gpui::Pixels>,
+    screens: impl Iterator<Item = Bounds<gpui::Pixels>>,
+) -> bool {
+    let mut spans: Vec<_> = screens
+        .map(|screen| window.intersect(&screen))
+        .filter(|part| part.top() == window.top() && part.size.height >= px(WINDOW_MIN_SIZE.1))
+        .collect();
+    spans.sort_unstable_by_key(|span| span.left());
+    let (mut left, mut right) = (window.left(), window.left());
+    spans.iter().any(|part| {
+        if part.left() > right {
+            left = part.left();
+        }
+        right = right.max(part.right());
+        right - left >= px(WINDOW_MIN_SIZE.0)
+    })
 }
 
 fn default_bounds(cx: &App) -> WindowBounds {
@@ -437,7 +459,7 @@ impl SplatRoot {
         }
         let app = &mut self.app;
         app.flush_for_close();
-        self.checkpoint();
+        self.checkpoint_for_close();
         let app = &mut self.app;
         if !app.unsaved_items().is_empty() {
             if !app.close_state.prompting() {
@@ -493,7 +515,7 @@ impl SplatRoot {
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         // Both the rail and the fight's back link return to the ledger. The same
         // guard as window Back keeps a draft that still needs the DM's attention.
-        if self.app.visible_page() == Some(Page::Run)
+        if self.app.page == Page::Run
             && page == Page::Encounters
             && let Some(active) = self.app.campaigns.active_campaign()
         {
@@ -560,7 +582,8 @@ impl SplatRoot {
                 app.page = Page::Campaign;
                 app.set_campaign_tab(CampaignTab::Packages);
                 cx.notify();
-            } else if crate::unsaved::CloseReview::finish_wait(app) || self.should_close(window, cx)
+            } else if crate::unsaved::CloseReview::finish_wait(self)
+                || self.should_close(window, cx)
             {
                 window.remove_window();
                 return;
@@ -672,9 +695,24 @@ impl SplatRoot {
         .page_keeps(theme::PANEL_LEAVES_PAGE)
     }
 
+    /// Keep the reference panel with the notebook on a wide display. Allow both
+    /// side columns their full drag range and a pair of readable drafts between.
+    /// A canvas can use the whole window, as can the draft with Lookup closed.
+    fn work_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
+        let room = window.viewport_size().width - self.rail_width(window, cx);
+        if self.app.page == Page::Sessions
+            && self.app.lookup.place() == crate::lookup::Place::Panel
+            && self.app.sessions.gv_left_panel() != (crate::sessions::page::Panel::Canvas, true)
+        {
+            room.min((theme::PANEL_DRAG_MAX_WIDTH + theme::READER_MEASURE + M + theme::L) * 2.)
+        } else {
+            room
+        }
+    }
+
     /// Include the saved drag even while Lookup is closed.
     fn lookup_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
-        let room = window.viewport_size().width - self.rail_width(window, cx);
+        let room = self.work_width(window, cx);
         self.panel_column(window, room, kit::edge::LOOKUP)
             .width(room, cx)
     }
@@ -689,7 +727,7 @@ impl SplatRoot {
     /// out from the panels' state at each call (`side_column`), so an event after Ctrl+K opened
     /// Lookup reads the panel open, before any frame draws it.
     pub fn side_width(&self, window: &Window, cx: &App) -> Option<gpui::Pixels> {
-        let room = window.viewport_size().width - self.rail_width(window, cx);
+        let room = self.work_width(window, cx);
         self.side_column(window, room)
             .map(|column| column.width(room, cx))
     }
@@ -697,10 +735,7 @@ impl SplatRoot {
     /// The page's own width: the window less the rail, the side panel and the page's sides. One
     /// rule for every page that lays out by its width, and for every event that reads it.
     pub fn page_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
-        window.viewport_size().width
-            - self.rail_width(window, cx)
-            - self.side_width(window, cx).unwrap_or_default()
-            - M * 2.0
+        self.work_width(window, cx) - self.side_width(window, cx).unwrap_or_default() - M * 2.0
     }
 
     // The global keys (`update`'s shortcuts), each refused while a modal is open.
@@ -748,6 +783,16 @@ impl SplatRoot {
 
     fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modal_open(window, cx) {
+            if self.app.campaigns.active_id().is_none() {
+                self.app.lookup.close();
+                self.show_page(Page::Sessions, cx);
+                if self.app.campaigns.all().is_empty() {
+                    self.app.campaigns.focus_add();
+                } else {
+                    kit::menu::open_popup("active-campaign", window, cx);
+                }
+                return;
+            }
             let was = self.app.sessions.notes_open;
             self.app.toggle_notes();
             if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
@@ -904,6 +949,10 @@ impl SplatRoot {
             }
             app.lookup.reader.takes_escape()
         };
+        if app.lookup.place() == crate::lookup::Place::Tile && app.lookup.cancel_accept() {
+            cx.notify();
+            return true;
+        }
         // Lookup in its tile is not closed by Escape: a tile stays.
         if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape
@@ -974,7 +1023,7 @@ impl SplatRoot {
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
             return (preview, false);
         }
-        if self.app.page.needs_campaign() && self.app.campaigns.active_campaign().is_none() {
+        if self.app.content_page().is_none() {
             return (self.no_campaign(cx), false);
         }
         let page = match self.app.page {
@@ -995,12 +1044,17 @@ impl SplatRoot {
             .icon(icons::LIBRARY)
             .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
         let action = if no_campaigns {
-            // Each page uses the same local form as Settings.
+            let connect = (self.app.settings.account() == crate::settings::Account::NotConnected)
+                .then(|| {
+                    kit::Button::quiet("no-campaign-connect", "Connect to D&D Beyond")
+                        .opens_form()
+                        .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
+                });
             v_flex()
-                .items_start()
+                .w_full()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
-                .child(kit::empty::steps([library]))
+                .child(kit::empty::steps(std::iter::once(library).chain(connect)))
                 .into_any_element()
         } else {
             let first = kit::Button::primary("no-campaign-action", "Open a campaign")
@@ -1066,7 +1120,7 @@ impl SplatRoot {
             .child(kit::title::with_reload(
                 "Settings",
                 None,
-                Vec::new(),
+                vec![pages::settings::preferences(cx).into()],
                 reload,
             ))
             .child(tabs)
@@ -1240,7 +1294,7 @@ impl Render for SplatRoot {
         let party_bar = pages::party::render_bar(self, window, cx);
         pages::sessions::prepare_banner(self);
         // One panel beside the page at a time: Lookup, or the session's notes.
-        let side_room = window.viewport_size().width - self.rail_width(window, cx);
+        let side_room = self.work_width(window, cx);
         let side_column = self.side_column(window, side_room);
         let (side, note_text) = if self.app.lookup.place() == crate::lookup::Place::Panel {
             (Some(pages::lookup::render_panel(self, window, cx)), None)
@@ -1260,15 +1314,19 @@ impl Render for SplatRoot {
         }
         self.pages.save = pages::save::Focus::read(self, window, cx);
         let page = self.page_area(window, cx);
-        let main =
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .bg(c.page)
-                .children(strip)
-                .child(flex_row().flex_1().min_h_0().child(page).children(
-                    side.zip(side_column).map(|(side, column)| {
+        let main = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(c.page)
+            .children(strip)
+            .child(
+                flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .max_w(side_room)
+                    .child(page)
+                    .children(side.zip(side_column).map(|(side, column)| {
                         column.render(
                             side_room,
                             div()
@@ -1279,21 +1337,23 @@ impl Render for SplatRoot {
                             window,
                             cx,
                         )
-                    }),
-                ))
-                // Starting play (including Record) must not shift the note or its controls.
-                .children(party_bar)
-                // The session banner sits at the bottom, so it never moves `Next turn` under a
-                // pointer parked on it (`Sessions::banner`).
-                .children(pages::screen::pin_footer(self, window, cx))
-                .children(self.file_notice(cx))
-                .children(self.save_notices(cx))
-                .children(pages::sessions::render_banner(self, window, cx));
+                    })),
+            )
+            // Starting play (including Record) must not shift the note or its controls.
+            .children(party_bar)
+            // The session banner sits at the bottom, so it never moves `Next turn` under a
+            // pointer parked on it (`Sessions::banner`).
+            .children(pages::screen::pin_footer(self, window, cx))
+            .children(self.file_notice(cx))
+            .children(self.save_notices(cx))
+            .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let rail = rail::render(self, window, cx);
         let dialogs = [
             pages::screen::placement::dialog(self, window, cx),
+            pages::sessions::recording_preview(self, window, cx),
+            links::saved_name(self, window, cx),
             self.app
                 .copy_dialog
                 .is_some()
@@ -1376,6 +1436,7 @@ impl Render for SplatRoot {
             )
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
+            .on_action(cx.listener(keys::stop_recording))
             .on_action(cx.listener(keys::open_page))
             .on_action(kit::markdown::select::copy)
             .on_action(cx.listener(keys::full_screen))

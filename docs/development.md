@@ -380,6 +380,8 @@ window to clear the samples. You can leave Splat running.
 
 - **Controls** shows actions, fields, choices, messages, menus, a dialog and Markdown.
   Try Tab, Space and Escape. The action label shows which sample you pressed.
+  At 960 × 640, choose Storyline in Kind. Reopen Kind and press Home. Scroll down over
+  Creature until its row and hint disappear. Press Enter to see both again, then Space to choose it.
   Hover over Globe of Invulnerability or focus it with Tab. The card shows Read spell above its casting facts.
   Open Globe of Invulnerability to read the reference in place. Focus it again and check that the card stays closed.
   Pause on Prestidigitation to read its spell card. Use the wheel or, with the link
@@ -390,7 +392,8 @@ window to clear the samples. You can leave Splat running.
   chip to clear the filter. The filter button uses the open session’s place.
   At desktop width a live preview appears.
 - **Sample settings** lets you edit, save with Ctrl+S and discard. Resize the
-  window to see the groups stack while the save row stays in view.
+  window to see the groups stack while the save row stays in view. Choose **Go to About**
+  to focus the section heading, then press Space to open or close it.
 
 Ctrl+Tab and Ctrl+Shift+Tab step through the tabs in the current group. The
 gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.

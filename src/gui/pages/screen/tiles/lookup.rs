@@ -169,20 +169,20 @@ pub(super) fn view(
     let left = room.actions - (Density::Read.control() + XS) * 2.0;
     let owns_keys = crate::gui::pages::lookup::has_keyboard(root, window, cx);
     for step in [Step::Back, Step::Forward] {
-        if lookup.can_step(step) || (step == Step::Back && super::super::can_return(root)) {
-            actions.push(
-                history_button(step, true, owns_keys)
-                    .on_click(super::super::tile::on(
-                        root,
-                        &room.key,
-                        cx,
-                        move |root, _, window, cx| {
-                            crate::gui::pages::lookup::press_step(root, step, window, cx);
-                        },
-                    ))
-                    .into_any_element(),
-            );
-        }
+        let available =
+            lookup.can_step(step) || (step == Step::Back && super::super::can_return(root));
+        actions.push(
+            history_button(step, true, owns_keys, available)
+                .on_click(super::super::tile::on(
+                    root,
+                    &room.key,
+                    cx,
+                    move |root, _, window, cx| {
+                        crate::gui::pages::lookup::press_step(root, step, window, cx);
+                    },
+                ))
+                .into_any_element(),
+        );
     }
     // The open action always shows its words: in the title line while it fits there with an
     // `L` gap, else on a line of its own above the entry.

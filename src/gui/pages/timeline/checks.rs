@@ -61,6 +61,28 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act, cx: &mut Context<Sp
     }
 }
 
+/// The first step is in World, even when a journey is open in Session.
+pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
+    let book = &root.app.timeline;
+    let event = &book.events()[book.position(id)?];
+    if event.kind != crate::timeline::Kind::Travel
+        || logic::shown(event)
+        || root
+            .app
+            .lookup
+            .index()
+            .is_some_and(|index| !index.loot_sources().tables.is_empty())
+    {
+        return None;
+    }
+    Some(kit::field(
+        "Encounter checks",
+        None,
+        None,
+        kit::help("In World, open a table and choose Add to roll tables."),
+    ))
+}
+
 /// The same ticketed message under the table on either page. When the DM
 /// turns checks off, their Undo stays where the table was.
 pub(crate) fn result_message(
@@ -381,7 +403,7 @@ fn check_line(
         .child(kit::secondary_text(label.to_owned()));
     let line = kit::flex_row().items_start().gap(S).child(name);
     match check {
-        Some(check) => line.child(result(host, id, label, check, view, cx)),
+        Some(check) => line.child(result(root, host, id, label, check, view, cx)),
         None => {
             let at = at.unwrap_or_default();
             let owner = id.to_owned();
@@ -427,6 +449,7 @@ fn check_line(
 /// A result: its words, an offer for each encounter or group it links (or `In the plan`), and
 /// `Clear` at the line's end.
 fn result(
+    root: &SplatRoot,
     host: Host,
     id: &str,
     label: &str,
@@ -441,7 +464,43 @@ fn result(
         .pt(crate::gui::theme::XS)
         .child(kit::body_text(crate::sessions::plain_links(&check.words)));
     for (name, in_plan) in logic::offers(check, view) {
-        if in_plan {
+        if host == Host::Timeline && view.event.own_session().is_none() {
+            let key = part(host, id, &format!("assign-{}", check.label));
+            if root.app.timeline_page.session_choices.is_empty() {
+                words = words.child(
+                    kit::Link::new(key, "New session…").on_click(kit::clicked(cx, |root| {
+                        root.app.sessions.gv_start_new_session()
+                    })),
+                );
+            } else {
+                let owner = root.app.timeline.of_event(id);
+                words = words.child(
+                    kit::Picker::new(
+                        key,
+                        "Assign session",
+                        super::pickers::sessions()
+                            .excluding(crate::timeline::page::Session::Unassigned),
+                        cx,
+                    )
+                    .search_name("Find a session")
+                    .placeholder("Assign session")
+                    .on_pick(move |root, pick, _, cx| {
+                        if let kit::Pick::Row(session) = pick {
+                            root.app.timeline.choose(
+                                &owner,
+                                crate::timeline::EventChoice::Session {
+                                    from: None,
+                                    to: session.id(),
+                                },
+                            );
+                            cx.notify();
+                        }
+                        kit::Answer::Took
+                    }),
+                );
+            }
+            break;
+        } else if in_plan {
             words = words.child(
                 div()
                     .min_h(Density::Read.control())

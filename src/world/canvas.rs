@@ -40,7 +40,7 @@ pub fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(root.join(relative(name)?))
 }
 
-fn relative(name: &str) -> Result<String, String> {
+pub(crate) fn relative(name: &str) -> Result<String, String> {
     if name.is_empty() || name.contains(['/', '\\', ':']) {
         return Err("Choose a canvas name without a folder.".into());
     }

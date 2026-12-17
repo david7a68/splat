@@ -29,9 +29,7 @@ pub enum HeldEnd {
 }
 
 /// The held NPC, if any, its card's `Undo reroll`, and the NPC that `Discard` let go in a
-/// campaign, for its `Undo discard`. Its fields are private to this file, so no other code
-/// clears them; Lookup's one transition (`Lookup::transition`) ends what a view or a campaign
-/// held.
+/// campaign, for its `Undo discard`. Navigation has no way to clear a held card's Undo.
 #[derive(Default)]
 pub struct HeldNpc(State);
 
@@ -99,13 +97,6 @@ impl HeldNpc {
     pub fn undo_reroll(&mut self) {
         if let State::Held(card) = &mut self.0 {
             card.undo();
-        }
-    }
-
-    /// Closing the card keeps the NPC and any Undo of a discard.
-    pub fn card_closed(&mut self) {
-        if let State::Held(card) = &mut self.0 {
-            card.close();
         }
     }
 

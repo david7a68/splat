@@ -63,7 +63,10 @@ impl Browser {
             }
         });
         Self {
-            samples: Gallery::default(),
+            samples: Gallery {
+                map: super::ford(),
+                ..Gallery::default()
+            },
             focus,
             cards,
             _keys: vec![lost, activation, escape, kit::menu::watch_keys(cx)],

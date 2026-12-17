@@ -8,15 +8,15 @@
 //! without its mark, and no mark outlives its data.
 //!
 //! Separations keep their own tickets and data together in Results.
-//! Folder repairs have one result per owner and root. Copies, creations and deletions have a
-//! result per file. For other kinds a new act
+//! Folder repairs have one result per owner and root. Copies, creations, deletions and
+//! discarded drafts have a result per file. For other kinds a new act
 //! of that kind replaces the older result, whose order (and ticket) ends with it. Copies are
 //! several per file, each owned by the file it linked and the path it copied. Made and deleted
 //! entries are one per file (`keyed!`): a new act on that file replaces its result, and an act on
 //! another file leaves it. The mark store spans campaigns. The reader checks the scope of each
 //! separation. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
-use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
+use super::{DependencyUndo, FileId, IdentityUndo, LetGo, Loaded, Note, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite, RepairKey, ResultScope};
 use crate::design::{
     self,
@@ -38,6 +38,7 @@ pub(super) enum KeptKind {
     Identities,
     Discarded,
     NewDraft,
+    PackageDraft,
     Removed,
     Heading,
     Vital,
@@ -51,6 +52,7 @@ pub(super) enum KeptKind {
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub(super) enum KeptOwner {
     Slot(KeptKind),
+    Discarded(FileId),
     Copy(PathBuf, String, String),
     Made(PathBuf),
     Deleted(PathBuf),
@@ -61,6 +63,7 @@ impl KeptOwner {
     fn kind(&self) -> KeptKind {
         match self {
             Self::Slot(kind) => *kind,
+            Self::Discarded(_) => KeptKind::Discarded,
             Self::Copy(..) => KeptKind::Copy,
             Self::Made(_) => KeptKind::Made,
             Self::Deleted(_) => KeptKind::Deleted,
@@ -102,8 +105,12 @@ pub(super) type StatFix = (
     crate::design::memo::Revised<String>,
     Sentence,
 );
-/// A discarded draft: its file (owner and path) and the words Discard dropped.
-pub(super) type DiscardedDraft = (OwnerKey, String, String);
+/// Keep the saved version too. A refresh can arrive while the catalogue is loading.
+struct DiscardedDraft {
+    root: Option<PathBuf>,
+    saved: splat::content::SharedText,
+    words: String,
+}
 /// Why the scope widened: the entry it shows, by name, and the scope it widened to. The notice
 /// stands while the list keeps that scope and has no query (M-L0.4b).
 pub(super) type ScopeWidened = (String, Scope);
@@ -166,7 +173,7 @@ type Copies = HashMap<(PathBuf, String), Vec<(Position, usize)>>;
 #[derive(Default)]
 pub(super) struct LibraryKept {
     marks: design::Results<KeptOwner, KeptMark>,
-    slots: FooterIndex<(), HashMap<KeptKind, Position>>,
+    slots: FooterIndex<(), HashMap<KeptOwner, Position>>,
     files: FileIndex,
     linked: FooterIndex<(), Copies>,
     pub(super) names: splat_content_ui::file_act::SeparationIndex<ResultScope>,
@@ -180,8 +187,9 @@ pub(super) struct LibraryKept {
         splat_content_ui::file_act::SeparationOwner<()>,
         splat_content_ui::file_act::Separation<(), IdentityUndo>,
     >,
-    discarded: Option<DiscardedDraft>,
+    discarded: HashMap<FileId, DiscardedDraft>,
     new_draft: Option<(Option<Uuid>, super::NewEntry)>,
+    package_draft: Option<(Option<Uuid>, super::NewPackage)>,
     removed: Option<LetGo>,
     heading: Option<HeadingFix>,
     vital: Option<StatFix>,
@@ -265,10 +273,75 @@ impl LibraryKept {
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
-        Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
+        PackageDraft: package_draft: (Option<Uuid>, super::NewPackage) => package_draft, set_package_draft, take_package_draft;
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
         Vital: vital: StatFix => vital, set_vital, take_vital;
+    }
+
+    pub(super) fn set_discarded(&mut self, note: &Note, words: String) {
+        let file = Loaded::file_key(note);
+        self.discarded.insert(
+            file.clone(),
+            DiscardedDraft {
+                root: note.owner.root().map(Path::to_owned),
+                saved: (*note.text).clone(),
+                words,
+            },
+        );
+        self.marks.record(KeptMark(KeptOwner::Discarded(file)));
+    }
+
+    pub(super) fn discarded(&self, note: &Note) -> Option<&str> {
+        let draft = self.discarded.get(&Loaded::file_key(note))?;
+        (draft.root.as_deref() == note.owner.root()).then_some(draft.words.as_str())
+    }
+
+    pub(super) fn take_discarded(&mut self, file: FileId) -> Option<String> {
+        let draft = self.discarded.remove(&file)?;
+        self.marks.owner_changed(&KeptOwner::Discarded(file));
+        Some(draft.words)
+    }
+
+    pub(super) fn undo_discard(&mut self, ticket: &Ticket, note: &Note) -> Option<String> {
+        let file = Loaded::file_key(note);
+        if self.marks.get_by(ticket)?.value().0 != KeptOwner::Discarded(file.clone()) {
+            return None;
+        }
+        self.discarded(note)?;
+        self.take_discarded(file)
+    }
+
+    /// A removed file has one paired draft. Ending it leaves other files' drafts intact.
+    pub(super) fn end_removed(&mut self) {
+        if let Some(removed) = self.take_removed() {
+            self.take_discarded(Loaded::file_key(&removed.note));
+        }
+    }
+
+    /// End only the results whose files changed. An unreadable file proves no change.
+    pub(super) fn refresh_discards(&mut self, folder: Option<&Path>) {
+        let removed = self.removed().map(|gone| Loaded::file_key(&gone.note));
+        let before = self.discarded.len();
+        self.discarded.retain(|file, draft| {
+            let Some(root) = draft.root.as_deref() else {
+                return true;
+            };
+            if folder.is_some_and(|folder| folder != root) {
+                return true;
+            }
+            let expected = (removed.as_ref() != Some(file)).then_some(draft.saved.as_str());
+            super::read_disk(root, &file.1).map_or(true, |text| text.as_deref() == expected)
+        });
+        if self.discarded.len() != before {
+            if removed.is_some_and(|file| !self.discarded.contains_key(&file)) {
+                self.take_removed();
+            }
+            self.marks.end_unreachable(|mark| match &mark.0 {
+                KeptOwner::Discarded(file) => self.discarded.contains_key(file),
+                _ => true,
+            });
+        }
     }
 
     pub(super) fn set_identity(&mut self, note: Uuid, undo: IdentityUndo) {
@@ -286,8 +359,7 @@ impl LibraryKept {
             return;
         };
         if *gone.campaign.get_or_insert(campaign) != campaign {
-            let _ = self.take_removed();
-            let _ = self.take_discarded();
+            self.end_removed();
         }
     }
 
@@ -295,6 +367,7 @@ impl LibraryKept {
     pub(super) fn sweep_files(&mut self, event: &FileEvent<'_>) {
         let reload = matches!(event, FileEvent::Reload);
         if reload {
+            self.refresh_discards(None);
             if self.manifest().is_some_and(ManifestWrite::path_changed) {
                 self.take_manifest();
             }
@@ -374,16 +447,27 @@ impl LibraryKept {
         kind: KeptKind,
         make: impl FnOnce() -> Option<KeptOutcome<A>>,
     ) -> Option<KeptLine<'f, A>> {
+        self.outcome_for(frame, &KeptOwner::Slot(kind), make)
+    }
+
+    pub(super) fn outcome_for<'f, A>(
+        &self,
+        frame: &'f PaneFrame,
+        owner: &KeptOwner,
+        make: impl FnOnce() -> Option<KeptOutcome<A>>,
+    ) -> Option<KeptLine<'f, A>> {
         let slots = self.slots.get(self.marks.revision(), (), || {
             self.marks
                 .positions(&())
-                .filter_map(|(at, shown)| match shown.value().0 {
-                    KeptOwner::Slot(kind) => Some((kind, at)),
+                .filter_map(|(at, shown)| match &shown.value().0 {
+                    owner @ (KeptOwner::Slot(_) | KeptOwner::Discarded(_)) => {
+                        Some((owner.clone(), at))
+                    }
                     _ => None,
                 })
                 .collect()
         });
-        let shown = self.marks.at_position(*slots.get(&kind)?)?;
+        let shown = self.marks.at_position(*slots.get(owner)?)?;
         let outcome = make()?;
         Some(shown.outcome(frame, |_| outcome))
     }

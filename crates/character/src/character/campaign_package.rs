@@ -1078,6 +1078,8 @@ pub struct Proposal {
     pub kind: String,
     pub change: Move,
     pub blocked: Option<String>,
+    /// A local note or sheet to inspect when the change is on hold.
+    pub review_file: Option<(Uuid, String)>,
     op: Op,
 }
 impl Proposal {
@@ -1100,6 +1102,7 @@ impl Proposal {
             kind: kind.into(),
             change,
             blocked: blocked.map(str::to_owned),
+            review_file: None,
             op: Op::Forget {
                 route: None,
                 note: None,
@@ -1410,6 +1413,7 @@ fn check_with(
             busy.notes.extend(old.note.clone());
         }
         let mut waiting = Vec::new();
+        let mut review_file = None;
         let mut blocked = None;
         for id in &moving.owed {
             match notes.here(*id) {
@@ -1435,6 +1439,7 @@ fn check_with(
                                 }
                             })
                             .clone();
+                        review_file = blocked.as_ref().map(|_| (entry.id, entry.path.clone()));
                     }
                 }
                 // Unknown is not absent: an unreadable note may be this sheet.
@@ -1455,6 +1460,7 @@ fn check_with(
             kind: route.map(|route| route.kind.clone()).unwrap_or_default(),
             change: Move::Finish { waiting },
             blocked,
+            review_file,
             op: Op::Finish,
         });
     }
@@ -1505,7 +1511,7 @@ fn check_with(
             .or(several)
             .or_else(|| found.misplaced(path))
             .or_else(|| local.and_then(|note| kept_note(campaign, note)))
-            .or_else(|| blocker(&using, &cached));
+            .or_else(|| using.iter().find_map(|entry| blocker(entry, &cached)));
         let file = NoteFile {
             path: path.to_owned(),
             id: route.id,
@@ -1551,6 +1557,12 @@ fn check_with(
             name: first.name.clone(),
             kind: first.kind.clone(),
             change,
+            review_file: blocked.as_ref().and_then(|_| {
+                list.iter()
+                    .find_map(|holder| holder.note.filter(|_| holder.reason.is_some()))
+                    .or(list[0].note)
+                    .map(|entry| (entry.id, entry.path.clone()))
+            }),
             blocked,
             op: Op::ToPackage {
                 sources: sources.to_vec(),
@@ -1623,13 +1635,31 @@ fn check_with(
         }
         let using = notes.users_seen(route.id);
         let using = using.as_slice();
-        let proposal = |key: &str, change: Move, reason: Option<String>, op: Op| Proposal {
-            key: key.to_owned(),
-            name: route.name.clone(),
-            kind: route.kind.clone(),
-            change,
-            blocked: reason.or_else(|| blocker(using, &cached)),
-            op,
+        let proposal = |key: &str, change: Move, reason: Option<String>, op: Op| {
+            let mut review_file = None;
+            let blocked = reason.or_else(|| {
+                using.iter().find_map(|entry| {
+                    let reason = blocker(entry, &cached)?;
+                    review_file = Some((entry.id, entry.path.clone()));
+                    Some(reason)
+                })
+            });
+            if blocked.is_some()
+                && let Op::Forget {
+                    note: Some(note), ..
+                } = &op
+            {
+                review_file = Some((note.id, note.path.clone()));
+            }
+            Proposal {
+                key: key.to_owned(),
+                name: route.name.clone(),
+                kind: route.kind.clone(),
+                change,
+                blocked,
+                review_file,
+                op,
+            }
         };
         let held = Held {
             key: key.clone(),
@@ -1684,10 +1714,7 @@ fn check_with(
             // A note that cannot be read may be a sheet that uses it. The new note's path is set
             // once, here, from the route's name.
             let to_id = campaign_entry_id(owner, key);
-            let reason = unreadable
-                .clone()
-                .or_else(|| broken(route.id))
-                .or_else(|| blocker(using, &cached));
+            let reason = unreadable.clone().or_else(|| broken(route.id));
             let aliases = returns.remove(key).unwrap_or_default();
             let mut sources = route.sources.clone();
             for alias in &aliases {
@@ -1728,19 +1755,21 @@ fn check_with(
             continue;
         }
         let (_, several) = notes.seen_one(note.id);
+        let blocked = several
+            .or_else(|| {
+                PackagePath::new(campaign, &note.path)
+                    .err()
+                    .map(|outside| outside.words())
+            })
+            .or_else(|| kept_note(campaign, note))
+            .or_else(|| unreadable.clone());
         proposals.push(Proposal {
             key: format!("{UNROUTED}{}", note.id),
             name: note.name.clone(),
             kind: note.kind.clone(),
             change: Move::Forget,
-            blocked: several
-                .or_else(|| {
-                    PackagePath::new(campaign, &note.path)
-                        .err()
-                        .map(|outside| outside.words())
-                })
-                .or_else(|| kept_note(campaign, note))
-                .or_else(|| unreadable.clone()),
+            review_file: blocked.as_ref().map(|_| (note.id, note.path.clone())),
+            blocked,
             op: Op::Forget {
                 route: None,
                 note: Some(NoteFile::of(note)),
@@ -1761,6 +1790,7 @@ fn check_with(
             kind: String::new(),
             change: Move::Forget,
             blocked: None,
+            review_file: None,
             op: Op::Forget {
                 route: None,
                 note: Some(NoteFile {
@@ -1858,19 +1888,17 @@ fn holding_files(campaign: &Path) -> Vec<String> {
     found.sort();
     found
 }
-fn blocker(using: &[&Entry], cached: &BTreeSet<Uuid>) -> Option<String> {
-    using.iter().find_map(|entry| {
-        if entry.kind != "creature" || !entry.fields.contains_key("splat_external") {
-            Some(format!(
-                "{} refers to it, and Splat cannot change that note.",
-                entry.name
-            ))
-        } else if !cached.contains(&entry.id) {
-            Some(no_saved_data(&entry.name))
-        } else {
-            None
-        }
-    })
+fn blocker(entry: &Entry, cached: &BTreeSet<Uuid>) -> Option<String> {
+    if entry.kind != "creature" || !entry.fields.contains_key("splat_external") {
+        Some(format!(
+            "{} refers to it, and Splat cannot change that note.",
+            entry.name
+        ))
+    } else if !cached.contains(&entry.id) {
+        Some(no_saved_data(&entry.name))
+    } else {
+        None
+    }
 }
 fn kept_note(campaign: &Path, note: &Entry) -> Option<String> {
     let text = fs::read_to_string(campaign.join(&note.path)).ok()?;

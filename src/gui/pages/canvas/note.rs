@@ -32,16 +32,13 @@ pub(super) fn card_words<'a>(
 ) -> &'a str {
     match held {
         Some(view) => &view.words,
-        None => item
-            .entry
-            .body
-            .strip_prefix(&crate::world::new_body(&item.entry.name))
-            .unwrap_or(&item.entry.body),
+        None => crate::world::edit::editor_body(&item.entry.body, &item.entry.name),
     }
 }
 
 pub(super) enum State {
-    Existing,
+    /// A pointer chooses a byte. Enter resumes this card's own selection.
+    Existing(Option<usize>),
     New,
     Open(Editor),
 }
@@ -73,6 +70,7 @@ pub(super) fn render(
     card: &str,
     at: usize,
     (width, height): (Pixels, Pixels),
+    hits: &mut kit::markdown::CardHits,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -83,22 +81,29 @@ pub(super) fn render(
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
     let workspace = &mut root.pages.canvas.active;
-    let selected = workspace.current.as_ref().filter(|board| {
-        workspace
-            .open
-            .get(*board)
-            .and_then(|tab| tab.selection.as_deref())
-            == Some(card)
-    });
-    let (state, board) = match (&mut root.pages.canvas.mode, selected) {
-        (super::Mode::Editing(state), Some(board)) => (state, board),
+    let selected = workspace
+        .current
+        .as_ref()
+        .and_then(|name| workspace.open.get(name))
+        .filter(|tab| tab.selection.as_deref() == Some(card));
+    let (state, opened) = match (&mut root.pages.canvas.mode, selected) {
+        (super::Mode::Editing(state), Some(tab)) => (state, tab.opened),
         _ => {
             let held = texts.held_view(&campaign, &file);
             let words = card_words(item, held.as_ref());
+            let fault = held
+                .as_ref()
+                .is_some_and(|view| view.state != TextState::Writing);
             let preview = if words.is_empty() {
                 kit::secondary_text("Write here").into_any_element()
             } else {
-                kit::TileProse::preview(words, width, height)
+                let room = if fault {
+                    use crate::gui::theme::TypeFace as _;
+                    height - theme::Type::Small.line_px() - theme::XS
+                } else {
+                    height
+                };
+                kit::markdown::card(words, width, room, hits, window)
             };
             return match held {
                 Some(view) if view.state != TextState::Writing => kit::v_flex()
@@ -172,13 +177,18 @@ pub(super) fn render(
             held.handle.clone()
         }
         _ => {
-            let handle = workspace.editors.open(
-                (board.clone(), card.to_owned(), id),
-                &view.snapshot,
-                window,
-                cx,
-            );
+            let handle =
+                workspace
+                    .editors
+                    .open((opened, card.to_owned(), id), &view.snapshot, window, cx);
             handle.follow(&view.snapshot, window, cx);
+            if let State::Existing(Some(at)) = *state {
+                handle.set_caret(
+                    view.words.floor_char_boundary(at.min(view.words.len())),
+                    window,
+                    cx,
+                );
+            }
             // Creation parked focus on the page until the index found the new file.
             // Leave it alone if the DM has since moved to the draft or Lookup.
             if !matches!(state, State::New) || root.focus.is_focused(window) {

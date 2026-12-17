@@ -3,9 +3,9 @@
 ## Find an entry
 
 1. Open **Library**. The active campaign stays selected.
-2. Use the scope menu to browse what the campaign can use, all entries, one
-   package, or **Campaign entries**.
-3. Search by name, text, path or section. Clear the search to return to the selected section.
+2. Choose **Available here**, **All sources**, one package or **Campaign only**.
+3. Search by name, text, path or section. Choose a kind such as **Creatures** to
+   narrow the results. **All kinds** keeps your search words.
 
 Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
@@ -17,7 +17,7 @@ the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
-to see where the entry comes from. Use **Edit** to work
+to see where the entry comes from. Use **Edit Markdown** to work
 on local entries or **Source** to read the Markdown of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
@@ -26,18 +26,21 @@ If several entries have the same name, choose one. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
-Use **Compare in Lookup** to keep one creature in view as you browse others
+Use **Open in Lookup** to keep one creature in view as you browse others
 in Library. In either place, **Start fight** starts a fight with the creature.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
 
 ## Register or create a package
 
-1. Open **Packages → Manage packages…**.
+1. Open **Library → Manage packages…** to start a new package, or **Campaign → Packages → Add package…** to enter a folder.
 2. To register a package, choose a folder with one manifest. Keep package and
    campaign folders separate.
 3. To create a package, enter its name. Check the new path or use **Browse…**
-   to choose its parent folder.
+   to choose its parent folder. **Discard** offers Undo and leaves Package folder alone.
+
+On a package’s About page, **Use whole package now** saves the choice immediately and
+includes future additions. **Undo package choice** puts the earlier choices back.
 
 New packages use `Package.md`. Splat also accepts existing `Module.md`
 manifests. **Unregister** keeps the files and offers **Undo unregister**.
@@ -63,15 +66,25 @@ both names hold notes, free one of the names before writing a new manifest.
 - In **Campaign → Packages**, choose the whole package or individual entries.
   A whole package includes future additions. Required entries appear with the
   entries that need them. Select **Save selections** to update `Campaign.md`.
-- Open **Needed by your entries** in Campaign to find missing dependencies.
-  Select one to open it in Lookup.
+  Select an entry name to read it in Lookup. Use the checkbox or press Space in the list
+  to change your choice. If you untick an entry in a whole package, new entries
+  will no longer be included automatically.
+- **Included automatically** lists requirements you have not chosen directly. Open
+  a row’s menu to see which notes need it. Use **Show missing entries** to see repairs.
 - Select **Copy to…** to make an independent copy. Check the destination and
   dependencies before selecting **Create copy**. If a package copy requires a
-  campaign entry, choose **Copy both** to keep that link between the new copies.
+  campaign entry, **Copy 2 entries** keeps the link between the copies.
+  Escape keeps your changes for the next time you copy that entry. **Discard draft**
+  resets the form and offers **Undo discard**. After you edit and save a creature,
+  use **Add to** with the name of the open encounter or group. Undo the addition
+  before you undo the copy.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign
 Package** folder. Review proposed moves under **Campaign → Packages**.
+**Clear all** and **Select all** affect every page. To apply just one change, clear
+all, tick that change and select **Apply 1 change**. For a change on hold, open the
+note in Library and use Alt+Left to return to the review.
 [Imported character content](design/character-content.md)
 
 ## Repair an entry or recover a draft

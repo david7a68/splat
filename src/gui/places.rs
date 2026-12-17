@@ -161,6 +161,9 @@ fn navigate(
         if matches!(root.app.page, crate::Page::World | crate::Page::Sessions) {
             window.focus(&root.focus, cx);
         }
+        if let Some(card) = root.places.card().cloned() {
+            crate::gui::pages::canvas::return_to(root, card);
+        }
         if root.app.page == crate::Page::Party && root.places.on_sheet() {
             crate::gui::pages::party::show_selected(root);
             root.pages.party.members.reset();

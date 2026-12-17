@@ -19,6 +19,7 @@ mod selector;
 pub(crate) use plan::in_notes;
 pub(crate) mod planner;
 mod recordings;
+pub(crate) use recordings::preview_dialog as recording_preview;
 mod session;
 pub(crate) use session::navigate;
 mod templates;
@@ -60,8 +61,11 @@ pub struct State {
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
     copied_folder: Option<kit::Copied<String>>,
-    /// Summary, clean, review and raw keep separate places for one open recording.
-    reading: [gpui::ScrollHandle; 4],
+    /// Each result keeps its own place. Find scrolls the full text independently.
+    reading: [gpui::ScrollHandle; 5],
+    recording_find: kit::FindHandle,
+    recording_preview: Option<(&'static str, gpui::SharedString)>,
+    found_recording: gpui::ScrollHandle,
     /// Focus the template editor or name field once (New template or Keep editing).
     pub(crate) focus_template: bool,
     /// The plan's scroll and what its last frame measured.
@@ -458,7 +462,7 @@ fn notes_view(
             )
             .into_any_element()
         } else {
-            list::render(root, width, cx)
+            list::render(root, width, false, cx)
         };
         // Deleting the last note or the last search match keeps Undo in view.
         // Ctrl+Z on the empty page (its New session, or an Undo) presses the newest Undo.
@@ -495,7 +499,7 @@ fn notes_view(
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
-        let list = list::render(root, left.width(width, cx) - theme::S, cx);
+        let list = list::render(root, left.width(width, cx) - theme::S, false, cx);
         let body = kit::flex_row()
             .size_full()
             .gap(theme::L)

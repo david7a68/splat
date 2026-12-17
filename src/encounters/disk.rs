@@ -96,9 +96,11 @@ pub struct DiskView {
     pub facts: Vec<String>,
     /// The last fact: the choices follow its words.
     pub last: String,
-    /// The safe choice: `Overwrite with my draft`.
+    /// Reloading a group inside an encounter replaces it in place.
+    pub reload_loses_draft: bool,
+    /// The choice that keeps the draft.
     pub keep: String,
-    /// The red choice: `Reload and lose my draft`, or `Remove <what> and lose draft`.
+    /// Reload the file or remove the draft when the file is gone.
     pub lose: String,
     /// What differs, part by part, in the DM's words.
     pub differences: Vec<(String, String)>,
@@ -227,9 +229,15 @@ impl Recovery {
         Some(DiskView {
             facts,
             last,
-            keep: "Overwrite with my draft".to_owned(),
+            reload_loses_draft: false,
+            keep: if change.text.is_some() {
+                crate::design::OVERWRITE_DRAFT
+            } else {
+                "Save my draft again"
+            }
+            .to_owned(),
             lose: if change.text.is_some() {
-                "Reload and lose my draft".to_owned()
+                crate::design::RELOAD_DRAFT.to_owned()
             } else {
                 format!("Remove {what} and lose draft")
             },
@@ -513,7 +521,9 @@ impl super::Encounters {
         let draft = self.draft.as_ref()?;
         if draft.recovery.change.is_none() {
             let group = draft.groups.iter().find(|group| group.has_disk_change())?;
-            return group.disk_view(snapshot);
+            let mut view = group.disk_view(snapshot)?;
+            view.reload_loses_draft = view.disk.is_some();
+            return Some(view);
         }
         draft.recovery.view(
             &draft.write_text(snapshot).unwrap_or_default(),

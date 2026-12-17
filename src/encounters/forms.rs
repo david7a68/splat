@@ -1,5 +1,5 @@
 //! The encounter editor's other views as plain data and acts, for the GPUI page: the creature pane that `Make it yours` opens, a missing row's
-//! replacement picker, the search's `Use it` lines, and the narrow layout's tabs (`replace_missing`).
+//! replacement picker, the search's `Choose for this campaign` lines, and the narrow layout's tabs (`replace_missing`).
 #![warn(deprecated)]
 use super::*;
 use crate::state_context::StateContext;
@@ -74,8 +74,9 @@ pub enum NarrowPane {
 }
 
 /// A search with no match as typed: a creature in a package the campaign does not use, with
-/// `Use it` (the package and entry `use_package_entry` takes).
+/// `Choose for this campaign` (the package and entry `use_package_entry` takes).
 pub struct UnusedCreature {
+    pub name: String,
     pub package: Uuid,
     pub entry: Uuid,
     pub words: String,
@@ -359,10 +360,119 @@ impl Encounters {
             .iter()
             .map(|(package, entry, name, owner)| UnusedCreature {
                 package: *package,
+                name: name.clone(),
                 entry: *entry,
                 words: format!("{name} is in {owner}, which this campaign does not use."),
             })
             .collect()
+    }
+}
+
+/// All selections write the same campaign document, so its last write owns Undo.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ChoiceOwner {
+    root: std::path::PathBuf,
+}
+
+design::results::result_scope!(ChoiceOwner, root: std::path::Path);
+
+pub(super) struct Chosen {
+    owner: ChoiceOwner,
+    name: String,
+    made: crate::content_workspace::Made,
+}
+
+impl design::results::Kept for Chosen {
+    type Owner = ChoiceOwner;
+    const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> ChoiceOwner {
+        self.owner.clone()
+    }
+}
+
+impl design::results::FileResult for Chosen {
+    type Before = Option<String>;
+    type After = String;
+    fn act(&self) -> &splat_campaign::file_batch::FileAct<Self::Before, Self::After> {
+        self.made.act()
+    }
+}
+
+impl Encounters {
+    pub fn choose_entry(
+        &mut self,
+        ctx: &StateContext,
+        active: &Campaign,
+        campaigns: &Campaigns,
+        package: Uuid,
+        entry: Uuid,
+    ) {
+        let choice = match campaigns.choose_in_campaign(active.id, package, Some(entry)) {
+            Ok(write) => crate::content_workspace::Made::choice(write),
+            Err(error) => return self.act_failed(error),
+        };
+        let name = self
+            .unused_creatures(ctx)
+            .into_iter()
+            .find(|item| item.package == package && item.entry == entry)
+            .map_or_else(|| "This creature".to_owned(), |item| item.name);
+        self.write_warning = choice.act().warning().map(str::to_owned);
+        self.package_choices.record(Chosen {
+            owner: ChoiceOwner {
+                root: active.path.clone(),
+            },
+            name,
+            made: choice,
+        });
+        self.error = None;
+        self.saved = true;
+    }
+
+    pub(super) fn choice_line<'f>(
+        &self,
+        messages: &mut design::outcome::Messages<'f, FooterPress>,
+        frame: &'f design::outcome::PaneFrame,
+        root: &std::path::Path,
+    ) {
+        if let Some(shown) = self.package_choices.newest_first(root).next() {
+            messages.kept(shown.outcome(frame, |choice| {
+                design::outcome::Said::new(crate::sentence!(
+                    "{} is now chosen for this campaign.",
+                    choice.name
+                ))
+                .undo(
+                    crate::library::PACKAGE_CHOICE_UNDO.pressed_as(FooterPress::UndoPackageChoice),
+                )
+                .into()
+            }));
+        }
+    }
+
+    pub(super) fn undo_package_choice(
+        &mut self,
+        active: &Campaign,
+        campaigns: &Campaigns,
+        ticket: design::results::Ticket,
+    ) {
+        use crate::content_workspace::MadeRefusal;
+        use design::results::ByTicket;
+        match self
+            .package_choices
+            .undo_in(&active.path, ticket, |choice| choice.made.undo(campaigns))
+        {
+            Ok((_, warning)) => {
+                self.error = None;
+                self.write_warning = warning;
+                self.saved = true;
+            }
+            Err(ByTicket::Failed(MadeRefusal::Changed(error))) => {
+                self.package_choices
+                    .sweep_files(&design::results::FileEvent::Reload);
+                self.act_failed(error);
+            }
+            Err(ByTicket::Failed(MadeRefusal::Retry(error))) => self.act_failed(error),
+            Err(ByTicket::Gone) => {}
+        }
     }
 }
 

@@ -17,12 +17,12 @@ kit::key_table::actions! {
     pub(super) RunKey, KEYS {
         Next [Chord::Plain("n")] => "Next turn",
         Enter [Chord::Plain("enter")] =>
-            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
+            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it once. Shift+F10 repeats an attack from the row menu",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
         FocusAmount [Chord::Plain("a")] => "Focus the amount",
-        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo",
+        Undo [Chord::Plain("u"), Chord::Ctrl("z")] => "Undo a fight step. In Amount use U. Ctrl+Z edits the field",
         Redo [Chord::CtrlShift("z")] => "Redo the step Undo took back",
         Select [Chord::Plain("up"), Chord::Plain("down")] => "Select another row",
         KeyboardRow [Chord::Ctrl("up"), Chord::Ctrl("down")] =>
@@ -30,19 +30,20 @@ kit::key_table::actions! {
         Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
             "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
-        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu",
+        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including repeat attacks and saves",
         Escape [Chord::Plain("escape")] =>
-            "Clear Amount, stop the armed action, close the panel or return to the current turn",
-        Conditions [Chord::Plain("c")] => "Conditions, with the keyboard there",
+            "Clear Amount, close Conditions, stop the armed action or return to the current turn",
+        Conditions [Chord::Plain("c")] => "Conditions for the keyboard row. Move with arrows or type the first letter",
         Concentration [Chord::Shift("c")] => "Mark or clear concentration",
         Cast [Chord::Plain("s")] =>
             "Cast a concentration spell that rolls nothing from the stat block; again for the next",
         Absent [Chord::Shift("a")] => "Mark absent or present",
-        Effect [Chord::Plain("e")] => "Effect",
+        Effect [Chord::Plain("e")] => "Effect on the keyboard row",
         HitOffer [Chord::Plain("i")] => "If it hits: put the offered damage in the amount",
         Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
         ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
         AddToFight [Chord::Ctrl("g")] => "Add to fight",
+        Dice [Chord::CtrlShift("d")] => "Open Dice beside Lookup or Notes in a narrow window",
         RollNpcs [Chord::Ctrl("r")] => "Before combat: roll NPC initiative",
     }
 }
@@ -149,6 +150,12 @@ fn take_key(
     let Some(action) = kit::key_table::find(KEYS, key, modifiers, ctrl) else {
         return;
     };
+    if action == RunKey::Dice && run.page.hide_panel() && run.state().phase == Phase::Running {
+        kit::menu::open_popup("run-quick-dice", window, cx);
+        cx.stop_propagation();
+        cx.notify();
+        return;
+    }
     let menu = take(run, action, key, place);
     match menu {
         Took::No => return,
@@ -247,11 +254,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             // Only the initiative field's own Escape can cancel its draft.
             if place == Place::Amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
-            } else if run.armed().is_some() {
-                run.disarm();
-            } else if run.page.panel() != Panel::Reference {
+            } else if run.page.panel() == Panel::Conditions
+                || (run.armed().is_none() && run.page.panel() != Panel::Reference)
+            {
                 run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
+            } else if run.armed().is_some() {
+                run.disarm();
             } else if let Some(current) = run.current()
                 && (run.page.selected() != current
                     || !run.page.also().is_empty()
@@ -296,8 +305,8 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             run.edit_amount(words);
             run.page.focus = Some(FocusTarget::Amount);
         }
-        RunKey::Conditions => run.open_conditions_tab(),
-        RunKey::Effect => run.open_effect_field(),
+        RunKey::Conditions => run.conditions_for(run.key_row()),
+        RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Press::TempHp),
         RunKey::Concentration => {
             let row = run.key_row();

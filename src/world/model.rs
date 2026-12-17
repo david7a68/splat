@@ -177,21 +177,25 @@ pub enum PickAct {
 }
 
 /// A type and parent chosen before the target file exists.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FieldCreation {
+    /// Only a source the DM can open belongs in the list of drafts to finish.
+    #[serde(skip)]
+    pub(super) source: Option<String>,
     pub name: String,
     pub kind: WorldType,
     pub place: Option<Uuid>,
 }
 
 impl FieldCreation {
-    fn suggested(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
+    fn suggested(item: &Item, key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
         let kind = field_creation(key)?.kind();
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
         Some(Self {
+            source: Some(item.entry.name.clone()),
             name: name.to_owned(),
             kind,
             place,
@@ -240,6 +244,7 @@ pub struct LogFieldView {
     pub reminder: Option<String>,
     /// `[[Session 1]], Day 2:` in the session's name, or none.
     pub stamp: Option<String>,
+    pub use_current: Option<String>,
     pub words: String,
     /// The field's accessible name: `Log line for <name>`.
     pub name: String,
@@ -886,8 +891,12 @@ impl Reader {
 
     /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        let target = self.many_heading.take().map(super::Passage::Heading);
-        self.many.clear();
+        let target = self
+            .link_words()
+            .and_then(|words| splat::content::links::LinkText::of(words).heading)
+            .and_then(|heading| heading.rsplit('#').next())
+            .map(|heading| super::Passage::Heading(heading.trim().to_owned()));
+        self.drop_choice();
         self.show_passage(Some(index.items[position].entry.id), target);
         Some(Nav::Item(position))
     }
@@ -913,10 +922,7 @@ impl Reader {
                 && (matches!(key, "in" | "part_of")
                     || definition.is_some_and(|definition| definition.suggests(key)))
         };
-        for key in ["creature", "in", "home", "part_of"]
-            .into_iter()
-            .chain(EXTRA_LINKS.iter().copied())
-        {
+        for key in std::iter::once("creature").chain(CREATION_FIELDS.iter().copied()) {
             let blocked = if key == "part_of" {
                 reader.and_then(|reader| reader.unread_groups(entry.id))
             } else {
@@ -926,7 +932,8 @@ impl Reader {
             let value = if blocked.is_some() {
                 ValueShown::NotRead
             } else if reader_field(entry, key).is_none_or(is_empty_list) {
-                if !offered(key)
+                let pending = editable && reader.is_some_and(|r| r.has_creation(entry.id, key));
+                if (!offered(key) && !pending)
                     || (key == "creature"
                         && reader.is_some_and(|reader| {
                             reader.adding.contains_key(&(reader.run_owner, entry.id))
@@ -999,7 +1006,7 @@ impl Reader {
             }
             self.picker = None;
             self.inline.open(item, field);
-        } else if unread_field(&item.entry, key).is_none() {
+        } else if unread_field(&item.entry, key).is_none() || self.has_creation(id, key) {
             self.picker = Some(Picker {
                 key,
                 stage: PickerStage::Opening,
@@ -1062,24 +1069,54 @@ impl Reader {
         }
     }
 
-    pub fn preview_field_creation(&mut self, id: Uuid, key: &str, name: &str, place: Option<Uuid>) {
-        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.key == key)
+    pub fn has_creation(&self, id: Uuid, key: &'static str) -> bool {
+        self.creations.contains_key(&(id, key))
+    }
+
+    pub fn preview_field_creation(
+        &mut self,
+        campaign: Uuid,
+        item: &Item,
+        key: &'static str,
+        name: &str,
+        place: Option<Uuid>,
+    ) {
+        let id = item.entry.id;
+        if self.picker.as_ref().is_some_and(|picker| picker.key == key)
             && self.showing == Some(id)
-            && matches!(picker.stage, PickerStage::Searching | PickerStage::Opening)
-            && let Some(creation) = FieldCreation::suggested(key, name, place)
+            && !self.has_creation(id, key)
+            && let Some(creation) = FieldCreation::suggested(item, key, name, place)
         {
-            picker.stage = PickerStage::Creating(creation);
+            self.end(recovery(Recovery::Link(key), campaign, id));
+            self.creations.insert((id, key), creation);
         }
     }
 
-    pub fn field_creation_mut(&mut self, id: Uuid, key: &str) -> Option<&mut FieldCreation> {
-        let picker = self
-            .picker
-            .as_mut()
+    pub fn field_creation_mut(
+        &mut self,
+        id: Uuid,
+        key: &'static str,
+    ) -> Option<&mut FieldCreation> {
+        self.picker
+            .as_ref()
             .filter(|picker| self.showing == Some(id) && picker.key == key)?;
-        match &mut picker.stage {
-            PickerStage::Creating(creation) => Some(creation),
-            _ => None,
+        self.creations.get_mut(&(id, key))
+    }
+
+    pub fn discard_creation(
+        &mut self,
+        campaign: Uuid,
+        id: Uuid,
+        key: &'static str,
+        expected: &FieldCreation,
+    ) {
+        if self.field_creation_mut(id, key).as_deref() == Some(expected)
+            && let Some(draft) = self.creations.remove(&(id, key))
+        {
+            self.picker = None;
+            self.held
+                .results
+                .record(ReaderResult::LinkDiscarded((campaign, id), key, draft));
         }
     }
 
@@ -1120,6 +1157,13 @@ impl Reader {
     ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
+        // A stale search callback cannot act on an open proposal, or vice versa.
+        let creation = self.creations.get(&(item.entry.id, key));
+        if creation.is_some() != (act == PickAct::CreateChosen)
+            || (creation.is_some() && self.showing != Some(item.entry.id))
+        {
+            return None;
+        }
         let links = self.picked_links(item);
         let chosen = match act {
             PickAct::Match(at) => Some(Chosen::Value(if is_link_list(key) {
@@ -1138,12 +1182,9 @@ impl Reader {
             PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
             PickAct::Create(ref name, place) => {
-                FieldCreation::suggested(key, name, place).map(Chosen::New)
+                FieldCreation::suggested(item, key, name, place).map(Chosen::New)
             }
-            PickAct::CreateChosen => match &picker.stage {
-                PickerStage::Creating(creation) => Some(Chosen::New(creation.clone())),
-                _ => None,
-            },
+            PickAct::CreateChosen => creation.cloned().map(Chosen::New),
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -1208,8 +1249,11 @@ impl Reader {
                     value
                 };
                 let go = self.change_making(campaign, item, index, key, value, Some(plan));
-                if go.is_none() && self.error.is_some() {
+                if self.error.is_some() {
                     self.picker = Some(picker);
+                } else if go.is_some() {
+                    self.creations.remove(&(item.entry.id, key));
+                    self.end(recovery(Recovery::Link(key), campaign.id, item.entry.id));
                 }
                 go
             }
@@ -1338,11 +1382,22 @@ impl Reader {
             return None;
         }
         let open = self.held.log_fields.get(&key)?;
+        let current = self.current_stamp();
         Some(LogFieldView {
             reminder: match &open.source {
                 LogSource::Reminder(cue) => Some(cue.describe()),
                 _ => None,
             },
+            use_current: open
+                .stamp
+                .as_ref()
+                .filter(|stamp| !matches!(open.source, LogSource::Scene(_)) && **stamp != current)
+                .map(|_| match current.words() {
+                    Some(stamp) => {
+                        format!("Use {}", plain_named_links(&stamp, index.session_names()))
+                    }
+                    None => "Remove session and day".to_owned(),
+                }),
             stamp: self
                 .line_stamp_of(key)
                 .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),
@@ -1362,8 +1417,28 @@ impl Reader {
     }
 
     pub fn set_log_words(&mut self, campaign: Uuid, id: Uuid, words: &str) {
-        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id)) {
+        let key = (campaign, id);
+        let Some(open) = self.held.log_fields.get(&key) else {
+            return;
+        };
+        let stamp = (!words.is_empty()).then(|| {
+            open.stamp
+                .clone()
+                .unwrap_or_else(|| self.initial_stamp(&open.source))
+        });
+        if let Some(open) = self.held.log_fields.get_mut(&key) {
             words.clone_into(&mut open.field.words);
+            open.stamp = stamp;
+        }
+    }
+
+    pub fn use_current_stamp(&mut self, campaign: Uuid, id: Uuid) {
+        let now = self.current_stamp();
+        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id))
+            && !matches!(open.source, LogSource::Scene(_))
+            && open.stamp.is_some()
+        {
+            open.stamp = Some(now);
         }
     }
 
@@ -1656,18 +1731,20 @@ impl Reader {
                     }
                     _ => {}
                 }
-                // Inspect every target before reverting the source or deleting
-                // any file. Keep the same ticket available after a refusal.
-                if let ReaderResult::Change(_, change) = shown.value()
+                if let ReaderResult::Change(owner, change) = shown.value()
+                    && !change.created.is_empty()
                     && change.campaign == campaign.id
-                    && let Some(made) = change.created.iter().find(|made| {
-                        self.protects_note(campaign.id, made.id)
-                            || other
-                                .is_some_and(|reader| reader.protects_note(campaign.id, made.id))
-                    })
                 {
-                    self.error = Some(made.draft_refusal());
-                    return None;
+                    let checked = ContentIndex::load(&[], Some(campaign)).and_then(|index| {
+                        change.check_links(campaign, &index)?.drafts(
+                            campaign.id,
+                            [self, other.unwrap_or(self)],
+                            Some(&index),
+                            |_| false,
+                        )
+                    });
+                    let go = self.undo_links(ticket, campaign, owner.id, checked)?;
+                    return self.settle(go);
                 }
                 if let ReaderResult::FileRename(owner, _) = shown.value() {
                     let Go::Reload(id) = self.undo_result(ticket, Some(owner.id), campaign)? else {
@@ -1775,7 +1852,7 @@ mod tests {
         reader.open_item(item);
         reader.press_change("status", item);
         assert_eq!(reader.field_words(InlineField::Status), Some(""));
-        reader.set_field_text(InlineField::Status, "safe");
+        reader.set_field_text(campaign.id, InlineField::Status, "safe");
         let captured = before.replace(
             "splat_type: npc",
             "splat_type: npc\nsplat_status: [captured]",
@@ -1815,7 +1892,7 @@ mod tests {
         // A malformed property that cannot be repaired here must not look
         // like a successful clear just because the parser omitted its value.
         reader.press_change("occupation", item);
-        reader.set_field_text(InlineField::Occupation, "");
+        reader.set_field_text(campaign.id, InlineField::Occupation, "");
         let wrong = saved.replace("splat_occupation: Guard", "splat_occupation: [captured]");
         fs::write(&path, &wrong).unwrap();
         reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
@@ -1868,7 +1945,7 @@ mod tests {
                     _ => "Some words",
                 };
                 reader.press_change(key, item);
-                reader.set_field_text(field, words);
+                reader.set_field_text(campaign.id, field, words);
                 assert!(
                     matches!(reader.save_field(field, item, &index, &campaign), Some(Nav::Reload(at)) if at == id),
                     "{key} {:?}",
@@ -1908,10 +1985,10 @@ mod tests {
                 ];
                 for (key, words) in fields {
                     assert_eq!(reader.field_words(key), Some(""));
-                    reader.set_field_text(key, words);
+                    reader.set_field_text(campaign.id, key, words);
                 }
                 reader.press_change("relationships", item);
-                reader.set_field_text(InlineField::Relationships, "Owes [[Gate]]");
+                reader.set_field_text(campaign.id, InlineField::Relationships, "Owes [[Gate]]");
                 let due = reader.next_field_save().unwrap();
                 assert_eq!(
                     reader.save_fields_due(due - Duration::from_millis(1), &index, &campaign),
@@ -1955,7 +2032,7 @@ mod tests {
                 // An idle save between two tags must leave the separator in
                 // the active box so the DM can carry on typing the next tag.
                 reader.press_change("tags", item);
-                reader.set_field_text(InlineField::Tags, "harbor;");
+                reader.set_field_text(campaign.id, InlineField::Tags, "harbor;");
                 let due = reader.next_field_save().unwrap();
                 reader.save_fields_due(due, &index, &campaign);
                 assert_eq!(reader.field_words(InlineField::Tags), Some("harbor;"));
@@ -1989,7 +2066,7 @@ mod tests {
         lookup.compact = true;
         reader.open_item(item);
         reader.press_change("relationships", item);
-        reader.set_field_text(InlineField::Relationships, "Owes");
+        reader.set_field_text(campaign.id, InlineField::Relationships, "Owes");
         assert!(reader.field_error(InlineField::Relationships).is_some());
         assert!(
             reader
@@ -2075,7 +2152,7 @@ mod tests {
         // The readers keep separate property drafts. Leaving Lookup's target
         // parks this draft, and a draft on another NPC must survive a retry.
         lookup.press_change("occupation", target);
-        lookup.set_field_text(InlineField::Occupation, "Captain");
+        lookup.set_field_text(campaign.id, InlineField::Occupation, "Captain");
         lookup.open_item(&refreshed.items[refreshed.position(member).unwrap()]);
         assert!(press(&mut reader, &lookup).is_none());
         assert!(
@@ -2090,15 +2167,39 @@ mod tests {
         lookup.discard_inline(campaign.id, made.id, InlineField::Occupation, "Captain");
         let unrelated = &refreshed.items[refreshed.position(member).unwrap()];
         lookup.open_item(unrelated);
+        lookup.open_log(campaign.id, member, "Mara", "Ask [[Nerava]]");
+        assert!(
+            press(&mut reader, &lookup).is_none(),
+            "a pending Log link needs Nerava"
+        );
+        lookup.discard_log(campaign.id, member, "Ask [[Nerava]]");
         lookup.press_change("occupation", unrelated);
-        lookup.set_field_text(InlineField::Occupation, "Scout");
+        lookup.set_field_text(campaign.id, InlineField::Occupation, "Scout");
         assert!(matches!(press(&mut reader, &lookup), Some(Nav::Reload(id)) if id == guild));
         assert_eq!(lookup.field_words(InlineField::Occupation), Some("Scout"));
         assert!(!created.exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 
+        // A link already present in the bytes Undo would restore still needs
+        // the new file, even if the Leader field is the only new link.
+        fs::write(&path, format!("{before}Ask [[Nerava]].\n")).unwrap();
+        reader.press_change("leader", item);
+        reader
+            .pick_and_change(
+                PickAct::Create("Nerava".into(), None),
+                item,
+                &index,
+                &campaign,
+            )
+            .unwrap();
+        assert!(
+            press(&mut reader, &lookup).is_none(),
+            "the Guild’s older link needs Nerava"
+        );
+        fs::write(&path, &before).unwrap();
+
         reader.press_change("in", item);
-        reader.preview_field_creation(guild, "in", "Beacon Hall", Some(guild));
+        reader.preview_field_creation(campaign.id, item, "in", "Beacon Hall", Some(guild));
         assert!(
             reader
                 .pick_and_change(PickAct::CreateChosen, item, &index, &campaign)

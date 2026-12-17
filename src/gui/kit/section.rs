@@ -27,6 +27,7 @@ pub struct Section {
     blocked: Option<SharedString>,
     on_toggle: Option<OnToggle>,
     warning: bool,
+    focus: bool,
     body: Vec<AnyElement>,
 }
 
@@ -39,6 +40,7 @@ impl Section {
             blocked: None,
             on_toggle: None,
             warning: false,
+            focus: false,
             body: Vec::new(),
         }
     }
@@ -49,6 +51,8 @@ impl Section {
         /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
         /// before the title, so the count reads as a status on every page.
         warning,
+        /// Give the title the keyboard and reveal this section. Request for one frame only.
+        focus(bool),
     }
 
     event_handler!(
@@ -81,6 +85,9 @@ impl RenderOnce for Section {
             (Type::Strong, c.text)
         };
         let keyboard = super::focus::own_handle(&self.id, window, cx);
+        if self.focus {
+            window.focus(&keyboard, cx);
+        }
         let header = super::fold::header(self.id, self.title.clone(), open, |header| {
             header
                 .when(self.warning, |header| {
@@ -119,8 +126,15 @@ impl RenderOnce for Section {
                     })
             },
         );
-        v_flex().child(header).when(open, |section| {
-            section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
-        })
+        v_flex()
+            .child(header)
+            .when(open, |section| {
+                section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
+            })
+            .when(self.focus, |section| {
+                section
+                    .relative()
+                    .child(super::reveal::reveal(super::reveal::Align::Top))
+            })
     }
 }

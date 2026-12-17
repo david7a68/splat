@@ -38,16 +38,21 @@ This reference describes how Splat behaves across pages. The
   the page under it (a field, a list); a small choice such as the touchpad
   speed is no row of tabs. On a first launch it opens
   on Encounters. With no campaign, each page that needs one says what it is
-  for and offers **Add campaign** (or **Choose a campaign**) and **Open the
-  Library**.
+  for. Use **Add campaign** for your first campaign, or **Open a campaign**
+  to select one. You can also **Open the Library**. If you want to import a
+  campaign, choose **Connect to D&D Beyond…** on the first setup form.
 - **Lookup** (Ctrl+K) opens beside any page. With words selected on one line
-  in a note, Ctrl+K opens the link picker for those words. When Lookup is
+  in a note, Ctrl+K opens the link picker for those words. Inside a link,
+  Ctrl+K lets you change its destination. It also resumes an unfinished
+  `[[` link or a Create command with a draft at the caret. When Lookup is
   open, Ctrl+K from another pane selects the search text. From inside
   Lookup, Ctrl+K closes the panel. From Trackers, Ctrl+K returns to Lookup.
   Escape first closes an open menu or dialog. A field on the page can take Escape
   while Lookup stays open. If Notes is waiting, closing Lookup brings Notes back.
-  Lookup keeps up to five results above
-  the reader and marks the open one. **Show all** opens the full list in place.
+  Lookup shows up to five results above the reader, or all six if exactly
+  six match. It marks the open result. If two World notes share the exact
+  name or alias, choose one by its type and path. To expand the list, choose
+  **Show all** or press Down or Page Down past the last visible result.
   Each result marks the search's words, and under its name shows the words
   around them in its text. With no words, Lookup lists the entries you opened
   last in this window; **Clear** keeps the entry it takes away among them.
@@ -81,8 +86,9 @@ This reference describes how Splat behaves across pages. The
   The panel stays beside the draft and keeps its width when you switch views.
   Choose **Editor** to work on two parts of the same note. Each side scrolls
   independently. Selecting a note in **All sessions** keeps the list open.
-- On Timeline, **Next entry** affects one event. **Restore filters** brings back
-  any filters cleared to show that event. Day and Record long rest stay visible
+- On Timeline, **Add to** sets the session for manual entries until you leave
+  Timeline or reset it. **Use playing session** resets the choice without leaving
+  Timeline. **Restore filters** brings back filters cleared to show the new event. Day and Record long rest stay visible
   when other actions move into **More**.
   Party tabs and Library reader actions also move into **More**.
 
@@ -108,9 +114,9 @@ This reference describes how Splat behaves across pages. The
   If the plan shows every line under `Plan for tonight`, the editor hides
   the repeated section. When you close the plan, the editor shows a count.
   Use `Source` to see the original lines in place of previews.
-- Ctrl+F finds where the keyboard is. In a session note or a Library or
-  Lookup entry, a find bar opens above the text. It takes the place of the
-  Library toolbar or the Lookup search field. Escape brings back the controls
+- Ctrl+F finds where the keyboard is. The find bar opens below the focused
+  session editor. In Library or Lookup, it takes the place of the toolbar
+  or search field. Escape brings back the controls
   and any search words. The bar marks matches in the words
   shown, including the block being edited, stat rows and action tiles.
   It ignores case by default and shows the position, such as `3 of 12`.
@@ -125,11 +131,11 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
-- On Session, `Headings` shows the word count and lists all headings. Both
-  `Headings` and `Outline` put the caret below an empty heading.
+- On Session, `Sections` shows the word count and lists all headings. Both
+  `Sections` and `Outline` put the caret below an empty heading.
   Ctrl+J opens a fresh line at the end of `What happened` or, without that
   heading, at the end of the note. Opening the line adds nothing to the file.
-- Ctrl+H in a session note opens the find bar with a `Replace with` row.
+- In an editable note, Ctrl+H opens the find bar with a `Replace with` row.
   Tab goes from `Find` to `Replace with`. Shift+Tab goes back to `Find`.
   In `Replace with`, Enter replaces the current match. Ctrl+Alt+Enter or
   `Replace all` replaces every editable match. One Ctrl+Z in the note undoes
@@ -168,11 +174,11 @@ This reference describes how Splat behaves across pages. The
 - A note you just made, with no words yet, raises no suggestion in **Things to
   check**.
 - In World and Lookup, select the empty field, an existing status or
-  **Change** beside a link. A choice saves that field. Press Enter or
-  Ctrl+S in Status to save its words. **Undo** reverses the change, its
-  Log line during play and any note you created for the link. Unfinished
-  Status and new note fields survive Escape and restart. The note body
-  saves independently.
+  **Change** beside a link. A choice saves that field. Text fields save
+  automatically, except for Status during play. Press Enter or Ctrl+S in
+  Status to save it with one Log line during play. **Undo** reverses the
+  change, its Log line and any note you created for the link. Unfinished
+  fields survive Escape and restart. The note body saves independently.
 - Filters are available in the Library's All entries, Creatures, Spells and Items, in Library
   search and in encounter search. Filter creatures by habitat, type, size,
   alignment, challenge, movement, senses, languages, resistances, immunities or
@@ -234,8 +240,10 @@ This reference describes how Splat behaves across pages. The
 ## Files and recovery
 
 - On window focus, Splat checks campaign notes and registered packages for disk
-  changes. Library, Lookup and encounter search reload changed content. A draft
-  opens a comparison at the first changed line, with two lines of context.
+  changes. Library, Lookup and encounter search reload changed content. If
+  a file changed under an unsaved note, Splat keeps the draft. Select
+  **Compare changes** to see the first difference. After further edits,
+  **Refresh comparison** shows the latest draft.
 - A broken or missing package manifest leaves the package's entries available.
   The warning stays on **About**. Campaign names the fault and links to the
   Library repair. A file Splat cannot read at all offers **Show file** and
@@ -252,9 +260,10 @@ This reference describes how Splat behaves across pages. The
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.
-- **Rename the file** in World, and **Update links** after a rename in the
-  Library, change the links and embeds that named the old name, and keep their
-  words, heading and block. A note that changed on disk since Splat read it
+- In World, **Rename** updates matching canvas cards. **Rename and keep alias**
+  also saves the old name as an alias. Both actions and **Update links** in
+  Library update links and embeds that use the old name. They keep the link
+  text, heading and block. A note that changed on disk since Splat read it
   keeps its words and is named in the result. Undo puts back each note that
   still holds what the rename wrote. A note that held other bytes at a reload
   since leaves the Undo for good, and Undo names it.

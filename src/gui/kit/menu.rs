@@ -24,7 +24,8 @@
 //!
 //! A menu's keys (`watch_keys`): as it opens, its chosen item, else its first enabled one, takes
 //! the keyboard. Down and Up move over the enabled items and wrap at the ends, Home and End go to
-//! the first and the last, a typed letter or digit goes to the next item whose words start with
+//! the first and the last. Page Up and Page Down move by a view, keeping one row of context.
+//! A typed letter or digit goes to the next item whose words start with
 //! it, and Enter or Space acts. Each item keeps its own focus under its key, so the keyboard stays
 //! on the same item when the items around it change. The layer opens
 //! under its trigger, or above it when there is more room there, inside the pane or column that
@@ -46,12 +47,12 @@ use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 /// The drop-down frame's padding above and below its words (a two-line name fills 39 px).
 const DROPDOWN_PADDING: Pixels = px(2.5);
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone)]
 enum PopupMode {
     #[default]
-    Menu,
-    /// A menu over text can combine editing, spelling and table commands.
-    ScrollingMenu,
+    Popover,
+    /// The enabled choices, in keyboard order. A menu may have none.
+    Menu(Rc<[MenuRow]>),
     /// The arrows scroll the panel. Tab reaches its actions.
     Reading,
 }
@@ -77,8 +78,6 @@ pub(super) struct OpenPopup {
     /// The open layer's frame: it takes the keyboard as the layer opens when no item or field of
     /// its content took it, and holds Tab inside (`frame`).
     frame_focus: Option<FocusHandle>,
-    /// The open menu's enabled items, as the menu last drew them (`watch_keys`).
-    rows: Option<(ElementId, Rc<[MenuRow]>)>,
     /// The open layer's scroll, so the row with the keyboard can be brought into view.
     scroll: ScrollHandle,
     /// The row with the keyboard is to be brought into view as it is next placed: as the layer
@@ -125,7 +124,7 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let popup = state(window, cx);
     if popup.open.is_some() && !popup.fresh && !popup.drawn {
         popup.open = None;
-        popup.rows = None;
+        popup.mode = PopupMode::Popover;
         window.refresh();
     }
     popup.drawn = false;
@@ -303,9 +302,8 @@ pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> Fo
     popup.undo = None;
     popup.opener = opener;
     popup.focus_in = true;
-    popup.mode = PopupMode::Menu;
     popup.frame_focus = Some(frame_focus.clone());
-    popup.rows = None;
+    popup.mode = PopupMode::Popover;
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
     popup.fresh = true;
@@ -341,7 +339,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
     let closed = popup.open.take().is_some();
     let opener = popup.opener.take();
     popup.focus_in = false;
-    popup.rows = None;
+    popup.mode = PopupMode::Popover;
     if closed {
         if let Some(opener) = opener.filter(|_| window.last_input_was_keyboard()) {
             window.focus(&opener, cx);
@@ -383,6 +381,7 @@ struct MenuRow {
     /// The item's identity in its menu (`MenuItem::keyed`, `Dropdown::keyed`).
     key: ItemId,
     focus: FocusHandle,
+    bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     /// The first letter or digit of its words, in lower case (type-ahead).
     initial: Option<char>,
     act: Option<OnClick>,
@@ -401,11 +400,10 @@ pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
 
 /// The open menu's answer to `keystroke`, or the open popover's; true when it took the key.
 fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(rows) =
-        state_ref(window, cx).and_then(|popup| popup.rows.as_ref().map(|(_, rows)| rows.clone()))
-    else {
+    let Some(PopupMode::Menu(rows)) = state_ref(window, cx).map(|popup| &popup.mode) else {
         return popover_key(keystroke, window, cx);
     };
+    let rows = rows.clone();
     let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
         return false;
     };
@@ -419,7 +417,38 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         "up" if !mods.shift => (at + count - 1) % count,
         "home" if !mods.shift => 0,
         "end" if !mods.shift => count - 1,
+        key @ ("pageup" | "pagedown") if !mods.shift => {
+            // Leave the current row in view. Headers, blocked choices and wrapped
+            // details occupy space even though none is a separate keyboard stop.
+            let height = state(window, cx).scroll.bounds().size.height;
+            let from = rows[at].bounds.get();
+            if key == "pagedown" {
+                rows.partition_point(|row| row.bounds.get().bottom() <= from.top() + height)
+                    .saturating_sub(1)
+                    .max(at + 1)
+                    .min(count - 1)
+            } else {
+                rows.partition_point(|row| row.bounds.get().top() < from.bottom() - height)
+                    .min(at.saturating_sub(1))
+            }
+        }
         key @ ("enter" | "space") if !mods.shift => {
+            // Wheel scrolling can hide the focused choice. Show it before acting.
+            let popup = state(window, cx);
+            let scroll = &popup.scroll;
+            let offset = scroll.offset().y;
+            let reveal = super::reveal::offset_for(
+                rows[at].bounds.get(),
+                scroll.bounds(),
+                offset,
+                scroll.max_offset().y,
+                super::reveal::Align::Least,
+            );
+            if (reveal - offset).abs() > HAIRLINE_WIDTH {
+                popup.reveal = true;
+                window.refresh();
+                return true;
+            }
             let button = if key == "enter" {
                 KeyboardButton::Enter
             } else {
@@ -434,26 +463,11 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
             }
             return true;
         }
-        _ => {
-            let Some(typed) = keystroke
-                .key_char
-                .as_deref()
-                .or(Some(keystroke.key.as_str()))
-                .and_then(single_char)
-                .filter(|c| c.is_alphanumeric())
-            else {
-                return false;
-            };
-            let typed = typed.to_lowercase().next().unwrap_or(typed);
-            let Some(to) = (1..=count)
-                .map(|step| (at + step) % count)
-                .find(|index| rows[*index].initial == Some(typed))
-            else {
-                // A letter no item starts with: the menu keeps it, so it acts on nothing under it.
-                return true;
-            };
-            to
-        }
+        _ => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
+            Some(next) if next != at => next,
+            Some(_) => return true,
+            None => return false,
+        },
     };
     window.focus(&rows[to].focus, cx);
     state(window, cx).reveal = true;
@@ -478,7 +492,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
             Some((
                 popup.frame_focus.clone()?,
                 popup.scroll.clone(),
-                popup.mode == PopupMode::Reading,
+                matches!(popup.mode, PopupMode::Reading),
             ))
         })
     else {
@@ -583,19 +597,6 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     super::reveal::ask(row, super::reveal::Align::Least, window, cx);
 }
 
-fn single_char(words: &str) -> Option<char> {
-    let mut chars = words.chars();
-    chars.next().filter(|_| chars.next().is_none())
-}
-
-/// The first letter or digit of `words`, in lower case.
-fn initial(words: &str) -> Option<char> {
-    words
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .and_then(|c| c.to_lowercase().next())
-}
-
 /// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
 /// raised colour, the rule's hairline, the layer's corners and its shadow. Every layer over the
 /// page starts from it, so none can draw another, and each one marks its window as holding a
@@ -618,7 +619,7 @@ fn frame(
     id: ElementId,
     content: AnyElement,
     scroll: ScrollHandle,
-    scrollbar: bool,
+    mode: PopupMode,
     focus: Option<FocusHandle>,
     widest: Pixels,
     tallest: Pixels,
@@ -646,12 +647,18 @@ fn frame(
         .child(asks.0)
         // GPUI adds scroll padding to the bounds of every child, including
         // the marker that fills the frame. Only the content needs the inset.
-        .child(div().p(XS).child(content))
+        .child(
+            div()
+                .p(XS)
+                .when(matches!(mode, PopupMode::Menu(_)), |body| {
+                    body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
+                })
+                .child(content),
+        )
         .child(asks.1)
-        // Reading panels add a second XS inset. The bar fits inside the two
-        // insets. Keep it and the outside press marker still as the text moves.
-        .when(scrollbar, |frame| {
-            div().id("reading-frame").relative().child(frame).child(
+        // Reading panels already supply the extra inset. Keep the bar still as the text moves.
+        .when(!matches!(mode, PopupMode::Popover), |frame| {
+            div().id("scroll-frame").relative().child(frame).child(
                 div()
                     .absolute()
                     .inset_0()
@@ -707,7 +714,7 @@ fn open_capped(
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
-    let scrollbar = popup.mode != PopupMode::Menu && popup.open.as_ref() == Some(id);
+    let mode = popup.mode.clone();
     let focus = popup
         .frame_focus
         .clone()
@@ -728,7 +735,7 @@ fn open_capped(
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
         let tallest = height_limit.map_or(tallest, |limit| limit.min(tallest));
-        frame(layer, content, scroll, scrollbar, focus, widest, tallest)
+        frame(layer, content, scroll, mode, focus, widest, tallest)
     })
 }
 
@@ -835,15 +842,8 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let over_line = self.trigger.is_some() || self.height_limit.is_some();
-        if over_line && is_open(&self.id, window, cx) {
-            state(window, cx).mode = PopupMode::ScrollingMenu;
-        }
         let height_limit = self.height_limit.map(|limit| self.whole_rows(limit));
         let column = v_flex()
-            .when(over_line, |column| {
-                column.pr(crate::gui::theme::SCROLL_BAR_WIDTH)
-            })
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
         let trigger = self
@@ -1036,7 +1036,9 @@ impl MenuItem {
         let reading = (self.choice_hint.is_some() || natural.is_some_and(|width| width > room))
             && focus.is_focused(window)
             && window.last_input_was_keyboard();
+        let beside = self.choice_hint.is_some();
         let hint = self.choice_hint.unwrap_or_else(|| self.label.clone());
+        let bounds = Rc::new(std::cell::Cell::default());
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -1088,7 +1090,14 @@ impl MenuItem {
             })
             // The words keep one line while the layer's room allows; a narrow room wraps them,
             // or cuts them at their end for a one-line item, whole on hover.
-            .when(self.one_line, |row| row.tooltip(tip(hint.clone())))
+            .when(self.one_line, |row| {
+                if beside {
+                    let (bounds, hint) = (bounds.clone(), hint.clone());
+                    row.tooltip(move |_, cx| super::tooltip::beside(bounds.get(), hint.clone(), cx))
+                } else {
+                    row.tooltip(tip(hint.clone()))
+                }
+            })
             .child(
                 super::v_flex()
                     .flex_1()
@@ -1110,13 +1119,27 @@ impl MenuItem {
                         .pl(S),
                 )
             })
-            .when(reveal, |row| {
-                row.relative().child(super::on_prepaint(reveal_row))
-            })
-            .when(reading, |row| {
-                row.relative()
-                    .child(super::tooltip::anchored("menu-label", hint))
-            });
+            .relative()
+            .child(super::on_prepaint({
+                let bounds = bounds.clone();
+                move |rect, window, cx| {
+                    bounds.set(rect);
+                    if reveal {
+                        reveal_row(rect, window, cx);
+                    }
+                    // Both hints defer drawing outside the menu clip. Only schedule
+                    // one while this frame still shows part of the focused row.
+                    if reading && rect.intersects(&window.content_mask().bounds) {
+                        let tip = if beside {
+                            super::tooltip::beside_focus(hint)
+                        } else {
+                            super::tooltip::anchored("menu-label", hint)
+                        };
+                        let mut overlay = div().size_full().child(tip).into_any_element();
+                        overlay.prepaint_as_root(rect.origin, rect.size.into(), window, cx);
+                    }
+                }
+            }));
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
         // A layer the act opens (a picker, from `Move to another encounter…`) gives the keyboard
@@ -1153,7 +1176,8 @@ impl MenuItem {
         let keys = enabled.then(|| MenuRow {
             key: self.id.clone(),
             focus,
-            initial: initial(&self.label),
+            bounds,
+            initial: super::focus::initial(&self.label),
             act,
         });
         // As for buttons, a choice can be found by its full name and its visible words.
@@ -1234,13 +1258,11 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
     }
     if open {
         let popup = state(window, cx);
-        let lost = popup.rows.as_ref().is_some_and(|(at, before)| {
-            at == menu
-                && before
-                    .iter()
-                    .any(|row| row.focus.is_focused(window) && !keys.contains(&row.key))
-        });
-        if lost {
+        if let PopupMode::Menu(before) = &popup.mode
+            && before
+                .iter()
+                .any(|row| row.focus.is_focused(window) && !keys.contains(&row.key))
+        {
             // The choice with the keyboard went: no key may act on the one in its place.
             close_layer(window, cx);
             crate::gui::kit::refresh_next_frame(window);
@@ -1248,7 +1270,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
             let first = target
                 .and_then(|target| rows.iter().find(|row| row.key == target))
                 .map(|row| row.focus.clone());
-            popup.rows = Some((menu.clone(), rows.into()));
+            popup.mode = PopupMode::Menu(rows.into());
             if let Some(first) = first {
                 give_keyboard(&first, window, cx);
             }

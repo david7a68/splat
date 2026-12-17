@@ -28,8 +28,8 @@
   Editing a plain note keeps its properties and adds no Splat fields.
   Press Ctrl+E to edit the Markdown throughout the note. Press Ctrl+E again to return.
   See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
-  Splat saves the text
-  2 seconds after you stop, when you press Ctrl+S and when you leave the note.
+  Splat saves the text after two idle seconds or ten seconds from the first
+  edit, whichever comes first. It also saves when you press Ctrl+S or leave the note.
   Alt+Left returns to the passage and selection you left. Ctrl+Z undoes typing
   in that note, even after you visit others. Splat keeps this history for
   the last 32 notes you edited, until the file changes or you close the window.
@@ -41,56 +41,59 @@
   open the exact passage, even in a read-only session. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
-- Select **Questions** to answer open tasks. Escape keeps a separate draft for
-  each question. You can answer another question and then select **Resume…**
-  on the first one. **Save answer** adds your words and ticks that task.
-- Open **⋯** on the note or its row and select **Rename…**, or press F2 on the row. Enter a new
-  name and select **Rename** to move the file and update its links and canvas cards.
-  Choose **Rename and keep alias** to keep finding the note by its old name too. Escape
-  keeps the new name as a draft. Open **Rename…** again to finish or discard it.
-  If the name cannot change, the dialog stays open and shows the reason.
+- In **Questions**, filter by question or source. Select **Answer…** in the
+  list or in a note. Select **Save answer** or press Enter or Ctrl+S to add
+  your answer and tick the task. Escape keeps a separate draft for each
+  question. You can answer another question and then select **Resume…**
+  on the first one.
+- **Add to Log** keeps the session and day from when you started the line.
+  If either changes, you can choose the new stamp before saving. A line
+  from a scene keeps the session that contains it.
+- Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
+  Select **Rename…**, or press F2 on the row. Enter a new name and select
+  **Rename** to move the file and update its links and canvas cards.
+  **Rename and keep alias** lets you find the note by its old name too.
+  Escape keeps the new name as a draft. Open **Rename…** again to finish
+  or discard it. If the name cannot change, the dialog shows the reason.
   If you moved a note outside Splat, choose **Reconnect** on its card. When
-  the note has a unique ID, Splat suggests its new name. Check the path before choosing.
+  the note has a unique ID, Splat suggests its new name. Check the path first.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
-  keeps the note if a link or a draft needs it. For links from several notes,
-  use **Copy file list** to get their paths. Use **Undo** in the footer to
-  restore a deleted note while Splat is open. Use **Older** and **Newer**
-  to find another deletion.
-- Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
-  reads the changes when you return.
-- A read-only file or campaign folder shows a warning above the text. You can still
-  type in your local draft. Make the file or folder writable and press Ctrl+S.
-  **Text saved to file** confirms the write. A local draft in the rail is a copy on this computer.
-- Change a typed entry where you read it. Use the plus buttons below the
-  existing values to add a place, group or status. An NPC also has buttons
-  for a stat block and home base. Select **Add field** for the other fields
-  for this type. Select **Change** beside a value to edit it. Choosing a result saves that
-  field. **Create location** or **Create organization** saves the link and makes
-  the new note at the path shown. **Create by type…** keeps the name so you can
-  choose another type, check the template and set a place. **Create and link**
-  saves both changes. **Undo** reverses them together.
-- Select **Change** beside a value to edit it in place. To fill several values,
-  choose **Add field → Edit text fields**. Press Enter to save and move to the
-  next open field. Ctrl+S saves the field you are typing in. Escape closes an
-  unchanged field and keeps unfinished words.
+  keeps the note if a link or a draft needs it. Open the linking note from the
+  warning. Use **More files** for the next links or **Copy file list** for all
+  paths. Use **Undo** in the footer to restore a deleted note while Splat is
+  open. Use **Older** and **Newer** to find another deletion.
+- Choose **Edit in Obsidian** on the file line or under **⋯** on a typed note.
+  Splat tries to save your text first and checks for changes when you return.
+  If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.
+- A warning above the text tells you if the file or campaign folder is read only.
+  Keep typing in your local draft. Make the file or folder writable and press
+  Ctrl+S. **Text saved to file** confirms the write. **World draft saved locally**
+  means this computer has a recovery copy.
+- Change a typed entry where you read it. Use the plus buttons for common
+  fields. On an NPC you can add a place, group, status, stat block or home
+  base. Select **Add field** for other fields and **Change** to edit a value.
+  Choosing a result saves that field. **Create location** or **Create organization**
+  saves the link and creates the note at the path shown. **Create by type…**
+  keeps the name so you can choose another type, check the template and set
+  a place. **Create and link** saves both changes. **Undo** reverses them together.
+- To fill several values, choose **Add field → Edit text fields**. Press Enter
+  to save and move to the next open field. Ctrl+S saves the field you are
+  typing in. Escape closes an unchanged field and keeps unfinished words.
 - Each text field saves after two seconds without typing or ten seconds from
-  the first change. During play, **Status** stays in a local draft until you
-  press Enter or Ctrl+S or select **Save**. This adds one Log line. **Undo**
-  restores the old Status and removes that line. Choose relationships
-  and visibility yourself. After a restart, check each restored field and
-  press Enter to save it. Editing a field restarts its timer except for Status
-  during play.
-- **Text saved to file** confirms that Splat wrote the note. **World draft
-  saved locally** means this computer has a recovery copy. If the file is
-  read only, make it writable and press Ctrl+S to save the draft to the file.
+  the first change, whichever comes first. The note text saves independently.
+  During play, **Status** stays in a local draft until you press Enter or
+  Ctrl+S or select **Save status**. This adds one Log line. **Undo** restores
+  the old Status and removes that line. Choose relationships and visibility
+  yourself. After a restart, check each restored field and press Enter to
+  save it. Editing a field restarts its timer except for Status during play.
 - If the file changes while you write, keep typing in the local draft.
   On a card or a screen tile, select **Choose in Lookup** to review your work.
   **Compare changes** shows the two versions below the editor. If you continue
   typing, choose **Refresh comparison** to see the latest draft.
-  **Overwrite with my draft** saves your latest words and keeps
-  the values on disk. It offers Undo. If the file changed again while you
-  looked, Overwrite writes nothing and shows the new version.
-  **Reload and lose my draft** uses the disk version. **Undo reload** brings
+  **Overwrite with my draft** saves your latest words and keeps the properties
+  on disk. It offers Undo. If the file changed again while you looked,
+  Overwrite writes nothing and shows the new version.
+  **Use disk version** opens the file. **Undo reload** brings
   back your draft. If its text still conflicts with the file, Splat asks you
   to choose again before it saves. If the saved status changed while you
   edited it, Splat asks which value to keep. If Splat cannot read **Status**,
@@ -120,8 +123,9 @@ For example, `in:Ixdoash type:npc reliquary`
 finds NPCs in the city or its districts whose notes match “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
-Remove a filter with its × button. In a Lookup tile, open the filter count
-to remove a filter. Clear all filters before using the search to create a note.
+In World, open **Filter notes** to remove a typed condition under **Edit search**.
+In a Lookup tile, open the filter count to remove a filter. Clear all filters
+before using the search words to [create a note](#create-a-world-note).
 
 ## Arrange notes on a canvas
 
@@ -153,8 +157,9 @@ the key to keep moving. Release it to save one move, or press Escape to
 cancel. Use
 Ctrl+Alt and an arrow key to go to the next card in that direction.
 
-Select the card’s text or press Enter on its title to edit. For the full
-note and its connections, use **Open in World** on the card. Press Alt+Left
+Click the card’s text to edit at that point. Press Enter on its title to
+return to your last position on that card, or to start at the top on your
+first visit. Use **Open in World** for the full note and its connections. Press Alt+Left
 to return. **Draw arrow** connects two cards without changing either
 note’s fields. Press A on a card’s title to choose the other card by name.
 Select the arrow label to go to the other card.
@@ -168,7 +173,9 @@ Start the summary in the first paragraph. Splat shows it in search results and
 on related pages. Each built-in type offers **Tags**, **Aliases**, **Visibility**,
 **Relationships** and an image. Enter the image path within the campaign,
 such as `Art/Watch.png`. Use a semicolon between tags, aliases or named
-relationships. Write `\;` for a semicolon inside a name.
+relationships. Write `\;` for a semicolon inside a name. For a relationship, type
+the role and select **Link a note**. Choose by path when two names match.
+Enter the next role to add another relationship, then save the field.
 
 | Type | Fields for this type | Starter headings |
 | --- | --- | --- |
@@ -224,8 +231,9 @@ Creating a World event leaves the play Timeline unchanged.
   In **Things to check**, **New note…** starts the named note. Use **Continue**
   to switch back to a draft you started earlier.
   When Splat makes a note, you can type in its body immediately.
-- If a World search finds no title or alias, select **Create** or press Ctrl+N to use
-  the search words as the name. Clear any filters first.
+- If an unfiltered World search finds no matching title or alias, select
+  **Create “name”…** or press Ctrl+N to use the search words as the name.
+  This works even when the name appears in the text of another note.
 - In Lookup, select **New NPC**, **New location** or **Create by type**
   to use the search name. To give a plain note a type,
   use **Give this note a type**.
@@ -274,8 +282,8 @@ that journey. If a result links an encounter, you can add it to the plan.
 
 1. Open **Trackers** (Ctrl+T). With no house rule note, select **Make a house
    rule note**. Splat writes `House rules.md` with an example tracker and puts
-   it in play. Rules and runs shows the result, with **Undo** and the note's
-   file. Open the note and change the example to your own trackers.
+   it in play. Select **Edit rule** on the result to change the example in
+   Library. Save the note and press Ctrl+T to return to Trackers.
 2. Or write the note yourself: a `rule` note with
    `implementation: splat:house_rules`, its trackers in a
    `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,
@@ -287,19 +295,22 @@ that journey. If a result links an encounter, you can add it to the plan.
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the
-suggested rolls and changes. Select **Done** to apply the checked changes or
-**Dismiss** from the menu. [Example house-rule note](design/world-examples/heralds-tournament.md)
+suggested rolls and changes. For a table with several names, Trackers shows
+who rolls next and how many rolls you made. Select **Done** to apply the checked
+changes or **Dismiss** from the menu to skip them. Undo restores your choices. After a restart, select the changes again before you press **Done**. [Example house-rule note](design/world-examples/heralds-tournament.md)
 
 Day marks use the Timeline clock. In `day_marks`, `at: 721` means the start of
 Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days
-are due, **Next** handles the oldest. **Dismiss all** clears the row. Splat
-pauses day notices if it cannot read the Timeline or if its file has changed
+are due, **Done** names the oldest day and handles that day only.
+**Dismiss 2 days of Market**, for example, clears both Market reminders.
+Single dates move to **Finished** with the day and outcome. Splat pauses day notices if it cannot read the Timeline or if its file has changed
 during an unsaved edit.
 
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
-result in Trackers or on the DM screen to record it as a Major event.
-Use **Undo** to reverse the latest action
-in the session, even after restarting. To remove an older action, open the
+result in Trackers or on the DM screen to record it as a Major event. You
+can edit the result in the event's Notes. Use **Undo** to reverse the latest
+action in the session, even after restarting. If that would also remove later
+rolls or changes, review them by session and select **Cancel** or **Undo together**. To remove an older action, open the
 tracker's history in its house-rule note. If a later notice depends on the old
 action, remove the dependent entry first. If a save fails, resolve the error
 before trying again.

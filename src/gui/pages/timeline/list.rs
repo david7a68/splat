@@ -183,6 +183,7 @@ pub(crate) fn render(
                             .timeline_page
                             .list_filters()
                             .session
+                            .and_then(crate::timeline::page::Session::id)
                             .filter(|id| Some(*id) != event.own_session() && event.is_in(Some(*id)))
                             .unwrap_or(later);
                         let next = super::pickers::session_words(root, last);
@@ -217,7 +218,11 @@ pub(crate) fn render(
                         clock.as_ref().and_then(|shape| shape.starts()[index]),
                         words,
                         (selected, unsaved),
-                        (width >= px(600.)).then(|| preview(&event.notes)),
+                        preview(
+                            &event.notes,
+                            root.app.timeline_page.note_hit(index, &event.notes),
+                            width >= px(600.),
+                        ),
                         !selected && super::copied(root, &event.id),
                         (&row_keys, row),
                         cx,
@@ -245,9 +250,13 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// Read the first line as the note reader would, without a heading or list marker.
-fn preview(notes: &str) -> String {
-    let line = notes.lines().next().unwrap_or_default().trim();
+/// Keep a note hit in view even if the list has no room for ordinary previews.
+fn preview(notes: &str, hit: Option<&str>, wide: bool) -> Option<String> {
+    let line = match hit {
+        Some(passage) => passage,
+        None if wide => notes.lines().next()?.trim(),
+        None => return None,
+    };
     let line = line
         .split_once(' ')
         .and_then(|(marker, words)| {
@@ -259,7 +268,7 @@ fn preview(notes: &str) -> String {
             .then_some(words.trim_start())
         })
         .unwrap_or(line);
-    crate::sessions::plain_links(line)
+    Some(crate::sessions::plain_links(line))
 }
 
 /// The id of the event on row `row` of the list.

@@ -52,7 +52,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 "id:library-scope",
                 "Ashen Marches",
                 "Ash Exposure · Rule",
-                "Source",
+                "Edit Markdown",
                 "Markdown editor",
             ]);
             shell.press("ctrl-end");
@@ -73,7 +73,11 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 campaign: Some(campaign),
             };
             shell.update_and_notify(|root| {
-                root.app.copy_dialog = Some(CopyDialog::new(source, &root.app.campaigns, &root.ctx))
+                root.app.copy_dialog = Some(crate::copy_dialog::CopyDialog::new(
+                    source,
+                    &root.app.campaigns,
+                    &root.ctx,
+                ))
             });
             local("library-copy")
         }
@@ -147,13 +151,13 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 rail: &["Unsaved NPC"],
             }
         }
-        SlashNpcs => {
+        NoteLinks => {
             new_session_on_page(shell, "The crossing");
             shell.type_in("Note text", "Birch /gen");
             shell.press("enter");
             shell.replace_in("NPC name", "Winter");
             shell.update_app(|app| app.sessions.flush());
-            local("slash-npcs")
+            local(key::SLASH_NPCS)
         }
         Packages => {
             shell.click("Campaign");
@@ -191,7 +195,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.click_through(&["Ember Cultist", "Correct"]);
             shell.type_in("DM note", "Watch the door");
             Case {
-                lock: Some("Close the fight to change campaigns."),
+                lock: Some("Pause the fight to change campaigns."),
                 ..local("run/")
             }
         }
@@ -287,6 +291,19 @@ fn unfinished_work_follows_its_editor() {
             "{editor:?} restored draft"
         );
     }
+
+    // When the local file fails, page-owned edits need the same return paths on quit.
+    let mut blocked = Shell::new("unfinished-grid", Seed::Campaign);
+    blocked.block_campaign_drafts();
+    edit(Editor::Screen, &mut blocked);
+    blocked.show_page(crate::Page::Timeline);
+    edit(Editor::Trackers, &mut blocked);
+    blocked.press("ctrl-q");
+    blocked.expect_unclipped("Trackers · Changes left unchecked");
+    blocked.click_starting("DM screen · ");
+    blocked.expect_unclipped("id:screen-rename-name");
+    blocked.press("ctrl-a ctrl-c");
+    assert_eq!(blocked.clipboard_text().as_deref(), Some("Winter"));
 
     // Open these in a different order from the prompts and links.
     let mut shell = Shell::new("unfinished-together", Seed::Campaign);

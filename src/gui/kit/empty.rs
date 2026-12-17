@@ -2,7 +2,7 @@
 //! stop, what the place is for, and one next step, at the top of the pane with normal padding.
 use super::{Button, Link, h_flex, text, v_flex, wrapping_row};
 use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
-use gpui::{Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui::{Div, IntoElement, ParentElement, SharedString, Styled};
 
 /// First steps are separate choices. Fit even a named fight and keep each
 /// target inside the pane, including a quiet button beside the rail.
@@ -55,7 +55,7 @@ fn content(
 ) -> Div {
     let column = beside_form(icon, title).child(body);
     match action {
-        Some(action) => column.child(div().pt(XS).child(action)),
+        Some(action) => column.child(v_flex().w_full().items_start().pt(XS).child(action)),
         None => column,
     }
 }

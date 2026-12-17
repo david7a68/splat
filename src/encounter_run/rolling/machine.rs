@@ -1,5 +1,5 @@
 //! The only writer of the run dock. Callers can read its state, never borrow it mutably.
-use super::{AmountSource, Armed, Asking, Badge, HitOffer, Reroll};
+use super::{AmountSource, Armed, Asking, Badge, HitOffer, Reroll, TargetSave};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -11,7 +11,7 @@ pub(in crate::encounter_run) struct Dock(DockState);
 pub(in crate::encounter_run) struct DockState {
     pub(super) action: Action,
     pub(in crate::encounter_run) reroll: Option<Reroll>,
-    pub(in crate::encounter_run) saves: BTreeMap<usize, i64>,
+    pub(in crate::encounter_run) saves: BTreeMap<usize, TargetSave>,
     pub(in crate::encounter_run) badges: BTreeMap<usize, Badge>,
     pub(in crate::encounter_run) amount: String,
     pub(in crate::encounter_run) amount_source: AmountSource,
@@ -48,7 +48,7 @@ pub(in crate::encounter_run) enum Move<'a> {
     Refuse(String),
     Applied,
     TargetsChanged {
-        lookup_open: bool,
+        fresh: bool,
     },
     Copy(i64),
     ForgetCopy,
@@ -62,23 +62,23 @@ pub(in crate::encounter_run) enum Move<'a> {
     KeepReroll(&'a mut Option<Reroll>),
     TakeReroll(&'a mut Option<Reroll>),
     SpentInspiration,
-    FirstTarget,
+    Cast,
     RemoveTarget(usize),
     SaveTargets {
         conditional: Option<&'a [usize]>,
     },
     LeaveSave,
-    Save(usize, i64),
+    Save(usize, TargetSave),
     NoDamage(&'a [usize]),
     SaveDamage {
         targets: &'a [usize],
         total: i64,
         kinds: &'a [(i64, Option<String>)],
     },
-    LoneHalf,
+    SaveAmount(i64),
     Resume {
         armed: Armed,
-        saves: BTreeMap<usize, i64>,
+        saves: BTreeMap<usize, TargetSave>,
         badges: BTreeMap<usize, Badge>,
         amount: String,
         source: AmountSource,
@@ -167,9 +167,9 @@ impl Dock {
                 dock.amount_refused = None;
                 dock.amount.clear();
             }
-            Move::TargetsChanged { lookup_open } => {
+            Move::TargetsChanged { fresh } => {
                 dock.amount_refused = None;
-                if lookup_open || dock.amount_source != AmountSource::Typed {
+                if fresh || dock.amount_source != AmountSource::Typed {
                     dock.amount.clear();
                 }
             }
@@ -213,8 +213,13 @@ impl Dock {
                     a.inspired = false;
                 }
             }
-            Move::FirstTarget => dock.amount_refused = None,
+            Move::Cast => {
+                if let Some(a) = armed {
+                    a.concentration = Some(super::Concentration::Cast);
+                }
+            }
             Move::RemoveTarget(row) => {
+                dock.amount_refused = None;
                 dock.saves.remove(&row);
                 dock.badges.remove(&row);
                 dock.hit_offer = None;
@@ -244,8 +249,9 @@ impl Dock {
                     }
                 }
             }
-            Move::Save(row, total) => {
-                dock.saves.insert(row, total);
+            Move::Save(row, save) => {
+                dock.amount_refused = None;
+                dock.saves.insert(row, save);
             }
             Move::NoDamage(rows) => {
                 dock.amount.clear();
@@ -272,7 +278,12 @@ impl Dock {
                     a.kinds = kinds.to_vec();
                 }
             }
-            Move::LoneHalf => dock.amount_source = AmountSource::Action,
+            Move::SaveAmount(amount) => {
+                // A change of targets or marks may refresh only our own roll.
+                if dock.amount_source == AmountSource::Action {
+                    dock.amount = amount.to_string();
+                }
+            }
             Move::Resume {
                 armed,
                 saves,

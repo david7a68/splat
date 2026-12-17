@@ -551,7 +551,7 @@ pub(super) fn render(
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
             "world-stories",
-            ["Journal", "By place"],
+            ["Journal", "Reminders"],
             usize::from(layout == Layout::Reminders),
         )
         .small()
@@ -633,8 +633,9 @@ pub(super) fn render(
         .on_change(on_words(cx, |root, words| {
             root.app.world_page.set_search(words);
         }));
-    let (search, actions) = filters::world(
+    let (search, filter_bar) = filters::world(
         field,
+        filter_bar,
         &keys,
         width - kit::ListDetail::LIST_GUTTER,
         window,
@@ -661,11 +662,7 @@ pub(super) fn render(
     kit::v_flex()
         .size_full()
         .child(div().pb(theme::XS).child(search))
-        .child(
-            div()
-                .pb(theme::XS)
-                .child(filter_bar.beside(tools).search_actions(actions)),
-        )
+        .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .children(create)
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
@@ -831,6 +828,19 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     })
 }
 
+pub(super) fn copy_link(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+    if let Some((_, index)) = super::world(root)
+        && let Some(position) = index.position(id)
+    {
+        root.pages.world.list.keys.copy_link(
+            id.to_string().into(),
+            index.link_to(position),
+            window,
+            cx,
+        );
+    }
+}
+
 /// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
 /// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
 /// Lookup on Ctrl+click or a middle click. Its menu also offers Rename and Delete.
@@ -874,18 +884,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     kit::RowAction::CopyLink,
                     "Copy link",
                     move |root: &mut SplatRoot, window, cx| {
-                        let Some((_, index)) = super::world(root) else {
-                            return;
-                        };
-                        if let Some(position) = index.position(id) {
-                            let link = index.link_to(position);
-                            root.pages.world.list.keys.copy_link(
-                                id.to_string().into(),
-                                link,
-                                window,
-                                cx,
-                            );
-                        }
+                        copy_link(root, id, window, cx);
                     },
                 ),
                 kit::RowCommand::keyed(
