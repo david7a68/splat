@@ -374,34 +374,49 @@ fn member_ref(reference: &splat::content::Reference) -> EntryRef {
 #[derive(Clone, Copy)]
 enum MemberIssue<'a> {
     Reference(FaultKind, &'static str),
-    InvalidChange(&'a str),
-    CannotJoin(&'static str),
+    InvalidChange(&'a Entry, &'a str),
+    CannotJoin(&'a Entry, &'static str),
+}
+
+/// An unavailable creature can still have a catalogue entry. The editor keeps
+/// its name and changes even when the creature cannot join.
+#[derive(Clone, Copy)]
+enum MemberSource<'a> {
+    Found(&'a Entry, &'a Creature),
+    Unavailable(Option<&'a Entry>, FaultKind, &'static str),
 }
 
 /// Shared facts for the editor, Save and Arrivals. The callers decide where to put the
 /// fault and whether a fault on one member blocks the whole group.
 struct MemberAssessment<'a> {
-    entry: Option<&'a Entry>,
-    creature: Option<&'a Creature>,
-    missing: Option<(FaultKind, &'static str)>,
+    source: MemberSource<'a>,
     changed: Result<Option<Resolved>, String>,
 }
 
 impl MemberAssessment<'_> {
-    fn eligible(&self) -> Result<&Entry, MemberIssue<'_>> {
-        if let Some((kind, cause)) = self.missing {
-            return Err(MemberIssue::Reference(kind, cause));
+    fn entry(&self) -> Option<&Entry> {
+        match self.source {
+            MemberSource::Found(entry, _) => Some(entry),
+            MemberSource::Unavailable(entry, ..) => entry,
         }
-        let entry = self.entry.expect("a member with a creature has an entry");
-        if self.creature.is_some_and(|creature| creature.linked) {
-            return Err(MemberIssue::CannotJoin(LINKED_CAUSE));
+    }
+
+    fn eligible(&self) -> Result<&Entry, MemberIssue<'_>> {
+        let (entry, creature) = match self.source {
+            MemberSource::Found(entry, creature) => (entry, creature),
+            MemberSource::Unavailable(_, kind, cause) => {
+                return Err(MemberIssue::Reference(kind, cause));
+            }
+        };
+        if creature.linked {
+            return Err(MemberIssue::CannotJoin(entry, LINKED_CAUSE));
         }
         let changed = self
             .changed
             .as_ref()
-            .map_err(|error| MemberIssue::InvalidChange(error))?;
+            .map_err(|error| MemberIssue::InvalidChange(entry, error))?;
         if super::max_hp(entry, changed.as_ref()).is_none_or(|hp| hp <= 0) {
-            return Err(MemberIssue::CannotJoin(NO_MAX_HP_CAUSE));
+            return Err(MemberIssue::CannotJoin(entry, NO_MAX_HP_CAUSE));
         }
         Ok(entry)
     }
@@ -419,10 +434,14 @@ fn assess_member<'a>(
         .ok()
         .and_then(|id| catalogue.entries.get(&id))
         .map(|item| &item.entry);
-    let creature = entry.and_then(|entry| snapshot.creature_by_id(entry.id));
-    let missing = creature
-        .is_none()
-        .then(|| unresolved_member(catalogue, reference));
+    let source = if let Some(entry) = entry
+        && let Some(creature) = snapshot.creature_by_id(entry.id)
+    {
+        MemberSource::Found(entry, creature)
+    } else {
+        let (kind, cause) = unresolved_member(catalogue, reference);
+        MemberSource::Unavailable(entry, kind, cause)
+    };
     let changed = match (entry, overrides) {
         (Some(entry), Ok(overrides)) if !overrides.is_empty() => {
             overrides.resolve_for(entry, side).map(Some)
@@ -430,12 +449,7 @@ fn assess_member<'a>(
         (Some(_), Err(error)) => Err(error.to_owned()),
         _ => Ok(None),
     };
-    MemberAssessment {
-        entry,
-        creature,
-        missing,
-        changed,
-    }
+    MemberAssessment { source, changed }
 }
 
 /// Save's refusal of a group whose encounter is gone: a missing thing, so a warning (R41). The
@@ -959,7 +973,7 @@ impl GroupDraft {
             &self.setup.side,
             overrides.as_ref().map_err(String::as_str),
         );
-        let base = assessed.entry.map(|entry| entry.name.as_str());
+        let base = assessed.entry().map(|entry| entry.name.as_str());
         let shown = match (changed, base) {
             (Some(changed), _) if !changed.trim().is_empty() => changed.trim().to_owned(),
             (_, Some(base)) => base.to_owned(),
@@ -982,10 +996,10 @@ impl GroupDraft {
                     not_in_place("this creature is unavailable in campaign content")
                 }
                 MemberIssue::Reference(kind, cause) => in_place(fault(cause), kind),
-                MemberIssue::InvalidChange(cause) => {
+                MemberIssue::InvalidChange(_, cause) => {
                     in_place(fault(cause), FaultKind::InvalidChange)
                 }
-                MemberIssue::CannotJoin(cause) => not_in_place(cause),
+                MemberIssue::CannotJoin(_, cause) => not_in_place(cause),
             })
     }
     /// The group's own fields, before its members.
@@ -1542,23 +1556,18 @@ fn resolve_group(
                 });
             }
             Err(issue) => {
-                let (kind, cause) = match issue {
-                    MemberIssue::Reference(kind, cause) => (kind, cause.to_owned()),
-                    MemberIssue::InvalidChange(error) => {
-                        (FaultKind::InvalidChange, override_error(error))
+                let (kind, cause, resolved) = match issue {
+                    MemberIssue::Reference(kind, cause) => (kind, cause.to_owned(), None),
+                    MemberIssue::InvalidChange(entry, error) => {
+                        (FaultKind::InvalidChange, override_error(error), Some(entry))
                     }
-                    MemberIssue::CannotJoin(cause) => (FaultKind::CannotJoin, cause.to_owned()),
+                    MemberIssue::CannotJoin(entry, cause) => {
+                        (FaultKind::CannotJoin, cause.to_owned(), Some(entry))
+                    }
                 };
                 let changed = member.overrides.name.as_deref();
-                let (shown, base, name) = if matches!(issue, MemberIssue::Reference(..)) {
-                    let link = entry.fields["splat_encounter_group"]["members"]
-                        .get(index)
-                        .and_then(|member| member["creature"]["link"].as_str());
-                    let shown = missing_member_name(changed, link);
-                    let base = link.map(|link| missing_member_name(None, Some(link)));
-                    (shown.clone(), base, shown)
-                } else {
-                    let base = &assessed.entry.expect("the member has a creature").name;
+                let (shown, base, name) = if let Some(resolved) = resolved {
+                    let base = &resolved.name;
                     let shown = changed.unwrap_or(base);
                     let name = if shown == base {
                         shown.to_owned()
@@ -1566,6 +1575,13 @@ fn resolve_group(
                         format!("{shown} (as {base})")
                     };
                     (shown.to_owned(), Some(base.clone()), name)
+                } else {
+                    let link = entry.fields["splat_encounter_group"]["members"]
+                        .get(index)
+                        .and_then(|member| member["creature"]["link"].as_str());
+                    let shown = missing_member_name(changed, link);
+                    let base = link.map(|link| missing_member_name(None, Some(link)));
+                    (shown.clone(), base, shown)
                 };
                 warnings.push(MemberFault::new(
                     kind,
@@ -2007,9 +2023,11 @@ impl Encounters {
 
     /// `Discard` in the group editor: the saved group opens clean, and the discarded draft
     /// waits for `Undo discard` with its results.
-    pub(super) fn discard_group_draft(&mut self, active: &Campaign) {
+    pub(super) fn discard_group_draft(&mut self, active: &Campaign) -> bool {
+        let Some(mut draft) = self.group_draft.take() else {
+            return false;
+        };
         self.clear_notice();
-        let mut draft = self.group_draft.take().expect("the editor has a draft");
         if draft.baseline.is_some() {
             match draft.reload(&active.path, self.snapshot.as_ref()) {
                 Ok(reopened) => self.group_draft = reopened,
@@ -2020,6 +2038,7 @@ impl Encounters {
         // The Session plan's footer shows this store's line (`group_discard_line`).
         self.stamp_kept(super::KeptResult::GroupDiscarded);
         self.discarded = None;
+        true
     }
 }
 
@@ -2270,10 +2289,7 @@ impl Encounters {
                 self.error = None;
                 true
             }
-            super::model::HeadAct::Discard => {
-                self.discard_group_draft(active);
-                true
-            }
+            super::model::HeadAct::Discard => self.discard_group_draft(active),
             _ => {
                 if self.group_draft.as_ref().is_some_and(GroupDraft::dirty) {
                     self.save_group_draft(ctx, active, modules);
@@ -3072,8 +3088,7 @@ mod tests {
             ..Encounters::default()
         };
         let offered = encounters.plan_groups();
-        assert_eq!(offered.len(), 1);
-        assert_eq!(offered[0].encounter, None);
+        assert!(matches!(offered.as_slice(), [group] if group.encounter.is_none()));
         // Layout 11c A2a: the plan's lists are kept by the snapshot's and the saved runs'
         // revisions: two frames with no change share one list, copied once.
         let kept = encounters.plan_kept();
@@ -3320,8 +3335,7 @@ mod tests {
             "the valid members can join: {:?}",
             group.problem
         );
-        assert_eq!(group.members.len(), 1);
-        assert_eq!(group.members[0].entry.id, scout);
+        assert!(matches!(group.members.as_slice(), [member] if member.entry.id == scout));
         assert_eq!(
             group.creature_count(),
             10,
@@ -3346,17 +3360,18 @@ mod tests {
         let draft = GroupDraft::open(dir.path(), "Broken row.md", Some(&snapshot)).unwrap();
         let unread =
             splat::content::list_formats::unread_group_members(&draft.source, &draft.flags);
-        assert_eq!(unread.len(), 1);
         assert_eq!(
-            unread[0].flag.message,
-            "Line 13: The change “HP lots” was not read. Use a number, such as HP +5.",
-            "the editor's words keep the example"
+            unread
+                .iter()
+                .map(|row| (row.flag.message.as_str(), row.before, row.count))
+                .collect::<Vec<_>>(),
+            [(
+                "Line 13: The change “HP lots” was not read. Use a number, such as HP +5.",
+                0,
+                Some(7)
+            )],
+            "the editor keeps the example, position and count of the rejected row"
         );
-        assert_eq!(
-            unread[0].before, 0,
-            "the rejected row precedes the valid member"
-        );
-        assert_eq!(unread[0].count, Some(7));
         // Contract F: a member link that names no creature is found by its kind, not its words.
         // A plain fault with the old words on that row is a row fault like any other.
         use splat::content::layout::{Flag, FlagKind};
@@ -3725,8 +3740,7 @@ mod tests {
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let group = &snapshot.groups[0];
         assert!(group.problem.is_none(), "{:?}", group.problem);
-        assert_eq!(group.members.len(), 1);
-        assert_eq!(group.members[0].entry.id, scout);
+        assert!(matches!(group.members.as_slice(), [member] if member.entry.id == scout));
         assert_eq!(group.count_label(), "1 of 3 can join");
         assert_eq!(group.unavailable, 2);
         assert!(

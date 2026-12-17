@@ -233,7 +233,7 @@ impl Table {
         }
     }
     fn row(&self, row: usize) -> Option<&Row> {
-        self.lines.get(row + usize::from(row > 0))
+        self.lines.get(row.checked_add(usize::from(row > 0))?)
     }
     pub fn words(&self, cell: Cell) -> Option<Range<usize>> {
         if cell.table != self.range.start {
@@ -242,6 +242,9 @@ impl Table {
         Some(self.row(cell.row)?.slots.get(cell.column)?.words.clone())
     }
     pub(super) fn at(&self, at: usize) -> Option<Cell> {
+        self.slot_at(at).map(|(cell, _)| cell)
+    }
+    fn slot_at(&self, at: usize) -> Option<(Cell, &Slot)> {
         let line = self.lines.partition_point(|row| row.line.end < at);
         if line == 1 {
             return None;
@@ -249,7 +252,7 @@ impl Table {
         let row = self.lines.get(line)?;
         let column = row.slots.partition_point(|slot| slot.padded.end < at);
         let slot = row.slots.get(column)?;
-        (slot.padded.start <= at).then(|| self.cell(line.saturating_sub(1), column))
+        (slot.padded.start <= at).then(|| (self.cell(line.saturating_sub(1), column), slot))
     }
 
     /// Replace is an exact substitution. Skip a cell if it would need an
@@ -268,10 +271,10 @@ impl Table {
         let start = safe.len();
         let mut check_rows = false;
         for group in ranges.chunk_by(|a, b| self.at(a.start) == self.at(b.start)) {
-            let Some(cell) = self.at(group[0].start) else {
+            let Some((cell, slot)) = self.slot_at(group[0].start) else {
                 continue;
             };
-            let words = self.words(cell).expect("the cell at this byte");
+            let words = &slot.words;
             if group[0].start < words.start || group[group.len() - 1].end > words.end {
                 continue;
             }
@@ -530,16 +533,16 @@ impl NoteModel {
             return;
         };
         let range = selection.range();
-        let Some(next) = table
-            .at(range.start)
-            .filter(|&c| table.at(range.end) == Some(c))
+        let Some((next, slot)) = table
+            .slot_at(range.start)
+            .filter(|&(cell, _)| table.at(range.end) == Some(cell))
         else {
             return;
         };
         if seat.range() != table.range {
             return;
         }
-        let words = table.words(next).expect("cell in the selected row");
+        let words = &slot.words;
         self.mode = Mode::Open {
             selection,
             seat: Seat {
@@ -551,7 +554,7 @@ impl NoteModel {
     }
 
     pub fn move_cell(&mut self, how: Move) -> bool {
-        let Some(cell) = self.active_cell() else {
+        let Some((cell, view)) = self.active_cell().zip(self.view()) else {
             return false;
         };
         let Some(table) = self.table_at(cell.table) else {
@@ -591,7 +594,6 @@ impl NoteModel {
         let offset = if matches!(how, Move::Tab(_)) {
             0
         } else {
-            let view = self.view().expect("open cell");
             let pos = view.text[..view.selection.head.0].chars().count();
             self.source[range.clone()]
                 .char_indices()

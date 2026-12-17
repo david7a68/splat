@@ -118,14 +118,11 @@ fn class_fingerprint(definition: &Value) -> Pin {
     super::pin(definition, &["definitionKey", "id", "name", "sources"])
 }
 
-fn whole(value: &Value) -> Option<u32> {
-    value.as_u64().map(|n| n as u32)
-}
-
 /// A provider class with its link, if the source still matches what was reviewed.
 struct Linked<'a> {
     source: &'a Value,
     link: &'a ClassLink,
+    level: u32,
     features: Vec<ProviderFeature<'a>>,
 }
 
@@ -143,7 +140,7 @@ struct ProviderFeature<'a> {
 }
 
 impl<'a> Linked<'a> {
-    fn new(source: &'a Value, link: &'a ClassLink, raw: &'a Value) -> Self {
+    fn new(source: &'a Value, link: &'a ClassLink, raw: &'a Value, level: u32) -> Self {
         let subclass_ids: BTreeSet<String> = list(&source["subclassDefinition"]["classFeatures"])
             .iter()
             .map(|feature| source_id(&feature["id"]))
@@ -181,12 +178,9 @@ impl<'a> Linked<'a> {
         Self {
             source,
             link,
+            level,
             features,
         }
-    }
-
-    fn level(&self) -> u32 {
-        whole(&self.source["level"]).unwrap_or(0)
     }
 
     fn is_starting(&self) -> bool {
@@ -207,7 +201,7 @@ impl<'a> Linked<'a> {
         let subclass_linked = self.subclass_link().is_some();
         self.features.iter().filter(move |feature| {
             !feature.from_feat
-                && feature.level <= u64::from(self.level())
+                && feature.level <= u64::from(self.level)
                 && (!feature.of_subclass || subclass_linked)
         })
     }
@@ -219,7 +213,7 @@ impl<'a> Linked<'a> {
         self.features
             .iter()
             .filter(|feature| feature.pinned && feature.rule == Some(rule))
-            .filter(|feature| feature.level <= u64::from(self.level()))
+            .filter(|feature| feature.level <= u64::from(self.level))
             .filter(|feature| at_level.is_none_or(|level| feature.level == u64::from(level)))
             .map(|feature| feature.id.as_str())
             .collect()
@@ -244,6 +238,8 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
     let mut linked = Vec::new();
     let mut other_levels = 0;
     for class in list(&raw["classes"]) {
+        let level = u32::try_from(class["level"].as_u64().unwrap_or(0))
+            .map_err(|_| "Class level exceeds 20")?;
         let definition = &class["definition"];
         let found = source_id(&definition["id"])
             .parse()
@@ -251,9 +247,9 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
             .and_then(|id: u64| links.classes.get(&id))
             .filter(|link| link.source_sha256 == class_fingerprint(definition));
         match found {
-            Some(link) => linked.push(Linked::new(class, link, raw)),
+            Some(link) => linked.push(Linked::new(class, link, raw, level)),
             None => {
-                other_levels += whole(&class["level"]).unwrap_or(0);
+                other_levels = build::add_levels(other_levels, level)?;
                 review.add(
                     FindingKind::NotChecked,
                     format!(
@@ -268,7 +264,7 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
         .iter()
         .map(|class| Selection {
             class: &class.link.class,
-            level: class.level(),
+            level: class.level,
             previous_level: 0,
             subclass: class.subclass_link().map(|option| option.value.as_str()),
             starting: class.is_starting(),
@@ -278,13 +274,13 @@ fn review_with(record: &EntitySnapshot, entry: &Entry, links: &Links) -> Result<
     let computed = &record.source.computed;
     review.compare(
         "Character level",
-        whole(&computed["level"]),
-        Some(built.level),
+        computed["level"].as_u64(),
+        Some(u64::from(built.level)),
     );
     review.compare(
         "Proficiency bonus",
-        whole(&computed["proficiencyBonus"]),
-        Some(built.proficiency_bonus),
+        computed["proficiencyBonus"].as_u64(),
+        Some(u64::from(built.proficiency_bonus)),
     );
     compare_spell_slots(record, &built, &mut review);
     for (class, class_build) in linked.iter().zip(&built.classes) {
@@ -353,8 +349,8 @@ fn compare_class(
     }
     review.compare(
         &format!("{name} hit die"),
-        whole(&definition["hitDice"]),
-        Some(built.hit_die_sides),
+        definition["hitDice"].as_u64(),
+        Some(u64::from(built.hit_die_sides)),
     );
     if let Some(traits) = built.traits {
         compare_saves(record, class, built.key.as_str(), &traits.saves, review);
@@ -369,8 +365,8 @@ fn compare_class(
             let expected = expected.count;
             review.compare(
                 &format!("{name} {}", capacity.replace('_', " ")),
-                spell_rules[column].get(level).and_then(whole),
-                Some(expected),
+                spell_rules[column].get(level).and_then(Value::as_u64),
+                Some(u64::from(expected)),
             );
         }
     }
@@ -947,14 +943,20 @@ mod tests {
     #[test]
     fn a_wrong_total_or_die_is_a_difference() {
         let mut wrong = record(1, &[61, 62], &[71, 72]);
+        wrong.source.computed["level"] = json!(4_294_967_297_u64);
         wrong.source.computed["proficiencyBonus"] = json!(3);
         wrong.source.raw["classes"][0]["definition"]["hitDice"] = json!(10);
         // The hit die is not part of the class pin, so the link still holds.
         let review = run(&wrong);
         let differs = messages(&review, FindingKind::Differs);
-        assert_eq!(differs.len(), 2, "{differs:?}");
-        assert!(differs[0].contains("Proficiency bonus"));
-        assert!(differs[1].contains("hit die"));
+        assert_eq!(
+            differs,
+            [
+                "Character level: D&D Beyond has Some(4294967297); the SRD rules give Some(1).",
+                "Proficiency bonus: D&D Beyond has Some(3); the SRD rules give Some(2).",
+                "Barbarian hit die: D&D Beyond has Some(10); the SRD rules give Some(12).",
+            ]
+        );
     }
 
     #[test]
@@ -1309,12 +1311,13 @@ mod tests {
 
     #[test]
     fn an_unlinked_class_is_not_compared_and_keeps_its_levels() {
-        let source = record(1, &[61, 62], &[71, 72]);
+        let mut source = record(1, &[61, 62], &[71, 72]);
         let empty = Links {
             _version: One,
             classes: BTreeMap::new(),
         };
-        let review = run_with(&source, &empty);
+        let entry = source.entry().unwrap();
+        let review = review_with(&source, &entry, &empty).unwrap();
         assert_eq!(
             messages(&review, FindingKind::NotChecked),
             vec![
@@ -1322,6 +1325,21 @@ mod tests {
             ]
         );
         assert!(review.matched.contains(&"Character level".to_owned()));
+
+        for (classes, error) in [
+            (json!([class_source(1), class_source(0), {}]), None),
+            (
+                json!([class_source(4_294_967_297)]),
+                Some("Class level exceeds 20"),
+            ),
+            (
+                json!([class_source(u32::MAX.into()), class_source(2)]),
+                Some("Character level exceeds 20"),
+            ),
+        ] {
+            source.source.raw["classes"] = classes;
+            assert_eq!(review_with(&source, &entry, &empty).err().as_deref(), error);
+        }
     }
 
     #[test]

@@ -1795,11 +1795,12 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
         let derived_changed = kind == "creature"
             && ["Challenge", "Initiative", "Speed"].contains(&name.as_str())
             && stat_table(&after, kind, headers(kind))
-                .and_then(|t| t.row(name).map(<[_]>::to_vec))
-                .is_some_and(|r| {
-                    r[1].value != row[1].value
-                        && !r[1].value.is_empty()
-                        && !entry.flags.iter().any(|flag| flag.line == r[1].line)
+                .as_ref()
+                .and_then(|t| t.row(name)?.get(1))
+                .is_some_and(|cell| {
+                    cell.value != row[1].value
+                        && !cell.value.is_empty()
+                        && !entry.flags.iter().any(|flag| flag.line == cell.line)
                 });
         if derived_changed
             || old.row(name).and_then(|r| r.get(1)).map(|c| &c.value) != Some(&row[1].value)

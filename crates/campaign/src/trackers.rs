@@ -295,18 +295,9 @@ impl DayMark {
     /// The days it comes due on, up to `today`, oldest first. `at: 721` is the start of Day
     /// 721. `every: 30, from: 2` is Day 32, Day 62 and so on; with no `from`, a schedule counts
     /// from Day 1, the clock's first day.
-    pub fn days_until(&self, today: u64) -> Vec<u64> {
-        match (self.at, self.every) {
-            (Some(at), None) => (at <= today).then_some(at).into_iter().collect(),
-            (None, Some(every)) if every > 0 => {
-                let from = self.from.unwrap_or(1);
-                (1..)
-                    .map(|n: u64| from.saturating_add(n.saturating_mul(every)))
-                    .take_while(|day| *day <= today && *day < u64::MAX)
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
+    pub fn days_until(&self, today: u64) -> impl Iterator<Item = u64> + '_ {
+        std::iter::successors(self.next_day(0), |day| self.next_day(*day))
+            .take_while(move |day| *day <= today)
     }
 
     /// The row's name for reading.
@@ -817,6 +808,11 @@ pub struct State {
     /// How many entries name each tracker that no note in play has, in the file's order. They
     /// count for nothing, and the view names them.
     pub unknown: Vec<(String, usize)>,
+    /// Saved changes that would take their tracker outside the range of a whole number.
+    /// Keep the entry in the ledger and the last readable value in play.
+    pub overflowed: Vec<String>,
+    /// Day marks with too many open notices for a single ledger action.
+    pub too_many_days: Vec<String>,
     /// Why the day count is not known while day marks are in play. Then no day notice shows.
     pub clock_not_read: Option<String>,
 }
@@ -925,7 +921,10 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             .get(&place)
             .copied()
             .unwrap_or_else(|| def.start(instance));
-        let after = entry.value_after(before);
+        let Some(after) = entry.value_after(before) else {
+            state.overflowed.push(entry.id.clone());
+            continue;
+        };
         state.values.insert(place, after);
         state.after.insert(entry.id.clone(), after);
         end_below_marks(&mut state, &acted_on, entry, after);
@@ -968,11 +967,18 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
                 mark: key.to_owned(),
                 day,
             };
+            // Dismiss All writes a whole entry per open day. Allow a full campaign's
+            // worth of events in one action. Never present a partial list as all days.
+            const MAX_OPEN_DAYS: usize = 30_000;
             let days: Vec<u64> = def
                 .days_until(today)
-                .into_iter()
                 .filter(|day| !ended.contains(&id(*day)))
+                .take(MAX_OPEN_DAYS + 1)
                 .collect();
+            if days.len() > MAX_OPEN_DAYS {
+                state.too_many_days.push(key.to_owned());
+                return None;
+            }
             let first = id(*days.first()?);
             Some(Notice {
                 rolls: day_rolls.remove(&first).unwrap_or_default(),
@@ -984,7 +990,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
         })
         .collect();
     // Oldest first; marks due on one day keep their notes' order.
-    dated.sort_by_key(|notice| notice.days[0]);
+    dated.sort_by_key(|notice| notice.days.first().copied());
     dated.append(&mut state.due);
     state.due = dated;
     state

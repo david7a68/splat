@@ -712,11 +712,8 @@ fn official_name(name: &str) -> Option<&'static str> {
 /// (None for the bearer's own): `Bless 10 rounds, start of turn`, `Hold Person 10 rounds, end
 /// of Mara’s turn`, `Dodge until the start of its next turn`.
 fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
-    let lower = text.to_lowercase();
-    // As in `split_time`, a cut at a byte of `lower` is a cut of `text`.
-    if lower.len() != text.len() {
-        return None;
-    }
+    // Fold only the English keywords. Each byte offset still belongs to the original name.
+    let lower = text.to_ascii_lowercase();
     let body = lower.strip_suffix(" turn")?;
     let (at, edge, len) = [("start of", Edge::Start), ("end of", Edge::End)]
         .into_iter()
@@ -729,7 +726,7 @@ fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
         .max_by_key(|(at, ..)| *at)?;
     let owner = text[at + len..body.len()].trim();
     let owner = owner.strip_suffix(" next").unwrap_or(owner).trim();
-    let owner = match owner.to_lowercase().as_str() {
+    let owner = match owner.to_ascii_lowercase().as_str() {
         "" | "its" | "their" | "next" => None,
         _ => Some(
             owner
@@ -740,7 +737,7 @@ fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
     };
     let mut head = text[..at].trim_end().trim_end_matches(',').trim_end();
     for until in [" until the", " until"] {
-        if head.to_lowercase().ends_with(until) {
+        if head.to_ascii_lowercase().ends_with(until) {
             head = head[..head.len() - until.len()]
                 .trim_end()
                 .trim_end_matches(',');
@@ -752,12 +749,7 @@ fn split_clock(text: &str) -> Option<(&str, Edge, Option<&str>)> {
 /// The words before a time at the end of `text`, and that time. `10 rounds`; `1 minute`, as
 /// 10 rounds; `on its turn`; `3 uses`; `recharge 6`, `recharge 5–6` or `recharge 5-6`.
 fn split_time(text: &str) -> Option<(&str, Time)> {
-    let lower = text.to_lowercase();
-    // Lowercase has the same byte lengths for the ASCII words read here, so a cut at a byte of
-    // `lower` is a cut of `text`; other words are compared only as they end the text.
-    if lower.len() != text.len() {
-        return None;
-    }
+    let lower = text.to_ascii_lowercase();
     let words: Vec<&str> = lower.split(' ').collect();
     let name_of = |taken: usize| {
         let kept: usize = words[..words.len() - taken]
@@ -846,7 +838,11 @@ mod tests {
             spent: false,
         };
         let caster = Some("key-mara");
-        let find = |name: &str| (name == "Mara").then(|| "key-mara".to_owned());
+        let find = |name: &str| match name {
+            "Mara" => Some("key-mara".to_owned()),
+            "K" => Some("key-k".to_owned()),
+            _ => None,
+        };
         for (typed, read) in [
             (
                 "Bless 10 rounds, start of turn",
@@ -863,6 +859,10 @@ mod tests {
             (
                 "Dodge until the start of its next turn",
                 timed("Dodge", rounds(1), Some((None, Edge::Start))),
+            ),
+            (
+                "İİ start of K's turn",
+                timed("İİ", rounds(1), Some((Some("key-k"), Edge::Start))),
             ),
             (
                 "Legendary actions 3 uses, start of turn",
@@ -895,6 +895,7 @@ mod tests {
                 timed("Frightened", rounds(10), None),
             ),
             ("Bless 1 minute", timed("Bless", rounds(10), None)),
+            ("İ 2 ROUNDS", timed("İ", rounds(2), None)),
             (
                 "Fire Breath recharge 5–6",
                 timed("Fire Breath", recharge(5), None),

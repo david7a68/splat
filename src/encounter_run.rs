@@ -7571,8 +7571,7 @@ mod tests {
             "iter-28-R-P2: Undo of a later step gives it back"
         );
         story.record_change(Some(&before), &run.timeline_fact(), None, None);
-        assert_eq!(story.events().len(), 1);
-        assert_eq!(story.events()[0].run, Some(run.id));
+        assert!(matches!(story.events(), [event] if event.run == Some(run.id)));
         assert!(!run.has_disk_conflict());
         assert_eq!(fs::read(&path).unwrap(), external);
         let new_path = run.path().unwrap().to_path_buf();

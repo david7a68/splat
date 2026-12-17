@@ -2344,56 +2344,42 @@ impl Loaded {
     /// The duplicate ids (when worked out), looked at again for `ids`: the ids of the changed
     /// notes and of the notes that share an id or a key with them.
     fn patch_duplicate_ids(&mut self, mut ids: Vec<Uuid>) {
-        if self.duplicate_ids.get().is_none() {
+        let Some(mut set) = self.duplicate_ids.take() else {
             return;
-        }
+        };
         ids.sort_unstable();
         ids.dedup();
         let lookup = self.duplicate_index();
-        let answers: Vec<(Uuid, bool)> = ids
-            .into_iter()
-            .map(|id| {
-                let held = lookup.ids.get(&id).is_some_and(|notes| {
-                    notes.iter().any(|&note| !self.duplicates(note).is_empty())
-                });
-                (id, held)
-            })
-            .collect();
-        let set = self.duplicate_ids.get_mut().expect("worked out");
-        for (id, held) in answers {
-            if held {
+        for id in ids {
+            if lookup
+                .ids
+                .get(&id)
+                .is_some_and(|notes| notes.iter().any(|&note| !self.duplicates(note).is_empty()))
+            {
                 set.insert(id);
             } else {
                 set.remove(&id);
             }
         }
+        self.duplicate_ids = set.into();
     }
 
     /// The shared paths (when worked out), looked at again for `paths`: the old and new path of
     /// each change.
     fn patch_shared_paths(&mut self, paths: Vec<String>) {
-        if self.shared_paths.get().is_none() {
+        let Some(shared) = self.shared_paths.get_mut() else {
             return;
-        }
+        };
         let Some(maps) = self.duplicates.get() else {
             self.shared_paths.take();
             return;
         };
-        let owners: Vec<(String, Vec<String>)> = paths
-            .into_iter()
-            .map(|path| {
-                let names = maps.paths.get(&path).map_or_else(Vec::new, |notes| {
-                    notes
-                        .iter()
-                        .map(|&note| self.notes[note].owner.source().to_owned())
-                        .collect()
-                });
-                (path, names)
-            })
-            .collect();
-        let shared = self.shared_paths.get_mut().expect("worked out");
-        for (path, names) in owners {
-            if names.len() > 1 {
+        for path in paths {
+            if let Some(notes) = maps.paths.get(&path).filter(|notes| notes.len() > 1) {
+                let names = notes
+                    .iter()
+                    .map(|&note| self.notes[note].owner.source().to_owned())
+                    .collect();
                 shared.insert(path, names);
             } else {
                 shared.remove(&path);

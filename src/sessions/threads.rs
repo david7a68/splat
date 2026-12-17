@@ -9,7 +9,7 @@ use crate::{
     },
     lookup::ContentIndex,
     note_editor::comments::{Commented, without_comments},
-    sessions::{ActFault, Apply, Draft, Kind, Note, NoteUndo, headings, task_parts, ticked},
+    sessions::{ActFault, Apply, Draft, Kind, Note, NoteUndo, headings, task_mark, task_parts},
     world::{self, FooterAct, Go},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -18,6 +18,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     start: usize,
+    mark: std::ops::Range<usize>,
     line: String,
     pub words: String,
 }
@@ -53,6 +54,7 @@ fn open(body: &str) -> (&'static str, Vec<Thread>) {
             };
             Some(Thread {
                 start: block.lines.start,
+                mark: task_mark(line, block.lines.start, &comments)?,
                 line: line.to_owned(),
                 words: splat_content_ui::session_notes::plain_links(words),
             })
@@ -116,8 +118,7 @@ impl Edit {
                 if !lines.contains(thread) {
                     return None;
                 }
-                let at = thread.start..thread.start + thread.line.len();
-                after.replace_range(at, &ticked(&thread.line, true));
+                after.replace_range(thread.mark.clone(), "x");
             }
             Self::Add(words) => {
                 let words = words.trim();
@@ -137,6 +138,29 @@ impl Edit {
         }
         Some(after)
     }
+}
+
+#[test]
+fn completing_a_thread_changes_only_its_visible_box() {
+    for hidden in ["%%[é]%%", "%%[ ]%%", "%%[a]%%", ""] {
+        let body = format!("## Open threads\n- {hidden}[ ] Ask [[Ira]] %% [ ] %%\n");
+        let (_, threads) = open(&body);
+        let [thread] = threads.as_slice() else {
+            panic!("expected one open thread in {body:?}");
+        };
+        let complete = Edit::Complete(thread.clone());
+        assert_eq!(
+            complete.patch(&body),
+            Some(body.replace("[ ] Ask", "[x] Ask"))
+        );
+        assert_eq!(complete.patch(&body.replace("Ira", "Uma")), None);
+    }
+    // A comment interrupts the box itself. A later box belongs to the words.
+    assert!(
+        open("## Open threads\n- [%%note%% ] Ask [[Ira]] [ ]\n")
+            .1
+            .is_empty()
+    );
 }
 
 struct Changed {

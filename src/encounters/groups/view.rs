@@ -1198,7 +1198,7 @@ fn member_row(
         side,
         parsed.as_ref().map_err(String::as_str),
     );
-    let entry = assessed.entry;
+    let entry = assessed.entry();
     let overrides = entry.and(parsed.as_ref().ok());
     let base = entry.map_or_else(
         || missing_member_name(None, member.creature.link.as_deref()),
@@ -1212,9 +1212,8 @@ fn member_row(
     let name = overrides
         .and_then(|overrides| overrides.name.as_deref())
         .map_or(base, |changed| changed.trim().to_owned());
-    let (detail, hp_missing) = entry
-        .zip(assessed.creature)
-        .map(|(entry, creature)| {
+    let (detail, hp_missing) = match assessed.source {
+        MemberSource::Found(entry, creature) => {
             let changed = assessed.changed.as_ref().ok().and_then(Option::as_ref);
             let (mut detail, hp_missing) = changed.map_or_else(
                 || (creature.detail.clone(), creature.hp_missing),
@@ -1237,8 +1236,9 @@ fn member_row(
                 detail.push_str(&format!(" · as {}", entry.name));
             }
             (detail, hp_missing)
-        })
-        .unwrap_or_default();
+        }
+        MemberSource::Unavailable(..) => Default::default(),
+    };
     let role = overrides
         .and_then(|values| values.side.as_deref())
         .unwrap_or(side);
@@ -1267,8 +1267,8 @@ fn member_row(
     let line = saved_members
         .then(|| draft.member_lines.get(index).copied())
         .flatten();
-    let fault = match (entry, assessed.missing) {
-        (None, Some((kind, cause))) => {
+    let fault = match assessed.source {
+        MemberSource::Unavailable(None, kind, cause) => {
             let changed = member
                 .overrides
                 .get("name")

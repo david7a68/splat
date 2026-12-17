@@ -1582,26 +1582,26 @@ impl Library {
         }
     }
 
-    /// The open draft's entry name and owner, if it has changes.
-    /// The entry whose draft has unsaved words: the one answer for its list row's mark, the
-    /// reader's mark and the leave question (`dirty`, `draft_place`, `unsaved_items`).
-    /// Whether the note a row shows (`at`, as the row was drawn) is the entry with unsaved
-    /// work (`unsaved_entry`): the one answer for an entry row, the About row and the reader's
-    /// title.
+    /// Whether the note a row showed still owns unsaved work in the current layout.
     pub fn note_unsaved(&self, at: NoteAt) -> bool {
-        self.loaded
-            .as_ref()
-            .and_then(|loaded| loaded.at(at))
-            .is_some_and(|at| self.unsaved_entry() == Some(at))
+        self.unsaved_selection()
+            .is_some_and(|(loaded, i)| loaded.at(at) == Some(i))
+    }
+
+    /// The unsaved draft and the catalogue its row belongs to.
+    fn unsaved_selection(&self) -> Option<(&Loaded, usize)> {
+        let (loaded, i) = model::selection(self.loaded.as_ref(), self.open_note)?;
+        (!self.saved_is_draft(&loaded.notes[i])).then_some((loaded, i))
     }
 
     pub fn unsaved_entry(&self) -> Option<usize> {
-        let (loaded, i) = model::selection(self.loaded.as_ref(), self.open_note)?;
-        (!self.saved_is_draft(&loaded.notes[i])).then_some(i)
+        self.unsaved_selection().map(|(_, i)| i)
     }
 
+    /// The open draft's entry name and owner, if it has changes.
     pub fn draft_place(&self) -> Option<(String, String)> {
-        let note = self.loaded.as_ref()?.notes.get(self.unsaved_entry()?)?;
+        let (loaded, i) = self.unsaved_selection()?;
+        let note = &loaded.notes[i];
         Some((
             note.name().to_owned(),
             match &note.owner {

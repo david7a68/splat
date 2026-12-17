@@ -535,20 +535,20 @@ pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, Rol
         ));
     }
     parsed.sort_by_key(|(_, row)| row.min);
-    let mut next = low;
+    let mut next = i128::from(low);
     for (_, row) in &parsed {
-        if row.min < next {
+        if i128::from(row.min) < next {
             return Err(format!(
                 "{dice} has an overlap at {}. Use each result once.",
                 row.min
             ));
         }
-        if row.min > next || row.max < row.min {
+        if i128::from(row.min) > next || row.max < row.min {
             return Err(format!("{dice} needs a row for {next}. It has a gap here."));
         }
-        next = row.max + 1;
+        next = i128::from(row.max) + 1;
     }
-    if next != high + 1 {
+    if next != i128::from(high) + 1 {
         return Err(format!(
             "the table stops at {}, but {dice} rolls up to {high}.",
             next - 1

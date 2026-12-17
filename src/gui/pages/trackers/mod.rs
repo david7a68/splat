@@ -270,15 +270,19 @@ struct Laid {
     goal: Pixels,
 }
 
-fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
+fn cached_layout<'a>(
+    cache: &'a mut Option<Laid>,
+    trackers: &Trackers,
+    window: &Window,
+) -> &'a Laid {
     let revision = trackers.revision();
-    if state
-        .laid
-        .as_ref()
-        .is_some_and(|laid| laid.revision == revision)
-    {
-        return;
+    if cache.as_ref().is_some_and(|laid| laid.revision != revision) {
+        *cache = None;
     }
+    cache.get_or_insert_with(|| build_layout(trackers, revision, window))
+}
+
+fn build_layout(trackers: &Trackers, revision: Revision, window: &Window) -> Laid {
     let rules = &trackers.rules;
     let mut goal = px(0.0);
     let mut inline = HashSet::new();
@@ -346,7 +350,7 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
             }
         })
         .collect();
-    state.laid = Some(Laid {
+    Laid {
         revision,
         due: crate::trackers::view::due_rows(trackers),
         days: rules
@@ -358,7 +362,7 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
         trackers: rows,
         inline,
         goal,
-    });
+    }
 }
 
 /// Both the rail and a result can bring a notice into the window's one Trackers view.
@@ -383,8 +387,7 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
 /// The visible values in the Arrange preview. Never open an amount field or consume a jump.
 pub(crate) fn preview_data(root: &mut SplatRoot, window: &Window, limit: usize) -> Vec<String> {
     let state = &mut root.pages.trackers;
-    lay(state, &root.app.trackers, window);
-    let laid = state.laid.as_ref().expect("laid out above");
+    let laid = cached_layout(&mut state.laid, &root.app.trackers, window);
     let due = laid.due.iter().map(|row| row.parts.words.clone());
     let values = laid
         .trackers
@@ -703,13 +706,10 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
             .child(fault_message(&fault, false))
             .into_any_element();
     }
-    lay(&mut root.pages.trackers, &root.app.trackers, window);
+    let state = &mut root.pages.trackers;
+    let laid = cached_layout(&mut state.laid, &root.app.trackers, window);
     let focus = root.app.trackers.take_focus_asking(&AskedIn::Trackers);
     let trackers = &root.app.trackers;
-    let state = &root.pages.trackers;
-    let Some(laid) = &state.laid else {
-        return div().into_any_element();
-    };
     let mut column = kit::v_flex().w_full();
     // A day count that is not known shows no day notice, never an old one, and says why.
     let banner = trackers.state.clock_not_read.clone();

@@ -1654,25 +1654,17 @@ impl CombatSync {
         if self.scope.as_ref() != Some(&scope) {
             self.enter_scope(scope);
         }
-        if !self.enabled || session.is_none() {
-            if self.pending.is_some() || session.is_none() {
+        let Some(session) = session else {
+            self.stop();
+            return false;
+        };
+        if !self.enabled {
+            if self.pending.is_some() {
                 self.stop();
             }
             return false;
         }
-        let mut long_rest = false;
-        if let Some(pending) = &self.pending {
-            let result = match pending.receiver.try_recv() {
-                Ok(r) => Some(r),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("Combat sync stopped unexpectedly.".into()))
-                }
-                Err(mpsc::TryRecvError::Empty) => None,
-            };
-            if let Some(result) = result {
-                long_rest = self.finish_exchange(result);
-            }
-        }
+        let long_rest = self.poll_exchange();
         let pending_edits = self.dirty()
             && !self.read_only()
             && self.desired.iter().any(|(k, v)| {
@@ -1700,7 +1692,6 @@ impl CombatSync {
             }
             let id = id.to_owned();
             let campaign = campaign.to_owned();
-            let session = session.unwrap();
             let gate = Arc::new(AtomicBool::new(true));
             self.gate = Some(gate.clone());
             self.dispatch(|request| {
@@ -1731,8 +1722,21 @@ impl CombatSync {
 
     /// Settle this request against both the sent value and the latest local edit.
     /// A failed read-back does not tell us which value reached the sheet.
-    fn finish_exchange(&mut self, result: Reply) -> bool {
-        let Pending { sent, .. } = self.pending.take().unwrap();
+    fn poll_exchange(&mut self) -> bool {
+        let Some(pending) = self.pending.take() else {
+            return false;
+        };
+        let result = match pending.receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("Combat sync stopped unexpectedly.".into())
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                self.pending = Some(pending);
+                return false;
+            }
+        };
+        let sent = pending.sent;
         let mut long_rest = false;
         let had_action = matches!(self.action, ActionState::Sent(_));
         match result {
@@ -1776,17 +1780,25 @@ impl CombatSync {
     pub fn simulate_read_error(&mut self, error: &str) {
         assert!(!self.busy() && !self.awaiting_action());
         self.check_now();
-        self.dispatch(|_| mpsc::channel().1);
-        self.finish_exchange(Err(error.into()));
+        self.simulate_failure(error);
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_lost_action(&mut self) {
         assert!(matches!(self.action, ActionState::Queued(_)));
-        self.dispatch(|_| mpsc::channel().1);
-        self.finish_exchange(Err(
-            "No reply about the rest. Check the sheet on D&D Beyond before trying again.".into(),
-        ));
+        self.simulate_failure(
+            "No reply about the rest. Check the sheet on D&D Beyond before trying again.",
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn simulate_failure(&mut self, error: &str) {
+        self.dispatch(|_| {
+            let (sender, receiver) = mpsc::channel();
+            let _ = sender.send(Err(error.into()));
+            receiver
+        });
+        self.poll_exchange();
     }
 
     /// Freeze the values once per exchange. The same owner keeps the receiver
@@ -2456,15 +2468,11 @@ mod tests {
             party.answer_stop(false);
             for id in [first, last] {
                 let wire = release(id);
-                assert_eq!(wire.writes.len(), 1);
-                assert_eq!(
-                    wire.writes[0].body["characterId"],
-                    id.parse::<u64>().unwrap()
-                );
-                assert_eq!(
-                    wire.writes[0].body["removedHitPoints"],
-                    if id == a { 5 } else { 14 }
-                );
+                let character = id.parse::<u64>().unwrap();
+                let damage = if id == a { 5 } else { 14 };
+                assert!(matches!(wire.writes.as_slice(), [write]
+                    if write.body["characterId"] == character
+                        && write.body["removedHitPoints"] == damage));
                 tick(&mut party);
                 assert_eq!(party.reader.selected.as_deref(), Some(a));
                 assert_eq!(party.pending_sheets().count(), usize::from(id == first));
@@ -2505,8 +2513,9 @@ mod tests {
             assert!(!tick(&mut party));
             party.choose(b.to_owned());
             let sent = release(a);
-            assert_eq!(sent.writes.len(), 1);
-            assert_eq!(sent.writes[0].route, "/character/rest/long");
+            assert!(
+                matches!(sent.writes.as_slice(), [write] if write.route == "/character/rest/long")
+            );
             assert_eq!(tick(&mut party), confirmed);
             let carry = party.set_tonight(Some(tonight)).unwrap();
             assert_eq!(carry.values.contains_key(&mira), !confirmed);
@@ -2581,8 +2590,9 @@ mod tests {
             ctx.set(NETWORK.with((REMOTE_CAMPAIGN, b)), wire);
             tick(&mut party);
             let wire = release(b);
-            assert_eq!(wire.writes.len(), 1);
-            assert_eq!(wire.writes[0].body["removedHitPoints"], 14);
+            assert!(
+                matches!(wire.writes.as_slice(), [write] if write.body["removedHitPoints"] == 14)
+            );
             tick(&mut party);
             assert!(!party.combat_for(b).unwrap().pending_changes());
             assert_eq!(party.combat_for(a).unwrap().conflict_keys(), ["hp"]);
@@ -2725,10 +2735,12 @@ mod tests {
         desired.get_mut("hp").unwrap()["temporaryHitPoints"] = 7.into();
         let mut fake = Fake::new(r.clone());
         let outcome = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
-        assert_eq!(fake.writes.len(), 1);
         assert_eq!(
-            fake.writes[0].body,
-            json!({"characterId":123,"removedHitPoints":5,"temporaryHitPoints":7})
+            fake.writes
+                .iter()
+                .map(|write| &write.body)
+                .collect::<Vec<_>>(),
+            [&json!({"characterId":123,"removedHitPoints":5,"temporaryHitPoints":7})]
         );
         assert_eq!(fake.read_count, 2);
         assert!(outcome.blocked.is_empty());
@@ -2996,7 +3008,8 @@ mod tests {
             // Both values were stepped back while the write was on its way. The
             // earlier values reached the sheet before the fresh read.
             if lost_reply {
-                sync.finish_exchange(Err("Read failed".into()));
+                // The fake transport dropped its sender after dispatch.
+                sync.poll_exchange();
                 assert_eq!(
                     sync.conflict_keys(),
                     ["hp", "slots"],

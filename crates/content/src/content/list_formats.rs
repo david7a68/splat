@@ -553,14 +553,12 @@ fn package_value(
     item: &str,
     seen: &mut std::collections::BTreeSet<String>,
 ) -> Result<(bool, Value), String> {
-    let (enabled, name, id) = package_task(item)?;
+    let TaskParts {
+        enabled, name, id, ..
+    } = listed_task(item, seen)?;
     let reference = if id.is_empty() {
         map(&[("link", name.into())])
     } else {
-        Uuid::parse_str(id).map_err(|_| "Package id not found")?;
-        if !seen.insert(id.to_owned()) {
-            return Err("Duplicate package".into());
-        }
         map(&[("id", id.into())])
     };
     Ok((
@@ -571,6 +569,35 @@ fn package_value(
             ("selection", map(&[("mode", "all".into())])),
         ]),
     ))
+}
+
+/// The same relations apply to a new encounter and a note with no sides.
+pub fn default_sides() -> Mapping {
+    let hostile = |target: &str| map(&[("hostile_to", Value::Sequence(vec![target.into()]))]);
+    Mapping::from_iter([
+        ("party".into(), hostile("enemies")),
+        ("enemies".into(), hostile("party")),
+    ])
+}
+
+fn with_limit_defaults(mut limits: Mapping) -> Value {
+    limits.entry(Value::from("rounds")).or_insert(20.into());
+    limits
+        .entry(Value::from("resolution_events"))
+        .or_insert(10000.into());
+    limits.into()
+}
+
+fn encounter_defaults(model: &mut Mapping) {
+    model
+        .entry(Value::from("sides"))
+        .or_insert_with(|| default_sides().into());
+    model
+        .entry(Value::from("assumptions"))
+        .or_insert_with(|| Value::Sequence(Vec::new()));
+    model
+        .entry(Value::from("completion"))
+        .or_insert_with(|| map(&[("mode", "manual".into())]));
 }
 
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
@@ -660,57 +687,45 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             model.insert("encounter".into(), owner);
         }
     } else {
-        for (flat, old) in [("splat_rounds", "limits"), ("splat_sides", "sides")] {
-            if let Some(value) = fields.remove(flat) {
-                if old == "limits" {
-                    model
-                        .entry(Value::from("limits"))
-                        .or_insert_with(|| Value::Mapping(Mapping::new()))["rounds"] = value;
-                } else {
-                    let sides = if let Some(names) = value.as_sequence() {
-                        let saved = model
-                            .remove("sides")
-                            .and_then(|v| v.as_mapping().cloned())
-                            .unwrap_or_default();
-                        let mut sides = Mapping::new();
-                        let defaults = super::sides::Sides::default();
-                        for name in names.iter().filter_map(Value::as_str) {
-                            if let Some(data) = saved.get(name) {
-                                sides.insert(name.into(), data.clone());
-                            } else {
-                                super::sides::include(&mut sides, name, &defaults);
-                            }
-                        }
-                        Value::Mapping(sides)
-                    } else {
-                        value
-                    };
-                    model.insert(old.into(), sides);
-                }
+        let mut limits = match model.remove("limits") {
+            Some(Value::Mapping(limits)) => limits,
+            None => Mapping::new(),
+            Some(_) => {
+                let line = text.lines().position(|line| line.contains("limits:"));
+                flags.push(Flag::new(
+                    line.map_or(1, |at| at + 1),
+                    "Invalid encounter limits".into(),
+                ));
+                Mapping::new()
             }
+        };
+        if let Some(rounds) = fields.remove("splat_rounds") {
+            limits.insert("rounds".into(), rounds);
         }
-        model.entry(Value::from("sides")).or_insert_with(|| {
-            serde_yaml_ng::from_str(
-                "party: {hostile_to: [enemies]}\nenemies: {hostile_to: [party]}",
-            )
-            .unwrap()
-        });
+        model.insert("limits".into(), with_limit_defaults(limits));
+        if let Some(value) = fields.remove("splat_sides") {
+            let sides = if let Some(names) = value.as_sequence() {
+                let saved = model
+                    .remove("sides")
+                    .and_then(|v| v.as_mapping().cloned())
+                    .unwrap_or_default();
+                let mut sides = Mapping::new();
+                let defaults = super::sides::Sides::default();
+                for name in names.iter().filter_map(Value::as_str) {
+                    if let Some(data) = saved.get(name) {
+                        sides.insert(name.into(), data.clone());
+                    } else {
+                        super::sides::include(&mut sides, name, &defaults);
+                    }
+                }
+                Value::Mapping(sides)
+            } else {
+                value
+            };
+            model.insert("sides".into(), sides);
+        }
+        encounter_defaults(&mut model);
         former::read_sides(&mut model, flags);
-        let limits = model
-            .entry(Value::from("limits"))
-            .or_insert_with(|| Value::Mapping(Mapping::new()));
-        if let Some(limits) = limits.as_mapping_mut() {
-            limits.entry(Value::from("rounds")).or_insert(20.into());
-            limits
-                .entry(Value::from("resolution_events"))
-                .or_insert(10000.into());
-        }
-        model
-            .entry(Value::from("assumptions"))
-            .or_insert_with(|| Value::Sequence(Vec::new()));
-        model
-            .entry(Value::from("completion"))
-            .or_insert_with(|| map(&[("mode", "manual".into())]));
     }
     let mut rows = Vec::new();
     let mut keys = std::collections::BTreeSet::new();
@@ -836,11 +851,13 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     }
                     extra.insert("key".into(), slot.into());
                     extra.insert("side".into(), side.into());
-                    extra.entry(Value::from("controller")).or_insert_with(|| {
-                        map(&[("kind", "manual".into()), ("role", role.into())])
-                    });
+                    let controller = extra
+                        .entry(Value::from("controller"))
+                        .or_insert_with(|| map(&[("kind", "manual".into()), ("role", role.into())]))
+                        .as_mapping_mut()
+                        .ok_or("Invalid controller")?;
                     if explicit_role {
-                        extra["controller"]["role"] = role.into();
+                        controller.insert("role".into(), role.into());
                     }
                     let mut merged = extra
                         .remove("overrides")
@@ -1153,11 +1170,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
         {
             model.remove("assumptions");
         }
-        let defaults: Value = serde_yaml_ng::from_str(
-            "party: {hostile_to: [enemies]}\nenemies: {hostile_to: [party]}",
-        )
-        .unwrap();
-        if model.get("sides") == Some(&defaults) {
+        if model.get("sides") == Some(&Value::Mapping(default_sides())) {
             model.remove("sides");
             front.push(("splat_sides", None));
         } else if let Some(sides) = model.get("sides").and_then(Value::as_mapping) {
@@ -1181,10 +1194,13 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
         .get_mut("splat_encounter")
         .and_then(Value::as_mapping_mut)
     {
-        let defaults: Mapping = serde_yaml_ng::from_str("roster: []\nsides: {party: {hostile_to: [enemies]}, enemies: {hostile_to: [party]}}\nlimits: {rounds: 20, resolution_events: 10000}\nassumptions: []\ncompletion: {mode: manual}\n").unwrap();
-        for (key, value) in defaults {
-            model.entry(key).or_insert(value);
-        }
+        encounter_defaults(model);
+        model
+            .entry(Value::from("roster"))
+            .or_insert_with(|| Value::Sequence(Vec::new()));
+        model
+            .entry(Value::from("limits"))
+            .or_insert_with(|| with_limit_defaults(Mapping::new()));
     }
 
     if let Some(members) = fields
@@ -1198,12 +1214,13 @@ pub(super) fn canonical(fields: &Mapping) -> Mapping {
             }
         }
     }
-    if let Some(packages) = fields
-        .get_mut("splat_packages")
-        .and_then(Value::as_sequence_mut)
+    if fields.get("splat_kind").and_then(Value::as_str) == Some("campaign")
+        && let Some(packages) = fields
+            .get_mut("splat_packages")
+            .and_then(Value::as_sequence_mut)
     {
-        for package in packages {
-            package.as_mapping_mut().unwrap().remove("name");
+        for package in packages.iter_mut().filter_map(Value::as_mapping_mut) {
+            package.remove("name");
         }
     }
     for key in ["splat_packages", "splat_rule_choices"] {
@@ -1306,104 +1323,75 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             continue;
         }
         if *key == "splat_packages" {
-            let wanted = value
+            let mut wanted: Vec<_> = value
                 .as_ref()
                 .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
-            let mut seen = std::collections::BTreeSet::new();
+                .into_iter()
+                .flatten()
+                .collect();
+            // read_packages emits one choice per enabled, readable task in file order.
+            // Keep that pairing even when a name gains an id or occurs twice.
+            let mut choices = original
+                .fields
+                .get("splat_packages")
+                .and_then(Value::as_sequence)
+                .into_iter()
+                .flatten();
+            // All ranges refer to the same reading. A prose line ending in a task's id
+            // cannot supply its name or own its Only lines.
+            let mut listed = std::collections::BTreeSet::new();
+            let mut tasks: Vec<_> = task_lines(&after, |item| listed_task(item, &mut listed))
+                .into_iter()
+                .map(|task| {
+                    let old = if task.enabled { choices.next() } else { None };
+                    (task, old)
+                })
+                .collect();
+            // An unchecked namesake must not take a choice from an existing task.
+            tasks.sort_by_key(|(task, _)| (task.id.is_empty(), !task.enabled));
             let mut patches = Vec::new();
-            // The reader's own lines of the section (code blocks left out), so a write never
-            // changes a line the reader does not read as a package choice.
-            for cell in package_section_lines(&after) {
-                let (offset, line) = (cell.range.start, &after[cell.range.clone()]);
-                if ["- ", "* ", "+ "]
+            for (task, old) in tasks {
+                let selected = wanted
                     .iter()
-                    .any(|prefix| line.trim_start().starts_with(prefix))
-                    && matches!(line.trim_start().get(2..5), Some("[x]" | "[X]" | "[ ]"))
-                {
-                    let indent = line.len() - line.trim_start().len();
-                    let item = &line.trim()[6..];
-                    let (name, id) = item.rsplit_once(" ^").unwrap_or((item, ""));
-                    let selected = wanted.iter().find(|p| {
-                        if id.is_empty() {
-                            words(p, "name") == name || words(&p["package"], "link") == name
+                    .position(|p| {
+                        if task.id.is_empty() {
+                            words(p, "name") == task.name
+                                || words(&p["package"], "link") == task.name
                         } else {
-                            words(&p["package"], "id") == id
+                            words(&p["package"], "id") == task.id
                         }
-                    });
-                    let enabled = selected.is_some();
-                    if let Some(package) = selected {
-                        let resolved = words(&package["package"], "id");
-                        seen.insert(resolved.to_owned());
-                        if id.is_empty() && !resolved.is_empty() {
-                            let at = offset + line.trim_end().len();
-                            patches.push((at..at, format!(" ^{resolved}")));
-                        }
-                    }
-                    patches.push((
-                        offset + indent + 3..offset + indent + 4,
-                        if enabled { "x" } else { " " }.to_owned(),
-                    ));
+                    })
+                    .map(|at| wanted.remove(at));
+                if task.enabled != selected.is_some() {
+                    let tick = if task.enabled { " " } else { "x" };
+                    patches.push((task.tick..task.tick + 1, tick.to_owned()));
                 }
-            }
-            for (range, value) in patches.into_iter().rev() {
-                after.replace_range(range, &value);
-            }
-            for package in &wanted {
+                let Some(package) = selected else {
+                    continue;
+                };
                 let id = words(&package["package"], "id");
-                let old = original
-                    .fields
-                    .get("splat_packages")
-                    .and_then(Value::as_sequence)
-                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
-                let cached = package.get("name").and_then(Value::as_str);
-                if let Some(name) = cached
+                if task.id.is_empty() && !id.is_empty() {
+                    let at = task.label.end;
+                    patches.push((at..at, format!(" ^{id}")));
+                }
+                if let Some(name) = package.get("name").and_then(Value::as_str)
                     && let Some(old) = old
                     && old.get("name").and_then(Value::as_str) != Some(name)
                 {
-                    for cell in package_section_lines(&after) {
-                        let (offset, line) = (cell.range.start, &after[cell.range.clone()]);
-                        if line.trim_end().ends_with(&format!(" ^{id}")) {
-                            let range = offset + (line.len() - line.trim_start().len()) + 6
-                                ..offset + line.trim_end().len() - id.len() - 2;
-                            after.replace_range(range, name);
-                            break;
-                        }
-                    }
+                    patches.push((task.label, name.to_owned()));
                 }
-                if old.and_then(|p| p.get("selection")) == package.get("selection") {
-                    continue;
-                }
-                let mut child_range = None;
-                let mut insertion = None;
-                for cell in package_section_lines(&after) {
-                    let (offset, line) = (cell.range.start, &after[cell.range.clone()]);
-                    if insertion.is_some() && !line.starts_with([' ', '\t']) {
-                        break;
-                    }
-                    if line.trim_end().ends_with(&format!(" ^{id}")) {
-                        insertion = Some(offset + line.len());
-                    } else if insertion.is_some()
-                        && line.starts_with([' ', '\t'])
-                        && ["- Only:", "* Only:", "+ Only:"]
-                            .iter()
-                            .any(|prefix| line.trim_start().starts_with(prefix))
-                    {
-                        child_range = Some(offset..offset + line.len());
-                    }
-                }
-                let replacement = only_line(package);
-                if let Some(range) = child_range {
-                    after.replace_range(range, &replacement);
-                } else if let Some(at) = insertion {
-                    after.insert_str(at, &replacement);
+                if old.and_then(|p| p.get("selection")) != package.get("selection")
+                    && let Some((line, children)) = task.lines.split_first()
+                {
+                    let range = children.last().cloned().unwrap_or(line.end..line.end);
+                    patches.push((range, only_line(package)));
                 }
             }
-            for package in wanted
-                .iter()
-                .filter(|p| !seen.contains(words(&p["package"], "id")))
-            {
+            patches.sort_by_key(|(range, _)| range.start);
+            for (range, value) in patches.into_iter().rev() {
+                after.replace_range(range, &value);
+            }
+            for package in wanted {
                 let task = package_markdown(package)?;
                 let at = package_list_end(&after);
                 after.insert_str(at, &task);
@@ -1738,44 +1726,39 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
     }
     // Only: cells use the same catalogue labels as roster cells.
     if entry.kind == "campaign" {
-        let mut offset = 0;
-        for line in text.split_inclusive('\n') {
-            if ["- Only:", "* Only:", "+ Only:"]
-                .iter()
-                .any(|prefix| line.trim_start().starts_with(prefix))
-            {
-                let start = line.find("Only:").unwrap() + "Only:".len();
-                let raw = line[start..].trim();
-                let refs = only_references(raw)?;
-                let mut shown = Vec::new();
-                for reference in refs {
-                    let target = resolve_reference(&reference, entries)
-                        .ok()
-                        .and_then(|id| entries.entry(id));
-                    shown.push(if let Some(target) = target {
-                        let backup = reference
-                            .get("id")
-                            .map(|_| format!(" %% splat id={} %%", target.id))
-                            .unwrap_or_default();
-                        if let Some(key) = &target.key {
-                            format!("[{}](splat:{key}){backup}", target.name)
-                        } else {
-                            format!(
-                                "[[{}|{}]]{backup}",
-                                target.path.trim_end_matches(".md"),
-                                target.name
-                            )
-                        }
+        for cell in package_section_lines(text) {
+            let PackageLine::Only(only) = package_line(&cell.value) else {
+                continue;
+            };
+            let start = cell.range.start + cell.value.len() - only.len();
+            let refs = only_references(only.trim())?;
+            let mut shown = Vec::new();
+            for reference in refs {
+                let target = resolve_reference(&reference, entries)
+                    .ok()
+                    .and_then(|id| entries.entry(id));
+                shown.push(if let Some(target) = target {
+                    let backup = reference
+                        .get("id")
+                        .map(|_| format!(" %% splat id={} %%", target.id))
+                        .unwrap_or_default();
+                    if let Some(key) = &target.key {
+                        format!("[{}](splat:{key}){backup}", target.name)
                     } else {
-                        show_reference(&reference)
-                    });
-                }
-                patches.push((
-                    offset + start..offset + line.trim_end().len(),
-                    format!(" {}", shown.join(", ")),
-                ));
+                        format!(
+                            "[[{}|{}]]{backup}",
+                            target.path.trim_end_matches(".md"),
+                            target.name
+                        )
+                    }
+                } else {
+                    show_reference(&reference)
+                });
             }
-            offset += line.len();
+            patches.push((
+                start..start + only.trim_end().len(),
+                format!(" {}", shown.join(", ")),
+            ));
         }
     }
     patches.sort_by_key(|(range, _)| range.start);
@@ -2068,16 +2051,56 @@ pub fn package_line(raw: &str) -> PackageLine<'_> {
     }
 }
 
-/// A list item's checkbox, name and id (empty when none), as the reader splits it.
-pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
+/// The task's editable parts, relative to the list mark.
+struct TaskParts<'a> {
+    enabled: bool,
+    name: &'a str,
+    id: &'a str,
+    name_at: usize,
+}
+
+fn task_parts(item: &str) -> Result<TaskParts<'_>, String> {
     let enabled = match item.get(2..5) {
         Some("[x]" | "[X]") => true,
         Some("[ ]") => false,
         _ => return Err("Package task not read".to_owned()),
     };
-    let item = item.get(6..).ok_or("Package name not found")?;
-    let (name, id) = item.rsplit_once(" ^").unwrap_or((item, ""));
-    Ok((enabled, name.trim(), id))
+    let tail = item
+        .get(5..)
+        .filter(|s| s.starts_with(char::is_whitespace))
+        .ok_or("Package name not found")?;
+    let (name, id) = tail.rsplit_once(" ^").unwrap_or((tail, ""));
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Package name not found".into());
+    }
+    Ok(TaskParts {
+        enabled,
+        name,
+        id,
+        name_at: item.len() - tail.trim_start().len(),
+    })
+}
+
+fn listed_task<'a>(
+    item: &'a str,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<TaskParts<'a>, String> {
+    let task = task_parts(item)?;
+    let id = task.id;
+    if !id.is_empty() {
+        Uuid::parse_str(id).map_err(|_| "Package id not found")?;
+        if !seen.insert(id.to_owned()) {
+            return Err("Duplicate package".into());
+        }
+    }
+    Ok(task)
+}
+
+/// A list item's checkbox, name and id (empty when none), as the reader splits it.
+pub fn package_task(item: &str) -> Result<(bool, &str, &str), String> {
+    let task = task_parts(item)?;
+    Ok((task.enabled, task.name, task.id))
 }
 
 /// One task of the package list and the exact lines that belong to it: its task line and the
@@ -2087,11 +2110,22 @@ pub struct PackageTask {
     /// The id after ` ^`, as written (empty when none).
     pub id: String,
     pub lines: Vec<std::ops::Range<usize>>,
+    enabled: bool,
+    tick: usize,
+    label: std::ops::Range<usize>,
 }
 
 /// Every task of the package list, read as the reader reads it (`package_section_lines`,
-/// `package_line`, `package_task`), each with its own lines.
+/// `package_line`, `task_parts`), each with its own lines.
 pub fn package_tasks(text: &str) -> Vec<PackageTask> {
+    // Registration Undo also needs lines with a malformed but recognizable id.
+    task_lines(text, task_parts)
+}
+
+fn task_lines(
+    text: &str,
+    mut parse: impl FnMut(&str) -> Result<TaskParts<'_>, String>,
+) -> Vec<PackageTask> {
     let mut tasks: Vec<PackageTask> = Vec::new();
     let mut open = false;
     for cell in package_section_lines(text) {
@@ -2103,12 +2137,17 @@ pub fn package_tasks(text: &str) -> Vec<PackageTask> {
             }
             PackageLine::Blank => {}
             PackageLine::Prose => open = false,
-            PackageLine::Item(item) => match package_task(item) {
-                Ok((_, name, id)) => {
+            PackageLine::Item(item) => match parse(item) {
+                Ok(task) => {
+                    let start = cell.range.start + cell.value.len() - item.len();
+                    let name_at = start + task.name_at;
                     tasks.push(PackageTask {
-                        name: name.to_owned(),
-                        id: id.to_owned(),
+                        name: task.name.to_owned(),
+                        id: task.id.to_owned(),
                         lines: vec![cell.range],
+                        enabled: task.enabled,
+                        tick: start + "- [".len(),
+                        label: name_at..name_at + task.name.len(),
                     });
                     open = true;
                 }

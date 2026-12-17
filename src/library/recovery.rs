@@ -69,14 +69,13 @@ impl Library {
                     Some(claim)
                 })
             });
-        let Some(at) = self.unsaved_entry() else {
+        let Some((loaded, at)) = self.unsaved_selection() else {
             if let Some(claim) = claim {
                 claim.resolved(drafts);
             }
             self.checkpoint = None;
             return;
         };
-        let loaded = self.loaded.as_ref().unwrap();
         let note = &loaded.notes[at];
         let stamp = SourceStamp {
             file: Loaded::file_key(note),

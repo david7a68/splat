@@ -154,6 +154,16 @@ fn removed_words(rules: &Rules, ledger: &Ledger, press: &[Entry]) -> String {
 /// (an edit in Obsidian can force one; Splat changes nothing).
 pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
     let mut out = rules.problems.clone();
+    for key in &state.too_many_days {
+        out.push((
+            None,
+            crate::sentence!("{} has more than 30,000 days due.", rules.day_title(key))
+                .then(crate::sentence!(
+                    "Check the lengths in Timeline.md and the day mark."
+                ))
+                .to_string(),
+        ));
+    }
     for tracker in &rules.trackers {
         if let Err(error) = &tracker.def {
             out.push((Some(tracker.note), format!("{}: {error}", tracker.key)));
@@ -163,6 +173,17 @@ pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
         if let Err(error) = &mark.def {
             out.push((Some(mark.note), format!("{}: {error}", mark.key)));
         }
+    }
+    for id in &state.overflowed {
+        out.push((
+            None,
+            crate::sentence!(
+                "The change {id} in {} would put the value out of range.",
+                ledger::FILE
+            )
+            .then(crate::sentence!("Splat did not count it."))
+            .to_string(),
+        ));
     }
     for (key, count) in &state.unknown {
         let (names, are) = if *count == 1 {

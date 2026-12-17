@@ -243,16 +243,17 @@ impl RecordingFile {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        for number in 2.. {
+        for number in 1..=u64::MAX {
+            if number > 1 {
+                path.set_file_name(format!("{stem} ({number}).wav"));
+            }
             match splat_campaign::file_batch::move_new(&self.private, &path) {
                 Ok(()) => return path,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    path.set_file_name(format!("{stem} ({number}).wav"));
-                }
-                Err(_) => return self.private.to_path_buf(),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(_) => break,
             }
         }
-        unreachable!("a free recording name")
+        self.private.to_path_buf()
     }
 }
 

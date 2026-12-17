@@ -408,9 +408,12 @@ impl PackageCopy {
         kind: &str,
     ) -> Result<Self, String> {
         let entries = &folder.entries;
-        if !folder.errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
+        let mut manifests = entries.iter().filter(|e| e.kind == kind);
+        let (true, Some(manifest), None) =
+            (folder.errors.is_empty(), manifests.next(), manifests.next())
+        else {
             return Err("Repair the copied files before registering this package.".into());
-        }
+        };
         let ids: BTreeMap<_, _> = entries
             .iter()
             .map(|e| (e.id, crate::hermetic::new_uuid()))
@@ -418,7 +421,6 @@ impl PackageCopy {
         if ids.len() != entries.len() {
             return Err("Repair duplicate identities inside this folder first.".into());
         }
-        let manifest = entries.iter().find(|e| e.kind == kind).unwrap();
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
         let redirects = Redirects::new(entries.iter().map(|entry| (entry, ids[&entry.id])));
@@ -2033,26 +2035,15 @@ impl Catalogue {
                 .get(&indexed.entry.id)
                 .map_or("", |(_, source)| source.as_ref());
             content::list_formats::resolve(&mut indexed.entry, &readable, source);
-            if indexed.entry.kind == "campaign"
-                && let Some((_, source)) = result.files.get(&indexed.entry.id)
-            {
-                let mut packages = false;
-                for line in content::layout::content_lines(source) {
-                    if line.value.starts_with("## ") {
-                        packages = line.value.trim().eq_ignore_ascii_case("## Packages");
-                    }
-                    if packages
-                        && ["- ", "* ", "+ "]
-                            .iter()
-                            .any(|prefix| line.value.trim_start().starts_with(prefix))
-                        && matches!(
-                            line.value.trim_start().get(2..5),
-                            Some("[x]" | "[X]" | "[ ]")
-                        )
-                        && !line.value.contains(" ^")
-                        && readable
-                            .resolve(&line.value.trim_start()[6..], |e| e.kind == "package")
-                            .is_err()
+            if indexed.entry.kind == "campaign" {
+                use content::list_formats::{
+                    PackageLine, package_line, package_section_lines, package_task,
+                };
+                for line in package_section_lines(source) {
+                    // The reader already flagged malformed tasks. Resolve names even on disabled ones.
+                    if let PackageLine::Item(item) = package_line(&line.value)
+                        && let Ok((_, name, "")) = package_task(item)
+                        && readable.resolve(name, |e| e.kind == "package").is_err()
                     {
                         indexed.entry.flags.push(content::layout::Flag::new(
                             line.line,
@@ -2061,48 +2052,40 @@ impl Catalogue {
                     }
                 }
             }
-        }
-        let mut resolved = Vec::new();
-        for (id, indexed) in &result.entries {
-            if let Some(values) = indexed
+            // A mutable read expands all the packed fields. Leave resolved entries shared.
+            if !indexed
                 .entry
                 .fields
                 .get("splat_requires")
                 .and_then(Value::as_sequence)
+                .is_some_and(|values| values.iter().any(Value::is_string))
             {
-                for (at, value) in values.iter().enumerate() {
-                    if let Some(raw) = value.as_str() {
-                        let reference = readable.resolve(raw, |_| true);
-                        resolved.push((*id, at, reference));
-                    }
-                }
+                continue;
             }
-        }
-        for (id, at, reference) in resolved {
-            let indexed = result.entries.get_mut(&id).unwrap();
-            match reference {
-                Ok(id) => {
-                    indexed
-                        .entry
-                        .fields
-                        .get_mut("splat_requires")
-                        .and_then(Value::as_sequence_mut)
-                        .unwrap()[at] =
-                        serde_yaml_ng::to_value(EntryRef::id(id)).map_err(|e| e.to_string())?
-                }
-                Err(message) => {
-                    let line = result
-                        .files
-                        .get(&id)
-                        .and_then(|(_, text)| {
-                            text.lines()
-                                .position(|line| line.contains("splat_requires:"))
-                        })
-                        .map_or(1, |at| at + 1);
-                    indexed
-                        .entry
-                        .flags
-                        .push(content::layout::Flag::new(line, message));
+            let entry = &mut *indexed.entry;
+            let mut line = None;
+            if let Some(values) = entry
+                .fields
+                .get_mut("splat_requires")
+                .and_then(Value::as_sequence_mut)
+            {
+                for value in values {
+                    let Some(raw) = value.as_str() else { continue };
+                    match readable.resolve(raw, |_| true) {
+                        Ok(id) => {
+                            *value = serde_yaml_ng::to_value(EntryRef::id(id))
+                                .map_err(|e| e.to_string())?
+                        }
+                        Err(message) => {
+                            let line = *line.get_or_insert_with(|| {
+                                source
+                                    .lines()
+                                    .position(|line| line.contains("splat_requires:"))
+                                    .map_or(1, |at| at + 1)
+                            });
+                            entry.flags.push(content::layout::Flag::new(line, message));
+                        }
+                    }
                 }
             }
         }
@@ -4609,6 +4592,7 @@ mod tests {
         );
         assert_eq!(doc.selections.len(), 1);
         doc.save().unwrap();
+        let original_choices = doc.selections;
         let saved = fs::read_to_string(temp.path().join("Campaign.md")).unwrap();
         assert_eq!(Entry::parse("Campaign.md", &saved).unwrap().id, campaign.id);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
@@ -4624,6 +4608,30 @@ mod tests {
                 .unwrap()
                 .ends_with("External note")
         );
+        // A hand edit can end at the checkbox or leave out the space before the name.
+        // Keep the valid choice and report each bad line once, including a disabled unknown name.
+        let edited = saved.replacen(
+            "## Packages",
+            "## Packages\n\n- [x]\n* [X]é\n+ [ ] Missing package\n\n~~~\n- [x] Example\n~~~",
+            1,
+        );
+        let path = temp.path().join("Campaign.md");
+        fs::write(&path, &edited).unwrap();
+        let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+        let entry = &catalogue.entries[&campaign.id].entry;
+        assert_eq!(
+            entry
+                .flags
+                .iter()
+                .map(|flag| edited.lines().nth(flag.line - 1))
+                .collect::<Vec<_>>(),
+            [Some("- [x]"), Some("* [X]é"), Some("+ [ ] Missing package")]
+        );
+        assert_eq!(
+            CampaignDocument::load(&campaign).unwrap().selections,
+            original_choices
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), edited);
     }
     #[test]
     fn a_built_in_that_names_itself_copies_and_the_copy_names_the_copy() {
