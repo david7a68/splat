@@ -143,6 +143,13 @@ pub(super) fn render(
         None,
         cx,
     );
+    let rewards = Some(
+        kit::wrapping_row()
+            .gap(theme::S)
+            .child(root.pages.run.copy_button(run, super::CopyOf::Rewards, cx))
+            .children(rewards)
+            .into_any_element(),
+    );
     let left = kit::v_flex()
         .w(rows_width)
         .flex_none()
@@ -419,13 +426,30 @@ pub(super) fn card_loot(
     )
 }
 
+pub(crate) fn xp_choice(
+    key: ElementId,
+    offer: &crate::sessions::page::RewardOffer,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Checkbox {
+    let (id, note, include) = (offer.run, offer.note(), offer.include_xp);
+    kit::Checkbox::new(key, "Include XP", include).on_click(kit::clicked(cx, move |root| {
+        root.app
+            .sessions
+            .gv_set_reward_xp(id, note, !include, &mut root.app.timeline);
+    }))
+}
+
 /// The destination belongs to the fight, even if a different session is open.
 pub(crate) fn reward_row(
     sessions: &mut crate::sessions::page::Sessions,
     book: &mut crate::timeline::Book,
     id: uuid::Uuid,
     run: Option<&Run>,
-    history: Option<(&str, &crate::encounter_run::loot::Rewards)>,
+    history: Option<(
+        &str,
+        &crate::encounter_run::loot::Rewards,
+        &crate::encounter_run::RunTarget,
+    )>,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     use crate::sessions::page::{RewardRow, RewardStatus};
@@ -436,8 +460,20 @@ pub(crate) fn reward_row(
         Ok(Some(RewardRow::Ready(shown, choices))) => (Some(shown), choices),
         Ok(Some(RewardRow::Choose(choices))) => (None, Some(choices)),
         Ok(None) => {
+            let event = book.run_events().of_run(id).next()?.1.id.clone();
             return Some(
-                kit::secondary_text("To add rewards, assign this fight to a session in Timeline.")
+                kit::wrapping_row()
+                    .gap(theme::S)
+                    .child(kit::secondary_text(
+                        "To add rewards, assign this fight to a session.",
+                    ))
+                    .child(
+                        kit::Button::quiet("rewards-timeline", "Open in Timeline")
+                            .density(Density::Read)
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.app.sessions.wants_event = Some(event.clone())
+                            })),
+                    )
                     .into_any_element(),
             );
         }
@@ -471,13 +507,16 @@ pub(crate) fn reward_row(
                 }),
         );
     }
-    let Some(shown) = shown else {
+    let Some(mut shown) = shown else {
         return Some(
             row.child(kit::secondary_text("This fight spans several sessions."))
                 .into_any_element(),
         );
     };
-    let label = if history.map(|(label, _)| label) == Some(shown.session.as_str()) {
+    shown.offer.file = history
+        .map(|(_, _, file)| file.clone())
+        .or_else(|| run?.live_info().map(|row| row.target()));
+    let label = if history.map(|(label, _, _)| label) == Some(shown.session.as_str()) {
         "Rewards".into()
     } else {
         shown.session.clone()
@@ -486,7 +525,7 @@ pub(crate) fn reward_row(
     let add = shown.status == RewardStatus::Available;
     let ready = |run: &Run| !run.needs_save() && run.ended();
     let expected = history
-        .map(|(_, rewards)| rewards.clone())
+        .map(|(_, rewards, _)| rewards.clone())
         .or_else(|| run.map(Run::rewards));
     let recorded = shown.recorded.as_deref();
     let (loot_differs, xp_differs) = recorded
@@ -494,7 +533,10 @@ pub(crate) fn reward_row(
         .map(|(record, rewards)| {
             (
                 record.loot != rewards.loot,
-                record.xp.as_ref() != Some(&rewards.xp_line().0),
+                record
+                    .xp
+                    .as_ref()
+                    .is_some_and(|xp| *xp != rewards.xp_line().0),
             )
         })
         .unwrap_or_default();
@@ -507,20 +549,10 @@ pub(crate) fn reward_row(
         RewardStatus::InNotes => row = row.child(crate::gui::pages::sessions::in_notes()),
         RewardStatus::InDraft => row = row.child(kit::secondary_text("In draft")),
         RewardStatus::Available => {
-            let include = shown.include_xp;
-            row = row.child(
-                kit::Checkbox::new("run-reward-xp", "Include XP", include).on_click(kit::clicked(
-                    cx,
-                    move |root| {
-                        root.app.sessions.gv_set_reward_xp(
-                            id,
-                            note,
-                            !include,
-                            &mut root.app.timeline,
-                        );
-                    },
-                )),
-            );
+            row = row.child(xp_choice("run-reward-xp".into(), &shown.offer, cx));
+            if let Some(review) = shown.offer.review() {
+                details = details.child(kit::secondary_text(review));
+            }
         }
     }
     if let Some(recorded) = recorded {
@@ -532,6 +564,7 @@ pub(crate) fn reward_row(
         };
         details = details.child(kit::secondary_text(words));
     }
+    let review = shown.offer.review().is_some();
     if add || shown.can_undo() {
         let order = shown.undo_order();
         let press = super::plain(cx, move |root, _, cx| {
@@ -549,6 +582,7 @@ pub(crate) fn reward_row(
                 &mut app.timeline,
                 directory.as_deref(),
                 expected.as_ref(),
+                app.encounters.saved_files(),
             );
             cx.notify();
         });
@@ -570,7 +604,7 @@ pub(crate) fn reward_row(
             ))
         };
     }
-    if history.is_some() || loot_differs || xp_differs {
+    if history.is_some() || loot_differs || xp_differs || review {
         row = row.child(
             kit::Button::quiet("run-reward-note", "Open session note")
                 .density(Density::Read)

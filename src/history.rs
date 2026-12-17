@@ -36,9 +36,13 @@ impl<T> Trail<T> {
     /// Keep only the places `keep` keeps, in one pass; the open entry stays between the same
     /// neighbours.
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        self.retain_mut(|place| keep(place));
+    }
+
+    pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut T) -> bool) {
         let mut at = 0;
         let mut kept = 0;
-        self.steps.retain(|place| {
+        self.steps.retain_mut(|place| {
             let stays = keep(place);
             if at < self.at && stays {
                 kept += 1;

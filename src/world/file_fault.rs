@@ -1,6 +1,8 @@
 //! A World note's read and write in plain words. The words themselves have one owner,
 //! `splat_content::file_fault`, which every crate uses. Nothing here changes the file.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
+use crate::persistence::Campaign;
+use splat_content::file_fault::shown;
 use std::{io, path::Path};
 
 pub use splat_content::file_fault::{Act, FileFault, Kind};
@@ -9,6 +11,22 @@ pub use splat_content::file_fault::{Act, FileFault, Kind};
 pub fn read_note(root: &Path, relative: &str) -> Result<String, String> {
     let path = crate::library::note_path(root, relative)?;
     std::fs::read_to_string(path).map_err(|error| FileFault::read(relative, &error).message())
+}
+
+/// Read a file named by [`super::indexed_path`]. Only the campaign’s current
+/// session folder can supply a note outside the campaign.
+pub fn read_indexed_note(campaign: &Campaign, path: &str) -> Result<String, String> {
+    let file = Path::new(path);
+    if !file.is_absolute() {
+        return read_note(&campaign.path, path);
+    }
+    let folder = crate::session_notes::folder(campaign)?;
+    let relative = file
+        .strip_prefix(&folder)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or_else(|| format!("{} is outside the current session folder.", shown(file)))?;
+    read_note(&folder, relative)
 }
 
 /// A failed write, as one message that names the file.

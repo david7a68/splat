@@ -235,6 +235,14 @@ pub(super) struct ListCache {
     keys: kit::KeyList,
 }
 
+impl ListCache {
+    pub(super) fn copied_title(&self, id: uuid::Uuid) -> bool {
+        self.keys
+            .copied_row()
+            .is_some_and(|key| key == format!("title:{id}"))
+    }
+}
+
 impl Default for ListCache {
     fn default() -> Self {
         Self {
@@ -344,6 +352,12 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     // A note opened by any way in shows its row: the filter lets it in, its group opens.
+    root.pages.world.list.keys.retain_copy(|id, link| {
+        uuid::Uuid::parse_str(id.strip_prefix("title:").unwrap_or(id))
+            .ok()
+            .and_then(|id| index.position(id))
+            .is_some_and(|position| index.link_to(position) == link)
+    });
     let reveal = root.app.world_page.take_reveal(index);
     let changes = root.app.world_page.take_branch_changes();
     let (before, after) = small_rows(root, index);
@@ -659,8 +673,15 @@ pub(super) fn render(
                 }
             }))])
         });
+    // Opening Lookup can shrink the column below its requested width. Measure inside
+    // the gutter before the virtual list builds this frame's rows in prepaint.
+    let row_width = Rc::new(std::cell::Cell::new(gpui::Pixels::ZERO));
+    let measured = row_width.clone();
     kit::v_flex()
         .size_full()
+        .child(kit::on_prepaint(move |bounds, _, _| {
+            measured.set(kit::KeyList::menu_row_width(bounds.size.width));
+        }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .children(create)
@@ -689,7 +710,7 @@ pub(super) fn render(
                         rows.get(at).expect("a visible row"),
                         at,
                         (&entity, &row_keys),
-                        (window, width),
+                        (window, row_width.get()),
                         cx,
                     )
                 },
@@ -828,16 +849,25 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     })
 }
 
-pub(super) fn copy_link(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+pub(super) fn copy_title(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+    copy_link(root, id, format!("title:{id}"), window, cx);
+}
+
+fn copy_link(
+    root: &mut SplatRoot,
+    id: uuid::Uuid,
+    owner: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if let Some((_, index)) = super::world(root)
         && let Some(position) = index.position(id)
     {
-        root.pages.world.list.keys.copy_link(
-            id.to_string().into(),
-            index.link_to(position),
-            window,
-            cx,
-        );
+        root.pages
+            .world
+            .list
+            .keys
+            .copy_link(owner.into(), index.link_to(position), window, cx);
     }
 }
 
@@ -884,7 +914,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     kit::RowAction::CopyLink,
                     "Copy link",
                     move |root: &mut SplatRoot, window, cx| {
-                        copy_link(root, id, window, cx);
+                        copy_link(root, id, id.to_string(), window, cx);
                     },
                 ),
                 kit::RowCommand::keyed(
@@ -907,7 +937,7 @@ fn row(
     flat: &Flat,
     at: usize,
     (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
-    (window, width): (&Window, gpui::Pixels),
+    (window, row_width): (&Window, gpui::Pixels),
     cx: &mut App,
 ) -> AnyElement {
     let c = theme::colors();
@@ -975,7 +1005,6 @@ fn row(
             };
             let directory = root
                 .is_some_and(|root| matches!(root.app.world_page.layout(), Layout::Directory(_)));
-            let row_width = kit::KeyList::menu_row_width(width - kit::ListDetail::LIST_GUTTER);
             let row = tree_row.show(row_width, note.depth, |width| {
                 note_row(
                     note,

@@ -50,6 +50,13 @@ fn beside_lookup(root: &SplatRoot) -> bool {
         && root.app.encounters.builder_open()
 }
 
+/// Even with both side columns at their minimum, keep Lookup against the editor.
+/// The right edge stays fixed while either splitter moves.
+pub(crate) fn work_limit(root: &SplatRoot) -> Option<Pixels> {
+    beside_lookup(root)
+        .then(|| super::common::editor_limit(PANEL_MIN_WIDTH) + M * 2.0 + PANEL_MIN_WIDTH)
+}
+
 /// Both searches take the same share of the room they are given. Leave the editor
 /// enough room to show both panes. With tabs, Lookup keeps its usual width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
@@ -533,7 +540,7 @@ fn head(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_draft(|draft| draft.name(words));
     }))
-    .on_enter(on_key(cx, |root: &mut SplatRoot| {
+    .on_enter(kit::on_act(cx, |root: &mut SplatRoot| {
         super::filter::reset(root);
         root.app.encounters.ask_focus_search();
     }));
@@ -1041,7 +1048,7 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     let count = if row.party() || row.missing.is_some() {
         px(0.0)
     } else {
-        kit::stepper::MIN_WELL + Density::Read.control() * 2.0 + XS + S
+        super::common::count_well(window) + Density::Read.control() * 2.0 + XS + S
     };
     name.max(line) + count + px(1.0)
 }
@@ -1110,13 +1117,14 @@ fn roster_row(
             facts.child(super::common::count_stepper(
                 ElementId::Name(format!("roster-count:{key}").into()),
                 &row.name,
-                row.count,
+                (row.count, row.rejected_count.as_deref()),
                 row.max_count(),
+                window,
                 cx,
                 move |root, number| {
                     root.app
                         .encounters
-                        .edit_draft(|draft| draft.count(&count_key, number))
+                        .edit_draft(|draft| draft.review_count(&count_key, number))
                 },
             ))
         })
@@ -1316,7 +1324,7 @@ fn starting_values(
                 .on_click(kit::clicked(cx, move |root| {
                     root.app
                         .encounters
-                        .edit_draft(|draft| draft.value(&toggle_key, field, next));
+                        .edit_draft(|draft| draft.value(&toggle_key, field, next.map(Ok).as_ref()));
                 })),
             ),
         );
@@ -1331,30 +1339,19 @@ fn starting_values(
                     0..=i64::MAX,
                 )
                 .well(px(64.0))
-                .on_change(kit::on_edit(cx, move |root, number: &i64| {
-                    root.app
-                        .encounters
-                        .edit_draft(|draft| draft.value(&value_key, field, Some(*number)));
-                })),
+                .review(
+                    input.rejected.as_deref(),
+                    kit::on_edit(cx, move |root, number| {
+                        root.app
+                            .encounters
+                            .edit_draft(|draft| draft.value(&value_key, field, Some(number)));
+                    }),
+                ),
             );
         }
         values = values.child(pair);
     }
     values.child(kit::help(form.help))
-}
-
-/// A handler with no event (Enter in a field) that changes the root and draws again.
-pub(super) fn on_key(
-    cx: &mut Context<SplatRoot>,
-    act: impl Fn(&mut SplatRoot) + 'static,
-) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let root = cx.entity().downgrade();
-    move |_, cx| {
-        let _ = root.update(cx, |root, cx| {
-            act(root);
-            cx.notify();
-        });
-    }
 }
 
 fn roster_act(
@@ -1510,7 +1507,7 @@ pub(super) fn search(
         },
     )
     .focus_selected(focus)
-    .on_enter(on_key(cx, move |root| {
+    .on_enter(kit::on_act(cx, move |root| {
         root.app
             .encounters
             .add_best_match(roster, &results, close_names);

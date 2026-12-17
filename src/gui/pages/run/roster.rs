@@ -159,6 +159,8 @@ struct Part {
 #[derive(Clone, Debug, Default)]
 struct Line {
     parts: Vec<Part>,
+    /// A tall conditions column can wrap at a whole fact before folding anything.
+    wrap: Option<usize>,
     /// The line takes the small type at the mark's size to stay on one line.
     small: bool,
     /// The roll words take a line of their own under it.
@@ -186,6 +188,11 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// With states below the name, an automatic reveal must start at a name.
+    pub(super) fn stacked_pitch(&self) -> Option<f32> {
+        (self.overflow && !self.beside).then_some(self.height)
+    }
+
     /// Each row's top and bottom in the list, with its participant.
     pub(super) fn spans(&self, order: &[usize]) -> Vec<(f32, f32, usize)> {
         order
@@ -1005,6 +1012,21 @@ fn fit_line(
         if fits(&parts, role, size) {
             break;
         }
+        if two_lines && !stacked {
+            for (ty, at) in [(role, size), (Type::Small, px(scale.mark))] {
+                let end = (1..parts.len())
+                    .rev()
+                    .find(|&i| !parts[i].joined && fits(&parts[..i], ty, at));
+                if let Some(wrap) = end.filter(|&i| fits(&parts[i..], ty, at)) {
+                    return Line {
+                        parts,
+                        small: ty == Type::Small,
+                        wrap: Some(wrap),
+                        ..Line::default()
+                    };
+                }
+            }
+        }
         if shown > 0
             && matches!(
                 run.row_sync_word(index),
@@ -1170,6 +1192,7 @@ fn fit_line(
         parts,
         small,
         badge_below: stacked,
+        wrap: None,
     }
 }
 
@@ -1188,13 +1211,20 @@ fn second_line(
     } else {
         (Type::Body, px(scale.condition))
     };
-    let mut words = kit::flex_row()
-        .items_center()
-        .h(theme::MIN_TARGET)
-        .whitespace_nowrap()
-        .min_w_0();
+    let row = || {
+        kit::flex_row()
+            .items_center()
+            .h(theme::MIN_TARGET)
+            .whitespace_nowrap()
+            .min_w_0()
+    };
+    let mut words = row();
+    let mut lines = kit::v_flex();
     for (at, part) in line.parts.iter().enumerate() {
-        if at > 0 {
+        if line.wrap == Some(at) {
+            lines = lines.child(words);
+            words = row();
+        } else if at > 0 {
             words = words.child(
                 div()
                     .ty(ty)
@@ -1256,10 +1286,7 @@ fn second_line(
                         };
                         match act.clone() {
                             Act::Conditions | Act::More => run.conditions_for(index),
-                            Act::Changes => {
-                                run.select(index);
-                                run.page.show(crate::encounter_run::Panel::Reference);
-                            }
+                            Act::Changes => run.inspect_record(index, RowFocus::Changes),
                             Act::Initiative => {
                                 run.open_initiative(index);
                             }
@@ -1308,7 +1335,7 @@ fn second_line(
             words = words.child(kit::target(element, part.words.clone()));
         }
     }
-    words.into_any_element()
+    lines.child(words).into_any_element()
 }
 
 /// A rule is reading, not a change of target. Give Lookup the keyboard so
@@ -1756,7 +1783,7 @@ pub(super) fn row(
     let second_top = line_top + name_line;
     let state_top = if !plan.beside {
         second_top
-    } else if layout.badge_below {
+    } else if layout.badge_below || layout.wrap.is_some() {
         line_top - px(12.0)
     } else {
         line_top
@@ -2039,11 +2066,14 @@ fn row_menu(
     let p = &run.state().participants[index];
     let shown = run.shown_row(index);
     let key = p.key.as_str();
+    let name = p.shown_name();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
-    let choice = |at: String, words: String, choice: RowAction, cx: &mut Context<SplatRoot>| {
-        let spoken = choice
-            .counter()
-            .then(|| format!("{} · {words}", p.shown_name()));
+    let choice = |at: String,
+                  heading: &str,
+                  words: String,
+                  choice: RowAction,
+                  cx: &mut Context<SplatRoot>| {
+        let spoken = choice.spoken(&name, heading, &words);
         let act = on_run(cx, move |run| choice.press(run));
         let item = kit::MenuItem::keyed(at, words);
         let item = if let Some(name) = spoken {
@@ -2065,14 +2095,21 @@ fn row_menu(
                     .child(kit::body_text(question)),
             );
             for (words, action) in choices {
-                menu = menu.item(choice(format!("{key}:{words}"), words, action, cx));
+                menu = menu.item(choice(format!("{key}:{words}"), "", words, action, cx));
             }
         }
         RowMenu::Sections(sections) => {
+            // The counter heading already names the participant.
+            let conditions = kit::MenuItem::new("Conditions");
+            let conditions = match sections.last().and_then(|(_, items)| items.first()) {
+                Some((_, action)) if action.is_counter() => conditions.rule_before(),
+                _ => conditions.heading_before(name.clone()),
+            };
             for (heading, items) in sections {
                 for (at, (words, row_choice)) in items.into_iter().enumerate() {
                     let item = choice(
                         format!("{key}:{heading}:{at}:{words}"),
+                        &heading,
                         words,
                         row_choice,
                         cx,
@@ -2087,41 +2124,21 @@ fn row_menu(
             let (presence, hint) = view::presence_action(p.present);
             let present = p.present;
             let concentrating = p.concentrates();
-            let for_row = |act: fn(&mut Run, usize), cx: &mut Context<SplatRoot>| {
+            let inspect = |field, cx: &mut Context<SplatRoot>| {
                 on_run(cx, move |run| {
                     if let Some(index) = shown.resolve(run) {
-                        run.select(index);
-                        act(run, index);
+                        run.inspect_record(index, field);
                     }
                 })
             };
             menu = menu
-                .item(
-                    kit::MenuItem::new("Conditions")
-                        .heading_before(p.shown_name())
-                        .key("C")
-                        .on_click(on_run(cx, move |run| {
-                            if let Some(index) = shown.resolve(run) {
-                                run.conditions_for(index);
-                            }
-                        })),
-                )
-                .item(kit::MenuItem::new("Correct").on_click(for_row(
-                    |run, index| {
-                        run.page.show(crate::encounter_run::Panel::Record);
-                        run.page.request_close_lookup();
-                        run.focus_row(index, RowFocus::CorrectTotal);
-                    },
-                    cx,
-                )))
-                .item(kit::MenuItem::new("Tag").on_click(for_row(
-                    |run, index| {
-                        run.page.show(crate::encounter_run::Panel::Record);
-                        run.page.request_close_lookup();
-                        run.focus_row(index, RowFocus::Tag);
-                    },
-                    cx,
-                )))
+                .item(conditions.key("C").on_click(on_run(cx, move |run| {
+                    if let Some(index) = shown.resolve(run) {
+                        run.conditions_for(index);
+                    }
+                })))
+                .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal, cx)))
+                .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag, cx)))
                 .item(
                     kit::MenuItem::new(if concentrating {
                         "Clear concentration"
@@ -2161,5 +2178,5 @@ fn row_menu(
             }
         }
     }
-    Some(menu.into_any_element())
+    Some(menu.on_row().into_any_element())
 }

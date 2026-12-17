@@ -783,6 +783,18 @@ fn campaign_tab_layouts() {
             let source = format!("id:content-entry-file-{first}");
             if list.size.width >= crate::gui::theme::LIST_MEASURE {
                 let path = shell.expect_unclipped(&source);
+                if shell.size().width >= gpui::px(1920.) {
+                    let long = "definitions/rules/create_your_character_adjust_ability_scores.md";
+                    let width = shell.update(|_, window, _| {
+                        crate::gui::kit::text::width(window, Type::Small, long)
+                    });
+                    assert!(
+                        shell
+                            .text_bounds(|words| words == long)
+                            .is_some_and(|shown| shown.size.width.ceil() >= width),
+                        "wide rows draw the complete source path"
+                    );
+                }
                 assert!(
                     path.left() - list.left() <= crate::gui::theme::READER_MEASURE * 1.5,
                     "keep the source beside the entry"
@@ -793,6 +805,19 @@ fn campaign_tab_layouts() {
             shell.click("Find an entry in this package");
             shell.press("down tab end");
             assert_eq!(shell.expect_unclipped("Save selections"), save);
+            shell.press("ctrl-k");
+            shell.expect_index();
+            shell.click_starting("Ashen Marches · ");
+            shell.click("Clear whole package");
+            shell.capture_layout("campaign-required-entries");
+            let name = "Ember Cultist";
+            let title = shell.expect_text(Query::from(name));
+            let width =
+                shell.update(|_, window, _| crate::gui::kit::text::width(window, Type::Body, name));
+            assert!(
+                title.size.width.ceil() >= width,
+                "the dependency list squeezed {name} into {title:?}, needs {width:?}"
+            );
             list.size
         },
     );
@@ -1054,6 +1079,70 @@ fn note_folder_keys_and_repair() {
         shell.press("ctrl-k");
         shell.capture(&format!("folder-keys__03-beside-lookup__{size}"));
     }
+}
+
+#[test]
+fn fallback_party_numbers_survive_a_restart() {
+    let mut shell = campaign("fallback-party");
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    let path = shell.campaign().path.join("Campaign.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let toggle = "Use a fallback party";
+    shell.click(toggle);
+    shell.replace_in("Characters", "11");
+    shell.press("ctrl-s");
+    assert!(text() == original, "the size alone blocks Save");
+    shell.replace_in("Level", "21");
+    shell.capture("fallback-party__01-rejected__1200x800");
+    shell.click("Save run settings");
+    assert!(text() == original, "saved an unfinished fallback");
+    shell.click(toggle);
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    shell.click(toggle);
+    shell.click_through(&["Discard", "Undo discard of Run settings"]);
+    shell.click("Characters");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("11"),
+        "recover the rejected party size"
+    );
+    shell.type_text("1");
+    shell.click("Level");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("21"),
+        "recover the rejected level"
+    );
+    shell.press("ctrl-s");
+    assert!(text() == original, "the level alone blocks Save");
+    shell.replace_in("Level", "2");
+    shell.press("ctrl-s");
+    let saved = text();
+    assert!(
+        saved.contains("splat_weigh_for_characters: 1\n"),
+        "save the corrected party size"
+    );
+    assert!(
+        saved.contains("splat_weigh_for_level: 2\n"),
+        "save the corrected level"
+    );
+    // The empty well alone must keep a draft even when the accepted pair is on disk.
+    run_settings_read(&mut shell);
+    shell.click("Characters");
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    assert!(
+        shell.shows_text("Enter a whole number."),
+        "recover an empty well on its own"
+    );
 }
 
 /// The rules on Rules and runs and the run folder on Link and folder are two drafts (issue
@@ -1429,6 +1518,14 @@ fn packages_repair_an_invalid_note() {
     save_label(&mut shell, "Save repaired note");
     assert_eq!(shell.expect_unclipped("Close repair").left(), repair.left());
     shell.expect_no_target("Package selections draft", "only a note repair is dirty");
+    assert!(
+        shell.shows_text("The repair to Notes/Broken.md is ready to save."),
+        "the repaired draft is valid"
+    );
+    assert!(
+        shell.shows_text("Save the repair to Notes/Broken.md first."),
+        "only the disk write still waits"
+    );
     shell.capture("campaign-content__13-repair-dirty__1200x800");
     shell.click("Close repair");
     shell.click("Rules and runs");
@@ -2181,6 +2278,55 @@ fn packages_review_and_apply() {
         (1..16).collect::<Vec<_>>(),
         "only the selected note moved"
     );
+    // Two equally named removals need distinct targets, including by keyboard.
+    let rods =
+        ["First", "Second"].map(|folder| format!("Campaign Package/Items/{folder}/Old Rod.md"));
+    for (index, rod) in rods.iter().enumerate() {
+        let file = active.path.join(rod);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            file,
+            generated_note(
+                rod,
+                uuid::Uuid::from_u128(0x9234 + index as u128),
+                "Old Rod",
+                personal,
+            ),
+        )
+        .unwrap();
+    }
+    check(&mut shell);
+    shell.click("Clear all");
+    let targets = rods.each_ref().map(|path| format!("{OLD_ROW} · {path}"));
+    let names = review(&mut shell)
+        .0
+        .into_iter()
+        .map(|(words, ..)| words)
+        .collect::<Vec<_>>();
+    assert!(
+        targets.iter().all(|name| names.contains(name)),
+        "both Old Rod paths are distinct"
+    );
+    for _ in 0..3 {
+        if shell.has_target(&targets[0]) {
+            break;
+        }
+        shell.click("id:review-next");
+    }
+    shell.click(&targets[0]);
+    shell.click("Apply 1 change");
+    checked(&mut shell);
+    let archived = active.path.join(format!("{}.splat-archive", rods[0]));
+    assert!(
+        archived.exists() && active.path.join(&rods[1]).exists(),
+        "only the first Old Rod is archived"
+    );
+    shell.click("Undo apply");
+    checked(&mut shell);
+    assert!(
+        active.path.join(&rods[0]).exists() && !archived.exists(),
+        "Undo restores the chosen Old Rod"
+    );
     // R12: a long report is worded once, when it comes in; redraws word nothing.
     {
         use splat::character::campaign_package::{Applied, Line, Move, Outcome, Proposal};
@@ -2621,6 +2767,40 @@ fn list_formats_campaign() {
         shell.click("Show missing entries");
         shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
         list_capture(shell, size, "02b-missing-entry");
+        if size == "1200x800" {
+            let extra = after.replacen(
+                "## Packages",
+                &format!(
+                    "## Packages\n\n- [x] Missing ^{}",
+                    crate::hermetic::new_uuid()
+                ),
+                1,
+            );
+            fs::write(&path, extra).unwrap();
+            shell.click("Reload from disk");
+            shell.expect_campaign_content();
+            shell.expect_unclipped("Remove from this campaign");
+            for stage in ["missing", "removed"] {
+                assert!(
+                    shell.has_target("Repair Lost Patrol in Library · line 13"),
+                    "Lost Patrol stays repairable with package {stage}"
+                );
+                shell.click("Repair Lost Patrol in Library · line 13");
+                assert!(
+                    shell.has_text(|s| s.starts_with("Line 13:") && s.contains("Replace the link")),
+                    "open Lost Patrol on line 13 with package {stage}"
+                );
+                shell.click("Campaign");
+                shell.expect_campaign_content();
+                if stage == "missing" {
+                    shell.click("Remove from this campaign");
+                    shell.expect_campaign_content();
+                }
+            }
+            fs::write(&path, &after).unwrap();
+            shell.click("Reload from disk");
+            shell.expect_campaign_content();
+        }
         let broken = shell.campaign().path.join("Broken.md");
         fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
         shell.click("Reload from disk");
@@ -2702,6 +2882,18 @@ fn list_formats_campaign() {
         );
         let action = format!("Open {name}");
         shell.expect_unclipped(Query::menu(&action));
+        let edge = shell.expect_bounds("Resize campaign packages column", "the package list edge");
+        let menu = crate::gui::kit::probe::layout::menu_bounds().expect("the needed entry menu");
+        assert!(
+            menu.left() >= edge.right(),
+            "the needed entry menu {menu:?} crosses the package splitter {edge:?}"
+        );
+        let entry = shell.target_starting("Ember Cultist · ");
+        let row = shell.expect_bounds(&entry, "the entry whose users are shown");
+        assert!(
+            menu.bottom() <= row.top() || menu.top() >= row.bottom(),
+            "the needed entry menu {menu:?} covers its own row {row:?}"
+        );
         list_capture(shell, size, "06b-needed-users");
         shell.click(Query::menu(&action));
         shell.expect_index();
@@ -2831,6 +3023,33 @@ fn list_formats_campaign() {
             }
             shell.click("Campaign");
             shell.expect_campaign_content();
+        }
+        if size == "1200x800" {
+            // Both Guides have the same name, path and missing reference.
+            let file = shell.read_app(|app| {
+                app.campaigns.modules()[0]
+                    .path
+                    .join("Creatures/Ember Cultist.md")
+            });
+            fs::rename(&file, file.with_extension("aside")).unwrap();
+            shell.click("Reload from disk");
+            shell.expect_campaign_content();
+            let active = shell.campaign();
+            let issues = shell.update_app(|app| app.campaign_content.issues(&active).unwrap());
+            let labels = issues
+                .missing
+                .into_iter()
+                .flat_map(|(_, actions)| actions)
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>();
+            for folder in ["north", "south"] {
+                assert!(
+                    labels.iter().any(|label| label.starts_with(&format!(
+                        "Repair {folder} · Book · Guide · Guide.md in Library"
+                    ))),
+                    "identify each Guide repair by folder: {labels:?}"
+                );
+            }
         }
     });
 }

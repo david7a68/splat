@@ -384,10 +384,15 @@ fn dismiss(
 ) {
     let library = &mut root.app.library;
     let (package_form, new_form) = library.forms();
-    if kit::menu::any_open(window, cx)
-        || kit::dialog::any_open(window, cx)
-        || !(package_form || new_form)
-    {
+    if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
+        cx.propagate();
+        return;
+    }
+    if library.dismiss_links() {
+        cx.notify();
+        return;
+    }
+    if !(package_form || new_form) {
         cx.propagate();
         return;
     }

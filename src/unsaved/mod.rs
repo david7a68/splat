@@ -53,6 +53,7 @@ pub(crate) enum Link {
     WorldRepair,
     WorldNpc,
     LookupNpc,
+    SessionForm(Option<uuid::Uuid>),
 }
 
 pub(crate) struct Edit {
@@ -438,8 +439,8 @@ fn register(editor: Editor) -> Registration {
                     .at(Forms::Sessions)
                     .extend(app.sessions.campaign_forms().map(|form| {
                         let (target, word, reason) = match form {
-                            CampaignForm::Session => (
-                                Session::Form,
+                            CampaignForm::Session(owner) => (
+                                Session::Form(owner),
                                 "Session draft",
                                 "Finish the session details before changing campaigns.",
                             ),
@@ -982,9 +983,9 @@ fn library() -> CloseWork {
     work
 }
 
-fn session(item: Session) -> CloseWork {
+pub(crate) fn session(item: Session) -> CloseWork {
     let protection = match item {
-        Session::Form => Draft(key::SESSION_FORM),
+        Session::Form(_) => Draft(key::SESSION_FORM),
         Session::NewTemplate => Draft(key::SESSION_TEMPLATE),
         Session::Scene => Draft(key::SESSION_SCENES),
         Session::Note => Backup(splat_content::recovery::Backup::Session),
@@ -995,10 +996,13 @@ fn session(item: Session) -> CloseWork {
         root.app.sessions.keep_editing(item);
         root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();
     });
+    if let Session::Form(owner) = item {
+        work.link = Link::SessionForm(owner);
+    }
     work.write = Some(Write {
         offered: std::rc::Rc::new(move |app| app.sessions.can_save_on_close(item)),
         editor: Editor::Sessions,
-        details: matches!(item, Session::Form),
+        details: matches!(item, Session::Form(_)),
         save: |app, details, receipts| {
             let pending: Vec<_> = app
                 .sessions

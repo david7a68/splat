@@ -80,6 +80,7 @@ enum Found {
         mentions: Vec<String>,
         labels: Vec<(String, String)>,
         listed: super::ListedLoot,
+        awards: Vec<(String, bool)>,
         plans: Arc<[PlanForm]>,
     },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
@@ -120,6 +121,8 @@ struct Known {
     paths: BTreeMap<Uuid, PathBuf>,
 }
 
+type PriorAwards = (crate::design::memo::Revision, HashMap<Uuid, bool>);
+
 /// The session folder as Splat last read it. See the module's words.
 #[derive(Default)]
 pub struct SessionFolder {
@@ -138,7 +141,8 @@ pub struct SessionFolder {
     now: Option<SystemTime>,
     notes: Vec<Note>,
     /// Each listed note's file: the row for its id.
-    rows: HashMap<Uuid, PathBuf>,
+    rows: HashMap<Uuid, usize>,
+    prior: std::cell::RefCell<Option<PriorAwards>>,
     unreadable: Vec<String>,
     /// Which sessions plan each fight, kept for each listed note (`follow_plans`).
     planned: Revised<PlannedIn>,
@@ -351,12 +355,10 @@ impl SessionFolder {
         // A note's last read is kept only for the file that was its row: a second copy that
         // breaks must not bring back its older words when the row's file goes.
         let last = match &before {
-            Some(Found::Note { note, .. }) if self.rows.get(&note.id) == Some(&path) => {
-                Some(Note {
-                    also: Vec::new(),
-                    ..note.clone()
-                })
-            }
+            Some(Found::Note { note, .. }) if self.row_path(note.id) == Some(&path) => Some(Note {
+                also: Vec::new(),
+                ..note.clone()
+            }),
             Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
             _ => None,
         };
@@ -511,8 +513,10 @@ impl SessionFolder {
         self.rows = self
             .notes
             .iter()
-            .map(|note| (note.id, note.path.clone()))
+            .enumerate()
+            .map(|(at, note)| (note.id, at))
             .collect();
+        *self.prior.get_mut() = None;
         unreadable.sort();
         self.unreadable = unreadable;
         self.remember_due = true;
@@ -522,6 +526,55 @@ impl SessionFolder {
     /// The session notes, in the list's order (`order_notes`).
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    fn row_path(&self, id: Uuid) -> Option<&PathBuf> {
+        Some(&self.notes[*self.rows.get(&id)?].path)
+    }
+
+    pub(super) fn unique(&self, id: Uuid) -> Option<&Note> {
+        let note = self.notes.get(*self.rows.get(&id)?)?;
+        (note.also.is_empty() && matches!(self.files.get(&note.path)?.found, Found::Note { .. }))
+            .then_some(note)
+    }
+
+    /// Previous award in play order within each note, then newest earlier note.
+    /// An unreadable note without a position could be the most recent one.
+    pub(super) fn prior_xp(&self, id: Uuid, book: &crate::timeline::Book) -> Option<bool> {
+        let mut prior = self.prior.borrow_mut();
+        if prior
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != book.revision())
+        {
+            let mut values = HashMap::new();
+            if !self.files.values().any(|file| {
+                matches!(
+                    file.found,
+                    Found::Unopened { .. }
+                        | Found::Unread { named: true, .. }
+                        | Found::Unread { mentions: None, .. }
+                )
+            }) {
+                let mut latest = None;
+                for note in self.notes.iter().rev() {
+                    if let Some(include) = latest {
+                        values.insert(note.id, include);
+                    }
+                    let Found::Note { awards, .. } = &self.files[&note.path].found else {
+                        latest = None;
+                        continue;
+                    };
+                    if let Some((_, xp)) = awards.iter().rev().find(|(event, _)| {
+                        book.position(event)
+                            .is_some_and(|at| book.events()[at].run.is_some())
+                    }) {
+                        latest = Some(*xp);
+                    }
+                }
+            }
+            *prior = Some((book.revision(), values));
+        }
+        prior.as_ref()?.1.get(&id).copied()
     }
 
     /// For naming a missing note after a scan has removed its row.
@@ -597,7 +650,7 @@ impl SessionFolder {
         self.planned.revise(|planned| {
             let mut any = false;
             for note in notes {
-                let found = rows.get(&note.id).and_then(|path| files.get(path));
+                let found = files.get(&note.path);
                 if let Some(Kept {
                     found: Found::Note { plans, .. },
                     ..
@@ -609,7 +662,7 @@ impl SessionFolder {
             }
             any |= planned.keep_only(|id| {
                 rows.get(id)
-                    .and_then(|path| files.get(path))
+                    .and_then(|at| files.get(&notes[*at].path))
                     .is_some_and(|kept| matches!(kept.found, Found::Note { .. }))
             });
             changed(any)
@@ -619,8 +672,7 @@ impl SessionFolder {
     /// The ids the listed note `id`'s words link to, as its file was last read as text.
     pub fn mentions_of(&self, id: Uuid) -> &[String] {
         let found = self
-            .rows
-            .get(&id)
+            .row_path(id)
             .and_then(|path| self.files.get(path))
             .map(|kept| &kept.found);
         match found {
@@ -637,11 +689,19 @@ impl SessionFolder {
 
     /// Only a list item that starts with the event counts as recorded rewards.
     pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
-        Some(self.event_loot(id)?.contains_key(event))
+        Some(
+            self.event_loot(id)?
+                .get(event)
+                .is_some_and(|record| !record.review),
+        )
+    }
+
+    pub(super) fn body_of(&self, note: Uuid) -> Option<&str> {
+        self.lookup_body(self.row_path(note)?)
     }
 
     pub(super) fn event_loot(&self, id: Uuid) -> Option<&super::ListedLoot> {
-        let Found::Note { listed, .. } = &self.files.get(self.rows.get(&id)?)?.found else {
+        let Found::Note { listed, .. } = &self.files.get(self.row_path(id)?)?.found else {
             return None;
         };
         Some(listed)
@@ -650,7 +710,7 @@ impl SessionFolder {
     /// The editable Timeline links as last read. A change of alias alone also
     /// changes `Found`, so the offer follows even when the event ids stay the same.
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
-        match self.rows.get(&id).and_then(|path| self.files.get(path)) {
+        match self.row_path(id).and_then(|path| self.files.get(path)) {
             Some(Kept {
                 found: Found::Note { labels, .. },
                 ..
@@ -744,12 +804,18 @@ fn found_in(
     if let Some(note) = parse_note(path, &text) {
         let mentions = crate::timeline::referenced_ids(&text);
         let body = super::body_of(&text).to_owned();
+        let blocks = super::outline(&body).blocks;
         return (
             Found::Note {
                 note,
                 mentions,
                 labels: timeline_labels(&body),
-                listed: super::listed_loot(&body),
+                awards: blocks
+                    .iter()
+                    .filter(|block| !block.review)
+                    .map(|block| (block.id.to_owned(), block.xp.is_some()))
+                    .collect(),
+                listed: super::listed_blocks(blocks),
                 plans: plan_forms(&text),
             },
             Some(body),

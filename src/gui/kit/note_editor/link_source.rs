@@ -163,11 +163,18 @@ pub enum NpcAction {
     UndoDiscard(uuid::Uuid),
 }
 
+/// The title and its current Place form one draft. None includes an explicit Clear.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EntryName {
+    pub words: String,
+    pub place: Option<uuid::Uuid>,
+}
+
 /// The source found a saved title for a task, or a command for this note.
 /// A saved name never owns an insertion offset.
 pub enum NamePlace {
     Storyline(crate::sessions::StoryTask),
-    Command(&'static crate::world::WorldDefinition),
+    Command(&'static crate::world::WorldDefinition, String),
 }
 
 /// The campaign's notes and Timeline events as the link picker reads them. Each call reads the
@@ -202,6 +209,7 @@ pub trait LinkSource: 'static {
         &self,
         _: gpui::ElementId,
         _: Rc<std::cell::Cell<Option<uuid::Uuid>>>,
+        _: Option<(crate::world::WorldType, String)>,
         _: &mut App,
     ) -> Option<gpui::AnyElement> {
         None
@@ -257,6 +265,9 @@ pub trait LinkSource: 'static {
     fn sections(&self, _name: &str) -> Option<(NoteKey, Vec<String>)> {
         None
     }
+
+    /// May a change of file keep this heading or block from the previous target?
+    fn has_section(&self, key: &NoteKey, heading: &str) -> bool;
 
     /// A section pick still has to resolve to the file shown by the picker.
     fn section_link(
@@ -321,12 +332,12 @@ pub trait LinkSource: 'static {
     ) -> Result<Attached, String>;
 
     /// An interrupted World name belongs to the source note, its kind and the
-    /// originating task (empty for a slash command). Empty words clear it.
-    fn entry_name(&self, _: crate::world::WorldType, _: &str) -> Option<String> {
+    /// originating task or slash command. Empty words clear it.
+    fn entry_name(&self, _: crate::world::WorldType, _: &str) -> Option<EntryName> {
         None
     }
 
-    fn set_entry_name(&self, _: crate::world::WorldType, _: &str, _: &str) {}
+    fn set_entry_name(&self, _: crate::world::WorldType, _: &str, _: &str, _: Option<uuid::Uuid>) {}
 
     /// Offer a requested name to its editor once. Keep it available for copying
     /// if the editor cannot identify a safe destination in the current words.

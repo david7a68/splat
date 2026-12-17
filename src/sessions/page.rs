@@ -28,11 +28,11 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
-use splat_content::recovery::Kind as DraftKind;
 #[cfg(test)]
 use splat_content::recovery::key as draft_key;
+use splat_content::recovery::{Checkpoint, Kind as DraftKind};
 use splat_content_ui::file_act::{FileUndoLock, UNDO_WAITS_FOR_DRAFT};
-use splat_content_ui::note_draft::ReadError;
+use splat_content_ui::note_draft::{BackupRevision, ReadError};
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -124,7 +124,7 @@ mod plan_order;
 pub mod play;
 #[path = "threads.rs"]
 pub mod threads;
-pub use plan::{FIGHT_SEARCH_FROM, RewardRow, RewardStatus, RoadFight, RunRewards};
+pub use plan::{FIGHT_SEARCH_FROM, RewardOffer, RewardRow, RewardStatus, RoadFight, RunRewards};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -454,7 +454,7 @@ struct LastTime {
 /// session's details has a Save. Closing never creates a session, template or scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
-    Form,
+    Form(Option<Uuid>),
     NewTemplate,
     Note,
     Template,
@@ -463,7 +463,7 @@ pub enum CloseWork {
 
 /// The forms that need a decision even after the note editors flush.
 pub enum CampaignForm {
-    Session,
+    Session(Option<Uuid>),
     Template,
     Scene,
 }
@@ -547,13 +547,23 @@ impl Form {
         self.words() != self.opened.each_ref().map(String::as_str)
     }
 
-    fn close_line(&self) -> String {
-        match self.editing {
+    fn owner(&self) -> Option<Uuid> {
+        self.editing.as_ref().map(|note| note.id)
+    }
+
+    fn label(&self) -> String {
+        self.editing
+            .as_ref()
+            .map_or_else(|| "New session".to_owned(), Note::label)
+    }
+
+    fn close_line(&self, label: &str) -> String {
+        match &self.editing {
             None if !self.title.trim().is_empty() => {
                 format!("The new session “{}” is not made yet.", self.title.trim())
             }
             None => "A new session is not made yet.".to_owned(),
-            Some(_) => "Changes to a session’s details are not saved.".to_owned(),
+            Some(_) => format!("Changes to “{label}” are not saved."),
         }
     }
 }
@@ -663,6 +673,16 @@ impl Suggestion {
     }
 }
 
+fn part_at(parts: &[(String, String)], mut byte: usize) -> Option<(usize, usize)> {
+    for (part, (_, words)) in parts.iter().enumerate() {
+        if byte < words.len() {
+            return Some((part, byte));
+        }
+        byte -= words.len();
+    }
+    None
+}
+
 struct ReadingMarker {
     suggestion: std::sync::Arc<Suggestion>,
     part: usize,
@@ -706,6 +726,7 @@ struct Reading {
     made: Made,
     parts: Vec<(String, String)>,
     full_text: std::sync::Arc<str>,
+    marker_ranges: Vec<std::ops::Range<usize>>,
     part: usize,
     /// A raw transcript that stops early: parts done, and parts in all.
     short_of: Option<(u64, u64)>,
@@ -736,13 +757,20 @@ thread_local! {
 }
 
 impl ShownPart {
+    const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
+
+    /// Convert a position in Find’s full text to the part without its heading or draft warning.
+    fn offset(text: &str, body_len: usize, offset: usize) -> usize {
+        let rest = &text[offset..];
+        let visible = rest.len() - rest.matches(Self::WARNING).count() * Self::WARNING.len();
+        body_len.saturating_sub(visible)
+    }
+
     fn of(reading: &Reading) -> Self {
         #[cfg(test)]
         SHOWN_PARTS_MADE.with(|made| made.set(made.get() + 1));
         let (time, text) = &reading.parts[reading.part];
-        const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
-        let cleaned = text.replace(WARNING, "");
-        let cleaned_len = cleaned.len();
+        let cleaned = text.replace(Self::WARNING, "");
         let heading = format!("## {time}");
         let body = if reading.parts.len() > 1 {
             cleaned
@@ -759,9 +787,7 @@ impl ShownPart {
             .as_ref()
             .filter(|marker| marker.part == reading.part)
             .and_then(|marker| {
-                let prefix = &text[..marker.offset];
-                let start = (marker.offset - prefix.matches(WARNING).count() * WARNING.len())
-                    .checked_sub(cleaned_len - body.len())?;
+                let start = Self::offset(text, body.len(), marker.offset);
                 let words = marker.suggestion.source.marker().reading_words();
                 let after = body.get(start..)?.strip_prefix(&words)?;
                 before = &body[..start];
@@ -1029,6 +1055,7 @@ thread_local! {
 /// A rename's offer to update the links in the notes: what it says, its action, and what it
 /// would write.
 pub struct LinkOffer<T = Vec<(Draft, String)>> {
+    event: String,
     changes: T,
     title: String,
     /// The old names the links say, and how many links would change.
@@ -1176,9 +1203,19 @@ struct TonightLinks {
     groups: PlannedGroups,
 }
 
+fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
+    draft
+        .path
+        .strip_prefix(folder)
+        .unwrap_or(&draft.path)
+        .to_owned()
+}
+
 #[derive(Default)]
 pub struct Sessions {
     draft_editor: splat_content::recovery::Editor,
+    note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
+    template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
     /// `<file> is now a separate session.` and its Undo.
     separation_names: splat_content_ui::file_act::SeparationIndex<PathBuf>,
     separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
@@ -1201,10 +1238,13 @@ pub struct Sessions {
     /// after it is in view above the footer (or a few draws pass), the draws it took, and the
     /// pass it was last drawn in.
     pub(super) row_reveal: Option<(String, u8, u64)>,
-    /// The last link update: its result and Undo, or why it changed no link, with all of its
-    /// state (`kept::LinkUpdate`).
-    link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    deleted_run: design::Results<kept::Page, kept::DeletedRun>,
+    /// One result per event, indexed once per change for the open event's footer.
+    link_updates: design::Results<kept::LinkedEvent, kept::LinkUpdate>,
+    link_positions: design::results::FooterIndex<
+        PathBuf,
+        std::collections::HashMap<String, design::results::Position>,
+    >,
+    pub deleted_run: crate::encounter_run::RunDeletions,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
@@ -1223,8 +1263,8 @@ pub struct Sessions {
     >,
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
-    plan_notice_state: Option<plan::PlanWitness>,
-    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, Option<u64>)>,
+    deletion_folder: Option<kept::Page>,
+    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, design::memo::Revision)>,
     plan_rulings: design::results::FooterIndex<(PathBuf, Option<Uuid>)>,
     /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
@@ -1479,8 +1519,9 @@ pub struct Sessions {
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
-    /// An ended run to go on with (`Continue fight`), by its file.
-    pub wants_continue: Option<PathBuf>,
+    /// Resume and Continue must recheck the displayed file at dispatch.
+    pub wants_resume: Option<crate::encounter_run::RunTarget>,
+    pub wants_continue: Option<crate::encounter_run::RunTarget>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
     /// Where a link in an embedded note goes when opened in Lookup.
@@ -2724,7 +2765,7 @@ impl Sessions {
         // The page's notices and link updates are the old campaign's, of every session folder it
         // had (review A item 3): the switch ends them all, not only the open folder's.
         self.notices = design::Results::new();
-        self.plan_notice_state = None;
+        self.deletion_folder = None;
         self.link_updates = design::Results::new();
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
@@ -2734,7 +2775,7 @@ impl Sessions {
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
-        self.deleted_run = design::Results::new();
+        self.deleted_run = Default::default();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
@@ -3570,6 +3611,7 @@ impl Sessions {
             }
         }
         (count > 0).then_some(LinkOffer {
+            event: event.to_owned(),
             changes: (),
             title,
             old,
@@ -3679,6 +3721,7 @@ impl Sessions {
         // label, never blank), not the event's title, which a rename can leave blank.
         let day = book.shape().days()[at];
         (count > 0).then(|| LinkOffer {
+            event: event.to_owned(),
             changes,
             title: timeline::reference_label(current, day),
             old: renamed
@@ -3692,14 +3735,14 @@ impl Sessions {
 
     /// The DM took the link offer: write the notes, and keep what Undo needs.
     pub fn accept_event_link_offer(&mut self, offer: LinkOffer) {
-        self.update_event_link_notes(offer.changes, offer.title);
+        self.update_event_link_notes(&offer.event, offer.changes, offer.title);
     }
 
-    /// The page's last link update, while it stands.
-    fn link_update(&self) -> Option<&kept::LinkUpdate> {
-        self.link_updates
-            .get(&self.page())
-            .map(|shown| shown.value())
+    fn linked_event(&self, event: &str) -> kept::LinkedEvent {
+        kept::LinkedEvent {
+            page: self.page(),
+            event: event.to_owned(),
+        }
     }
 
     /// `Undo link update`, pressed on the result its ticket names. The result stays, with its
@@ -3713,11 +3756,9 @@ impl Sessions {
     /// `undo_event_link_update`, and the typed refusal it kept on the result, if any.
     fn undo_link_update(&mut self, ticket: &design::results::Ticket) -> Option<LinkUndoRefused> {
         let page = self.page();
-        if self
-            .link_updates
-            .get_by(ticket)
-            .is_none_or(|shown| shown.value().page != page || shown.value().writes().is_none())
-        {
+        if self.link_updates.get_by(ticket).is_none_or(|shown| {
+            shown.value().owner.page != page || shown.value().writes().is_none()
+        }) {
             return None;
         }
         let mut updates = std::mem::take(&mut self.link_updates);
@@ -3753,13 +3794,30 @@ impl Sessions {
         refused
     }
 
+    fn shown_link_update(
+        &self,
+        event: &str,
+    ) -> Option<design::results::Shown<'_, kept::LinkUpdate>> {
+        let root = self.page().root;
+        let positions = self
+            .link_positions
+            .get(self.link_updates.revision(), root.clone(), || {
+                self.link_updates
+                    .positions(&root)
+                    .map(|(at, shown)| (shown.value().owner.event.clone(), at))
+                    .collect()
+            });
+        self.link_updates.at_position(*positions.get(event)?)
+    }
+
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
     pub fn event_link_line<'f, A: 'static>(
         &self,
+        event: &str,
         frame: &'f PaneFrame,
         undo: A,
     ) -> Option<design::outcome::KeptLine<'f, A>> {
-        let shown = self.link_updates.get(&self.page())?;
+        let shown = self.shown_link_update(event)?;
         shown.value().writes()?;
         Some(shown.outcome(frame, |update| {
             Said::new(crate::sentence!("Links now say “{}”.", update.title))
@@ -3769,20 +3827,22 @@ impl Sessions {
     }
 
     /// Why the last link update did not finish.
-    pub fn event_link_problem(&self) -> Option<&str> {
-        self.link_update().and_then(kept::LinkUpdate::problem)
+    pub fn event_link_problem(&self, event: &str) -> Option<&str> {
+        self.shown_link_update(event)?.value().problem()
     }
 
-    /// Write the links of `changes`, which now say `title`, and keep the update's result, with
-    /// its Undo, or why it changed no link. A new update ends the last one's result: its
-    /// warning, its Undo and its hold.
-    fn update_event_link_notes(&mut self, changes: Vec<(Draft, String)>, title: String) {
-        self.link_updates.owner_changed(&self.page());
+    /// A blocked update also belongs to the event whose links the DM chose.
+    fn update_event_link_notes(
+        &mut self,
+        event: &str,
+        changes: Vec<(Draft, String)>,
+        title: String,
+    ) {
         let Some(state) = self.write_event_links(changes) else {
             return;
         };
         self.link_updates.record(kept::LinkUpdate {
-            page: self.page(),
+            owner: self.linked_event(event),
             title,
             state,
         });
@@ -4297,7 +4357,7 @@ impl Sessions {
             && let Some(at) = self
                 .other_forms
                 .iter()
-                .position(|form| form.editing.as_ref().map(|note| note.id) == session)
+                .position(|form| form.owner() == session)
         {
             self.form = Some(self.parked_forms_mut().swap_remove(at));
         }
@@ -4401,8 +4461,9 @@ impl Sessions {
                 {
                     self.select(Some(note.id));
                 }
+                let owner = form.owner();
                 self.form = Some(form);
-                self.keep_editing(CloseWork::Form);
+                self.keep_editing(CloseWork::Form(owner));
             }
         }
         // Restore the files last so opening a form cannot flush either file.
@@ -4447,14 +4508,10 @@ impl Sessions {
             .selected
             .zip(self.draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        note_copy.changes(drafts, note.is_some(), || {
-            note.map(|(id, draft)| {
-                (
-                    id,
-                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
-                    draft.backup(),
-                )
-            })
+        let key =
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
+        self.note_copy.capture(note_copy, drafts, key, || {
+            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
         });
     }
 
@@ -4483,14 +4540,15 @@ impl Sessions {
             .as_ref()
             .zip(self.template_draft.as_ref())
             .filter(|(_, draft)| draft.unsaved());
-        template_copy.changes(drafts, template.is_some(), || {
-            template.map(|(name, draft)| {
-                (
-                    name,
-                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
-                    draft.backup(),
-                )
-            })
+        let key = template.map(|(name, draft)| {
+            (
+                name.clone(),
+                relative_path(draft, folder),
+                draft.backup_revision(),
+            )
+        });
+        self.template_copy.capture(template_copy, drafts, key, || {
+            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
         });
     }
 
@@ -4511,12 +4569,42 @@ impl Sessions {
     pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
         let forms = self.unsent_forms();
         [
-            forms.session.map(|_| CampaignForm::Session),
+            forms
+                .session
+                .map(|form| CampaignForm::Session(form.owner())),
             forms.template.map(|_| CampaignForm::Template),
             self.scene_drafts.line().map(|_| CampaignForm::Scene),
         ]
         .into_iter()
         .flatten()
+    }
+
+    /// Resolve names only for an open menu or the close prompt. A second
+    /// note can have the same number and title after a sync.
+    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
+        let forms = self
+            .unsent_forms()
+            .session
+            .into_iter()
+            .chain(&self.other_forms);
+        let mut counts = std::collections::HashMap::new();
+        for note in forms.clone().filter_map(|form| form.editing.as_ref()) {
+            *counts.entry(note.label()).or_insert(0) += 1;
+        }
+        forms.map(move |form| {
+            let mut label = form.label();
+            if let Some(note) = &form.editing
+                && counts[&label] > 1
+            {
+                label.push_str(&format!(" · {}", note.link()));
+            }
+            (form, label)
+        })
+    }
+
+    pub fn form_drafts(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
+        self.named_forms()
+            .map(|(form, label)| (form.owner(), label))
     }
 
     fn has_unsent_forms(&self) -> bool {
@@ -4543,13 +4631,10 @@ impl Sessions {
     pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
         let mut items = Vec::new();
         let forms = self.unsent_forms();
-        if let Some(form) = forms.session {
-            items.push((form.close_line(), CloseWork::Form, None));
-        }
         items.extend(
-            self.other_forms
-                .iter()
-                .map(|form| (form.close_line(), CloseWork::Form, None)),
+            self.named_forms().map(|(form, label)| {
+                (form.close_line(&label), CloseWork::Form(form.owner()), None)
+            }),
         );
         if forms.template.is_some() {
             items.push((
@@ -4599,10 +4684,12 @@ impl Sessions {
 
     pub fn can_save_on_close(&self, item: CloseWork) -> bool {
         match item {
-            CloseWork::Form => {
+            CloseWork::Form(owner) => {
                 self.other_forms.is_empty()
                     && self.form.as_ref().is_some_and(|form| {
-                        form.editing.is_some() && form.check(&self.templates).is_ok()
+                        owner.is_some()
+                            && form.owner() == owner
+                            && form.check(&self.templates).is_ok()
                     })
             }
             CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
@@ -4622,7 +4709,7 @@ impl Sessions {
             return false;
         }
         if save_details {
-            if !self.can_save_on_close(CloseWork::Form) {
+            if !self.can_save_on_close(CloseWork::Form(self.selected)) {
                 return false;
             }
             self.gv_form_create();
@@ -4644,38 +4731,47 @@ impl Sessions {
                     self.new_template = None;
                 }
             }
-            CloseWork::Form | CloseWork::Scene | CloseWork::Note => {
+            CloseWork::Form(owner) => {
+                if self.form.as_ref().is_none_or(|form| form.owner() != owner) {
+                    if !self.other_forms.iter().any(|form| form.owner() == owner) {
+                        return;
+                    }
+                    if let Some(id) = owner {
+                        self.select(Some(id));
+                        if self.selected != owner {
+                            return;
+                        }
+                    }
+                    self.leave_form();
+                    self.resume_form(owner);
+                }
                 self.view = View::Notes;
-                if matches!(item, CloseWork::Form) {
-                    if self.unsent_forms().session.is_none()
-                        && let Some(form) = self.parked_forms_mut().pop()
-                    {
-                        if let Some(note) = &form.editing {
-                            self.select(Some(note.id));
-                        }
-                        self.form = Some(form);
-                    }
-                    self.focus_form = Some(gpui_facade::FormField::Title);
+                self.focus_form = Some(if self.gv_date_only() && self.gv_editing_details() {
+                    gpui_facade::FormField::Date
                 } else {
-                    if self.unsent_forms().session.is_none() {
-                        self.form = None;
+                    gpui_facade::FormField::Title
+                });
+            }
+            CloseWork::Scene | CloseWork::Note => {
+                self.view = View::Notes;
+                if self.unsent_forms().session.is_none() {
+                    self.form = None;
+                }
+                if matches!(item, CloseWork::Scene) {
+                    if self.scene_drafts.line().is_none()
+                        && let Some(id) = self
+                            .notes
+                            .iter()
+                            .map(|note| note.id)
+                            .find(|id| self.scene_drafts.has_parked(*id))
+                    {
+                        self.select(Some(id));
                     }
-                    if matches!(item, CloseWork::Scene) {
-                        if self.scene_drafts.line().is_none()
-                            && let Some(id) = self
-                                .notes
-                                .iter()
-                                .map(|note| note.id)
-                                .find(|id| self.scene_drafts.has_parked(*id))
-                        {
-                            self.select(Some(id));
-                        }
-                        self.agenda = Agenda::Open;
-                        self.scenes.focus_now = true;
-                    } else {
-                        self.gv_cancel_note_jump();
-                        self.refocus_note = true;
-                    }
+                    self.agenda = Agenda::Open;
+                    self.scenes.focus_now = true;
+                } else {
+                    self.gv_cancel_note_jump();
+                    self.refocus_note = true;
                 }
             }
         }
@@ -4683,7 +4779,9 @@ impl Sessions {
 
     /// The session form, while its words changed since it opened.
     pub fn form_not_saved(&self) -> Option<String> {
-        self.unsent_forms().session.map(Form::close_line)
+        self.unsent_forms()
+            .session
+            .map(|form| form.close_line(&form.label()))
     }
 
     pub fn edited_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {
@@ -4856,6 +4954,10 @@ impl Sessions {
             let current = live.recorder.path();
             current == path || !current.is_file()
         })
+    }
+
+    pub fn can_open_audio(&self, path: &Path) -> bool {
+        !self.recorder_may_write(path) && path.is_file()
     }
 
     fn require_idle_recording(&mut self, path: &Path) -> bool {
@@ -5836,16 +5938,7 @@ impl Sessions {
             } else {
                 format!("Timeline · {summary}")
             },
-            text: [
-                event.place.as_str(),
-                event.result.as_str(),
-                event.notes.as_str(),
-            ]
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-            .into(),
+            text: timeline::page::written_text(event, None).0.into(),
             place: WrittenIn::Event(event.id.clone()),
         }
     }
@@ -5988,26 +6081,20 @@ impl Sessions {
                 ),
             },
         };
-        let (body, offset) =
-            timeline::markers_for_reading_at(body_of(&text), suggestion.as_ref().map(|s| s.nth));
+        let (body, marker_ranges) = timeline::markers_for_reading_with_ranges(body_of(&text));
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", path.display()));
         }
         let summary = (made == Made::Summary && error.is_none())
             .then(|| crate::sessions::nested_in_note(body.trim()));
         let parts = parts_of(&body);
-        let marker = suggestion.zip(offset).and_then(|(suggestion, mut offset)| {
-            for (part, (_, words)) in parts.iter().enumerate() {
-                if offset < words.len() {
-                    return Some(ReadingMarker {
-                        suggestion,
-                        part,
-                        offset,
-                    });
-                }
-                offset -= words.len();
-            }
-            None
+        let marker = suggestion.and_then(|suggestion| {
+            let (part, offset) = part_at(&parts, marker_ranges.get(suggestion.nth)?.start)?;
+            Some(ReadingMarker {
+                suggestion,
+                part,
+                offset,
+            })
         });
         self.clear_success();
         let part = marker.as_ref().map_or(0, |marker| marker.part);
@@ -6023,6 +6110,7 @@ impl Sessions {
             made,
             parts,
             full_text: body.into(),
+            marker_ranges,
             part,
             short_of: matches!(made, Made::Transcript)
                 .then(|| processing::transcript_short_of(&recording.path))
@@ -7311,6 +7399,10 @@ impl Sessions {
         .expect("the note");
     }
 
+    pub fn simulated_recording_input(&self) -> Option<&str> {
+        self.live.as_ref()?.recorder.simulated_input.as_deref()
+    }
+
     pub fn simulate_recorder_health(&mut self, health: Health) {
         if let Some(live) = &mut self.live {
             live.recorder.simulate_health(health);
@@ -7421,6 +7513,68 @@ mod tests {
             assert_eq!(list_recordings(dir.path(), session).len(), 2);
             assert!(list_recordings(dir.path(), other).is_empty());
         }
+    }
+
+    #[test]
+    fn a_stalled_recorder_keeps_its_file_until_a_replacement_is_ready() {
+        use super::gpui_facade::{BannerAct, RecordingAct};
+        let ctx = StateContext::new();
+        let mut settings = ProcessingSettings::default();
+        settings.poll(&ctx);
+        settings.simulate_input("table.mic");
+        let dir = tempfile::tempdir().unwrap();
+        let session = Uuid::new_v4();
+        let mut sessions = Sessions {
+            folder: Some(dir.path().to_owned()),
+            selected: Some(session),
+            ..Sessions::default()
+        };
+        let mut book = Book::default();
+        sessions.start_recording(&settings, session).unwrap();
+        sessions.simulate_recorder_health(Health::Stalled);
+        let private = sessions.live.as_ref().unwrap().recorder.path().to_owned();
+        settings.look_again();
+        for phase in ["refreshing", "unplugged"] {
+            let row = sessions.gv_recording_rows(&settings, &book).remove(0);
+            assert_eq!(
+                row.actions.iter().map(|a| a.words).collect::<Vec<_>>(),
+                ["Choose an input"],
+                "row recovery while {phase}"
+            );
+            let banner = sessions.gv_banner(&settings).unwrap();
+            assert_eq!(
+                banner.messages[0]
+                    .choices
+                    .iter()
+                    .map(|a| a.words.as_str())
+                    .collect::<Vec<_>>(),
+                ["Choose an input", "Open in Session", "Stop recording"],
+                "banner recovery while {phase}"
+            );
+            sessions.gv_recording_act(
+                &private,
+                RecordingAct::RecordAgain,
+                &settings,
+                &mut book,
+                &ctx,
+            );
+            assert!(
+                private.exists(),
+                "a stale row press keeps the recorder while {phase}"
+            );
+            sessions.gv_banner_act(BannerAct::StalledRecord, &ctx, &settings, &book);
+            assert!(
+                private.exists(),
+                "a stale banner press keeps the recorder while {phase}"
+            );
+            settings.poll(&ctx);
+            settings.simulate_input("unplugged.mic");
+        }
+        sessions.gv_banner_act(BannerAct::StalledStop, &ctx, &settings, &book);
+        assert!(
+            !sessions.recording(),
+            "Stop remains available without a replacement"
+        );
     }
 
     #[cfg(unix)]
@@ -8467,6 +8621,14 @@ mod tests {
     }
 
     impl Sessions {
+        // Single-event fixtures use the most recent update in this folder.
+        fn link_update(&self) -> Option<&kept::LinkUpdate> {
+            self.link_updates
+                .newest_first(self.folder.as_deref().unwrap_or_else(|| Path::new("")))
+                .next()
+                .map(|shown| shown.value())
+        }
+
         /// Tests: how many notes the page's link update would put back (`None`: no Undo).
         fn link_writes(&self) -> Option<usize> {
             let update = self.link_update()?;
@@ -8476,7 +8638,7 @@ mod tests {
         /// Tests: the Undo of the page's link update, pressed on its line, and the typed
         /// refusal it kept on the result.
         fn undo_links(&mut self) -> Option<LinkUndoRefused> {
-            let line = self.link_updates.get(&self.page())?;
+            let line = self.link_updates.get(&self.link_update()?.owner)?;
             let ticket = line.ticket_for_caller_test();
             self.undo_link_update(&ticket)
         }
@@ -8518,17 +8680,57 @@ mod tests {
         };
         let draft = Draft::open(&note.path, note.id).unwrap();
         let updated = updated_event_links(&draft.body, &book).0;
-        sessions.update_event_link_notes(vec![(draft, updated)], "Rest at the mill".into());
-        book.add(Kind::Day, None);
+        sessions.update_event_link_notes(&id, vec![(draft, updated)], "Rest at the mill".into());
+        let day = book.add(Kind::Day, None);
+        let second = create_note(
+            dir.path(),
+            &NewNote {
+                number: 2,
+                title: "",
+                date: "2026-11-04",
+                campaign: "Test",
+                template: &format!("[[Timeline#^{day}|Day 1]]"),
+            },
+        )
+        .unwrap();
+        let update_day = || {
+            let draft = Draft::open(&second.path, second.id).unwrap();
+            let next = draft.body.as_str().replace("|Day 1]]", "|Day 2]]");
+            vec![(draft, next)]
+        };
+        let stale = update_day();
+        let mut outside = fs::read_to_string(&second.path).unwrap();
+        outside.push_str("An outside edit.\n");
+        fs::write(&second.path, &outside).unwrap();
+        sessions.update_event_link_notes(&day, stale, "Day 2".into());
+        let frame = design::outcome::PaneFrame::new();
+        assert!(
+            sessions.event_link_line(&id, &frame, ()).is_some(),
+            "a refusal on Day keeps the rest’s Undo"
+        );
+        assert!(
+            sessions.event_link_problem(&day).is_some(),
+            "Day keeps its refusal"
+        );
+        sessions.update_event_link_notes(&day, update_day(), "Day 2".into());
         super::NOTE_READS.set(0);
         for _ in 0..5 {
             let frame = design::outcome::PaneFrame::new();
-            let _line = sessions.event_link_line(&frame, ());
-            let _problem = sessions.event_link_problem();
+            let _line = sessions.event_link_line(&id, &frame, ());
+            let _problem = sessions.event_link_problem(&id);
             let _offer = sessions.shown_link_offer(&book, &id);
         }
         let draws = super::NOTE_READS.get();
-        sessions.undo_links();
+        let ticket = sessions
+            .shown_link_update(&id)
+            .expect("a second write keeps the rest’s Undo")
+            .ticket_for_caller_test();
+        sessions.undo_event_link_update(ticket);
+        assert_eq!(
+            fs::read_to_string(&second.path).unwrap(),
+            outside.replace("|Day 1]]", "|Day 2]]"),
+            "Undo of the rest leaves Day updated"
+        );
         assert_eq!(
             (
                 draws,
@@ -8588,7 +8790,7 @@ mod tests {
             .collect();
         let title = || "Rest at the mill".to_owned();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         assert_eq!(sessions.link_writes(), Some(2));
         for note in &notes {
             let saved = fs::read_to_string(&note.path).unwrap();
@@ -8607,7 +8809,7 @@ mod tests {
             fs::read_to_string(&notes[0].path).unwrap()
         );
         fs::write(&notes[0].path, &outside).unwrap();
-        sessions.update_event_link_notes(vec![(draft, updated)], title());
+        sessions.update_event_link_notes(&id, vec![(draft, updated)], title());
         assert_eq!(fs::read_to_string(&notes[0].path).unwrap(), outside);
         assert_eq!(sessions.link_writes(), None);
         // Review of PR 255, item 4: a blocked second target stops the whole update. First the
@@ -8628,12 +8830,12 @@ mod tests {
         // The first write was published even if its folder could not be
         // confirmed. Keep the warning and the exact Undo for every publication.
         splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.update_event_link_notes(prepare(), title());
+        sessions.update_event_link_notes(&id, prepare(), title());
         splat_campaign::file_batch::fail_folder_sync(false);
         let receipt = (
             sessions.link_writes(),
             sessions
-                .event_link_problem()
+                .event_link_problem(&id)
                 .is_some_and(|why| why.contains("did not confirm")),
         );
         sessions.undo_links();
@@ -8649,7 +8851,7 @@ mod tests {
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
@@ -8666,7 +8868,7 @@ mod tests {
         );
         fs::write(&notes[1].path, &outside).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         assert_eq!(fs::read(&notes[0].path).unwrap(), original[0]);
         assert_eq!(fs::read_to_string(&notes[1].path).unwrap(), outside);
         assert!(blocked(&sessions));
@@ -8711,14 +8913,17 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         let a_written = fs::read_to_string(&note_a).unwrap();
         assert!(a_written.contains("|Rest at the mill]]"));
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
-        let problem = sessions.event_link_problem().unwrap_or_default().to_owned();
+        let problem = sessions
+            .event_link_problem(&id)
+            .unwrap_or_default()
+            .to_owned();
         let a_name = note_a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(problem.contains(&a_name), "{problem}");
         // (d) While that result is held, with the notes listed, a frame away from Timeline
@@ -8726,8 +8931,8 @@ mod tests {
         sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         super::NOTE_READS.with(|reads| reads.set(0));
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
@@ -8770,7 +8975,7 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         let left = temporary_files();
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -8785,18 +8990,18 @@ mod tests {
         // Re-check 3: the retry writes B. The old "only A" warning ends, and Undo now puts back
         // only B; A keeps its links.
         let a_linked = fs::read(&note_a).unwrap();
-        sessions.update_event_link_notes(vec![open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_b)], title());
         assert!(
-            sessions.event_link_problem().is_none(),
+            sessions.event_link_problem(&id).is_none(),
             "{:?}",
-            sessions.event_link_problem()
+            sessions.event_link_problem(&id)
         );
         assert!(
             fs::read_to_string(&note_b)
                 .unwrap()
                 .contains("|Rest at the mill]]")
         );
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         assert_eq!(sessions.undo_links(), None);
         assert_eq!(fs::read(&note_b).unwrap(), original[1]);
@@ -8822,9 +9027,9 @@ mod tests {
         };
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
         sessions.accept_event_link_offer(offer);
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(2));
-        let owner = sessions.page();
+        let owner = sessions.linked_event(&id);
         let result = sessions.link_updates.get(&owner).unwrap();
         let ticket = result.ticket_for_caller_test();
         let stale_ticket = result.ticket_for_caller_test();
@@ -8837,7 +9042,7 @@ mod tests {
             .link_updates
             .get(&owner)
             .and_then(|shown| shown.refusal().cloned());
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(left, Vec::<String>::new());
         assert_eq!(fs::read(&note_a).unwrap(), original[0], "A is put back");
@@ -8911,7 +9116,7 @@ mod tests {
         fs::write(&note_a, &original[0]).unwrap();
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         assert_eq!(sessions.link_writes(), Some(2));
         sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());
@@ -9571,6 +9776,46 @@ mod tests {
         assert!(
             !drafts.is_open(draft_key::SESSION_NOTE) && !drafts.is_open(draft_key::TEMPLATE_BODY)
         );
+        // One capture for each changed draft, even when both editors are open.
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.select_template("Mine");
+        sessions.gv_note_set("At the inn");
+        let template = sessions.template_draft.as_mut().unwrap();
+        template.body.own_words("My template", None);
+        template.edited();
+        let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut drafts);
+        let counts = |copies: &splat_content::recovery::Drafts| {
+            [DraftKind::SESSION_NOTE, DraftKind::TEMPLATE_BODY].map(|kind| copies.encodings(kind))
+        };
+        for _ in 0..2 {
+            drafts.finish();
+            sessions.recover(&mut drafts);
+        }
+        assert_eq!(counts(&drafts), [1, 1], "idle note and template");
+        let draft = sessions.draft.as_mut().unwrap();
+        let header = format!("{}\n", draft.header());
+        draft.propose_header(header);
+        sessions.recover(&mut drafts);
+        assert_eq!(counts(&drafts), [2, 1], "only the changed header");
+        let template = sessions.template_draft.as_mut().unwrap();
+        template.body.own_words("Changed template", None);
+        sessions.recover(&mut drafts);
+        assert_eq!(
+            counts(&drafts),
+            [2, 2],
+            "only the new template body revision"
+        );
+        let draft = sessions.draft.as_mut().unwrap();
+        let other = outside.replace(
+            &draft.owner().unwrap().to_string(),
+            &Uuid::new_v4().to_string(),
+        );
+        fs::write(&draft.path, other).unwrap();
+        drop(draft.meet_file());
+        sessions.recover(&mut drafts);
+        assert_eq!(counts(&drafts), [3, 2], "only the displaced baseline");
     }
 
     #[cfg(unix)]

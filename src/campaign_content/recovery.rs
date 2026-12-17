@@ -1,8 +1,10 @@
 //! Local drafts for the three independent parts of Campaign → Packages. A background review
 //! can belong to the open campaign before the page has loaded that campaign, or vice versa.
 use super::{CampaignContent, CampaignDocument, PackageSelection, Repair, Selection, note_path};
+use crate::content_workspace::{Catalogue, WorkingChoices};
 use splat_content::recovery::Drafts;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use splat_content::recovery::Kind;
@@ -16,55 +18,73 @@ type Choices = (
 );
 type Repairs = BTreeMap<String, (String, String)>;
 
-/// A package can contain a hundred thousand individual choices. Any mutation, including
-/// Save or Undo, invalidates the checkpoint. Polls in between skip the whole list.
+/// The file holds the saved baseline. Bulk operations replace the working
+/// list. An entry tick only changes the sparse overlay.
 pub(super) struct Document {
-    value: CampaignDocument,
+    file: CampaignDocument,
+    pub(super) choices: WorkingChoices,
     checkpointed: bool,
-    changed: std::cell::Cell<Option<bool>>,
+    bulk_changed: bool,
     pub(super) recount: bool,
 }
 
 impl Document {
-    pub(super) fn new(value: CampaignDocument) -> Self {
+    pub(super) fn new(file: CampaignDocument, catalogue: &Catalogue) -> Self {
+        let choices = WorkingChoices::new(file.selections.clone(), catalogue);
         Self {
-            value,
+            file,
+            choices,
             checkpointed: false,
-            changed: std::cell::Cell::new(None),
+            bulk_changed: false,
             recount: true,
         }
     }
 
-    /// Compare large explicit selections once per edit. Every mutation, including Save,
-    /// goes through DerefMut and invalidates this answer.
-    pub(super) fn changed(&self, saved: &[PackageSelection]) -> bool {
-        if let Some(changed) = self.changed.get() {
-            return changed;
+    pub(super) fn changed(&self) -> bool {
+        self.bulk_changed || self.choices.edited()
+    }
+
+    pub(super) fn ordered(&self) -> Vec<PackageSelection> {
+        self.choices.ordered()
+    }
+
+    pub(super) fn replace(&mut self, catalogue: &Catalogue, choices: Vec<PackageSelection>) {
+        self.bulk_changed = choices != self.file.selections;
+        self.choices = WorkingChoices::new(choices, catalogue);
+        self.checkpointed = false;
+        self.recount = true;
+    }
+
+    pub(super) fn tick(&mut self, module: Uuid, name: &str, id: Uuid, checked: bool) {
+        self.choices.tick(module, name, id, checked);
+        self.checkpointed = false;
+    }
+
+    pub(super) fn save(
+        &mut self,
+        catalogue: &Catalogue,
+        choices: Vec<PackageSelection>,
+    ) -> Result<(), String> {
+        let before = std::mem::replace(&mut self.file.selections, choices);
+        if let Err(error) = self.file.save() {
+            self.file.selections = before;
+            return Err(error);
         }
-        let changed = self.value.selections != saved;
-        self.changed.set(Some(changed));
-        changed
+        self.replace(catalogue, self.file.selections.clone());
+        Ok(())
     }
 
     #[cfg(test)]
-    pub(super) fn into_inner(self) -> CampaignDocument {
-        self.value
+    pub(super) fn into_inner(mut self) -> CampaignDocument {
+        self.file.selections = self.ordered();
+        self.file
     }
 }
 
 impl std::ops::Deref for Document {
     type Target = CampaignDocument;
     fn deref(&self) -> &CampaignDocument {
-        &self.value
-    }
-}
-
-impl std::ops::DerefMut for Document {
-    fn deref_mut(&mut self) -> &mut CampaignDocument {
-        self.checkpointed = false;
-        self.changed.set(None);
-        self.recount = true;
-        &mut self.value
+        &self.file
     }
 }
 
@@ -82,7 +102,14 @@ impl CampaignContent {
                 }
             }
             let declined = &self.reconcile.declined;
-            review.changes(drafts, !declined.is_empty(), || declined);
+            if review.can_write(drafts) {
+                if review.is_open(drafts) && self.review_checkpoint == *declined {
+                    review.unchanged(drafts);
+                } else {
+                    review.changes(drafts, !declined.is_empty(), || declined);
+                    self.review_checkpoint.clone_from(declined);
+                }
+            }
         }
 
         let Some(active) = self.active.as_ref().filter(|c| c.id == id) else {
@@ -102,23 +129,29 @@ impl CampaignContent {
             let (selection, selection_work) =
                 drafts.claim::<Choices>(&self.draft_editor, Kind::PACKAGE_CHOICES);
             if let Some((before, choices, disabled)) = selection_work {
-                snapshot.conflicting_choices = (before != self.saved_selections
-                    && choices != self.saved_selections)
-                    .then_some(before);
-                snapshot.document.selections = choices;
-                self.disabled_selections = disabled;
+                snapshot.conflicting_choices = (before != *self.saved_selections
+                    && choices != *self.saved_selections)
+                    .then(|| Arc::new(before));
+                snapshot.document.replace(&snapshot.catalogue, choices);
+                self.disabled_selections = Arc::new(disabled);
             }
-            if snapshot.document.checkpointed {
-                selection.unchanged(drafts);
-            } else {
-                let selected = &snapshot.document.selections;
-                let before = snapshot
-                    .conflicting_choices
-                    .as_ref()
-                    .unwrap_or(&self.saved_selections);
-                selection.changes(drafts, *selected != self.saved_selections, || {
-                    (before, selected, &self.disabled_selections)
-                });
+            if selection.can_write(drafts) {
+                if snapshot.document.checkpointed && selection.is_open(drafts) {
+                    selection.unchanged(drafts);
+                } else if snapshot.document.changed() {
+                    let choices = snapshot.document.choices.clone();
+                    let before = snapshot
+                        .conflicting_choices
+                        .as_ref()
+                        .unwrap_or(&self.saved_selections)
+                        .clone();
+                    let disabled = self.disabled_selections.clone();
+                    selection.defer(drafts, move || {
+                        (before.clone(), choices.ordered(), disabled.clone())
+                    });
+                } else {
+                    selection.resolved(drafts);
+                }
                 snapshot.document.checkpointed = true;
             }
         }
@@ -154,12 +187,20 @@ impl CampaignContent {
                 self.repairs.push(repair);
             }
         }
-        let repairs: BTreeMap<_, _> = self
-            .repairs
-            .iter()
-            .filter(|r| r.dirty())
-            .map(|r| (&r.path, (r.baseline.as_str(), r.draft.as_str())))
-            .collect();
-        editing.changes(drafts, !repairs.is_empty(), || repairs);
+        if !editing.can_write(drafts) {
+            return;
+        }
+        let dirty = || self.repairs.iter().filter(|repair| repair.dirty());
+        let keys = || dirty().map(|repair| repair.draft.key());
+        if editing.is_open(drafts) && keys().eq(self.repair_checkpoint.iter().copied()) {
+            editing.unchanged(drafts);
+        } else {
+            self.repair_checkpoint = keys().collect();
+            editing.changes(drafts, !self.repair_checkpoint.is_empty(), || {
+                dirty()
+                    .map(|r| (&r.path, (r.baseline.as_str(), r.draft.as_str())))
+                    .collect::<BTreeMap<_, _>>()
+            });
+        }
     }
 }

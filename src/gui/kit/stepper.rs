@@ -102,6 +102,7 @@ impl Entry {
         words: &str,
         range: (i64, i64),
         commit: &Commit,
+        shown: Shown,
     ) -> Option<Result<i64, String>> {
         self.words = Words::Typed(words.to_owned());
         let number = self.current(range);
@@ -112,16 +113,18 @@ impl Entry {
                 self.accepted = next;
                 Some(Ok(next))
             }
-            Commit::Review { .. } => Some(match number {
-                Some(next) => {
-                    self.accepted = next;
-                    Ok(next)
-                }
-                None => {
-                    self.words = Words::Rejected(words.to_owned());
-                    Err(words.to_owned())
-                }
-            }),
+            Commit::Review { .. } => {
+                Some(match number.filter(|n| shown != Shown::Change || *n != 0) {
+                    Some(next) => {
+                        self.accepted = next;
+                        Ok(next)
+                    }
+                    None => {
+                        self.words = Words::Rejected(words.to_owned());
+                        Err(words.to_owned())
+                    }
+                })
+            }
         }
     }
 
@@ -183,6 +186,7 @@ pub struct Stepper {
     blocked: Option<SharedString>,
     shown: Shown,
     feedback: Feedback,
+    on_escape: Option<super::OnAct>,
     /// How far − and + move it; a typed number is taken as typed.
     step: i64,
 }
@@ -205,6 +209,7 @@ impl Stepper {
             blocked: None,
             shown: Shown::Plain,
             feedback: Feedback::Below,
+            on_escape: None,
             step: 1,
         }
     }
@@ -235,6 +240,12 @@ impl Stepper {
         /// A reason the whole field is locked takes precedence over a limit.
         blocked(reason),
     }
+
+    event_handler!(
+        /// Let the form handle Escape. No value is supplied when the draft has
+        /// no accepted number to restore.
+        on_escape()
+    );
 
     /// A typed number becomes the value only on Enter or when the well loses the keyboard, so
     /// the words typed in between are one change (a running fight's command, its Log line and
@@ -402,8 +413,12 @@ impl RenderOnce for Bound {
         let locked = field.blocked.is_some();
         let commit = Rc::new(commit);
         let warning = current.is_none().then(|| {
-            if parse(&words).is_none() {
-                return SharedString::from("Enter a whole number.");
+            match parse(&words) {
+                None => return SharedString::from("Enter a whole number."),
+                Some(0) if shown == Shown::Change => {
+                    return SharedString::from("Enter a change other than zero.");
+                }
+                _ => {}
             }
             SharedString::from(format!(
                 "Enter {} to {}.",
@@ -520,8 +535,8 @@ impl RenderOnce for Bound {
                             if locked {
                                 return;
                             }
-                            let edit =
-                                entry.update(cx, |entry, _| entry.edit(words, range, &commit));
+                            let edit = entry
+                                .update(cx, |entry, _| entry.edit(words, range, &commit, shown));
                             match (&*commit, edit) {
                                 (Commit::Review { report, .. }, Some(result)) => {
                                     report(&result, window, cx)
@@ -542,7 +557,9 @@ impl RenderOnce for Bound {
                     .on_escape({
                         let entry = entry.clone();
                         move |window, cx| {
-                            if !locked
+                            if let Some(escape) = &field.on_escape {
+                                escape(window, cx);
+                            } else if !locked
                                 && matches!(entry.read(cx).words, Words::Rejected(_))
                                 && let Commit::Review { report, .. } = &*commit
                             {
@@ -628,7 +645,7 @@ mod tests {
         assert_eq!(Shown::Plain.steps(7, 1, 1, (0, 4)), 7);
         let delayed = Commit::OnLeave(Rc::new(|_, _, _| {}));
         let mut entry = Entry::new(7);
-        assert_eq!(entry.edit("6", (0, 4), &delayed), None);
+        assert_eq!(entry.edit("6", (0, 4), &delayed, Shown::Plain), None);
         assert_eq!(entry.current((0, 4)), None);
         assert_eq!(entry.settle((0, 4)), None);
         assert_eq!(entry.accepted, 7);
@@ -636,17 +653,17 @@ mod tests {
         // No redraw between presses. The last drawn value stays at 6.
         let mut entry = Entry::new(6);
         let live = Commit::Immediate(Rc::new(|_, _, _| {}));
-        assert_eq!(entry.edit("10", (0, 12), &live), Some(Ok(10)));
-        assert_eq!(entry.edit("6", (0, 12), &live), Some(Ok(6)));
+        assert_eq!(entry.edit("10", (0, 12), &live, Shown::Plain), Some(Ok(10)));
+        assert_eq!(entry.edit("6", (0, 12), &live, Shown::Plain), Some(Ok(6)));
 
         let mut entry = Entry::new(6);
-        assert_eq!(entry.edit("10", (0, 12), &delayed), None);
+        assert_eq!(entry.edit("10", (0, 12), &delayed, Shown::Plain), None);
         assert_eq!(entry.settle((0, 12)), Some(10));
         assert_eq!(entry.settle((0, 12)), None);
         assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(11));
 
         let mut entry = Entry::new(6);
-        let _ = entry.edit("10", (0, 12), &delayed);
+        let _ = entry.edit("10", (0, 12), &delayed, Shown::Plain);
         assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(11));
         assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), Some(12));
         assert_eq!(entry.step(Shown::Plain, 1, 1, (0, 12)), None);
@@ -658,8 +675,11 @@ mod tests {
             report: Rc::new(|_, _, _| {}),
         };
         let mut entry = Entry::new(6);
-        assert_eq!(entry.edit("99", (0, 12), &review), Some(Err("99".into())));
+        assert_eq!(
+            entry.edit("99", (0, 12), &review, Shown::Plain),
+            Some(Err("99".into()))
+        );
         assert_eq!(entry.step(Shown::Plain, 1, -1, (0, 12)), None);
-        assert_eq!(entry.edit("6", (0, 12), &review), Some(Ok(6)));
+        assert_eq!(entry.edit("6", (0, 12), &review, Shown::Plain), Some(Ok(6)));
     }
 }

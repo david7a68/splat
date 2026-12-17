@@ -22,6 +22,7 @@ use crate::{
 };
 use kept::{KeptKind, LibraryKept};
 use presentation::Section;
+pub use recovery::WaitingSource;
 use splat::content::{self, Entry, creature_filter::Filter};
 pub use splat_content_ui::library::*;
 use std::{
@@ -311,6 +312,10 @@ enum PendingEntry {
     Read {
         campaign: Option<Uuid>,
         file: crate::lookup::EntryFile,
+        find: Option<(
+            splat::content::SharedText,
+            crate::lookup::panel_view::ReaderMatch,
+        )>,
     },
     Edit(Uuid),
 }
@@ -399,6 +404,7 @@ pub struct Library {
     /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
     pub open_elsewhere: Option<model::OpenElsewhere>,
     pending_entry: Option<PendingEntry>,
+    lookup_match: Option<(FileId, crate::lookup::panel_view::ReaderMatch)>,
     pending_repair: Option<PathBuf>,
     /// A missing link that Campaign's repair opened this file for. Edit Markdown names it at its
     /// line while the draft still holds it; it ends when another note opens or a Save writes.
@@ -426,7 +432,7 @@ pub struct Library {
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
     peek: Option<Peek>,
-    link_choices: Vec<Uuid>,
+    link_choices: Option<std::sync::Arc<model::LinkChoices>>,
     /// Test only: how often the registration results were checked (`reconcile_registrations`).
     #[cfg(any(test, feature = "test-support"))]
     reconciles: usize,
@@ -622,14 +628,14 @@ impl Library {
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
         Some(match kind {
             KeptKind::Unregistered => {
-                let module = self.kept.unregistered()?;
+                let (module, label) = self.kept.removal()?;
                 // A finished change: the package left this campaign's lists.
                 Said::new(crate::sentence!(
                     "Unregistered “{}”. Its files stay in {}.",
-                    module.name,
+                    label,
                     module.path.display()
                 ))
-                .undo(undo(UndoStep::of(Verb::Unregister, module.name.as_str())))
+                .undo(undo(UndoStep::of(Verb::Unregister, label.as_str())))
                 .into()
             }
             KeptKind::PackageUse => Said::new(PACKAGE_USE_RESULT)
@@ -1674,6 +1680,7 @@ impl Library {
         file: Option<crate::lookup::EntryFile>,
         entry: &Entry,
         campaign: Option<Uuid>,
+        find: Option<crate::lookup::panel_view::ReaderMatch>,
     ) {
         let Some(file) = file.filter(|file| file.id == entry.id && file.path == entry.path) else {
             self.cancel_lookup();
@@ -1684,6 +1691,17 @@ impl Library {
             return;
         };
         self.read_file(file, campaign);
+        if let Some(PendingEntry::Read { find: pending, .. }) = &mut self.pending_entry {
+            *pending = find.map(|found| (entry.body.clone(), found));
+        }
+    }
+
+    pub fn take_lookup_match(
+        &mut self,
+        file: &FileId,
+    ) -> Option<crate::lookup::panel_view::ReaderMatch> {
+        let (owner, found) = self.lookup_match.take()?;
+        (&owner == file).then_some(found)
     }
 
     pub fn read_file(&mut self, file: crate::lookup::EntryFile, campaign: Option<Uuid>) {
@@ -1691,7 +1709,11 @@ impl Library {
         if self.pending_repair.take().is_some() {
             self.repair_link = None;
         }
-        self.pending_entry = Some(PendingEntry::Read { campaign, file });
+        self.pending_entry = Some(PendingEntry::Read {
+            campaign,
+            file,
+            find: None,
+        });
     }
 
     pub fn cancel_lookup(&mut self) {
@@ -1713,6 +1735,7 @@ impl Library {
             PendingEntry::Read {
                 campaign: asked,
                 file,
+                find,
             } => {
                 if asked != campaign || self.dirty() {
                     return;
@@ -1728,6 +1751,11 @@ impl Library {
                         .as_ref()
                         .is_some_and(|entry| entry.id == file.id)
                 {
+                    self.lookup_match = find.and_then(|(body, found)| {
+                        let note = &loaded.notes[at];
+                        (note.entry.as_ref()?.body == body)
+                            .then(|| ((note.owner.key(), note.path.clone()), found))
+                    });
                     // A Lookup transfer opens the requested reader beside the DM's current search.
                     // Repairs and spell tiles still explicitly navigate to the entry's section.
                     if !loaded.notes[at].is_manifest()
@@ -2444,9 +2472,10 @@ impl Library {
     /// Unregister `module` from Settings: its files stay. Its result, with Undo, is the newest
     /// kept result.
     fn unregister(&mut self, module: Module, campaigns: &mut Campaigns) {
+        let label = model::registered_label(&module, campaigns);
         match campaigns.unregister_module(&module) {
             Ok(()) => {
-                self.kept.set_unregistered(module);
+                self.kept.set_removal((module, label));
                 self.scope = Scope::default();
                 self.stale = true;
             }
@@ -3756,6 +3785,7 @@ mod tests {
         let copy_path = path(&copy);
         let mut loaded = library.loaded.take().unwrap();
         loaded.notes.fixture_mut().insert(0, copy);
+        loaded.fixture_changed();
         library.loaded = Some(loaded);
         library.set_open(None);
         library.open_link_to(gamma, &gamma_path, None);
@@ -4618,6 +4648,15 @@ mod tests {
             open.is_none() && !drafts.is_empty(),
             "Escape parks the work without reopening it"
         );
+        for _ in 0..2 {
+            drafts.finish();
+            forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
+        }
+        assert_eq!(
+            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
+            1,
+            "idle paused sources"
+        );
         drafts.restart();
         CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
@@ -4630,6 +4669,16 @@ mod tests {
         let mut rebuilt = None;
         let mut forms = CopyDrafts::default();
         forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+        rebuilt.as_mut().unwrap().set_name("West gate");
+        for _ in 0..3 {
+            forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+            drafts.finish();
+        }
+        assert_eq!(
+            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
+            2,
+            "one capture after renaming the restored copy"
+        );
         let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
         forms.discard(&mut rebuilt);
         forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);
@@ -5424,7 +5473,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         library.pending = Some(rx);
         library.stale = false;
-        library.read_from_lookup(Some(file), entry, None);
+        library.read_from_lookup(Some(file), entry, None, None);
         tx.send(Ok(loaded)).unwrap();
         library.begin(&StateContext::new(), &mut Campaigns::default());
         assert_eq!(library.selected(), Some(0));
@@ -8205,6 +8254,34 @@ mod tests {
         };
         library.recover(&mut drafts, &campaigns);
         assert_eq!(library.draft_text(), "A second unfinished draft");
+        let waiting = Library::waiting_sources(&drafts)
+            .next()
+            .expect("the unavailable source");
+        let saved = waiting.read(&drafts).unwrap();
+        assert_eq!(
+            saved.words(),
+            expected,
+            "review has the complete first draft"
+        );
+        assert!(
+            waiting.discard(&mut drafts, &saved),
+            "discard the reviewed version"
+        );
+        assert!(
+            !waiting.discard(&mut drafts, &saved),
+            "a stale review cannot discard twice"
+        );
+        assert_eq!(
+            library.draft_text(),
+            "A second unfinished draft",
+            "retiring A keeps B open"
+        );
+        assert!(
+            waiting.vacant(&drafts, &library),
+            "the first edit can be restored"
+        );
+        assert!(drafts.restore_source(&saved), "restore as pending");
+        assert!(!waiting.vacant(&drafts, &library), "no duplicate Undo");
         library.discard();
         library.recover(&mut drafts, &campaigns);
         campaigns.register_module(m.clone()).unwrap();

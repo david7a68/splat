@@ -8,7 +8,7 @@ use crate::{
     content_workspace::patch_fields,
     design::{self},
     sessions::{
-        ActFault, Headings, Kind, Note, NoteUndo, body_of, headings, list_recordings,
+        ActFault, Headings, Kind, Note, NoteUndo, PlanLine, body_of, headings, list_recordings,
         properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -95,10 +95,23 @@ fn units<'a>(
     // or counts it as held, just as the plan skips it (`plan_entries_in`).
     let body = found.body();
     let comments = Commented::of(body);
+    let source: Vec<_> = body.lines().collect();
+    let mut next = 0;
     found
         .blocks(range)
         .filter(move |block| !comments.holds(block.lines.start))
-        .flat_map(move |block| {
+        .filter_map(move |block| {
+            if block.number < next {
+                return None;
+            }
+            if let Kind::Words(line) = block.kind
+                && task_parts(line).is_some()
+            {
+                next = crate::sessions::item_end(&source, block.number);
+                return Some(vec![Unit::Line(
+                    source[block.number..next].join("\n").into(),
+                )]);
+            }
             let lines: Vec<Unit<'a>> = match block.kind {
                 Kind::Words(line) => vec![Unit::Line(line.into())],
                 Kind::Heading => body[block.lines]
@@ -116,10 +129,10 @@ fn units<'a>(
                     })]
                 }
             };
-            lines
-                .into_iter()
-                .filter(|unit| !unit.text().trim().is_empty())
+            Some(lines)
         })
+        .flatten()
+        .filter(|unit| !unit.text().trim().is_empty())
 }
 
 /// One unit of a section that Carry over copies (`units`).
@@ -244,15 +257,10 @@ fn to_come(
     mut played: BTreeMap<Uuid, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    let source: Vec<_> = found.body().lines().collect();
+    let mut copied_until = 0;
     for entry in crate::sessions::plan_entries_in(found) {
-        let (line, task) = match &entry.line {
-            crate::sessions::PlanLine::Task(task) => (task.line.as_str(), Some(task.done)),
-            // A line that is no task is carried only for its links.
-            crate::sessions::PlanLine::Links(_) => match entry.links.first() {
-                Some(link) => (link.words.as_str(), None),
-                None => continue,
-            },
-        };
+        // Count every fight in plan order, even inside a scene copied whole.
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -263,14 +271,20 @@ fn to_come(
             }
             waiting
         } else {
-            task.is_some_and(|done| !done)
+            matches!(&entry.line, PlanLine::Task(task) if !task.done)
         };
-        if keep {
-            lines.push(if task.is_some() {
-                ticked(line, false)
-            } else {
-                line.to_owned()
-            });
+        if !keep || entry.at < copied_until {
+            continue;
+        }
+        match entry.line {
+            PlanLine::Task(_) => {
+                copied_until = crate::sessions::item_end(&source, entry.at);
+                lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
+            }
+            // A link without its parent must not join the preceding scene.
+            PlanLine::Links(_) => {
+                lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
+            }
         }
     }
     lines
@@ -357,15 +371,16 @@ impl Offer {
         } else {
             Recap::Later
         };
-        // What this note holds, by the same units (`units`): a line in a code block is not a
-        // line of the note, and a code block compares whole.
+        // A scene and an open thread can have the same words. Only the
+        // destination section can already hold the item, including its children.
         let found = headings(body);
-        let held: Vec<Unit<'_>> = units(&found, 0..body.len()).collect();
-        let has: Vec<&str> = held.iter().map(|unit| bare(unit.text())).collect();
-        let fresh = |part, lines: &[String]| -> Vec<String> {
+        let fresh = |part, heading, lines: &[String]| -> Vec<String> {
             if done(part) {
                 return Vec::new();
             }
+            let held: Vec<_> = section_units(&found, heading).collect();
+            let has: std::collections::HashSet<_> =
+                held.iter().map(|unit| bare(unit.text())).collect();
             lines
                 .iter()
                 .filter(|line| !has.contains(&bare(line)))
@@ -374,8 +389,8 @@ impl Offer {
         };
         let mut offer = Self {
             recap,
-            plan: fresh(Part::Plan, &source.plan),
-            threads: fresh(Part::Threads, &source.threads),
+            plan: fresh(Part::Plan, PLAN, &source.plan),
+            threads: fresh(Part::Threads, threads_heading(&found), &source.threads),
             unclosed: Vec::new(),
         };
         // A part whose words hold a code block they do not close is not carried: copied, it
@@ -1362,7 +1377,13 @@ impl Sessions {
             PreviewContent::Warning(design::outcome::fault_words(&fault).as_str().to_owned())
         };
         let part = |text: String| crate::lookup::embed::part(body_of(&text), heading);
-        Some(match index.resolve_link(name, None) {
+        let source = open.and_then(|note| {
+            Some(crate::lookup::NoteFile::session(
+                &self.campaign_root()?,
+                &note.path,
+            ))
+        });
+        Some(match index.resolve_link(name, source.as_ref()) {
             // The index may not have read a new session yet. Keep a link
             // that matches a session path unless the heading is missing.
             crate::world::Go::Missing(_) => match (paths.named(name), heading) {
@@ -1421,7 +1442,7 @@ impl Sessions {
                     }
                 }
             }
-            crate::world::Go::Many(found) => fault(EmbedFault::Many {
+            crate::world::Go::Many(found, _) => fault(EmbedFault::Many {
                 name: name.to_owned(),
                 count: found.len(),
             }),
@@ -1818,6 +1839,35 @@ mod tests {
             ),
             paths.lines().skip(2).collect::<Vec<_>>(),
             "Carry over keeps fight and group paths"
+        );
+        // A fight has its own place in play order even inside a scene.
+        let targets = super::super::plan::targets(&fights, &[]);
+        let ford = "- [[Ford Ambush]]";
+        let finished = format!("- [x] Cross the ford\n  {ford}");
+        let open = format!("- [ ] Cross the ford\n  {ford}");
+        let later = "- [[Ford Ambush]] after dark";
+        let pending = |plan: &str, played| {
+            to_come(
+                &headings(&format!("## Plan for tonight\n\n{plan}\n")),
+                &targets,
+                played,
+            )
+        };
+        let once = BTreeMap::from([(fights[1].id, 1)]);
+        assert_eq!(
+            [
+                pending(&finished, BTreeMap::new()),
+                pending(&format!("{finished}\n{later}"), once.clone()),
+                pending(&format!("{open}\n{later}"), once),
+                pending(&open, BTreeMap::new()),
+            ],
+            [
+                vec![ford],
+                vec![later],
+                vec![open.as_str(), later],
+                vec![open.as_str()]
+            ],
+            "carry a waiting fight without its finished scene and count each play in note order"
         );
         // The played fight stays out; the paused one carries, and keeps its `Resume`.
         let source = with_runs(&fights, &[paused()], |plan| {

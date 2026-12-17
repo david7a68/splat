@@ -231,6 +231,32 @@ pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement 
     placed(over, id, false, Origin::Passive, layer)
 }
 
+/// Keyboard focus can stay on a selected row outside its scroll plane.
+/// Record only the part that can still anchor a hint. The window holds one focus.
+pub(super) fn focus_tip(layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
+    const ID: &str = "focused-row-hint";
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .child(super::on_prepaint(|bounds, window, cx| {
+            let mask = window.content_mask().bounds;
+            let room = window_room(window);
+            let anchors = &mut of(window, cx).anchors;
+            if bounds.intersects(&mask) {
+                anchors.insert(
+                    ID.into(),
+                    Anchor {
+                        trigger: bounds.intersect(&mask),
+                        room,
+                    },
+                );
+            } else {
+                anchors.remove(&ElementId::from(ID));
+            }
+        }))
+        .child(placed_layer(&ID.into(), false, Origin::Passive, layer))
+}
+
 /// `container` with the canvas that records the trigger's box and the deferred layer.
 fn placed(
     container: Div,

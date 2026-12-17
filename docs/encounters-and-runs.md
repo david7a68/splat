@@ -163,10 +163,13 @@ Moving the current participant takes effect after **Next turn**.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
   menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it
-  on the first roll or ruling. You can stop before then and keep the old spell.
+  on the first roll or ruling. With physical dice, choose **Record hit** or
+  **Record miss** in the target’s menu. Applying typed attack damage also
+  starts concentration. You can stop before then and keep the old spell.
 - Rolled damage of a type that the target resists, is immune or vulnerable to
   shows on its row with the damage after it, such as `Resists fire: 6`. The
-  row's menu puts that number in Amount. A defence with conditions, such as
+  row’s menu puts that number in Amount for an attack. For a save, choose
+  the amount for each target in its own menu. A defence with conditions, such as
   `from magic weapons`, shows its words and both numbers. You decide.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
@@ -251,8 +254,9 @@ Undo removes a group as one step.
   **Close fight** returns to the page where you opened the fight.
 - Select a fight in **History** to see the final state. Choose **Log and rewards**
   to review the saved XP and loot, or follow **Whole run** from the Session plan.
-  Use **Copy rewards** to copy them without changing any note.
-- To record the award from the results or History, check the destination and
+  Use **Copy rewards** here or after you end a fight to copy XP and loot without changing a note.
+  If the fight has no session, choose **Open in Timeline** to assign one.
+- To record the award from the results, History or the Session plan, check the destination and
   **Include XP**, then select **Add rewards**. If the fight spans game nights,
   use **Choose session** first. Later rolls leave the note unchanged.
   With **Undo add rewards** focused, press Space or Ctrl+Z to remove just that award.
@@ -266,7 +270,7 @@ Undo removes a group as one step.
 **Continue fight** requires a readable Timeline, the fight's own Timeline
 event, and no later fight or long rest. Close other runs first. If a later
 fight or rest has happened, open **Encounters → History** and select the fight.
-If its encounter still exists, choose **Start fight** from the **⋯** menu.
+If its encounter still exists, choose **Start another fight**.
 
 ## Combat folders
 
@@ -299,7 +303,7 @@ folder and takes those runs out of the list. If the folder or a rule changes in
 run folder.
 
 Runs save as JSON. If the run file has changed on disk, choose **Replace the
-file with this run** or **Save as a new run**. The new copy keeps your changes
+file with this fight** or **Save as a new file**. The new copy keeps your changes
 without replacing the disk version. Undo and Redo put back the run file as it
 was, with any fields another tool added, unless you changed the run since in a
 way that is not a step. Undo usually survives close and restart; after a

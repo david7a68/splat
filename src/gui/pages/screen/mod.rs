@@ -514,6 +514,9 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
             .any(|key| key.grid().0 == grid && key.local_name() == tab),
     };
     root.app.trackers.tiles_hidden(&gone);
+    if matches!(left, Left::Removed { .. }) {
+        root.app.trackers.forget_tiles(&gone);
+    }
     // A rest asked in a party tab that left asks no more (its owner, `Rests::end_asks`).
     root.app.rests.end_asks(|asked_in| match asked_in {
         crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
@@ -848,7 +851,7 @@ fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let screen = root.app.screen.screen().ok()?;
     if root.app.page != crate::Page::Screen
         || &screen.grids()[root.app.screen_kept.shown(id, screen)].id != key.grid()
-        || root.app.lookup.current_id() != at.id()
+        || !at.is_current(&root.app.lookup)
     {
         return None;
     }
@@ -891,12 +894,19 @@ pub(super) fn lookup_for_link(
         key.tile_key() == from.tile_key() && tabs::choose(root, &key, window, cx)
     });
     open(root);
-    if root.app.lookup.place() == crate::lookup::Place::Panel {
-        root.app.notes_give_way();
-    }
+    show_link(root);
     if switched {
         root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.link_visit()));
         root.app.lookup.take_keyboard();
+    }
+}
+
+/// A link can open either the side panel or a reader elsewhere in the grid.
+fn show_link(root: &mut SplatRoot) {
+    if root.app.lookup.place() == crate::lookup::Place::Panel {
+        root.app.notes_give_way();
+    } else {
+        reveal_lookup(root);
     }
 }
 
@@ -1097,7 +1107,7 @@ pub(super) fn resume_button(
                 ),
         );
     }
-    let path = run.path.clone();
+    let target = run.target();
     Some(
         kit::Button::primary_when(
             primary,
@@ -1109,7 +1119,7 @@ pub(super) fn resume_button(
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
         .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.wants_saved_run = Some(path.clone());
+            root.app.sessions.wants_resume = Some(target.clone());
         })),
     )
 }
@@ -1763,7 +1773,7 @@ fn grid(
                         &handle,
                         &gesture,
                         grid_width > width,
-                        "Pan left or right with Shift+Page Up or Shift+Page Down, or Alt+Shift+wheel.",
+                        "Pan left or right with Alt+Page Up or Alt+Page Down, or Alt+Shift+wheel.",
                         XS,
                         div()
                             .w(grid_width + XS + L)

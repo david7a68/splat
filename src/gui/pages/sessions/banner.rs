@@ -30,11 +30,36 @@ pub(crate) fn render(
         .as_ref()
         .and_then(kit::Copied::owner)
         .copied();
+    let panel = root.app.sessions.notes_open
+        && root.app.page != crate::Page::Sessions
+        && root.app.lookup.place() != crate::lookup::Place::Panel;
+    let inset = if panel {
+        let width = root.side_width(window, cx).unwrap_or_default();
+        (root.page_width(window, cx) + width - width.max(theme::FORM_WIDTH)).max(gpui::px(0.))
+    } else {
+        gpui::px(0.)
+    };
     let messages = banner
         .messages
         .into_iter()
         .enumerate()
-        .map(|(at, message)| self::message(at, message, copied, cx))
+        .map(|(at, message)| {
+            let note = message.choices.iter().any(|choice| {
+                matches!(
+                    choice.act,
+                    BannerAct::CopyDraft {
+                        template: false,
+                        ..
+                    }
+                )
+            });
+            let row = self::message(at, message, copied, cx);
+            if note {
+                div().pl(inset).child(row).into_any_element()
+            } else {
+                row
+            }
+        })
         .collect::<Vec<_>>();
     if messages.is_empty() {
         return None;
@@ -72,13 +97,17 @@ fn message(
             blocked,
             act,
         } = choice;
+        let mut name = None;
         if let BannerAct::AlertRetry {
             session,
+            path,
             destination,
             settings_link,
-            ..
         } = &act
         {
+            let clip = crate::sessions::recording_title(path);
+            name = Some(format!("{label}: {clip}"));
+            shown = shown.detail(kit::secondary_text(clip));
             if let Some(destination) = destination {
                 shown = shown.detail(kit::help(destination.clone())).after(
                     super::recordings::preview_button(
@@ -145,7 +174,10 @@ fn message(
                 );
             }
             _ => {
-                let button = kit::Button::primary_when(kind == Kind::Primary, id, label);
+                let mut button = kit::Button::primary_when(kind == Kind::Primary, id, label);
+                if let Some(name) = name {
+                    button = button.name(name);
+                }
                 shown = shown.action(
                     button
                         .density(theme::Density::Read)

@@ -84,11 +84,17 @@ pub struct PlainLine<A> {
     pub file: Option<PlainFile>,
     undo_id: Option<A>,
     choice_ids: Vec<A>,
+    pub focus_key: Option<String>,
     /// A kept line's ticket, by its order.
     ticket: Option<crate::design::ResultOrder>,
 }
 
 impl<A> PlainLine<A> {
+    /// Bind the controls of a movable warning to the object its choices act on.
+    pub fn key_by_choice(&mut self, key: impl Fn(&A) -> Option<String>) {
+        self.focus_key = self.choice_ids.iter().find_map(key);
+    }
+
     /// A kept line's ticket order: the same result has the same one wherever the footer puts
     /// it, so its controls can be keyed by it (`kit::messages::lines`).
     pub fn ticket_order(&self) -> Option<crate::design::ResultOrder> {
@@ -109,6 +115,7 @@ impl<A> PlainLine<A> {
             file: None,
             undo_id: None,
             choice_ids: Vec::new(),
+            focus_key: None,
             ticket: ticket.map(crate::design::ResultOrder::numbered),
         }
     }
@@ -228,6 +235,7 @@ impl<A> PlainLine<A> {
             }),
             undo_id: undo,
             choice_ids: choices,
+            focus_key: None,
             ticket,
         }
     }

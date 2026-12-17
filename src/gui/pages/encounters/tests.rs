@@ -2275,6 +2275,50 @@ fn a_new_group_needs_a_creature() {
         "Ctrl+S saves: {lines:?}"
     );
     shell.capture("encounter-groups__09-group-saved__1200x800");
+    // A rejected count follows its member through a move and a restart.
+    shell.click("id:group-back");
+    open_group(&mut shell, "Rival Team");
+    let path = shell.campaign().path.join("Encounter Groups/Rival Team.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let captain = "How many of Rival Captain";
+    shell.replace_in(captain, "101");
+    shell.press("ctrl-s");
+    shell.click("Save group");
+    assert!(text() == original, "group saved a prefix");
+    shell.drag_target("Drag row 1", "Drag row 2");
+    shell.click_through(&[
+        "id:member-menu-1-button",
+        "Remove",
+        "id:member-count-0-more",
+    ]);
+    shell.click_starting("Undo remove ");
+    shell.capture("encounter-groups__09b-moved-count__1200x800");
+    shell = shell.reopen("encounter-groups");
+    ready(&mut shell);
+    shell.click(captain);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("101"),
+        "the moved member keeps its count"
+    );
+    shell.type_text("10");
+    shell.press("ctrl-s");
+    let saved = text();
+    let group =
+        splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &saved).unwrap();
+    let members = &group.fields["splat_encounter_group"]["members"];
+    assert_eq!(
+        members[0]["count"].as_u64(),
+        Some(3),
+        "Undo keeps the other count"
+    );
+    assert_eq!(
+        members[1]["count"].as_u64(),
+        Some(10),
+        "the corrected member saves"
+    );
 }
 
 /// Ordinary results fit beside Add, in one column just inside the scroll lane.
@@ -2723,6 +2767,57 @@ fn expect_sheets(shell: &mut Shell) {
     );
 }
 
+#[test]
+fn unfinished_ac_keeps_the_other_changes() {
+    for (name, group) in [("roster-preview", false), ("member-preview", true)] {
+        let mut shell = Shell::small(name, Seed::Groups);
+        ready(&mut shell);
+        if group {
+            open_group(&mut shell, "Rival");
+            shell.click_starting("id:member-change-");
+        } else {
+            open_encounter(&mut shell, crate::fixtures::RUN_ARENA);
+            shell.click_starting("id:roster-change:");
+        }
+        shell.replace_in("AC: value", "-2");
+        shell.scroll_into_view("AC: value");
+        shell.capture_layout(name);
+        assert!(
+            shell.shows_text("Changes for Rival Captain"),
+            "{name} title"
+        );
+        if !group {
+            let starting_hp = |shell: &mut Shell| {
+                shell.update(|root, _, _| {
+                    let roster = root
+                        .app
+                        .encounters
+                        .roster_view(&root.ctx, &root.app.party, false)
+                        .unwrap();
+                    let form = roster.rows.into_iter().find_map(|row| row.form).unwrap();
+                    form.values[0].initial
+                })
+            };
+            assert_eq!(starting_hp(&mut shell), Some(43), "use the changed maximum");
+            shell.replace_in("Maximum HP: amount", "-");
+            assert_eq!(starting_hp(&mut shell), None, "wait for a valid maximum");
+            shell.replace_in("Maximum HP: amount", "10");
+        }
+        shell.press("escape");
+        shell.capture_layout(&format!("{name}-folded"));
+        assert!(shell.shows_text("Rival Captain"), "{name} folded name");
+        assert!(shell.shows_text("HP\u{a0}43"), "{name} folded HP");
+        if group {
+            assert!(
+                shell.shows_text(
+                    "Rival Captain (as Ember Cultist): Correct the AC change before saving."
+                ),
+                "name the member that needs correction"
+            );
+        }
+    }
+}
+
 /// A roster row's changes form: the change words open it; a number's `Add` writes a change;
 /// a display name writes one; Done closes it and the row says its change again.
 #[test]
@@ -2856,6 +2951,62 @@ fn a_rows_changes_are_edited_in_its_form() {
         set.iter().find(|row| row.0 == "AC").unwrap().2,
         inherited + 2,
         "Set keeps the effective AC"
+    );
+    // An invalid addition leaves Set to empty. Typing the first valid digit
+    // must keep the keyboard in the same field for the rest of the number.
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Add"));
+    shell.replace_in("AC: amount", "0");
+    assert!(
+        shell.shows_text("Enter a change other than zero."),
+        "explain zero for Add"
+    );
+    shell.replace_in("AC: amount", "-");
+    shell.press("escape");
+    shell = shell.reopen("run-overrides");
+    ready(&mut shell);
+    if !shell.has_target("Done with changes") {
+        shell.click(&change);
+    }
+    shell.click("AC: amount");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("-"),
+        "keep an unfinished amount"
+    );
+    shell.replace_in("AC: amount", "1000");
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Set to"));
+    shell.replace_in("AC: value", "-2");
+    shell.press("escape");
+    shell.expect_no_target(
+        "Done with changes",
+        "Escape keeps the unfinished change and closes the form",
+    );
+    shell.click(&change);
+    shell.click("AC: value");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("-2"),
+        "keep the rejected AC"
+    );
+    shell.type_text("1");
+    shell.type_text("6");
+    let (_, _, set) = form(&mut shell).unwrap();
+    assert_eq!(
+        set.iter().find(|row| row.0 == "AC").unwrap().2,
+        16,
+        "the second digit reaches the same AC field"
+    );
+    shell.replace_in("AC: value", "0");
+    shell.press("up");
+    let (_, _, raised) = form(&mut shell).unwrap();
+    assert_eq!(
+        raised.iter().find(|row| row.0 == "AC").unwrap().2,
+        1,
+        "step from a typed zero AC"
     );
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
@@ -3054,7 +3205,13 @@ fn group_finder_with_eligibility_and_members() {
             ready(shell);
             open_encounter(shell, "Shrine of Cinders");
             shell.click("id:participant-groups");
+            let add = shell.bounds("Add Lost Patrol");
             shell.click("Who can join from Lost Patrol");
+            assert_eq!(
+                shell.bounds("Add Lost Patrol"),
+                add,
+                "Add stays in place as eligibility opens"
+            );
         },
         |shell| {
             shell.expect_unclipped("Who can join from Lost Patrol");
@@ -3069,6 +3226,99 @@ fn group_finder_with_eligibility_and_members() {
             && views.desktop.height < views.tall.height
             && views.full_4k.height >= views.tall.height,
         "{views:?}"
+    );
+
+    // A shared prefix must leave both distinguishing words visible at minimum width.
+    let mut shell = Shell::small("encounter-group-prefixes", Seed::OwnedGroups);
+    let names = [
+        ("Lost Patrol", "Lost Patrol East"),
+        ("Rival Team", "Lost Patrol West"),
+    ];
+    for (original, name) in names {
+        let path = shell
+            .campaign()
+            .path
+            .join(format!("Encounter Groups/{original}.md"));
+        let note = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, note.replace(original, name)).unwrap();
+    }
+    ready(&mut shell);
+    reload(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("id:participant-groups");
+    shell.type_in("Find a group", "Lost Patrol");
+    shell.capture_layout("encounter-group-prefixes");
+    for (_, name) in names {
+        let needed = shell.read_window(|window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, name)
+        });
+        assert!(
+            shell
+                .text_bounds(|words| words == name)
+                .is_some_and(|bounds| bounds.size.width.ceil() >= needed),
+            "the full group name fits: {name}"
+        );
+    }
+}
+
+#[test]
+fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
+    let mut shell = Shell::small("encounter-destinations", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let xp = roster_difficulty(&mut shell);
+    let new = "New group for this encounter";
+    shell.click_through(&[new, new]);
+    assert_eq!(
+        shell
+            .read_app(|app| app.encounters.add_destination())
+            .as_deref(),
+        Some("New group 2"),
+        "new cards have distinct defaults"
+    );
+    shell.replace_in("Group name: New group 2", "New group");
+    let choose = "Choose where to add creatures";
+    shell.click(choose);
+    shell.capture("encounter-destinations__01-menu__960x640");
+    shell.press("home down enter");
+    assert_eq!(
+        shell
+            .read_app(|app| app.encounters.add_destination())
+            .as_deref(),
+        Some("Group 1 · New group"),
+        "Home then Down chooses the first card"
+    );
+    shell.click(choose);
+    shell.press("end enter");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.click_starting("Roster ");
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Guard");
+    shell.press("shift-f10");
+    shell.capture("encounter-destinations__02-lookup__960x640");
+    assert!(
+        shell.has_target("Add to Group 2 · New group"),
+        "Lookup names the second card"
+    );
+    shell.press("down enter");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .owned_groups(&root.ctx)
+            .unwrap()
+            .cards
+            .iter()
+            .map(|c| c.fields.members.len())
+            .collect::<Vec<_>>()),
+        [0, 1],
+        "only the chosen group gets the Guard"
+    );
+    assert_eq!(
+        roster_difficulty(&mut shell),
+        xp,
+        "a later arrival leaves starting XP alone"
     );
 }
 
@@ -3252,6 +3502,14 @@ fn an_encounters_own_groups() {
         (write("North"), write("South"))
     });
     ready(&mut shell);
+    open_encounter(&mut shell, "North/Watch Post");
+    open_encounter(&mut shell, "South/Watch Post");
+    crate::gui::tests::history_pair(
+        &mut shell,
+        "Watch Post",
+        [("Encounters/North", north), ("Encounters/South", south)],
+        |shell| shell.read_app(|app| app.encounters.open_encounter().unwrap()),
+    );
     open_encounter(&mut shell, "Shrine of Cinders");
     expect_sheets(&mut shell);
     // Gap 11: the party's rows read the sheets the harness shares (`HP 58/62`).
@@ -3747,6 +4005,80 @@ fn the_encounters_loot_list() {
     shell.click("Save rolls for play");
     assert_eq!(loot(&mut shell).last().unwrap(), "Roll 2× gems");
     shell.click("Undo add loot");
+    // A new choice after Add has no preview to keep its rejected count alive.
+    shell.replace_in("loot rolls", "25");
+    shell.click("Roll now");
+    assert!(
+        !shell.has_target("Add to loot"),
+        "a rejected count cannot draw"
+    );
+    shell.click("Save rolls for play");
+    assert_eq!(
+        loot(&mut shell),
+        before,
+        "a rejected count cannot defer its prefix"
+    );
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.click("loot rolls");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("25"),
+        "recover the rejected roll count"
+    );
+    shell.press("escape");
+    // Roll garnet and pearl, then ten quartz. The next draw must be the ruby.
+    use crate::state_context::Slot;
+    use splat_content::dice::Random;
+    const DICE: Slot<Random> = Slot::new("loot_preview_dice");
+    shell.read(|root| {
+        root.ctx.set(
+            DICE,
+            Random::controlled([1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4]),
+        )
+    });
+    shell.click("Roll now");
+    shell.replace_in("loot rolls", "1");
+    shell.type_text("2");
+    shell.press("enter");
+    let next = shell.read(|root| root.ctx.get(DICE).unwrap().die(4));
+    assert_eq!(next, Ok(4), "typing 12 draws only ten more");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.replace_in("loot rolls", "25");
+    shell.click("Add to loot");
+    assert_eq!(
+        loot(&mut shell),
+        before,
+        "a rejected count cannot add the preview"
+    );
+    shell.replace_in("loot rolls", "12");
+    shell.click("Add to loot");
+    let added = loot(&mut shell);
+    let mut expected = vec!["A smoky quartz (50 gp)"; 12];
+    expected[0] = "A cracked garnet (10 gp)";
+    expected[1] = "A river pearl (50 gp)";
+    assert_eq!(
+        &added[before.len()..],
+        expected,
+        "typing 12 keeps both original rolls after restart"
+    );
+    shell.click("Undo add loot");
+    shell.click("Roll now");
+    shell.replace_in("loot rolls", "2");
+    shell.press("tab");
+    shell.click("Add to loot");
+    assert_eq!(
+        loot(&mut shell).len(),
+        before.len() + 2,
+        "accept only the requested results"
+    );
+    shell.click("Undo add loot");
+    shell.replace_in("loot rolls", "25");
+    shell.click("Clear roll");
     shell.click("Roll on a table for the encounter");
     assert_eq!(loot(&mut shell), before);
     shell.type_in("Add loot to the encounter", "120 gp in a locked coffer");
@@ -3852,6 +4184,23 @@ fn the_encounters_loot_list() {
     ready(&mut shell);
     reads_done(&mut shell);
     shell.click("Review roll for the encounter");
+    shell.replace_in("loot rolls", "25");
+    shell.press("tab");
+    shell.click("Reroll result 1");
+    shell.click("Reroll all");
+    shell.click("Update roll");
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "Roll gems"],
+        "a rejected update leaves both rolls"
+    );
+    shell.click("Replace roll");
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "Roll gems"],
+        "a rejected replacement leaves both rolls"
+    );
+    shell.replace_in("loot rolls", "1");
     shell.click("Replace roll");
     assert_eq!(loot(&mut shell), [gem.as_str(), "Roll gems"]);
     shell.click("Undo change loot");
@@ -4044,7 +4393,13 @@ fn browse_loot_sources() {
         },
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
-            shell.whole_rows("loot-suggest-item:")
+            let rows = shell.whole_rows("loot-suggest-item:");
+            if shell.size().width == px(960.) {
+                shell.click("Filter loot by rarity");
+                shell.click_starting("Uncommon (");
+                shell.capture_layout("encounter-item-filtered");
+            }
+            rows
         },
     );
     assert!(
@@ -4229,6 +4584,59 @@ fn browse_loot_sources() {
             "Undo add loot",
             "the old addition belongs to the previous draft",
         );
+        if width == 1200 {
+            // A rejected quantity by itself must survive a restart, even at the default.
+            shell.click("Add item to the encounter");
+            shell.replace_in("loot quantity", "0");
+            shell = shell.reopen("loot-sources");
+            ready(&mut shell);
+            reads_done(&mut shell);
+            shell.click("loot quantity");
+            shell.press("ctrl-a ctrl-c");
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some("0"),
+                "recover the rejected quantity"
+            );
+            shell.click("Roll on a table for the encounter");
+            shell.click("Choose gems");
+            shell.click("Save rolls for play");
+            assert_eq!(
+                loot(&mut shell).last().unwrap(),
+                "Roll gems",
+                "the other picker still works"
+            );
+            shell.click("Undo add loot");
+            shell.click("Review item for the encounter");
+            shell.click("Clear item");
+            shell.click("Increase loot quantity");
+            shell.type_in("Add loot to the encounter", "Veilglass");
+            shell.replace_in("loot quantity", "0");
+            shell.click("Add Veilglass Lantern to loot");
+            shell.click("Add as text");
+            shell.click("Add loot to the encounter");
+            shell.press("enter");
+            assert_eq!(
+                loot(&mut shell),
+                lines,
+                "no item action may use the earlier quantity"
+            );
+            shell.click("Back to participants");
+            shell.click("Add loot to the encounter");
+            shell.press("enter");
+            assert_eq!(
+                loot(&mut shell),
+                lines,
+                "Quick refuses the rejected quantity"
+            );
+            shell.replace_in("loot quantity", "2");
+            shell.click("Add as text");
+            assert_eq!(
+                loot(&mut shell).last().unwrap(),
+                "2× Veilglass",
+                "the correction keeps the description"
+            );
+        }
     }
 }
 
@@ -4797,7 +5205,12 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     shell.type_in("New group", "Cult Cell");
     shell.type_in("Find a creature", "Ember");
     shell.click("Add Ember Cultist");
+    shell.replace_in("Find a creature", "Cinder");
+    shell.click("Add Cinder Wolf");
+    let wolf = cultist.with_file_name("Cinder Wolf.md");
+    let wolf_text = std::fs::read(&wolf).unwrap();
     shell.update_app(|app| app.encounters.hold_reads = true);
+    std::fs::remove_file(&wolf).unwrap();
     std::fs::remove_file(&cultist).unwrap();
     shell.press("ctrl-s");
     shell.update_app(|app| app.encounters.hold_reads = false);
@@ -4827,7 +5240,18 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         Some(true),
         "Save group: nothing saved"
     );
+    for name in ["Ember Cultist", "Cinder Wolf"] {
+        assert!(
+            shell.has_target(&format!("Replace {name}")),
+            "the repair names {name}"
+        );
+        assert!(
+            shell.has_text(|words| words.contains(name) && words.contains("was deleted")),
+            "the row explains the loss of {name}"
+        );
+    }
     shell.capture("encounter-deleted-creature__00-group-save-refused__1200x800");
+    std::fs::write(&wolf, wolf_text).unwrap();
     std::fs::write(&cultist, &text).unwrap();
     shell.click("Discard");
     reload(&mut shell);
@@ -4982,6 +5406,19 @@ fn editor_layout(name: &str, roster: Roster) {
         let lookup = measure(shell, &lookup_name);
         shell.expect_unclipped(crate::lookup::SEARCH_NAME);
         assert_eq!(shell.lookup_query(), "Guard");
+        if shell.size().width == px(3840.) {
+            let edge = "Resize Lookup column";
+            let from = shell.bounds(edge).unwrap().center();
+            shell.drag(from, point(from.x - px(64.), from.y));
+            let divider = shell.bounds(edge).unwrap().center();
+            assert_eq!(divider.x, from.x - px(64.), "Lookup follows its splitter");
+            let end = shell.bounds(search).unwrap().right();
+            assert!(
+                divider.x - end <= crate::gui::theme::XXL * 2.,
+                "keep the finder beside Lookup: {end:?} to {divider:?}"
+            );
+            shell.capture_layout(&format!("{name}-lookup-resized"));
+        }
         if roster == Roster::Encounter {
             shell.click("Close Lookup");
             shell.expect_unclipped(search);
@@ -5396,6 +5833,79 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
 fn reload(shell: &mut Shell) {
     shell.click("Reload from disk");
     ready(shell);
+}
+
+#[test]
+fn unfinished_roster_numbers_wait_for_correction() {
+    let mut shell = Shell::new("roster-numbers", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let path = shell
+        .campaign()
+        .path
+        .join("Encounters/Shrine of Cinders.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let count = "id:roster-count:actor_cultist_2-well";
+    let hp = "id:roster-number:hp:actor_cultist_2-well";
+    let temp = "id:roster-number:temporary_hp:actor_cultist_2-well";
+    let edit = "id:roster-edit:actor_cultist_2";
+    let before = roster_difficulty(&mut shell);
+    shell.replace_in(count, "10");
+    assert_ne!(roster_difficulty(&mut shell), before, "typing updates XP");
+    shell.type_then_press_unsettled("1", "ctrl-s");
+    assert!(text() == original, "roster saved a prefix");
+    shell.capture("roster-numbers__00-count__1200x800");
+    shell.click("id:encounter-start");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "started with a rejected count"
+    );
+    shell.replace_in(count, "10");
+    shell.click_through(&[edit, "id:roster-value:hp:actor_cultist_2"]);
+    shell.replace_in(hp, "7-");
+    shell.click("Done with changes");
+    shell.click("Save encounter");
+    assert!(text() == original, "saved unfinished starting HP");
+    shell = shell.reopen("roster-numbers");
+    ready(&mut shell);
+    shell.click(edit);
+    shell.click(hp);
+    shell.capture("roster-numbers__01-starting-hp__1200x800");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("7-"),
+        "reopen keeps starting HP"
+    );
+    shell.type_text("7");
+    shell.click("id:roster-value:temporary_hp:actor_cultist_2");
+    shell.replace_in(temp, "3-");
+    shell.click("id:encounter-start");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "started with unfinished temporary HP"
+    );
+    shell.replace_in(temp, "0");
+    shell.click("id:encounter-start");
+    let rivals = shell.read_run(|run| {
+        run.state()
+            .participants
+            .iter()
+            .filter(|p| p.row_key() == "actor_cultist_2")
+            .map(|p| {
+                (
+                    p.hp(),
+                    p.initial.get("temporary_hp").and_then(|v| v.as_i64()),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        rivals,
+        vec![(Some(7), Some(0)); 10],
+        "a fresh fight reads the corrected roster"
+    );
 }
 
 /// The open roster's difficulty, as its heading says it.
@@ -5891,10 +6401,20 @@ fn list_formats_group() {
         shell.type_in("Find a group", "Bridge guards");
         assert!(shell.has_text(|s| s.contains("HP lots")));
         list_capture(shell, size, "08-group-in-arrivals");
-        shell.press("escape");
+        if size == "1200x800" {
+            shell.click("New group “Bridge guards”");
+            shell.type_in("Find a creature", "Wolf");
+            shell.click_through(&["Add Wolf", "Save group", "id:run-strip-back"]);
+            assert!(
+                path.with_file_name("Bridge guards 2.md").is_file(),
+                "the new shared group saves under a free name"
+            );
+        } else {
+            shell.press("escape");
+        }
         shell.click("View encounters");
         ready(shell);
-        open_group(shell, "Bridge guards");
+        open_group(shell, "Bridge guards.md");
         assert!(shell.has_text(|s| s.contains("HP lots")));
         assert!(
             shell.has_text(|s| s.contains("Scout (as Goblin Warrior)") && s.contains("HP lots")),
@@ -5915,7 +6435,7 @@ fn list_formats_group() {
         let corrected = before.replace("HP lots", "HP +2");
         fs::write(&path, &corrected).unwrap();
         reload(shell);
-        open_group(shell, "Bridge guards");
+        open_group(shell, "Bridge guards.md");
         shell.click("More actions for Scout");
         assert!(shell.shows_text("Alt+Up") && shell.shows_text("Alt+Down"));
         list_capture(shell, size, "10-member-menu");

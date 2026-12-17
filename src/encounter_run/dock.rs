@@ -176,7 +176,7 @@ impl Run {
                     return;
                 }
                 let command = self.amount_command(amount, act);
-                if let Err(reason) = self.apply(command) {
+                if let Err(reason) = self.apply_amount(command) {
                     self.dock.step(Move::Refuse(reason));
                     self.page.focus = Some(FocusTarget::Amount);
                     return;

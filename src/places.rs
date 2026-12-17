@@ -33,9 +33,16 @@ pub(crate) struct Place {
 /// The placement a link led to, within the World or Session visit.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CardVisit {
+    pub opened: Revision,
     pub board: String,
-    pub id: String,
+    pub target: CanvasTarget,
     pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CanvasTarget {
+    Card(String),
+    View(gpui::Point<gpui::Pixels>),
 }
 
 /// What was open on the page.
@@ -130,6 +137,25 @@ impl Places {
                 self.trail.keep_last(KEPT);
             }
             here.card = Some(Box::new(to));
+        }
+    }
+
+    /// Update descriptions in place. Removing a placement never creates a new stop.
+    pub(crate) fn refresh_cards(
+        &mut self,
+        campaign: Uuid,
+        mut update: impl FnMut(&mut CardVisit) -> bool,
+    ) {
+        self.trail.retain_mut(|place| {
+            place.campaign != Some(campaign) || place.card.as_deref_mut().is_none_or(&mut update)
+        });
+    }
+
+    pub(crate) fn follow_selection(&mut self, current: Option<CardVisit>) {
+        if let Some(here) = &mut self.here
+            && here.card.is_some()
+        {
+            here.card = current.map(Box::new);
         }
     }
 
@@ -258,6 +284,7 @@ impl Place {
                 Item::Group(id) => {
                     !app.encounters.is_read() || app.encounters.group_name(*id).is_some()
                 }
+                Item::World(_) if self.card.is_some() => true,
                 Item::World(at) => at.note.is_none_or(|id| {
                     app.lookup
                         .index()
@@ -304,10 +331,15 @@ impl Place {
         }
     }
 
-    /// World already uses the index's folder-qualified name. Library entries may
-    /// have the same name in different packages, or in two folders of one package.
+    /// The detail under matching titles in the history menu.
     pub(crate) fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
+            Item::World(at) => at.passage_detail(app.lookup.index()?.as_ref()),
+            Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
+            Item::Event(id) => app
+                .timeline
+                .position(id)
+                .map(|at| format!("Event {}", at + 1)),
             Item::Library(at) => app.library.place_source(at),
             _ => None,
         }

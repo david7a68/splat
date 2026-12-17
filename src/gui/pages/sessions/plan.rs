@@ -548,6 +548,11 @@ fn body(
             .position(|(row, _)| matches!(row, PlanRow::Scene(scene) if !scene.done))
     })
     .flatten();
+    let from = root
+        .app
+        .sessions
+        .gv_selected_note()
+        .and_then(|note| super::note::document(&root.app.campaigns, &note.path));
     for (at, (row, order)) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
@@ -593,7 +598,14 @@ fn body(
                 let blocked = row.remove_blocked(&view.group_blocked);
                 many_row(row, moves, blocked, cx)
             }
-            PlanRow::Scene(row) => scene_row(row, moves, &view.fight_blocked, measures.scroll, cx),
+            PlanRow::Scene(row) => scene_row(
+                row,
+                moves,
+                &view.fight_blocked,
+                measures.scroll,
+                from.clone(),
+                cx,
+            ),
         };
         let element = ordered(element, at, order, cx);
         let element = probed(element, probes, move |probe, bounds| {
@@ -1192,7 +1204,7 @@ fn event_row(
         saved,
         saved_fight,
         ended,
-        listed,
+        offer,
         linked,
         reference,
         rolls,
@@ -1237,6 +1249,12 @@ fn event_row(
         } else if !summary.is_empty() {
             line = line.child(small(summary.clone()));
         }
+        if let Some(review) = offer
+            .as_deref()
+            .and_then(crate::sessions::page::RewardOffer::review)
+        {
+            line = line.child(small(review));
+        }
         if let Some(status) = restores {
             if !summary.is_empty() || !facts.is_empty() {
                 line = line.child(small("·"));
@@ -1255,11 +1273,11 @@ fn event_row(
                     .on_click(on(cx, PlanAct::StartFight(path))),
             );
         }
-        if let Some(run) = saved.id {
+        if saved.id.is_some() {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
                     .removal()
-                    .on_click(on(cx, PlanAct::DeleteRun(run))),
+                    .on_click(on(cx, PlanAct::DeleteRun(saved.target()))),
             );
         }
         items.push(
@@ -1276,7 +1294,7 @@ fn event_row(
             .icon(icons::RUN)
             .name(format!("{}: {label}", crate::encounters::RESUME_FIGHT))
             .density(Density::Read)
-            .on_click(on(cx, PlanAct::Resume(saved.path.clone())))
+            .on_click(on(cx, PlanAct::Resume(saved.target())))
             .into_any_element(),
         );
         actions.push(row_menu(
@@ -1288,16 +1306,23 @@ fn event_row(
             cx,
         ));
     } else {
-        if let Some(run) = ended {
-            actions.push(if listed {
-                in_notes()
+        if ended.is_some() {
+            if let Some(offer) = offer {
+                actions.push(
+                    crate::gui::pages::run::xp_choice(id(format!("plan-xp-{event}")), &offer, cx)
+                        .name(format!("Include XP: {label}"))
+                        .into_any_element(),
+                );
+                actions.push(
+                    kit::Button::quiet(id(format!("plan-rewards-{event}")), "Add rewards")
+                        .name(format!("Add rewards: {label}"))
+                        .density(Density::Read)
+                        .on_click(on(cx, PlanAct::AddRewards(*offer)))
+                        .into_any_element(),
+                );
             } else {
-                kit::Button::quiet(id(format!("plan-rewards-{event}")), "Add rewards")
-                    .name(format!("Add rewards: {label}"))
-                    .density(Density::Read)
-                    .on_click(on(cx, PlanAct::AddRewards(event.clone(), run)))
-                    .into_any_element()
-            });
+                actions.push(in_notes());
+            }
         }
         let mut items = Vec::new();
         if let Some(link) = reference {
@@ -1677,12 +1702,12 @@ fn fight_row(
                 .blocked(blocked.clone())
                 .on_click(on(cx, PlanAct::StartFight(path.clone()))),
         );
-        if let Some(run) = saved.id {
+        if saved.id.is_some() {
             items.push(
                 kit::MenuItem::new("Delete the saved run")
                     .removal()
                     .blocked(blocked.clone())
-                    .on_click(on(cx, PlanAct::DeleteRun(run))),
+                    .on_click(on(cx, PlanAct::DeleteRun(saved.target()))),
             );
         }
     }
@@ -1702,7 +1727,7 @@ fn fight_row(
         let (words, act_now) = match &saved {
             Some(saved) => (
                 crate::encounters::RESUME_FIGHT,
-                PlanAct::Resume(saved.path.clone()),
+                PlanAct::Resume(saved.target()),
             ),
             None => ("Start fight", PlanAct::StartFight(path.clone())),
         };
@@ -1897,6 +1922,7 @@ fn scene_row(
     moves: RowMoves,
     blocked: &Option<String>,
     scroll: &ScrollHandle,
+    from: Option<crate::lookup::NoteFile>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1911,7 +1937,7 @@ fn scene_row(
         logs,
         ..
     } = row;
-    let plain = crate::sessions::plain_links(&words);
+    let plain = row.name;
     // Its name says the scene's state and words (`Not done: …`, `Done: …`).
     let command = |act| PlanAct::OnScene(moves.read.at(line), act);
     let state = if done { "Done" } else { "Not done" };
@@ -1921,6 +1947,7 @@ fn scene_row(
         .into_any_element();
     let title = kit::markdown(id(format!("plan-scene-{line}")), words)
         .row_words(done)
+        .document(from)
         .jump_in(scroll)
         .on_note(kit::on_edit(cx, |root, to| {
             root.app.sessions.gv_open_destination(to)
@@ -1996,11 +2023,13 @@ fn scene_row(
                 cx.notify();
             })),
     );
-    items.push(
-        kit::MenuItem::new("Remove from plan")
-            .removal()
-            .on_click(on(cx, command(SceneCommand::Remove))),
-    );
+    let remove = kit::MenuItem::new("Remove from plan").removal();
+    let remove = match row.nested {
+        0 => remove,
+        1 => remove.detail("Includes 1 nested line"),
+        n => remove.detail(format!("Includes {n} nested lines")),
+    };
+    items.push(remove.on_click(on(cx, command(SceneCommand::Remove))));
     actions.push(row_menu(
         &format!("scene-{}-{}", slot.0, slot.1),
         &plain,

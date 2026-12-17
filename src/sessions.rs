@@ -1071,19 +1071,10 @@ fn recording_entries(
         .filter_map(|entry| entry.map_err(|error| problem = Some(fault(error))).ok())
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
-            [
-                ".wav",
-                ".transcript.md",
-                ".summary.md",
-                ".marked.md",
-                ".cleaned.md",
-                ".review.md",
-                ".warning.md",
-                ".state.txt",
-            ]
-            .iter()
-            .find_map(|suffix| name.strip_suffix(suffix))
-            .map(|stem| path.with_file_name(format!("{stem}.wav")))
+            crate::recording::EXTENSIONS
+                .iter()
+                .find_map(|suffix| name.strip_suffix(suffix))
+                .map(|stem| path.with_file_name(format!("{stem}.wav")))
         })
         .collect();
     let mut recordings: Vec<Recording> = paths
@@ -1114,10 +1105,10 @@ fn recording_entries(
     (recordings, problem)
 }
 
-/// A new recording's path. The DM reads this name, so it is the local date and time.
-pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
+/// The recorder numbers collisions with this local date and time before capture and at publication.
+fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     let directory = recordings_folder(folder, session);
-    free_path(&directory, &crate::hermetic::local_stamp(), "wav")
+    directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
 }
 
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
@@ -1871,8 +1862,12 @@ impl TaskLine {
 
 fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
     let at = start + line.trim_end().len() - words.len();
+    at..at + task_text(words).len()
+}
+
+fn task_text(words: &str) -> &str {
     let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
-    at..at + words[..end].trim_end().len()
+    words[..end].trim_end()
 }
 
 /// Include all indented lines that move with a plan item, even across blanks.
@@ -2029,6 +2024,7 @@ impl PlanLink {
 /// One line of the plan (`PlanLine`) and its links (`PlanLink`), in the note's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
+    pub at: usize,
     pub line: PlanLine,
     pub links: Vec<PlanLink>,
 }
@@ -2108,7 +2104,7 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 }),
                 None => PlanLine::Links(each_linked_name(line)),
             };
-            PlanEntry { line, links }
+            PlanEntry { at, line, links }
         })
         .collect()
 }
@@ -3131,7 +3127,7 @@ struct Outline<'a> {
     code: Vec<std::ops::Range<usize>>,
 }
 
-/// One rewards block: a list item headed by a Timeline reference alone,
+/// An award or an item for review starts with a Timeline reference,
 /// `- [[Timeline#^t-…|Name]]`, with the items under it.
 struct Block<'a> {
     id: &'a str,
@@ -3141,15 +3137,13 @@ struct Block<'a> {
     /// The words of its first item under it that start with `XP`.
     xp: Option<&'a str>,
     loot: Vec<&'a str>,
+    review: bool,
 }
 
-/// A story bullet can start with the same link. Only a link on its own heads an award.
-fn reference(words: &str) -> Option<&str> {
-    let rest = words.strip_prefix("[[Timeline#^")?.strip_suffix("]]")?;
-    if rest.contains("]]") {
-        return None;
-    }
-    Some(rest.split('|').next()?.trim())
+/// The words after a link can be a story or an edited award title.
+fn reference(words: &str) -> Option<(&str, bool)> {
+    let (link, tail) = words.strip_prefix("[[Timeline#^")?.split_once("]]")?;
+    Some((link.split('|').next()?.trim(), tail.trim().is_empty()))
 }
 
 /// The one reading of a note's structure for the rewards record (F7): insertion, `In notes`,
@@ -3193,14 +3187,13 @@ fn outline(text: &str) -> Outline<'_> {
                         parent.loot.push(words);
                     }
                 }
-                // A moved award still has its XP or loot. An empty award
-                // (no XP and no loot) only makes sense in its own section.
-                if let Some(id) = reference(words)
-                    && (item.xp.is_some()
-                        || !item.loot.is_empty()
-                        || rewards
-                            .as_ref()
-                            .is_some_and(|section| section.words.contains(&item.range.start)))
+                // A nested story and moved loot have the same Markdown shape.
+                // Show that item for review, without inferring an XP preference.
+                let under_rewards = rewards
+                    .as_ref()
+                    .is_some_and(|section| section.words.contains(&item.range.start));
+                if let Some((id, bare)) = reference(words)
+                    && (item.xp.is_some() || !item.loot.is_empty() || (bare && under_rewards))
                 {
                     let end = item.range.start + text[item.range.clone()].trim_end().len();
                     let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
@@ -3208,6 +3201,7 @@ fn outline(text: &str) -> Outline<'_> {
                         id,
                         range: item.range.start..end,
                         xp: item.xp,
+                        review: !under_rewards && item.xp.is_none(),
                         loot: item.loot,
                     });
                 }
@@ -3228,6 +3222,7 @@ fn outline(text: &str) -> Outline<'_> {
 /// normalize XP totals: a hand-written award must stay visible as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedRewards {
+    pub review: bool,
     pub xp: Option<String>,
     pub loot: Vec<String>,
 }
@@ -3235,20 +3230,25 @@ pub struct RecordedRewards {
 type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<RecordedRewards>>;
 
 fn listed_loot(text: &str) -> ListedLoot {
-    outline(text)
-        .blocks
-        .into_iter()
-        .map(|block| {
-            let loot = block.loot.into_iter().map(str::to_owned).collect();
-            (
-                block.id.to_owned(),
-                std::sync::Arc::new(RecordedRewards {
-                    xp: block.xp.map(str::to_owned),
-                    loot,
-                }),
-            )
-        })
-        .collect()
+    listed_blocks(outline(text).blocks)
+}
+
+fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
+    let mut listed = ListedLoot::new();
+    for block in blocks {
+        if block.review && listed.contains_key(block.id) {
+            continue;
+        }
+        listed.insert(
+            block.id.to_owned(),
+            std::sync::Arc::new(RecordedRewards {
+                review: block.review,
+                xp: block.xp.map(str::to_owned),
+                loot: block.loot.into_iter().map(str::to_owned).collect(),
+            }),
+        );
+    }
+    listed
 }
 
 /// Each Timeline ID that a rewards block of the note starts with: the fights whose rewards
@@ -3272,7 +3272,11 @@ pub fn rewards_with_xp<'a>(
     fight: &dyn Fn(&str) -> bool,
 ) -> Option<bool> {
     for note in notes {
-        if let Some(block) = outline(note?).blocks.iter().rfind(|block| fight(block.id)) {
+        if let Some(block) = outline(note?)
+            .blocks
+            .iter()
+            .rfind(|block| !block.review && fight(block.id))
+        {
             return Some(block.xp.is_some());
         }
     }
@@ -3362,7 +3366,10 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
     let after = format!("{}{lead}{block}{}", &text[..at], &text[at..]);
     let block_at = at + lead.len();
     let read = outline(&after);
-    let mut matching = read.blocks.iter().filter(|found| found.id == id);
+    let mut matching = read
+        .blocks
+        .iter()
+        .filter(|found| !found.review && found.id == id);
     let ours = matching
         .next()
         .is_some_and(|found| found.range == (block_at..block_at + block.len()))
@@ -3401,7 +3408,10 @@ pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize)
 /// joined it. Its result shows while it does.
 pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     let found = outline(text);
-    let mut matching = found.blocks.iter().filter(|block| block.id == written.id);
+    let mut matching = found
+        .blocks
+        .iter()
+        .filter(|block| !block.review && block.id == written.id);
     let Some(block) = matching.next() else {
         return false;
     };
@@ -3556,6 +3566,25 @@ mod tests {
                 format!("{story}\n{REWARDS_HEADING}\n\n{a}")
             ),
             "only a reward block counts, and adding one keeps the story"
+        );
+        let nested = "## What happened\n- [[Timeline#^t-a|Bridge]]\n  - the captain escaped\n";
+        assert!(listed_loot(nested)["t-a"].review, "review a nested story");
+        assert!(listed_loot(b)["t-b"].review, "review a moved key");
+        assert_eq!(
+            rewards_with_xp([Some(nested), Some(a)], &|_| true),
+            Some(true),
+            "stories do not set the XP default"
+        );
+        let added = rewards_file(nested, std::slice::from_ref(&ra)).unwrap().0;
+        assert_eq!(
+            added,
+            format!("{nested}\n{REWARDS_HEADING}\n\n{a}"),
+            "keep the nested story when adding the actual award"
+        );
+        let renamed = added.replace("|Bridge]]\n  - XP", "|Bridge]] shared equally\n  - XP");
+        assert!(
+            rewards_file(&renamed, std::slice::from_ref(&ra)).is_err(),
+            "an edited award title prevents a duplicate"
         );
         // Text in a code fence is never a heading and never a block.
         let fenced =
@@ -3803,7 +3832,7 @@ mod tests {
         }
     }
 
-    /// F7: XP has no switch. The newest block that Splat can read says whether the next one
+    /// F7: the default before the DM chooses. The newest block that Splat can read says whether the next one
     /// has XP; an unreadable note stops the search in its place.
     #[test]
     fn the_newest_rewards_block_says_whether_the_next_has_xp() {
@@ -4561,6 +4590,14 @@ mod tests {
             );
             folder.remember().unwrap();
             scan(&mut folder);
+            let before = folder_read::file_reads();
+            let book = crate::timeline::Book::default();
+            let _ = folder.prior_xp(ids[size - 1], &book);
+            assert_eq!(
+                folder_read::file_reads(),
+                before,
+                "inheriting XP reads no earlier notes at {size} sessions"
+            );
             let changed = dir.path().join("Session 7.md");
             fs::write(&changed, note_text(ids[7], 7, "Ford at night")).unwrap();
             scan(&mut folder);

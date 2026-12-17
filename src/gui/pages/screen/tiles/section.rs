@@ -22,7 +22,7 @@
 //!   there (`Add the heading`, a text step of the note, only when the note's reading then finds
 //!   it), a section with no words yet (`Write here`). A conflict stops saving while the tile
 //!   keeps the draft open.
-//! - **Keys.** Enter opens the section. Ctrl+Shift+J goes to the end of a visible log.
+//! - **Keys.** Enter opens the section. Ctrl+Shift+J goes to the end of the session log.
 //!   Ctrl+J opens the separate Notes pane.
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
 //! - A session tile shares the draft's edits and history. Its `/` menu acts on the same
@@ -581,6 +581,7 @@ enum Resolved {
 }
 
 const REPEATED: &str = "This heading occurs more than once. Rename it or choose another.";
+const GONE: &str = "This heading is gone. Choose another section.";
 
 /// Recheck the same name even for tiles that were saved before the note changed.
 fn unique_section(
@@ -1881,7 +1882,7 @@ fn take_editor_keyboard(
     true
 }
 
-/// Leave other tabs, carets, and the independent Notes pane where they are.
+/// Prefer a selected log. Switch tabs only for an unambiguous hidden log.
 pub(in crate::gui::pages::screen) fn write_notes(
     root: &mut SplatRoot,
     grid: &crate::screen::ShownGrid,
@@ -1892,21 +1893,35 @@ pub(in crate::gui::pages::screen) fn write_notes(
         return false;
     }
     let log = HeadingKey::of(crate::sessions::WHAT_HAPPENED);
+    let mut hidden = Vec::new();
+    let mut visible = Vec::new();
     for (key, tile) in grid.tiles() {
-        let Some(selected) = super::super::selected(root, &key, tile) else {
-            continue;
-        };
-        let tab = selected.tab();
-        let crate::screen::Kind::Section(section) = tab.kind() else {
-            continue;
-        };
-        if section.target != Target::ThisSession || HeadingKey::of(&section.heading) != log {
-            continue;
+        let selected = super::super::selected(root, &key, tile).map(|s| s.tab().id());
+        for tab in tile.tabs().as_slice() {
+            if let crate::screen::Kind::Section(section) = tab.kind()
+                && section.target == Target::ThisSession
+                && HeadingKey::of(&section.heading) == log
+            {
+                let list = if Some(tab.id()) == selected {
+                    &mut visible
+                } else {
+                    &mut hidden
+                };
+                list.push((key.tab_key(tab), section));
+            }
         }
-        let id = key.tab_key(tab);
+    }
+    let switch = visible.is_empty() && hidden.len() == 1;
+    for (id, section) in if switch { hidden } else { visible } {
         let Some((_, _, _, found)) = draft_resolved(root, &id, section, cx) else {
             continue;
         };
+        if switch
+            && (matches!(found, Resolved::Missing { .. } | Resolved::Repeated)
+                || !super::super::tabs::choose(root, &id, window, cx))
+        {
+            return false;
+        }
         match found {
             Resolved::Words(range) => {
                 return take_editor_keyboard(root, &id, section, Some(range.end), window, cx);
@@ -2060,7 +2075,82 @@ impl Choices {
     }
 }
 
+/// A pin, unlike a new section in settings, must name an existing heading.
+pub(in crate::gui::pages::screen) fn pin_issue(
+    root: &mut SplatRoot,
+    section: &Section,
+) -> Option<&'static str> {
+    let offered = offered(root, section.target.clone());
+    let Some(choices) = offered.headings else {
+        return Some("Open the note again before pinning this section.");
+    };
+    if !choices.rows.contains_key(&HeadingKey::of(&section.heading)) {
+        return Some(GONE);
+    }
+    choices.blocked(&section.heading)
+}
+
+/// A sync can change the note before Lookup reads it again.
+pub(in crate::gui::pages::screen) fn check_pin(
+    root: &mut SplatRoot,
+    section: &Section,
+) -> Result<(), String> {
+    // A session-relative tile can be prepared before that session has the heading.
+    let Target::Note(path) = &section.target else {
+        return Ok(());
+    };
+    if let Some(reason) = pin_issue(root, section) {
+        return Err(reason.into());
+    }
+    if let Some(campaign) = root.app.campaigns.active_campaign() {
+        let note = crate::world::file_fault::read_indexed_note(&campaign, path)?;
+        let name = root.app.lookup.index().and_then(|index| {
+            index
+                .at_path(path)
+                .map(|at| index.items[at].entry.name.clone())
+        });
+        let body = crate::world::edit::split_text(&note, name.as_deref().unwrap_or_default())
+            .map_or(note.as_str(), |(_, body)| body);
+        if unique_section(&crate::sessions::headings(body), &section.heading)?.is_none()
+            && !pending_heading(root, path, campaign.id)
+        {
+            return Err(GONE.into());
+        }
+    }
+    Ok(())
+}
+
+/// The live words have one match and the file has none. Only a draft based on
+/// the unchanged file can have added it. Use the same revision and file check as links.
+fn pending_heading(root: &mut SplatRoot, path: &str, campaign: Uuid) -> bool {
+    let Ok((owner, Revision::Draft(base))) = source(root, &Target::Note(path.to_owned())).of()
+    else {
+        return false;
+    };
+    let id = match owner {
+        NoteId::Draft(NoteDraft::Session(_)) => {
+            return root.app.sessions.has_unsaved_words()
+                && root.app.sessions.gv_check_link(base).is_ok();
+        }
+        NoteId::Draft(NoteDraft::World { id, .. }) => id,
+        NoteId::Read(file) => file.id(),
+    };
+    let texts = root.app.world_notes.texts();
+    texts
+        .waiting_at(campaign, path)
+        .is_some_and(|draft| draft.revision == base)
+        && texts.check_link(campaign, id, base).is_ok()
+}
+
 impl Settings {
+    pub(in crate::gui::pages::screen) fn draft_words(&self) -> String {
+        if self.path.is_empty() {
+            self.heading.clone()
+        } else {
+            format!("{}\n{}", self.path, self.heading)
+        }
+    }
+
     pub(in crate::gui::pages::screen) fn this_session() -> Self {
         Self {
             on: On::ThisSession,

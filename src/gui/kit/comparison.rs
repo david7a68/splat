@@ -171,10 +171,7 @@ struct Kept {
 impl Kept {
     fn of(texts: [SharedString; 2], compare: fn([&str; 2]) -> Aligned) -> Self {
         let aligned = Rc::new(compare([texts[0].as_ref(), texts[1].as_ref()]));
-        // One row more than the texts: the room after them (`row`), so the last change can come
-        // to the top's third as the first does.
-        let list =
-            ListState::new(aligned.rows.len() + 1, ListAlignment::Top, px(200.0)).measure_all();
+        let list = ListState::new(aligned.rows.len(), ListAlignment::Top, px(200.0)).measure_all();
         let current = aligned.groups.first().copied();
         Self {
             texts,
@@ -241,7 +238,8 @@ impl RenderOnce for DraftComparison {
                 kept.summary.clone(),
             )
         };
-        // Keep two rows of context only when there is room for the change below them.
+        // Target the change itself. A single preceding paragraph can wrap past
+        // the viewport. At the end GPUI fills spare space with earlier rows.
         let ty = if self.source { Type::Mono } else { Type::Prose };
         let room = list.viewport_bounds().size;
         state.update(cx, |kept, _| {
@@ -250,14 +248,8 @@ impl RenderOnce for DraftComparison {
                 kept.scroll = true;
             }
             if std::mem::take(&mut kept.scroll) {
-                let context = if room.height < ty.line_px() * 5.0 {
-                    0
-                } else {
-                    2
-                };
-                let item_ix = kept.current.map_or(0, |line| line.saturating_sub(context));
                 kept.list.scroll_to(ListOffset {
-                    item_ix,
+                    item_ix: kept.current.unwrap_or(0),
                     offset_in_item: px(0.0),
                 });
             }
@@ -337,17 +329,10 @@ impl RenderOnce for DraftComparison {
             headings = headings.child(column);
         }
         let rows = aligned.clone();
-        // The room after the rows: prose keeps three lines of the texts in view at the end;
-        // source, one line.
-        let after = if self.source {
-            ty.line_px()
-        } else {
-            (room.height - ty.line_px() * 3.0).max(px(0.0))
-        };
         let body = super::virtual_list::measured_column(
             ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
             &list,
-            move |at, _, _| row(&rows, at, current, ty, after),
+            move |at, _, _| row(&rows, at, current, ty),
         );
         v_flex()
             .size_full()
@@ -366,17 +351,9 @@ impl RenderOnce for DraftComparison {
 
 /// One aligned row: the two sides, each on the selection fill with an accent edge when they
 /// differ, a missing line hatched.
-fn row(
-    aligned: &Aligned,
-    at: usize,
-    current: Option<usize>,
-    ty: Type,
-    after: Pixels,
-) -> gpui::AnyElement {
+fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::AnyElement {
     let c = colors();
-    let Some(row) = aligned.rows.get(at) else {
-        return div().h(after).into_any_element();
-    };
+    let row = &aligned.rows[at];
     let differs = row.differs;
     let cell = |side: usize| {
         let cell = div()

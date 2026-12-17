@@ -2,8 +2,7 @@
 //! (`src/gui/pages/campaigns/packages.rs`).
 use super::{
     CampaignContent, Cause, ContentFault, ContentPress, LastCheck, MISSING_CAMPAIGN, PageResult,
-    Payload, end_results, manifest_mark, manifest_on_disk, missing_package, needed_by,
-    package_count, removal_of,
+    Payload, end_results, manifest_mark, manifest_on_disk, needed_by, package_count,
 };
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
@@ -61,6 +60,7 @@ pub struct RepairRow {
     /// The message's words (`ContentFault::Unreadable`): the file and, while closed, what is
     /// wrong.
     pub words: String,
+    pub tone: crate::design::Tone,
     /// The open editor's save row. A closed editor cannot take Ctrl+S.
     pub state: Option<DraftState<'static>>,
     /// What is wrong, for the message (none while the editor is open).
@@ -211,8 +211,6 @@ pub struct Issues {
     pub heading: String,
     /// The Campaign.md flags, each with whether it offers `Choose in Rules and runs`.
     pub flags: Vec<(String, bool)>,
-    /// The issue list shows (no repair or missing package hides it).
-    pub shown: bool,
     /// Other errors, in their words.
     pub errors: Vec<String>,
     /// Missing dependencies, with one repair per owner of the missing link.
@@ -347,7 +345,7 @@ impl CampaignContent {
         let snapshot = self.snapshot.as_mut()?;
         snapshot.refresh();
         let document = &snapshot.document;
-        let changed = document.changed(&self.saved_selections);
+        let changed = document.changed();
         if changed {
             // While the choices differ from Campaign.md, Discard's result has ended.
             end_results(&mut self.results, document.campaign.id, |payload| {
@@ -362,11 +360,13 @@ impl CampaignContent {
         } else if snapshot.conflicting_choices.is_some() {
             Some(super::recovery::CHANGED.to_owned())
         } else {
-            snapshot
-                .catalogue
-                .unknown_note
-                .as_deref()
-                .map(crate::content_workspace::save_lock_words)
+            snapshot.catalogue.unknown_note.as_deref().map(|path| {
+                if self.repairs.iter().any(|r| r.path == path && r.ready()) {
+                    format!("Save the repair to {path} first.")
+                } else {
+                    crate::content_workspace::save_lock_words(path)
+                }
+            })
         };
         Some(SaveBar {
             changed,
@@ -392,7 +392,11 @@ impl CampaignContent {
         });
         let payload = Payload::Discarded {
             file: document.campaign.path.join(&document.path),
-            selections: std::mem::replace(&mut document.selections, self.saved_selections.clone()),
+            selections: {
+                let pending = document.ordered();
+                document.replace(&snapshot.catalogue, self.saved_selections.as_ref().clone());
+                pending
+            },
             baseline: document.baseline.clone(),
             conflicting_choices: snapshot.conflicting_choices.take(),
         };
@@ -423,7 +427,6 @@ impl CampaignContent {
             .cloned()
             .collect();
         let catalogue = &snapshot.catalogue;
-        let document = &snapshot.document;
         let closure = &snapshot.closure;
         let affected: Vec<_> = snapshot.counted.affected.clone();
         let flags: Vec<(String, bool)> = catalogue
@@ -447,8 +450,6 @@ impl CampaignContent {
         if errors.is_empty() && flags.is_empty() {
             return None;
         }
-        let shown = !missing_package(catalogue, document)
-            && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
         let mut heading = crate::content_actions::content_issue_count(errors.len() + flags.len());
         if !affected.is_empty() {
             heading.push_str(" · ");
@@ -462,6 +463,17 @@ impl CampaignContent {
             .missing_dependencies
             .iter()
             .map(|issue| {
+                let mut labels = std::collections::HashMap::new();
+                let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+                for id in &issue.owners {
+                    groups
+                        .entry(&catalogue.entries[id].entry.name)
+                        .or_default()
+                        .push(id);
+                }
+                for group in groups.into_values().filter(|group| group.len() > 1) {
+                    labels.extend(Self::user_labels(catalogue, group.into_iter()));
+                }
                 let mut owners = issue
                     .owners
                     .iter()
@@ -471,13 +483,14 @@ impl CampaignContent {
                         let line = issue.target.as_ref().and_then(|target| {
                             splat::content::list_formats::row_linking(owner, target)
                         });
+                        let name = labels.get(id).unwrap_or(&owner.name);
                         let label = match line {
                             Some(line) => crate::design::outcome::with_line_number(
-                                format_args!("Repair {} in Library", owner.name),
+                                format_args!("Repair {name} in Library"),
                                 line,
                             ),
                             None => {
-                                format!("Repair {} in Library · {}", owner.name, issue.reference)
+                                format!("Repair {name} in Library · {}", issue.reference)
                             }
                         };
                         Some((
@@ -508,7 +521,6 @@ impl CampaignContent {
         Some(Issues {
             heading,
             flags,
-            shown,
             errors,
             missing,
             affected,
@@ -527,16 +539,12 @@ impl CampaignContent {
             .iter()
             .filter(|module| !module.private)
             .map(|module| {
-                let existing = document
-                    .selections
-                    .iter()
-                    .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module.id));
+                let existing = document.choices.chosen(module.id);
                 let counts = snapshot.counted.packages.get(&module.id);
                 let total = counts.map_or(0, |counts| counts.total);
                 let ticked = counts.map_or(0, |counts| counts.ticked);
                 let required = counts.map_or(0, |counts| counts.required);
-                let all =
-                    existing.is_some_and(|i| document.selections[i].selection == Selection::All);
+                let all = existing.is_some_and(|s| s.selection == Selection::All);
                 let indeterminate = !all && ticked > 0;
                 let checked = all;
                 let mark = catalogue.manifest_problems.get(&module.id).map(|problem| {
@@ -549,7 +557,7 @@ impl CampaignContent {
                     ))
                 });
                 let mut note_short = None;
-                let note = (existing.is_none() && required > 0)
+                let note = (!document.choices.enabled(module.id) && required > 0)
                     .then(|| {
                         counts?;
                         let selection = PackageSelection::all(Some(module.name.clone()), module.id);
@@ -562,7 +570,7 @@ impl CampaignContent {
                                 rest.len()
                             ));
                         }
-                        super::users_words(&users, false).map(|words| words.as_str().to_owned())
+                        users.words.as_ref().map(|words| words.as_str().to_owned())
                     })
                     .flatten();
                 PackageRow {
@@ -599,20 +607,20 @@ impl CampaignContent {
         else {
             return;
         };
-        let existing = document
-            .selections
+        let mut choices = document.ordered();
+        let existing = choices
             .iter()
             .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module));
         if existing.map_or(!enabled, |i| {
-            enabled && document.selections[i].selection == Selection::All
+            enabled && choices[i].selection == Selection::All
         }) {
             return;
         }
         let label = snapshot.label(module);
         let document = &mut snapshot.document;
-        let before = existing.map(|i| (i, document.selections.remove(i)));
+        let before = existing.map(|i| (i, choices.remove(i)));
         if enabled {
-            let at = existing.unwrap_or(document.selections.len());
+            let at = existing.unwrap_or(choices.len());
             let selection = before.as_ref().map_or_else(
                 || PackageSelection::all(Some(name.clone()), module),
                 |(_, previous)| PackageSelection {
@@ -620,8 +628,9 @@ impl CampaignContent {
                     ..previous.clone()
                 },
             );
-            document.selections.insert(at, selection);
+            choices.insert(at, selection);
         }
+        document.replace(catalogue, choices);
         super::new_result_of(
             self,
             Payload::Package {
@@ -675,7 +684,11 @@ impl CampaignContent {
     pub fn needed_found(&mut self) -> Arc<Vec<Uuid>> {
         let words = self.search.to_lowercase();
         match self.snapshot.as_mut() {
-            Some(snapshot) => snapshot.needed.holding(words),
+            Some(snapshot) => {
+                snapshot
+                    .needed
+                    .holding(words, &snapshot.catalogue, &snapshot.closure)
+            }
             None => Arc::default(),
         }
     }
@@ -694,7 +707,7 @@ impl CampaignContent {
             detail: format!(
                 "{} · {owner} · {}",
                 crate::design::reader::human_label(&entry.entry.kind),
-                needed_by(reasons.iter().cloned())
+                needed_by(reasons)
             ),
         })
     }
@@ -705,16 +718,16 @@ impl CampaignContent {
             return Vec::new();
         };
         let users = snapshot.closure.users.get(&id).into_iter().flatten();
-        Self::user_labels(snapshot, users)
+        Self::user_labels(&snapshot.catalogue, users)
     }
 
     pub(super) fn user_labels<'a>(
-        snapshot: &super::Snapshot,
+        catalogue: &crate::content_workspace::Catalogue,
         users: impl Iterator<Item = &'a Uuid>,
     ) -> Vec<(Uuid, String)> {
         let mut users = users
             .filter_map(|user| {
-                let entry = &snapshot.catalogue.entries.get(user)?.entry;
+                let entry = &catalogue.entries.get(user)?.entry;
                 Some((*user, format!("{} · {}", entry.name, entry.path)))
             })
             .collect::<Vec<_>>();
@@ -726,7 +739,12 @@ impl CampaignContent {
             let shared = group.len() > 1;
             for (user, name) in group {
                 if shared {
-                    let owner = snapshot.entry_owner(&snapshot.catalogue.entries[user]);
+                    let entry = &catalogue.entries[user];
+                    let owner = if entry.private {
+                        "Campaign".into()
+                    } else {
+                        catalogue.package_label(entry.owner)
+                    };
                     *name = format!("{owner} · {name}");
                 }
                 // A package can itself be named Campaign.
@@ -749,20 +767,16 @@ impl CampaignContent {
             .iter()
             .find(|m| !m.private && Some(m.id) == self.module)
             .or_else(|| catalogue.modules.iter().find(|m| !m.private))?;
-        let selection_index = document
-            .selections
-            .iter()
-            .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module.id));
+        let selection = document.choices.chosen(module.id);
         let counts = snapshot.counted.packages.get(&module.id)?;
-        let all =
-            selection_index.is_some_and(|i| document.selections[i].selection == Selection::All);
+        let all = selection.is_some_and(|s| s.selection == Selection::All);
         let view = PackageView {
             id: module.id,
             name: snapshot.label(module.id),
             count: counts.total,
             all,
             required: counts.required,
-            chosen: selection_index.is_some(),
+            chosen: document.choices.enabled(module.id),
         };
         self.module = Some(module.id);
         Some(view)
@@ -832,13 +846,13 @@ impl CampaignContent {
             name: entry.name.clone(),
             subtitle: snapshot.subtitles.get(&id).cloned().unwrap_or_default(),
             path: entry.path.clone(),
-            needed: required.map(|reasons| needed_by(reasons.iter().cloned())),
+            needed: required.map(needed_by),
             checked: closure.direct.contains(&id) || required.is_some(),
             locked: required.map(|reasons| {
                 format!(
                     "{} is needed by {}, so it stays selected.",
                     entry.name,
-                    reasons.iter().cloned().collect::<Vec<_>>().join(", ")
+                    super::reason_names(reasons)
                 )
             }),
         })
@@ -855,7 +869,7 @@ impl CampaignContent {
         let Some(package) = catalogue.modules.iter().find(|m| m.id == module) else {
             return;
         };
-        let Some(entry) = catalogue
+        let Some(_) = catalogue
             .entries
             .get(&id)
             .filter(|entry| entry.owner == module && !entry.private && catalogue.selectable(id))
@@ -867,51 +881,38 @@ impl CampaignContent {
         {
             return;
         }
-        let selection_index = document
-            .selections
-            .iter()
-            .position(|s| catalogue.resolve_ref(&s.package).ok() == Some(module));
         end_results(
             &mut self.results,
             document.campaign.id,
             |payload| matches!(payload, Payload::Package { module: own, .. } if *own == module),
         );
-        let mut before = None;
-        match selection_index {
-            Some(at) => {
-                match &mut document.selections[at].selection {
-                    Selection::All => {
-                        before = Some((at, document.selections[at].clone()));
-                        document.selections[at].selection = Selection::Selected {
-                            entries: package
-                                .entries
-                                .iter()
-                                .copied()
-                                .filter(|other| *other != id && catalogue.selectable(*other))
-                                .map(EntryRef::id)
-                                .collect(),
-                        };
-                    }
-                    Selection::Selected { entries } if checked => entries.push(EntryRef::id(id)),
-                    Selection::Selected { entries } => {
-                        entries.retain(|r| catalogue.resolve_ref(r).ok() != Some(id))
-                    }
-                }
-                if matches!(&document.selections[at].selection, Selection::Selected { entries } if entries.is_empty())
-                {
-                    document.selections.remove(at);
-                }
+        if document
+            .choices
+            .chosen(module)
+            .is_some_and(|s| s.selection == Selection::All)
+        {
+            let mut choices = document.ordered();
+            let Some((at, choice)) = choices
+                .iter_mut()
+                .enumerate()
+                .find(|(_, s)| s.package.id == Some(module))
+            else {
+                return;
+            };
+            let before = Some((at, choice.clone()));
+            let entries: Vec<_> = package
+                .entries
+                .iter()
+                .copied()
+                .filter(|other| *other != id && catalogue.selectable(*other))
+                .map(EntryRef::id)
+                .collect();
+            if entries.is_empty() {
+                choices.remove(at);
+            } else {
+                choice.selection = Selection::Selected { entries };
             }
-            None if checked => document.selections.push(PackageSelection {
-                name: Some(package.name.clone()),
-                package: EntryRef::id(module),
-                selection: Selection::Selected {
-                    entries: vec![EntryRef::id(id)],
-                },
-            }),
-            None => return,
-        }
-        if before.is_some() {
+            document.replace(catalogue, choices);
             let name = snapshot.label(module);
             super::new_result_of(
                 self,
@@ -924,25 +925,8 @@ impl CampaignContent {
             );
             return;
         }
-        // A leaf without users can change only its own direct choice and the two counts.
-        if !snapshot.closure.users.contains_key(&id)
-            && matches!(splat::content::required_references(&entry.entry),
-                splat::content::Requirements::Known(refs) if refs.is_empty())
-            && let Some(counts) = snapshot.counted.packages.get_mut(&module)
-        {
-            #[cfg(any(test, feature = "test-support"))]
-            CATALOGUE_READ.with(|count| count.set(count.get() + 1));
-            if checked {
-                snapshot.closure.direct.insert(id);
-                counts.ticked += 1;
-                snapshot.counted.chosen += 1;
-            } else {
-                snapshot.closure.direct.remove(&id);
-                counts.ticked -= 1;
-                snapshot.counted.chosen -= 1;
-            }
-            document.recount = false;
-        }
+        document.tick(module, &package.name, id, checked);
+        snapshot.tick(id, checked);
     }
 
     /// Open an entry in Lookup (a needed entry, an entry's name).
@@ -951,8 +935,7 @@ impl CampaignContent {
     }
 
     /// The invalid notes in repair, in order, each with its message (`repair_section`);
-    /// `open` says whose editor is open. While the editor is open, the message keeps the same
-    /// words and the cause moves to the save row (round 25 FD1).
+    /// `open` says whose editor is open. A valid correction awaits only the write.
     pub fn repair_rows(&self, open: &dyn Fn(&str) -> bool) -> Vec<RepairRow> {
         self.repairs
             .iter()
@@ -976,12 +959,20 @@ impl CampaignContent {
                         })
                         .to_string()
                     }
+                    None if repair.ready() => {
+                        format!("The repair to {} is ready to save.", repair.path)
+                    }
                     None => crate::design::outcome::fault_words(&fault).to_string(),
                 };
                 RepairRow {
                     key: repair.draft.key(),
                     path: repair.path.clone(),
                     words,
+                    tone: if repair.ready() && repair.failure.is_none() {
+                        crate::design::Tone::Info
+                    } else {
+                        crate::design::Tone::Error
+                    },
                     state: open.then(|| Self::repair_state(repair)),
                     problem,
                     draft: repair.draft.as_str().to_owned(),
@@ -1102,8 +1093,7 @@ impl CampaignContent {
     ) {
         self.refresh_pending = false;
         self.reconcile.checked_at = None;
-        let modules = campaigns.modules().to_vec();
-        self.pending = Some(ctx.background(move || super::load_snapshot(&campaign, &modules)));
+        self.start_read(ctx, campaigns, campaign);
     }
 
     /// The changes to review, while there are any or an Apply runs.
@@ -1120,12 +1110,25 @@ impl CampaignContent {
             .get_or_insert_with(|| {
                 #[cfg(any(test, feature = "test-support"))]
                 REVIEW_WORDINGS.with(|count| count.set(count.get() + 1));
+                let mut names = std::collections::HashMap::new();
+                for proposal in &changes.proposals {
+                    *names.entry(&proposal.name).or_insert(0) += 1;
+                }
                 let mut rows = changes
                     .proposals
                     .iter()
                     .map(|proposal| ReviewRow {
                         key: proposal.key.clone(),
-                        words: review_words(proposal),
+                        words: {
+                            let mut words = review_words(proposal);
+                            if names[&proposal.name] > 1
+                                && let Some(path) = proposal.removal_path()
+                            {
+                                words.push_str(" · ");
+                                words.push_str(path);
+                            }
+                            words
+                        },
                         name: proposal.name.clone(),
                         blocked: proposal.blocked.clone(),
                         review_file: proposal.review_file.clone(),

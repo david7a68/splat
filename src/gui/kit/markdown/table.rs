@@ -72,7 +72,7 @@ pub(crate) fn cell_menu(
         let act = editor.act.clone();
         let item = menu::MenuItem::new(label);
         let item = if separate && how == Insert::Above {
-            item.rule_before()
+            item.rule_before().heading_before("Table")
         } else {
             item
         };
@@ -615,7 +615,10 @@ pub(super) fn draw(
                     }))
             })
             .children(positions.map(|position| {
-                let cell = place(row, position, cell(row, position));
+                let cell = place(row, position, cell(row, position)).when(
+                    laid.scrolls && position > 0 && draw.reveal_cell == Some((at, row, position)),
+                    |cell| cell.child(kit::reveal::reveal(kit::reveal::Align::Least)),
+                );
                 #[cfg(test)]
                 let cell = cell.id(format!("table-cell-{row}-{position}"));
                 cell

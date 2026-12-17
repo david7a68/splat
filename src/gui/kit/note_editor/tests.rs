@@ -136,6 +136,10 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
+    fn has_section(&self, _: &super::NoteKey, heading: &str) -> bool {
+        heading == "Road"
+    }
+
     fn check_host(
         &self,
         _: super::BodyRevision,
@@ -7941,6 +7945,14 @@ fn the_caret_comes_into_view() {
     assert!(!in_view(&mut shell), "the wheel scrolled the caret away");
     shell.update(|_, _, cx| cx.notify());
     assert!(!in_view(&mut shell), "and it stays away on the next frame");
+    let height = NOTE_HEIGHT.replace(280.);
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        !in_view(&mut shell),
+        "shrinking keeps a deliberate scroll away"
+    );
+    NOTE_HEIGHT.set(height);
+    shell.update(|_, _, cx| cx.notify());
     shell.press("right");
     assert!(in_view(&mut shell), "a caret move brings it back");
     // PageUp and PageDown scroll the column by its height less a line; the caret stays.
@@ -12155,6 +12167,40 @@ fn note_link_and_selection_menus() {
             assert!(shell.shows_text(command), "{command} is in F1");
         }
         shell.capture(&format!("note-actions__06-keys__{width}x1080"));
+        shell.press("escape");
+        pair.reset_note_at(&mut shell, "See [[Nowhere]].", 8);
+        let missing = line(&mut shell, 8).center();
+        hover(&mut shell, missing);
+        assert!(
+            shell.shows_text("Ctrl+click or Ctrl+Enter to choose a destination."),
+            "a missing link offers repair on hover"
+        );
+        let key = shell.update(|_, _, cx| gpui::Modifiers::secondary_key(cx));
+        shell.click_at_with(missing, key);
+        shell.expect_unclipped("Choose existing");
+        shell.press("escape shift-f10");
+        shell.expect_no_target("Follow link", "a missing target cannot be followed");
+        shell.press("escape ctrl-enter");
+        shell.expect_unclipped("Choose existing");
+        shell.press("escape");
+        std::fs::write(shell.campaign().path.join("Nowhere.md"), "# Nowhere\n").unwrap();
+        shell.reload_index(None);
+        hover(&mut shell, missing);
+        assert!(
+            shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
+            "indexing restores the open hint"
+        );
+        shell.press("shift-f10");
+        shell.expect_unclipped("Follow link");
+        // This isolated editor does not render the Lookup panel. Close it explicitly
+        // between activations so that each path must open the indexed note itself.
+        shell.press("escape");
+        shell.update_app(|app| app.lookup.close());
+        shell.press("ctrl-enter");
+        assert!(shell.lookup_open(), "Ctrl+Enter follows the indexed note");
+        shell.update_app(|app| app.lookup.close());
+        shell.click_at_with(missing, key);
+        assert!(shell.lookup_open(), "Ctrl+click follows the indexed note");
     }
 }
 

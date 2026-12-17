@@ -1222,6 +1222,17 @@ pub fn ago(date: &str) -> Option<u64> {
     timeline::read_duration(date.strip_suffix(" ago")?.trim())
 }
 
+fn date_warning(entry: &Entry) -> Option<String> {
+    if world_type(entry) != WorldType::EVENT {
+        return None;
+    }
+    let end = until(entry)?;
+    let Some(start) = when(entry) else {
+        return Some("Add When to show this event in History.".into());
+    };
+    (ago(end)? > ago(start)?).then(|| "Until is earlier than When. Check the event dates.".into())
+}
+
 /// An event's date and its end, for a list: `120 to 90 years ago`.
 pub fn date_words(entry: &Entry) -> Option<String> {
     let when = when(entry)?.trim();
@@ -1374,6 +1385,10 @@ impl WorldDefinition {
     }
 
     pub fn suggests(&self, key: &str) -> bool {
+        Self::common(key) || self.extra_fields.contains(&key)
+    }
+
+    fn common(key: &str) -> bool {
         matches!(
             key,
             "in" | "part_of"
@@ -1383,7 +1398,7 @@ impl WorldDefinition {
                 | "image"
                 | "visibility"
                 | "relationships"
-        ) || self.extra_fields.contains(&key)
+        )
     }
 }
 
@@ -2197,7 +2212,11 @@ pub fn unmake(
     texts: &texts::Texts,
 ) -> Result<Option<String>, UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
-    crate::canvas::check_removal(&campaign.path, &made.relative, made.id, &boards, None)
+    let entry = splat::content::Entry::parse(&made.relative, made.text())
+        .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
+    let mut target = creation::Target::for_links(&entry);
+    target.id = made.id;
+    crate::canvas::check_removal(&campaign.path, &target, &boards, None)
         .map_err(UnmakeError::Retry)?;
     unmake_checked(campaign, made, texts, None)
 }
@@ -2319,6 +2338,11 @@ impl SuggestedPlace {
 
     pub fn picked(index: &ContentIndex, id: Uuid) -> Option<Self> {
         Self::at(index, index.position(id)?, true)
+    }
+
+    pub(crate) fn eligible(index: &ContentIndex, at: usize) -> bool {
+        let entry = &index.items[at].entry;
+        world_type(entry) == WorldType::LOCATION && Self::at(index, at, true).is_some()
     }
 
     pub fn id(&self, index: &ContentIndex) -> Option<Uuid> {
@@ -2941,6 +2965,7 @@ pub struct Change {
     kind: ChangeKind,
     /// The notes the act made for its value (a create row): its Undo removes them too.
     created: Vec<Created>,
+    link_refusal: Option<String>,
 }
 
 /// What a change touched, which decides its Undo words and the row that shows it.
@@ -3104,6 +3129,7 @@ impl Owned<'_, '_, Change> {
             && let Some(id) = texts::file_id(&change.path, change.after())
         {
             texts.guard_identity(campaign.id, id)?;
+            crate::canvas::check_retired_id(&campaign.path, id)?;
         }
         for made in &change.created {
             texts.guard_identity(campaign.id, made.id)?;
@@ -3904,7 +3930,7 @@ pub enum Go {
     /// written in, which the reader shows. The index may not hold that file, or may know its id
     /// by another file (a sync copy), so the rule never looks it up by id.
     Own(Option<String>),
-    Many(Vec<usize>),
+    Many(Vec<usize>, Option<String>),
     Missing(String),
     Timeline(String),
     Reload(Uuid),
@@ -4073,6 +4099,7 @@ pub fn next_order() -> u64 {
 #[derive(Default)]
 struct LogFields {
     fields: HashMap<LogKey, LogField>,
+    parked: HashMap<LogKey, Vec<LogField>>,
     /// 0 for none ever opened; else a stamp from `next_order`, new at each change of the keys.
     keys: u64,
     /// The campaign, session listing and open fields last checked for session renames.
@@ -4088,8 +4115,41 @@ impl LogFields {
         self.fields.entry(key).or_default()
     }
 
+    fn all(&self) -> impl Iterator<Item = (&LogKey, &LogField)> {
+        self.fields.iter().chain(
+            self.parked
+                .iter()
+                .flat_map(|(key, lines)| lines.iter().map(move |line| (key, line))),
+        )
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = (&LogKey, &mut LogField)> {
+        self.fields.iter_mut().chain(
+            self.parked
+                .iter_mut()
+                .flat_map(|(key, lines)| lines.iter_mut().map(move |line| (key, line))),
+        )
+    }
+
+    fn switch(&mut self, key: LogKey, mut next: LogField) {
+        next.field.focus = true;
+        let mut old = std::mem::replace(self.open(key), next);
+        if !old.field.words.is_empty() {
+            old.field.focus = false;
+            old.select = false;
+            old.offer = None;
+            self.parked.entry(key).or_default().push(old);
+        }
+        self.links_from = None;
+    }
+
     fn remove(&mut self, key: &LogKey) -> Option<LogField> {
         let removed = self.fields.remove(key);
+        if let Some(next) = self.parked.get_mut(key).and_then(Vec::pop) {
+            self.fields.insert(*key, next);
+            return removed;
+        }
+        self.parked.remove(key);
         if removed.is_some() {
             self.keys = next_order();
         }
@@ -4107,6 +4167,7 @@ impl LogFields {
             self.keys = next_order();
         }
         self.fields.clear();
+        self.parked.clear();
     }
 }
 
@@ -4178,6 +4239,7 @@ pub struct Reader {
     /// Secondary files of a field change and files of a rename, in either direction.
     written_files: crate::lookup::Changed,
     draft_editor: splat_content::recovery::Editor,
+    field_checkpoint: splat_content::recovery::Checkpoint<recovery::ReaderStamp>,
     /// What the reader holds for the DM across every reset (`Held`).
     held: Held,
     showing: Option<Uuid>,
@@ -4212,8 +4274,7 @@ pub struct Reader {
     /// no editor can open it either: its error has no `Edit in Obsidian` link.
     group_error_unread_file: bool,
     /// A link that matches several files, waiting for the DM to choose.
-    many: Vec<usize>,
-    many_target: Option<String>,
+    many: Option<LinkChoice>,
     /// The note whose place chooser is open.
     place_choices_open: Option<Uuid>,
     /// A link choice may have to wait for the new note's first frame.
@@ -4378,6 +4439,9 @@ impl LogStamp {
 /// One open `Add to Log` field: its words, and whether its next draw selects them.
 #[derive(Default)]
 struct LogField {
+    /// An incoming request is not a draft until the DM chooses it.
+    offer: Option<Box<LogField>>,
+    moved: Option<stories::Reminder>,
     field: design::AddField,
     check: Option<recovery::LogCheck>,
     /// The entry's name, for the warnings that list unsaved work.
@@ -4700,6 +4764,13 @@ impl Fault for ReaderFault {
     }
 }
 
+struct LinkChoice {
+    generation: u64,
+    positions: Vec<usize>,
+    words: String,
+    heading: Option<String>,
+}
+
 /// A reader with drafts of its own, for a test without a window. A window binds its readers
 /// (`texts::WorldNotes::reader`), so the app's build has no reader with a second store.
 #[cfg(any(test, feature = "test-support"))]
@@ -4718,6 +4789,7 @@ impl Reader {
         Self {
             written_files: Default::default(),
             draft_editor: Default::default(),
+            field_checkpoint: Default::default(),
             held: Held::new(texts, renames),
             showing: None,
             linked_reminder: None,
@@ -4738,7 +4810,6 @@ impl Reader {
             group_error: false,
             group_error_unread_file: false,
             many: Default::default(),
-            many_target: None,
             place_choices_open: None,
             passage: None,
             join: None,
@@ -4785,7 +4856,7 @@ impl Reader {
         &self,
         campaign: &Campaign,
         item: &Item,
-        at: usize,
+        (at, moved): (usize, bool),
         line: &str,
         answer: &str,
         done: bool,
@@ -4794,6 +4865,11 @@ impl Reader {
         self.held
             .texts
             .write(campaign, &entry.path, entry.id, |before| {
+                if moved && done && checks::unique_task(before, line) != Some(at) {
+                    return Err(
+                        "The question changed or appears more than once. Check the note.".into(),
+                    );
+                }
                 checks::decide_file(before, at, line, answer, done).ok_or_else(|| {
                     format!(
                         "This question changed in {}. Nothing was written.",
@@ -4965,19 +5041,25 @@ impl Reader {
             return;
         }
         logs.links_from = Some(inputs);
-        for (&(owner, _), open) in &mut logs.fields {
+        for (&(owner, _), open) in logs.all_mut() {
             if owner != campaign {
                 continue;
             }
-            if let LogSource::Scene(scene) = &mut open.source
-                && let Some(now) = link(scene.id)
-            {
-                scene.link = now;
-            }
-            if let Some(stamp) = &mut open.stamp
-                && let Some(now) = stamp.session.and_then(&mut link)
-            {
-                stamp.link = Some(now);
+            let mut rename = |source: &mut LogSource, stamp: &mut Option<LogStamp>| {
+                if let LogSource::Scene(scene) = source
+                    && let Some(now) = link(scene.id)
+                {
+                    scene.link = now;
+                }
+                if let Some(stamp) = stamp
+                    && let Some(now) = stamp.session.and_then(&mut link)
+                {
+                    stamp.link = Some(now);
+                }
+            };
+            rename(&mut open.source, &mut open.stamp);
+            if let Some(offer) = &mut open.offer {
+                rename(&mut offer.source, &mut offer.stamp);
             }
         }
     }
@@ -4990,17 +5072,64 @@ impl Reader {
     }
 
     fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        self.request_log(key, name, words, source, None);
+    }
+
+    fn request_log(
+        &mut self,
+        key: LogKey,
+        name: &str,
+        words: &str,
+        source: LogSource,
+        from: Option<Uuid>,
+    ) {
         self.end(recovery(Recovery::Log, key.0, key.1));
-        let stamp = (!words.is_empty()).then(|| self.initial_stamp(&source));
-        let open = self.held.log_fields.open(key);
-        open.field.focus = true;
-        name.clone_into(&mut open.name);
-        if open.field.words.trim().is_empty() {
-            open.source = source;
-            open.stamp = stamp;
-            open.from = None;
-            words.clone_into(&mut open.field.words);
-            open.select = !words.is_empty();
+        let mut next = LogField {
+            name: name.to_owned(),
+            select: !words.is_empty(),
+            stamp: (!words.is_empty()).then(|| self.initial_stamp(&source)),
+            source,
+            from,
+            ..Default::default()
+        };
+        next.field.words = words.to_owned();
+        next.field.focus = true;
+        let logs = &mut self.held.log_fields;
+        let open = logs.open(key);
+        if open.field.words.is_empty() {
+            *open = next;
+        } else if matches!((&open.source,&next.source),(LogSource::Reminder(a),LogSource::Reminder(b)) if a.same_prompt(b))
+        {
+            open.offer = None;
+            open.field.focus = true;
+        } else {
+            open.select = false;
+            open.field.focus = true;
+            open.offer = Some(Box::new(next));
+            logs.links_from = None;
+        }
+    }
+
+    pub fn choose_log(&mut self, key: LogKey, start: bool) {
+        let logs = &mut self.held.log_fields;
+        if let Some(open) = logs.get_mut(&key)
+            && let Some(next) = open.offer.take()
+        {
+            if start {
+                logs.switch(key, *next);
+            } else {
+                open.field.focus = true;
+            }
+        }
+    }
+
+    pub fn next_log(&mut self, key: LogKey) {
+        let logs = &mut self.held.log_fields;
+        if let Some(lines) = logs.parked.get_mut(&key)
+            && !lines.is_empty()
+        {
+            let next = lines.remove(0);
+            logs.switch(key, next);
         }
     }
 
@@ -5013,36 +5142,61 @@ impl Reader {
         from: Option<Uuid>,
     ) {
         self.open_item(item);
-        let key = (campaign, item.entry.id);
-        if let Some(open) = self.held.log_fields.get_mut(&key) {
-            open.field.focus = true;
-            if matches!(&open.source, LogSource::Reminder(kept) if kept == &reminder) {
-                return;
-            }
-            if !open.field.words.trim().is_empty() {
-                self.error =
-                    Some("Finish or discard the open Log line before recording a reminder.".into());
-                return;
-            }
-        }
-        self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
-        self.held.log_fields.open(key).from = from.filter(|origin| *origin != item.entry.id);
+        self.request_log(
+            (campaign, item.entry.id),
+            &item.entry.name,
+            "",
+            LogSource::Reminder(reminder),
+            from.filter(|origin| *origin != item.entry.id),
+        );
     }
 
-    /// Offer the same short chooser to links opened outside the World page.
-    pub fn choose_link(&mut self, positions: Vec<usize>, target: &str) {
-        self.many = positions;
-        self.many_target = Some(target.to_owned());
+    /// The positions are valid only within the snapshot that resolved the link.
+    pub(crate) fn choose_link(
+        &mut self,
+        index: &ContentIndex,
+        positions: Vec<usize>,
+        target: &str,
+        heading: Option<String>,
+    ) {
+        self.many = (!positions.is_empty()).then(|| LinkChoice {
+            generation: index.generation(),
+            positions,
+            words: target.to_owned(),
+            heading,
+        });
+    }
+
+    pub fn offer_files(
+        &mut self,
+        index: &ContentIndex,
+        files: &[crate::lookup::NoteFile],
+        words: &str,
+        heading: Option<String>,
+    ) {
+        let positions = files
+            .iter()
+            .filter_map(|file| index.place(file.id(), file.path()))
+            .collect();
+        self.choose_link(index, positions, words, heading);
     }
 
     pub fn link_words(&self) -> Option<&str> {
-        self.many_target.as_deref()
+        Some(&self.many.as_ref()?.words)
     }
 
-    /// The choice of a link to several notes ends: the reader shows something else.
+    pub fn refresh_choice(&mut self, index: &ContentIndex) {
+        if self
+            .many
+            .as_ref()
+            .is_some_and(|choice| choice.generation != index.generation())
+        {
+            self.drop_choice();
+        }
+    }
+
     pub fn drop_choice(&mut self) {
-        self.many.clear();
-        self.many_target = None;
+        self.many = None;
     }
 
     /// Show this heading the next time the item is drawn.
@@ -5065,7 +5219,7 @@ impl Reader {
                 self.show_heading(heading);
                 return Some(Nav::Item(position));
             }
-            Go::Many(positions) => self.many = positions,
+            Go::Many(..) => {}
             Go::Missing(words) => return Some(Nav::Missing(words)),
             Go::Timeline(id) => self.open_timeline = Some(id),
             Go::Reload(id) => return Some(Nav::Reload(id)),
@@ -5081,6 +5235,7 @@ impl Reader {
     /// error and pickers end here. Both the footer and the body call it first.
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
+            self.drop_choice();
             self.kept = None;
             self.inline.leave(self.showing);
             self.showing = Some(item.entry.id);
@@ -5383,6 +5538,7 @@ impl Reader {
             Some(LogSource::Reminder(reminder)) => Some(reminder),
             _ => None,
         };
+        let mut moved = None;
         let result = (|| {
             let written =
                 self.held
@@ -5392,7 +5548,9 @@ impl Reader {
                         &item.entry.path,
                         item.entry.id,
                         |before| match reminder {
-                            Some(reminder) => reminder.record(before, &line),
+                            Some(reminder) => reminder.record(before, &line).inspect_err(|_| {
+                                moved = reminder.unique(before).filter(|cue| cue != reminder);
+                            }),
                             None => lines::add_log(before, &line),
                         },
                     )?;
@@ -5409,6 +5567,9 @@ impl Reader {
             };
             written.change(campaign.id, &item.entry.path, message, kind)
         })();
+        if let Some(open) = self.held.log_fields.get_mut(&key) {
+            open.moved = moved;
+        }
         let go = self.written(result, (item, campaign));
         if go.is_some() {
             if from.is_some() {
@@ -5616,6 +5777,34 @@ impl Reader {
         );
     }
 
+    /// Waiting words and the Undo of a discarded draft need no open note.
+    pub fn waiting_messages<'f>(
+        &self,
+        frame: &'f PaneFrame,
+        messages: &mut Messages<'f, FooterAct>,
+        index: &ContentIndex,
+        campaign: &Campaign,
+        open: Option<Uuid>,
+    ) {
+        self.lost_messages(messages, index);
+        for shown in self
+            .held
+            .results
+            .anywhere_in(frame, campaign.id, open, index)
+        {
+            let name = match shown.value() {
+                ReaderResult::TextDiscarded(discarded) => discarded.name(),
+                ReaderResult::Discarded(id, draft)
+                    if self.edits.can_restore(*id, draft, campaign).is_ok() =>
+                {
+                    &draft.name
+                }
+                _ => continue,
+            };
+            messages.kept(shown.outcome(frame, |_| discarded_outcome(name, FooterAct::Undo)));
+        }
+    }
+
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
     /// with its Undo from the reader's stores, then the reasons, then the notices. Each keeps
     /// its owner and its end events: a change, a kept form and an error belong to the open note
@@ -5629,14 +5818,16 @@ impl Reader {
         item: &Item,
         index: &ContentIndex,
         campaign: Option<&Campaign>,
-        run_problem: Option<String>,
+        (run_problem, checking_links): (Option<String>, bool),
     ) {
         self.open_item(item);
         let id = item.entry.id;
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         self.gone_log_messages(frame, messages, campaign.map(|campaign| campaign.id));
         // A draft whose note is gone, and its Undo, whatever note is open, also in an edit form.
-        self.lost_messages(messages, index);
+        if let Some(campaign) = campaign {
+            self.waiting_messages(frame, messages, index, campaign, Some(id));
+        }
         // Why the open run refused this entry's `Add to fight`.
         if let Some(words) = self.refusal_for(id, run_problem.as_deref()) {
             messages.outcome(Outcome::Refused(said(words)));
@@ -5740,9 +5931,12 @@ impl Reader {
             messages.kept(shown.outcome(frame, |result| match result {
                 ReaderResult::Change(_, change) | ReaderResult::Name(_, change) => {
                     let act = if change.created.is_empty() { FooterAct::Undo } else { FooterAct::UndoLinks };
-                    Said::new(said(&change.word))
-                        .undo(change.undo_step(&item.entry.name).pressed_as(act))
-                        .into()
+                    let name = index.position(id).filter(|&at| index.shares_name(at)).map(|at| index.shown_name(at));
+                    let mut undo = change.undo_step(name.as_deref().unwrap_or(&item.entry.name)).pressed_as(act);
+                    if checking_links && !change.created.is_empty() {
+                        undo = undo.blocked(crate::sentence!("Checking notes for links."));
+                    }
+                    Said::new(said(change.link_refusal.as_ref().unwrap_or(&change.word))).undo(undo).into()
                 }
                 ReaderResult::Identity(_, change) => Said::new(said(change.message()))
                     .undo(change.undo_step(&item.entry.name).pressed_as(FooterAct::Undo))
@@ -5772,11 +5966,10 @@ impl Reader {
             .into_iter()
             .chain(InlineField::ALL.iter().copied().map(Recovery::Inline))
             .chain(CREATION_FIELDS.iter().copied().map(Recovery::Link))
-            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-            .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
+            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)));
         for shown in recoveries {
             let shows = match shown.value() {
-                ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
+                ReaderResult::TextOverwritten(..) => true,
                 ReaderResult::LogDiscarded(key, _) => {
                     !editing && !self.held.log_fields.contains_key(key)
                 }
@@ -5785,19 +5978,12 @@ impl Reader {
                 }
                 ReaderResult::LinkDiscarded(..) => !editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                ReaderResult::Discarded(at, draft) => {
-                    self.edits.can_restore(*at, draft, campaign).is_ok()
-                }
                 _ => false,
             };
             if !shows {
                 continue;
             }
             messages.kept(shown.outcome(frame, |result| match result {
-                ReaderResult::TextDiscarded(discarded) => {
-                    discarded_outcome(discarded.name(), FooterAct::Undo)
-                }
-                ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
                 ReaderResult::InlineDiscarded(_, draft) => discarded_outcome(draft.field.label(item), FooterAct::Undo),
                 ReaderResult::LinkDiscarded(_, _, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
@@ -5874,9 +6060,8 @@ impl Reader {
             self.record_files(result);
         }
         match undone {
-            Ok((ReaderResult::LogDiscarded(key, mut log), ())) => {
-                log.field.focus = true;
-                *self.held.log_fields.open(key) = *log;
+            Ok((ReaderResult::LogDiscarded(key, log), ())) => {
+                self.held.log_fields.switch(key, *log);
                 None
             }
             Ok((ReaderResult::InlineDiscarded((_, id), draft), ())) => {
@@ -9683,6 +9868,13 @@ mod tests {
         reader.relink_log_sessions(campaign.id, 2, |id| {
             (id == s0.id).then(|| "[[Session 0 Ford]]".into())
         });
+        let _ = reader.log_enter(item, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            before_log,
+            "Enter waits for the choice"
+        );
+        reader.choose_log((campaign.id, hob), false);
         enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
 
         // The session file moves while the line is discarded. Undo must pick up the
@@ -10017,6 +10209,19 @@ mod tests {
         let fire = &index.items[index.position(story.id).unwrap()];
         lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
         lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
+        let scene = SceneSession {
+            id: Uuid::new_v4(),
+            link: "[[Session 2]]".into(),
+        };
+        let fire_key = (campaign.id, story.id);
+        lookup.open_scene_log(fire_key, "The fire", "Met the mayor.", Some(scene));
+        let _ = lookup.log_enter(fire, &campaign);
+        assert_eq!(
+            fs::read_to_string(&story_path).unwrap(),
+            before,
+            "the scene cannot clear the parked cue"
+        );
+        lookup.choose_log(fire_key, true);
         lookup.recover(
             &mut drafts,
             splat_content::recovery::Kind::LOOKUP_READER,
@@ -10033,6 +10238,29 @@ mod tests {
             Some(&index),
         );
         lookup.played = Some("[[Session 2]]".into());
+        let _ = lookup.log_enter(fire, &campaign);
+        let recorded = fs::read_to_string(&story_path).unwrap();
+        assert!(
+            recorded.contains("[[Session 2]]: Met the mayor."),
+            "recover the new scene with its stamp"
+        );
+        assert!(
+            recorded.contains("Ask about the fire."),
+            "the scene leaves the cue intact"
+        );
+        lookup
+            .last_change()
+            .unwrap()
+            .undo(&lookup.held.texts, &campaign)
+            .unwrap();
+        // Checkpoint after Undo. The next crash falls between recording the
+        // outcome and retiring that draft, not before the scene Undo.
+        lookup.recover(
+            &mut drafts,
+            splat_content::recovery::Kind::LOOKUP_READER,
+            &campaign,
+            Some(&index),
+        );
         let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
         assert_eq!(prompt.use_current.as_deref(), Some("Use Session 2"));
         assert_eq!(
@@ -10046,6 +10274,21 @@ mod tests {
         assert!(
             saved.contains("[[Session 1]]: Hob saw smoke. · [[Hob]] ^fire")
                 && !saved.contains("Ask about the fire")
+        );
+        let mut reverse = reader();
+        reverse.open_scene_log(fire_key, "The fire", "Keep the key.", None);
+        reverse.open_reminder(campaign.id, fire, fire.reminders[0].clone(), None);
+        let _ = reverse.log_enter(fire, &campaign);
+        assert_eq!(
+            fs::read_to_string(&story_path).unwrap(),
+            saved,
+            "a reminder cannot submit the scene"
+        );
+        reverse.choose_log(fire_key, false);
+        assert_eq!(
+            reverse.log_view(fire, &index, &campaign).unwrap().words,
+            "Keep the key.",
+            "resume keeps the scene"
         );
         lookup.played = reader().played;
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
@@ -10641,6 +10884,22 @@ mod tests {
             None
         );
         assert_eq!(until(&event("splat_until: ''")), None);
+        assert!(
+            date_warning(&event("splat_until: 1 year ago"))
+                .unwrap_or_default()
+                .contains("Add When")
+        );
+        assert!(
+            date_warning(&event(
+                "splat_when: 10 years ago\nsplat_until: 12 years ago"
+            ))
+            .unwrap_or_default()
+            .contains("earlier")
+        );
+        assert_eq!(
+            date_warning(&event("splat_when: after dusk\nsplat_until: dawn")),
+            None
+        );
         // Most entries of a type decide its folder. Of two equal folders, the first by name.
         let entries = [
             ("Places/A.md", "location"),

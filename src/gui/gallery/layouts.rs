@@ -43,6 +43,7 @@ pub(super) struct Samples {
     list: kit::KeyList,
     preview_find: kit::FindHandle,
     preview_scroll: gpui::ScrollHandle,
+    preview_jump: kit::markdown::PaneJump<usize>,
     preview_match: Option<kit::markdown::Excerpt>,
     selected: usize,
     saved: Settings,
@@ -55,11 +56,16 @@ impl Default for Samples {
         let notes = (0..96).map(|at| {
             let place = PLACES[at % PLACES.len()];
             let next = PLACES[(at + 1) % PLACES.len()];
+            let watches = if at == 1 {
+                "\n\n| Guard | First watch | Second watch | Third watch | Fourth watch | Fifth watch | Sixth watch | Seventh watch | Eighth watch | Ninth watch |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| Mira | Gate | West bank | Ford | Inn | Stables | Manor | Tower | Market | Wharf |"
+            } else {
+                ""
+            };
             Note {
                 place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
-                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
+                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.{watches}",
                 ).into(),
             }
         }).collect::<Vec<_>>();
@@ -77,6 +83,7 @@ impl Default for Samples {
             list: kit::KeyList::default(),
             preview_find: kit::FindHandle::default(),
             preview_scroll: gpui::ScrollHandle::new(),
+            preview_jump: Default::default(),
             preview_match: None,
             selected: 0,
             draft: saved.clone(),
@@ -185,7 +192,8 @@ pub(super) fn editor<V: Host>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let samples = &root.gallery().layouts;
+    let samples = &mut root.gallery_mut().layouts;
+    samples.preview_jump.shown(Some(&samples.selected));
     let count = samples.matches.len();
     let keys = kit::Keys::new(
         count,
@@ -294,6 +302,7 @@ pub(super) fn editor<V: Host>(
     );
     if wide {
         let find = samples.preview_find.clone();
+        let document = crate::world::note_id(&note.title);
         let reader = kit::Pane::form("g-preview", &kit::UndoScope::new("g-preview"))
             .header(
                 kit::h_flex()
@@ -309,11 +318,28 @@ pub(super) fn editor<V: Host>(
             .child(
                 kit::markdown(("g-read", index), note.words.clone())
                     .read_note()
-                    .document(crate::lookup::NoteFile::new(
-                        crate::world::note_id(&note.title),
-                        &note.title,
-                    ))
+                    .document(crate::lookup::NoteFile::new(document, &note.title))
+                    .on_note(cx.listener(move |root, to, _, cx| {
+                        if let crate::lookup::card::Destination::Object {
+                            id,
+                            heading: Some(heading),
+                            ..
+                        } = to
+                            && *id == document
+                        {
+                            let samples = &mut root.gallery_mut().layouts;
+                            samples.preview_match = None;
+                            samples.preview_jump.ask(
+                                index,
+                                document,
+                                Some(heading.clone()),
+                                &samples.preview_scroll,
+                            );
+                            cx.notify();
+                        }
+                    }))
                     .jump_in(&samples.preview_scroll)
+                    .lands(samples.preview_jump.landing())
                     .excerpt(samples.preview_match.as_ref())
                     .find(&samples.preview_find),
             );
@@ -360,11 +386,14 @@ pub(super) fn settings<V: Host>(
             "Players",
             None,
             None,
-            kit::Stepper::new("g-players", "Players", draft.players, 1..=12).on_change(
-                kit::on_edit(cx, |root, count: &i64| {
+            kit::Stepper::new("g-players", "Players", draft.players, 1..=12)
+                .on_escape(kit::on_act(cx, |root| {
+                    let sample = &mut root.gallery_mut().layouts;
+                    sample.draft.players = sample.saved.players;
+                }))
+                .on_change(kit::on_edit(cx, |root, count: &i64| {
                     root.gallery_mut().layouts.draft.players = *count
-                }),
-            ),
+                })),
         ));
     let reminders = kit::v_flex()
         .child(kit::heading(kit::Heading::Panel("At the table"), true))

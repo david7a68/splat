@@ -1083,6 +1083,16 @@ pub struct Proposal {
     op: Op,
 }
 impl Proposal {
+    /// The file a removal would archive, even when nothing puts it on hold.
+    pub fn removal_path(&self) -> Option<&str> {
+        match &self.op {
+            Op::Forget {
+                note: Some(note), ..
+            } => Some(&note.path),
+            _ => None,
+        }
+    }
+
     /// A left-over holding file of a removal that stopped half way.
     pub fn is_holding(&self) -> bool {
         self.key.starts_with(RETIRING)

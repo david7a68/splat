@@ -490,11 +490,14 @@ impl UndoWidths {
 
 /// A line's id under `id`: a kept result's by its ticket, so its controls (and the keyboard on
 /// its Undo) stay with that result when the footer's order changes; a line with no ticket by
-/// its place.
+/// its owner when given, otherwise its place.
 fn line_id<A>(id: &ElementId, at: usize, line: &PlainLine<A>) -> ElementId {
     let name = match line.ticket_order() {
         Some(order) => format!("kept-{order:?}"),
-        None => format!("line-{at}"),
+        None => line
+            .focus_key
+            .as_ref()
+            .map_or_else(|| format!("line-{at}"), |key| format!("owner-{key}")),
     };
     ElementId::NamedChild(std::sync::Arc::new(id.clone()), SharedString::from(name))
 }
@@ -680,6 +683,13 @@ mod tests {
         assert_ne!(line_id(&footer, 0, &ash), line_id(&footer, 0, &rook));
         let notice = PlainLine::<()>::for_test("A notice.", None);
         assert_ne!(line_id(&footer, 0, &notice), line_id(&footer, 1, &notice));
+        let mut warning = notice;
+        warning.focus_key = Some("sheet A".into());
+        assert_eq!(
+            line_id(&footer, 0, &warning),
+            line_id(&footer, 1, &warning),
+            "focus follows the warning"
+        );
     }
 
     /// Issue #1118: a footer shows the newest `KEPT_SHOWN` kept results and every other line,

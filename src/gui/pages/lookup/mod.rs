@@ -37,7 +37,7 @@ pub struct State {
     pub(crate) panel_focus: Option<FocusHandle>,
     /// The result list's keys (`kit::Keys`), and their index by the matches it was made for.
     pub(super) result_keys: kit::KeyList,
-    pub(super) result_index: kit::KeptIndex,
+    result_index: Option<panel::ResultIds>,
     /// The recent entries' keys.
     pub(super) recent_keys: kit::KeyList,
     pub(super) expanded_recent: Option<crate::lookup::panel_view::Showing>,
@@ -48,11 +48,11 @@ pub struct State {
     fitted: (i32, std::collections::HashMap<(String, String), String>),
     /// Tests only: how many words the result rows measured.
     #[cfg(test)]
-    measured: usize,
+    pub(super) measured: usize,
     /// The found note on show (`panel::written`), kept by the note.
     pub(crate) written: Option<WrittenView>,
     written_read: Option<crate::sessions::page::WrittenRead>,
-    written_scrolls: Vec<(crate::lookup::WrittenIn, gpui::ScrollHandle)>,
+    written_scrolls: Vec<((crate::lookup::WrittenIn, u64), gpui::ScrollHandle)>,
     /// The Undo scope of the place Lookup is drawn in this frame: its tile's, or the side
     /// panel's (`render_panel`, `in_tile`). Lookup's and Trackers' results are in it.
     undo_scope: Option<kit::UndoScope>,
@@ -75,7 +75,7 @@ fn panel_scope() -> kit::UndoScope {
 /// tile draw the one view from this state, so the note keeps its reading place when Lookup
 /// changes host. A return to a recent note also restores its scroll.
 pub(crate) struct WrittenView {
-    place: crate::lookup::WrittenIn,
+    visit: (crate::lookup::WrittenIn, u64),
     pub(crate) scroll: gpui::ScrollHandle,
     excerpt: Option<kit::markdown::Excerpt>,
     /// The lines that have the words, made once for each reading of the found notes (their
@@ -105,20 +105,21 @@ impl State {
         note: &crate::lookup::Written,
         notes: crate::design::memo::Revision,
         query: &str,
+        passage: u64,
         jump: Option<uuid::Uuid>,
     ) -> (&gpui::ScrollHandle, Option<&kit::markdown::Excerpt>, &Found) {
         if self
             .written
             .as_ref()
-            .is_some_and(|view| view.place != note.place)
+            .is_some_and(|view| view.visit.0 != note.place || view.visit.1 != passage)
         {
             self.written = None;
         }
         let view = self.written.get_or_insert_with(|| WrittenView {
-            place: note.place.clone(),
+            visit: (note.place.clone(), passage),
             scroll: super::world::reader::recent(
                 &mut self.written_scrolls,
-                note.place.clone(),
+                (note.place.clone(), passage),
                 32,
                 gpui::ScrollHandle::new,
             ),

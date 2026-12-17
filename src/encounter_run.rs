@@ -59,8 +59,12 @@ impl RunFile {
         let read = read_saved_bytes(path)
             .map_err(|detail| (UnreadCause::Open, detail))
             .and_then(|bytes| {
-                Run::from_bytes(path, bytes, campaign)
-                    .map_err(|detail| (UnreadCause::NotARun, detail))
+                use splat_campaign::encounter_run::{ListedFault, listed_file};
+                let saved = listed_file(path, &bytes, campaign).map_err(|fault| match fault {
+                    ListedFault::Foreign(detail) => (UnreadCause::Foreign, detail),
+                    ListedFault::Invalid(detail) => (UnreadCause::NotARun, detail),
+                })?;
+                Run::from_saved(path, bytes, saved).map_err(|detail| (UnreadCause::NotARun, detail))
             });
         match read {
             Ok((run, _)) => Self::Read(Box::new(run)),
@@ -76,6 +80,8 @@ pub enum UnreadCause {
     Open,
     /// Its bytes are not a run of this campaign that Splat reads.
     NotARun,
+    Foreign,
+    NotAFile,
 }
 
 /// A file in the run folder that does not read (#1165). Its words are made once, at the read:
@@ -101,8 +107,10 @@ impl UnreadRunFile {
             )
             .into();
         let words = match cause {
-            UnreadCause::Open => format!("Splat cannot open {name} in the run folder."),
-            UnreadCause::NotARun => {
+            UnreadCause::Open | UnreadCause::NotAFile => {
+                format!("Splat cannot open {name} in the run folder.")
+            }
+            UnreadCause::NotARun | UnreadCause::Foreign => {
                 format!("Splat cannot read {name} in the run folder as a run of this campaign.")
             }
         };
@@ -116,12 +124,17 @@ impl UnreadRunFile {
     }
 }
 
-/// One read of the run folder: the runs that read, and apart from them the files that do not.
-#[derive(Default)]
-pub struct RunFolder {
-    pub runs: Vec<SavedRunInfo>,
-    /// By path.
-    pub unread: Vec<UnreadRunFile>,
+/// Readers keep the rows and warnings from the same revision of the folder.
+#[derive(Clone, Default)]
+pub(crate) struct RunFolder {
+    pub runs: splat_session_records::saved_runs::SavedRuns,
+    pub unread: imbl::OrdMap<PathBuf, UnreadRunFile>,
+}
+
+#[cfg(test)]
+struct ListedRuns {
+    runs: Vec<SavedRunInfo>,
+    unread: Vec<UnreadRunFile>,
 }
 
 #[path = "encounter_run/index.rs"]
@@ -129,6 +142,8 @@ mod index;
 pub use ad_hoc::RunCreature;
 pub use effect::Condition;
 pub(crate) use index::RunIndex;
+#[cfg(any(test, feature = "test-support"))]
+pub use index::folder_work;
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::inspiration::Inspiration;
 #[cfg(test)]
@@ -136,7 +151,8 @@ use splat::content::overrides::{Base, Overrides};
 use splat::{content::Entry, execution::dice::Random};
 use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
-    DeletedRun, RunFolderFault, SETUP_HEADING, SavedRunInfo, Standing, find_run,
+    DeletedRun, RunDeletions, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing,
+    find_run,
 };
 use splat_session_records::encounter_run::{prep_parts, state_words};
 use std::{
@@ -611,6 +627,7 @@ pub enum RowFocus {
     SetupTotal,
     InlineTotal,
     CorrectTotal,
+    Changes,
     Conditions,
     InlineEffect,
     OtherEffect,
@@ -635,6 +652,9 @@ pub use page::RunPage;
 
 pub struct Run {
     pub(crate) run_index: RunIndex,
+    /// A successful recovery copy must publish both its new file and the
+    /// original the live fight just released, even if no held write landed.
+    pub(crate) copied: Option<splat_campaign::changes::Seen>,
     draft_editor: splat_content::recovery::Editor,
     fight: Fight,
     pub page: RunPage,
@@ -659,6 +679,7 @@ pub struct Run {
     dock: rolling::Dock,
     // The page remembers an applied cast only while its step can be undone or redone.
     casts: BTreeMap<u64, rolling::Cast>,
+    interrupted: Option<rolling::Interrupted>,
     /// What the last read of each row's sheet says about their inspiration.
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
@@ -1348,6 +1369,7 @@ impl Run {
     fn from_state(id: Uuid, name: String, state: State, setup_details: String) -> Self {
         Self {
             run_index: RunIndex::default(),
+            copied: None,
             page: RunPage::new(&state.phase),
             fight: Fight::new(state),
             name,
@@ -1362,6 +1384,7 @@ impl Run {
             inspiration: None,
             dock: rolling::Dock::default(),
             casts: BTreeMap::new(),
+            interrupted: None,
             sheet_inspiration: BTreeMap::new(),
             recovery: Recovery::default(),
             draft_editor: Default::default(),
@@ -2472,8 +2495,9 @@ impl Run {
 
     /// The old turn's targets end even when a strip action or Redo moved the turn.
     fn follow_turn(&mut self) {
+        self.interrupted = None;
         if let Some(current) = self.current() {
-            self.page.select_row(current);
+            self.page.follow_turn(current);
         }
         self.page.scroll();
         self.clear_targets();
@@ -2606,7 +2630,20 @@ impl Run {
             .map(|step| format!("Redo: {}", step_name(&step.label)))
     }
     fn travelled(&mut self, to: Travel) {
+        let undo_turn = matches!(to, Travel::Undo) && self.newest_is_next_turn();
         if let Some(effect) = self.fight.travelled(to) {
+            // A new action or amount already belongs to the row that prepared it.
+            if undo_turn {
+                self.interrupted = None;
+                if self.page.follows_turn()
+                    && self.armed().is_none()
+                    && self.amount().is_empty()
+                    && self.keyboard_mark().is_none()
+                    && self.page.halved().is_empty()
+                {
+                    self.follow_turn();
+                }
+            }
             self.show_travel(effect);
             self.prune_casts();
         }
@@ -2836,6 +2873,7 @@ impl Run {
         if self.sync_word(index) != Some(state) {
             return None;
         }
+        self.interrupt_cast();
         // Ending an armed save returns to the caster. Select the player
         // whose conflict was requested after that move.
         self.disarm();
@@ -3439,9 +3477,29 @@ mod storage {
     /// puts back what the file held, never the run serialized again. A clone shares the
     /// bytes: each step that saw the same file holds the one copy.
     #[derive(Clone)]
-    pub struct FileBytes(Arc<[u8]>);
+    pub struct FileBytes(
+        Arc<[u8]>,
+        crate::file_batch::Print,
+        Arc<std::sync::OnceLock<usize>>,
+    );
 
     impl FileBytes {
+        fn new(bytes: Vec<u8>) -> Self {
+            let print = crate::file_batch::Print::of(&bytes);
+            Self(bytes.into(), print, Default::default())
+        }
+
+        pub(super) fn log_len(&self) -> usize {
+            *self.2.get_or_init(|| {
+                serde_json::from_slice::<super::SavedRun>(self)
+                    .map_or(0, |saved| saved.state.log.len())
+            })
+        }
+
+        pub(super) fn print(&self) -> crate::file_batch::Print {
+            self.1
+        }
+
         /// The one copy that clones share, for counting it once (`Run::bound_files`).
         pub fn id(&self) -> *const () {
             Arc::as_ptr(&self.0).cast()
@@ -3491,7 +3549,7 @@ mod storage {
             campaign: Uuid,
             baseline: Option<Vec<u8>>,
         ) -> Self {
-            let baseline = baseline.map(|bytes| FileBytes(bytes.into()));
+            let baseline = baseline.map(FileBytes::new);
             Self {
                 path,
                 hold: None,
@@ -3519,7 +3577,7 @@ mod storage {
         ) {
             let bytes = bytes.map(|bytes| match bytes {
                 Bytes::Kept(kept) => kept,
-                Bytes::New(bytes) => FileBytes(bytes.into()),
+                Bytes::New(bytes) => FileBytes::new(bytes),
             });
             if join.as_ref().is_some_and(|open| {
                 *self.path != *open.path
@@ -3583,7 +3641,12 @@ impl Run {
         let latest = storage
             .path
             .parent()
-            .and_then(|directory| self.run_index.latest(directory, storage.campaign).ok())
+            .and_then(|directory| {
+                self.run_index
+                    .files()
+                    .latest(directory, storage.campaign)
+                    .ok()
+            })
             .unwrap_or(self.recovery.closed_order);
         self.recovery.closed_order = latest.saturating_add(1);
         self.changed();
@@ -3906,6 +3969,7 @@ impl Run {
             .to_owned();
         let copy_number = self
             .run_index
+            .files()
             .next_copy(directory, storage.campaign, &base_name)
             .map_err(|error| error.message())?;
         // Hold both files during the write. A refusal drops only the candidate.
@@ -3930,6 +3994,9 @@ impl Run {
         self.fight.save_step(SaveMove::Open(copy));
         self.fight.rebuild_all(Rebuilt::Changed);
         self.saved(receipt, false);
+        self.copied = self.path().and_then(Path::parent).map(|folder| {
+            splat_campaign::changes::Seen::begin([(folder, &splat_campaign::changes::ANY)])
+        });
         self.error = None;
         Ok(())
     }
@@ -4022,7 +4089,16 @@ impl Run {
         bytes: Vec<u8>,
         campaign: Uuid,
     ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
-        let mut saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
+        let saved = splat_campaign::encounter_run::reopen_file(path, &bytes, campaign)?;
+        Self::from_saved(path, bytes, saved)
+    }
+
+    fn from_saved(
+        path: &Path,
+        bytes: Vec<u8>,
+        mut saved: SavedRun,
+    ) -> Result<(Self, Option<Box<serde_json::value::RawValue>>), String> {
+        let campaign = saved.campaign;
         let saved_undo = saved.undo.take();
         let panel = match saved.state.phase {
             Phase::Setup => Panel::Encounter,
@@ -4054,8 +4130,12 @@ impl Run {
         Ok((run, saved_undo))
     }
     #[cfg(test)]
-    pub fn list(directory: &Path, campaign: Uuid) -> Result<RunFolder, RunFolderFault> {
-        RunIndex::default().list(directory, campaign)
+    fn list(directory: &Path, campaign: Uuid) -> Result<ListedRuns, RunFolderFault> {
+        let folder = RunIndex::default().files().list(directory, campaign)?;
+        Ok(ListedRuns {
+            runs: folder.runs.iter().cloned().collect(),
+            unread: folder.unread.values().cloned().collect(),
+        })
     }
 
     /// This run as a row on the Encounters page, as it is now and not as its file has it.
@@ -4087,7 +4167,7 @@ impl Run {
             let last = last.strip_prefix(&round_prefix).unwrap_or(last);
             label.push_str(&format!(" · {LAST_CHANGE}{last}"));
         }
-        index::append_age(&mut label, saved_at);
+        index::append_age(&mut label, saved_at, crate::hermetic::now());
         let legacy = self.name.split_once(" · saved ");
         let copy_number = self.recovery.number(&self.name);
         if copy_number > 0 {
@@ -4109,7 +4189,7 @@ impl Run {
                 .fight
                 .storage()
                 .and_then(|storage| storage.baseline())
-                .map(|bytes| splat_campaign::file_batch::Print::of(bytes)),
+                .map(FileBytes::print),
             path,
         }
     }
@@ -4157,17 +4237,19 @@ pub(crate) fn saved_time(at: u64, now: u64) -> (String, Option<u64>) {
         return (calendar_date(at), None);
     }
     let age = now.saturating_sub(at);
-    let next_age = match age {
+    (
+        crate::party::fetch_age(age),
+        Some(at.saturating_add(next_age(age)).min(date)),
+    )
+}
+
+fn next_age(age: u64) -> u64 {
+    match age {
         0..60 => 60,
         60..3600 => (age / 60 + 1) * 60,
         3600..86400 => (age / 3600 + 1) * 3600,
-        86400..172800 => 172_800,
         _ => (age / 86_400 + 1) * 86_400,
-    };
-    (
-        crate::party::fetch_age(age),
-        Some(at.saturating_add(next_age).min(date)),
-    )
+    }
 }
 
 /// The clock that kept age words were made at, and the time the first of them changes (issue

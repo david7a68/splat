@@ -1010,7 +1010,7 @@ impl Sessions {
         let microphone = settings.recording_input_label();
         RecordLine::Confirm {
             words: format!(
-                "{other} Tell everyone first. Microphone: {microphone}. Audio stays in Recordings until you choose Process."
+                "{other} Tell everyone first. Microphone: {microphone}. Audio stays in Recordings until you choose Process. Press Ctrl+Shift+R to stop."
             ),
             storage: folder
                 .join(crate::sessions::RECORDINGS)
@@ -1076,6 +1076,10 @@ impl Sessions {
     ) -> Result<(), String> {
         if let Some(live) = &self.live {
             if live.session == session && live.recorder.stalled() {
+                if self.folder_missing() || !live.recorder.path().is_file() {
+                    return Err("Stop recording and check the session folder.".into());
+                }
+                settings.ready_recorder()?;
                 self.gv_stop_recording(ctx);
                 return self.start_recording(settings, session);
             }
@@ -1181,8 +1185,8 @@ pub enum BannerAct {
         destination: Option<String>,
         settings_link: Option<SettingsLink>,
     },
+    ChooseInput,
     /// An alert's choice, by its index in the alerts.
-    AlertInput(usize),
     AlertRecord(usize),
     AlertOpen(Uuid, Option<PathBuf>),
     AlertDismiss(usize),
@@ -1385,9 +1389,18 @@ impl Sessions {
                 } else {
                     Kind::Choice
                 };
-                choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                let advice = match settings.ready_recorder() {
+                    Ok(_) => {
+                        choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                        "Record again starts a new file."
+                    }
+                    Err(reason) => {
+                        choices.push(choice("Choose an input", record, BannerAct::ChooseInput));
+                        reason
+                    }
+                };
                 format!(
-                    "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
+                    "The recording of “{}” stopped saving audio. The first {} are kept. {advice}",
                     live.label,
                     super::spoken_length(live.recorder.seconds())
                 )
@@ -1495,7 +1508,7 @@ impl Sessions {
                 choices.push(choice(
                     "Choose an input",
                     kind(Primary::Input),
-                    BannerAct::AlertInput(index),
+                    BannerAct::ChooseInput,
                 ));
             }
             if let Some(retry) = &alert.retry {
@@ -1643,7 +1656,7 @@ impl Sessions {
                     .map(|live| (live.session, Some(live.recorder.path().to_owned())))
             }
             BannerAct::StalledStop => self.gv_stop_recording(ctx),
-            BannerAct::AlertInput(_) => self.gv_choose_recording_input(),
+            BannerAct::ChooseInput => self.gv_choose_recording_input(),
             BannerAct::AlertRetry {
                 path, destination, ..
             } => {
@@ -2239,8 +2252,8 @@ pub struct EventRow {
     pub saved_fight: Option<String>,
     /// An ended fight's run, whose rewards the row offers.
     pub ended: Option<Uuid>,
-    /// Its rewards are in the note.
-    pub listed: bool,
+    /// The displayed award, unless already recorded.
+    pub offer: Option<Box<super::RewardOffer>>,
     /// The note links it (`In notes`).
     pub linked: bool,
     /// `Add to notes`: the link it adds.
@@ -2326,6 +2339,8 @@ impl GroupRow {
 }
 
 pub struct SceneRow {
+    pub name: String,
+    pub nested: usize,
     pub task: crate::sessions::TaskLine,
     pub slot: (usize, usize),
     pub line: usize,
@@ -2492,7 +2507,7 @@ fn many_row(
 pub struct ContinueRow {
     pub name: String,
     pub second: String,
-    pub run: PathBuf,
+    pub run: crate::encounter_run::RunTarget,
     /// The run's id.
     pub id: Uuid,
     /// The encounter the run came from, by its id, while the campaign has it: the row's name
@@ -2623,10 +2638,10 @@ pub enum PlanAct {
     RemoveEvent(String),
     AddToNotes(String, String),
     StartFight(String),
-    Resume(PathBuf),
+    Resume(crate::encounter_run::RunTarget),
     /// `Continue fight` on the fight played last: its ended run, by its file, goes on.
-    ContinueFight(PathBuf),
-    DeleteRun(Uuid),
+    ContinueFight(crate::encounter_run::RunTarget),
+    DeleteRun(crate::encounter_run::RunTarget),
     RemoveFight(PlanPosition, String),
     EditEncounter(Uuid),
     RemoveGroup(PlanPosition, String),
@@ -2634,7 +2649,7 @@ pub enum PlanAct {
     AddToFight(Uuid),
     OnScene(PlanPosition, SceneCommand),
     ShowChanges(bool),
-    AddRewards(String, Uuid),
+    AddRewards(super::RewardOffer),
     BackToRun,
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
@@ -2677,7 +2692,7 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> PlanView {
         let session = self.selected;
-        self.end_plan_results_after_edits(book);
+        self.follow_deletion_folder();
         self.scenes.end_what_changed(self.draft.as_ref());
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
@@ -2706,7 +2721,10 @@ impl Sessions {
             let label = event.label(day);
             let open = self.open_event.as_ref() == Some(&event.id);
             let running = event.run.is_some() && event.run == plan.open_run;
-            let saved = super::plan::planned_event_run(event, plan, running).cloned();
+            let file = super::plan::planned_event_run(event, plan, running);
+            let saved = file
+                .filter(|row| row.standing == crate::encounter_run::Standing::Unfinished)
+                .cloned();
             let ended = event.run.filter(|_| !running && saved.is_none());
             let saved_fight = event
                 .run
@@ -2765,7 +2783,11 @@ impl Sessions {
                 saved,
                 saved_fight,
                 ended,
-                listed: self.rewards.listed(&event.id),
+                offer: ended.zip(session).and_then(|(run, note)| {
+                    let mut offer = self.plan_offer(note, &event.id, run, book)?;
+                    offer.file = file.map(|row| row.target());
+                    Some(Box::new(offer))
+                }),
                 linked: projection.linked.contains(&event.id),
                 reference: (!running && event.run.is_none())
                     .then(|| crate::timeline::reference(event, day)),
@@ -2796,13 +2818,15 @@ impl Sessions {
                                 at: scene.task.at,
                                 line: scene.task.line.clone(),
                             },
-                            crate::sessions::plain_links(&scene.task.words),
+                            scene.name.clone(),
                         )
                     });
                     if added {
                         reveal_added = Some(rows.len());
                     }
                     let row = PlanRow::Scene(SceneRow {
+                        name: scene.name.clone(),
+                        nested: scene.nested,
                         task: scene.task.clone(),
                         slot,
                         line,
@@ -2814,7 +2838,7 @@ impl Sessions {
                             .fights
                             .iter()
                             .filter(|_| plan.open_run.is_none())
-                            .map(|fight| fight.name.clone())
+                            .map(|(_, label)| label.clone())
                             .collect(),
                         logs: scene
                             .logs
@@ -3156,7 +3180,7 @@ impl Sessions {
                         ComingRow::Continue(ContinueRow {
                             name: event.title.clone(),
                             second: crate::timeline::played_fight_line(event, false, true),
-                            run: saved.path.clone(),
+                            run: saved.target(),
                             id: run,
                             encounter: saved.source.filter(|source| {
                                 index.is_some_and(|index| {
@@ -3271,18 +3295,18 @@ impl Sessions {
         plan: &Plan<'_>,
     ) -> Option<(String, FightBlockView)> {
         let open = self.open_event.clone()?;
-        let event = book.events().iter().find(|event| event.id == open)?;
+        let event = book.events().get(book.position(&open)?)?;
         let run = event.run?;
         if plan.open_run == Some(run) {
             return None;
         }
-        let path = self.keep_fight(run, plan);
-        let (_, _, result, _) = self.fight.as_ref()?;
-        let view = match result {
+        self.keep_fight(run, plan);
+        let fight = self.fight.as_ref()?;
+        let view = match &fight.result {
             Err(fault) => FightBlockView::Fault(Box::new(super::plan::fight_fault_line(fault))),
             Ok(summary) => FightBlockView::Ended {
                 cells: super::plan::fight_cells(summary, plan.party),
-                path,
+                path: fight.path(),
                 log: self.show_fight_log.then(|| summary.log.clone()),
             },
         };
@@ -3451,11 +3475,17 @@ impl Sessions {
                 }
             }
             PlanAct::StartFight(path) => self.wants_fight = Some(path),
-            PlanAct::Resume(path) => self.wants_saved_run = Some(path),
-            PlanAct::ContinueFight(path) => self.wants_continue = Some(path),
-            PlanAct::DeleteRun(id) => {
-                if let Some(saved) = plan.saved_runs.with_id(id).next() {
-                    self.delete_plan_run(&saved.clone(), book);
+            PlanAct::Resume(target) => self.wants_resume = Some(target),
+            PlanAct::ContinueFight(target) => self.wants_continue = Some(target),
+            PlanAct::DeleteRun(target) => {
+                if target.id.is_some() && target.id == plan.open_run {
+                    self.rename_problem = Some("Close this fight first.".into());
+                } else if let Some(campaign) = &self.campaign {
+                    match target.verify(plan.saved_runs, plan.run_directory.as_deref(), campaign.id)
+                    {
+                        Ok(row) => self.delete_plan_run(row, book),
+                        Err(why) => self.rename_problem = Some(why),
+                    }
                 }
             }
             PlanAct::Move(plan_move) => self.move_plan_row(book, plan_move),
@@ -3491,9 +3521,11 @@ impl Sessions {
                 };
                 let act = match command {
                     SceneCommand::Tick => SceneAct::Tick(scene.task.clone()),
-                    SceneCommand::Remove => SceneAct::Remove(scene.task.clone()),
+                    SceneCommand::Remove => {
+                        SceneAct::Remove(scene.task.clone(), scene.name.clone())
+                    }
                     SceneCommand::Start(at) => {
-                        let Some(fight) = scene.fights.get(at) else {
+                        let Some((fight, _)) = scene.fights.get(at) else {
                             return;
                         };
                         SceneAct::StartFight(fight.clone())
@@ -3511,8 +3543,8 @@ impl Sessions {
                 };
                 self.scene_act(act, session);
             }
-            PlanAct::AddRewards(event, run) => {
-                self.do_rewards_act((RewardsAct::Add(event, run), None), book, plan);
+            PlanAct::AddRewards(offer) => {
+                self.do_rewards_act((RewardsAct::Add(offer), None), book, plan);
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
@@ -3616,6 +3648,7 @@ pub enum RecordingAct {
 /// The text of a recording being read (`reading_view`).
 pub struct ReadingView {
     pub opened: bool,
+    pub audio: Option<PathBuf>,
     pub error: Option<String>,
     pub marker: Option<MarkerLine>,
     pub name: String,
@@ -3827,8 +3860,9 @@ impl Sessions {
                 if let Some(rec) = stalled {
                     sentences.push((
                         format!(
-                            "Splat stopped saving audio after {}. What was saved is kept. Record again starts a new file.",
-                            super::spoken_length(rec.recorder.seconds())
+                            "Splat stopped saving audio after {}. What was saved is kept. {}",
+                            super::spoken_length(rec.recorder.seconds()),
+                            settings.ready_recorder().err().unwrap_or("Record again starts a new file.")
                         ),
                         None,
                     ));
@@ -3860,43 +3894,29 @@ impl Sessions {
                     .as_ref()
                     .is_some_and(|words| words.starts_with("Stopped by itself:"));
                 let mut actions = Vec::new();
-                let mut reason_link = None;
-                if finished && stopped_by_itself && record_again_here {
-                    if missing_input {
+                if record_again_here && (stalled || finished && stopped_by_itself) {
+                    let blocked = if stalled {
+                        settings.ready_recorder().err().map(str::to_owned)
+                    } else {
+                        self.record_blocked(settings)
+                    };
+                    let choose = missing_input || stalled && blocked.is_some();
+                    if choose {
                         actions.push(RecordingChoice {
                             words: "Choose an input",
-                            kind: if primary {
-                                Kind::Primary
-                            } else {
-                                Kind::Choice
-                            },
+                            kind: if primary { Kind::Primary } else { Kind::Choice },
                             blocked: None,
                             act: RecordingAct::ChooseInput,
                         });
                     }
-                        let blocked = self.record_blocked(settings);
+                    if !stalled || blocked.is_none() {
                         actions.push(RecordingChoice {
                             words: "Record again",
-                            kind: if primary && !missing_input && blocked.is_none() {
-                                Kind::Primary
-                            } else {
-                                Kind::Choice
-                            },
+                            kind: if primary && !choose && blocked.is_none() { Kind::Primary } else { Kind::Choice },
                             blocked,
                             act: RecordingAct::RecordAgain,
                         });
-                }
-                if stalled && record_again_here {
-                        actions.push(RecordingChoice {
-                            words: "Record again",
-                            kind: if !primary {
-                                Kind::Choice
-                            } else {
-                                Kind::Primary
-                            },
-                            blocked: None,
-                            act: RecordingAct::RecordAgain,
-                        });
+                    }
                 }
                 let reason = block.as_ref().map(ProcessBlock::words);
                 if finished && !recording.summary {
@@ -3919,8 +3939,8 @@ impl Sessions {
                         blocked: reason.clone(),
                         act: RecordingAct::Process(disclosure),
                     });
-                    reason_link = block.and_then(ProcessBlock::settings_link);
                 }
+                let reason_link = block.and_then(ProcessBlock::settings_link);
                 let confirm_again = self
                     .confirm_again
                     .as_ref()
@@ -3977,7 +3997,7 @@ impl Sessions {
                     sentences,
                     views,
                     process_again: recording.summary.then_some(reason),
-                    open_audio: !self.recorder_may_write(&recording.path) && recording.path.is_file(),
+                    open_audio: self.can_open_audio(&recording.path),
                     delete_blocked: busy.then_some("This recording is in use."),
                     actions,
                     reason_link,
@@ -4105,9 +4125,10 @@ impl Sessions {
 
     /// The recording text being read (`reading_view`).
     pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
+        let path = self.reading.as_ref()?.recording.clone();
+        let audio = self.can_open_audio(&path).then(|| path.clone());
         let recordings = &self.recordings;
         let reading = self.reading.as_mut()?;
-        let path = reading.recording.clone();
         let views = recordings
             .iter()
             .find(|recording| recording.path == path)
@@ -4153,6 +4174,7 @@ impl Sessions {
                 .is_some_and(|draft| draft.body.as_str().contains(summary.trim()))
         });
         Some(ReadingView {
+            audio,
             opened: opened && !std::mem::take(&mut reading.resumed),
             error: reading.error.clone(),
             marker,
@@ -4221,6 +4243,50 @@ impl Sessions {
                 .min()
                 .map_or(0, |(_, part)| part);
         }
+    }
+
+    /// Accept the current Find result. A marker is actionable only in the exact revision read.
+    /// Ordinary text returns the file and position for the reader’s passage jump.
+    pub fn gv_go_to_match(&mut self, byte: usize) -> Option<(PathBuf, std::ops::Range<usize>)> {
+        let reading = self.reading.as_mut()?;
+        let (part, offset) = super::part_at(&reading.parts, byte)?;
+        if !reading.parts[part].1.is_char_boundary(offset) {
+            return None;
+        }
+        reading.part = part;
+        reading.resumed = false;
+        reading.shown = None;
+        reading.marker = reading
+            .marker_ranges
+            .iter()
+            .enumerate()
+            .find_map(|(nth, range)| {
+                if !range.contains(&byte) {
+                    return None;
+                }
+                let suggestion = self
+                    .recordings
+                    .iter()
+                    .find(|row| row.path == reading.recording)?
+                    .markers
+                    .iter()
+                    .find(|s| {
+                        s.made == reading.made && s.revision == reading.revision && s.nth == nth
+                    })?;
+                Some(super::ReadingMarker {
+                    suggestion: suggestion.clone(),
+                    part,
+                    offset: offset.checked_sub(byte - range.start)?,
+                })
+            });
+        if reading.marker.is_some() {
+            return None;
+        }
+        let shown = super::ShownPart::of(reading);
+        let at = super::ShownPart::offset(&reading.parts[part].1, shown.body.len(), offset);
+        let end = at + shown.body.get(at..)?.chars().next()?.len_utf8();
+        reading.shown = Some(shown);
+        Some((reading.made.path(&reading.recording), at..end))
     }
 
     /// Earlier, Later, or a time.

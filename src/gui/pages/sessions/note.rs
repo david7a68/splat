@@ -21,8 +21,8 @@ use uuid::Uuid;
 /// section tile keeps its own editor, `screen::tiles`).
 #[derive(Default)]
 pub(crate) struct State {
-    editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
-    checked_notes: Option<Revision>,
+    editors: HashMap<(Option<Uuid>, Option<Uuid>, NoteView), kit::NoteHandle>,
+    checked_notes: Option<(Option<Uuid>, Revision)>,
     held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
     typed_keys: Option<gpui::Subscription>,
@@ -33,10 +33,6 @@ pub(crate) struct State {
     /// aligning the whole note or moving the editor on each keystroke.
     comparison: kit::comparison::Review,
     template_comparison: kit::comparison::Review,
-    /// Each view searches its own session note independently.
-    find: OwnedFind,
-    left_find: OwnedFind,
-    panel_find: OwnedFind,
     /// Where words typed or pasted while the keyboard is with the page go in this frame: the
     /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
     /// shell writes it once a frame (`set_page_text`), so it never outlives the editor it names.
@@ -47,52 +43,27 @@ pub(crate) struct State {
     pub(crate) platform_text: Option<NoteText>,
 }
 
-/// A find bar belongs to one session's note in one view. Changing notes resets
-/// the search and its matches so a replace cannot affect another note.
-#[derive(Default)]
-struct OwnedFind {
-    owner: Option<Uuid>,
-    find: kit::FindHandle,
-}
-
 impl State {
     /// Check all cached editors only when the folder changes. If the open
     /// note disappears, keep its editors until the DM leaves the draft.
-    fn retain_editors(&mut self, sessions: &mut super::Sessions) {
+    fn retain_editors(&mut self, campaign: Option<Uuid>, sessions: &mut super::Sessions) {
         let session = sessions.gv_selected();
-        let revision = sessions.gv_notes_revision();
+        let revision = (campaign, sessions.gv_notes_revision());
         if self.checked_notes != Some(revision) {
-            self.editors.retain(|(id, _), _| {
-                *id == session || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
+            self.editors.retain(|(owner, id, _), _| {
+                *owner != campaign
+                    || *id == session
+                    || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
             });
             self.checked_notes = Some(revision);
         } else if let Some(previous) = self.held_missing
             && Some(previous) != session
         {
             for view in [NoteView::Page, NoteView::Left, NoteView::Panel] {
-                self.editors.remove(&(Some(previous), view));
+                self.editors.remove(&(campaign, Some(previous), view));
             }
         }
         self.held_missing = session.filter(|id| sessions.gv_note_of(*id).is_none());
-    }
-
-    /// The page's find bar, for the note drawn in the page now (tests).
-    #[cfg(test)]
-    pub(super) fn page_find(&self) -> kit::FindHandle {
-        self.find.find.clone()
-    }
-}
-
-impl OwnedFind {
-    /// The bar of `owner`'s note: this one while it is that note's, else a new one.
-    fn of(&mut self, owner: Option<Uuid>) -> kit::FindHandle {
-        if self.owner != owner {
-            *self = Self {
-                owner,
-                find: kit::FindHandle::default(),
-            };
-        }
-        self.find.clone()
     }
 }
 
@@ -259,7 +230,7 @@ pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle
         .sessions
         .note
         .editors
-        .get(&(session, view))
+        .get(&(root.app.campaigns.active_id(), session, view))
         .cloned()
 }
 
@@ -406,10 +377,9 @@ pub(crate) fn document(
     campaigns: &crate::campaigns::Campaigns,
     file: &std::path::Path,
 ) -> Option<crate::lookup::NoteFile> {
-    let path = crate::world::indexed_path(&campaigns.active_campaign()?.path, file);
-    Some(crate::lookup::NoteFile::new(
-        crate::world::note_id(&path),
-        &path,
+    Some(crate::lookup::NoteFile::session(
+        &campaigns.active_campaign()?.path,
+        file,
     ))
 }
 
@@ -449,18 +419,18 @@ fn drawn_editor(
         return (fault.into_any_element(), None);
     };
     let state = &mut root.pages.sessions.note;
-    state.retain_editors(&mut root.app.sessions);
+    let campaign = root.app.campaigns.active_id();
+    state.retain_editors(campaign, &mut root.app.sessions);
     // Keep each editor and its search tied to the same view.
-    let (slot, find) = match view {
-        NoteView::Page => ("page", &mut state.find),
-        NoteView::Left => ("left", &mut state.left_find),
-        NoteView::Panel => ("panel", &mut state.panel_find),
+    let slot = match view {
+        NoteView::Page => "page",
+        NoteView::Left => "left",
+        NoteView::Panel => "panel",
     };
-    let find = find.of(session);
     let in_panel = view == NoteView::Panel;
     let handle = state
         .editors
-        .entry((session, view))
+        .entry((campaign, session, view))
         .or_insert_with(|| {
             // The Notes panel shows the note's part: from its `What happened` heading on, as the
             // words now give it (`notes_part_start`), or from the caret's block while that is
@@ -478,6 +448,7 @@ fn drawn_editor(
             }
         })
         .clone();
+    let find = handle.search(cx);
     // The draft's note, now: the editor follows it (by its logged changes, the DM's selection
     // with them) before the reads below. The same catch-up the editor makes when it is drawn.
     handle.follow(&now, window, cx);
@@ -610,7 +581,6 @@ fn drawn_editor(
             with_comparison(
                 root,
                 drawn,
-                &handle,
                 revision,
                 if view == NoteView::Panel {
                     CompareIn::Panel
@@ -773,7 +743,6 @@ impl State {
 pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
-    handle: &kit::NoteHandle,
     revision: BodyRevision,
     host: CompareIn,
     cx: &mut Context<SplatRoot>,
@@ -794,7 +763,6 @@ pub(super) fn with_comparison(
     } else {
         comparison_view(root, template, false)
     };
-    let handle = handle.clone();
     let toggle =
         action
             .button("session-draft-compare")
@@ -809,7 +777,6 @@ pub(super) fn with_comparison(
                 }
                 *root.pages.sessions.note.comparison_mut(template) =
                     action.apply(seen_at, revision, draft.clone(), &disk);
-                handle.reveal_caret(cx);
                 cx.notify();
             }));
     let tools = kit::button::toolbar(toggle).flex_none().child(kit::label(

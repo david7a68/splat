@@ -8,11 +8,11 @@
 //! Travel row of the session plan, whose presses go through the plan's `travel_act`. Each keeps
 //! its own typed rolls and fault. Both read the same result from the book.
 use super::detail::apply;
-use crate::gui::theme::{Density, L, S, Type, XS, XXL, colors};
+use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::Check;
 use crate::timeline::checks::{self as logic, Act, OnTable, Planned, Roll, View};
-use crate::timeline::page::{CheckReveal, DetailAct};
+use crate::timeline::page::{DetailAct, DetailReveal};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -189,7 +189,7 @@ pub(crate) fn render_in(
     let reveal = match host {
         Host::Timeline => {
             let page = &mut root.app.timeline_page;
-            page.reveal_checks
+            page.reveal_detail
                 .take_if(|(journey, _)| journey == id)
                 .map(|(_, at)| at)
         }
@@ -251,7 +251,7 @@ pub(crate) fn render_in(
         let visible = root.pages.timeline.checks_visible.clone();
         table = table.relative().child(super::watch_visibility(visible));
     }
-    let align = (reveal == Some(CheckReveal::Table)).then_some(kit::reveal::Align::Top);
+    let align = (reveal == Some(DetailReveal::Table)).then_some(kit::reveal::Align::Top);
     column = column.child(kit::reveal::revealed(table, align));
     if let Some(table) = block.table {
         if let Some(fault) = table.fault() {
@@ -286,6 +286,10 @@ pub(crate) fn render_in(
     let problem = state(root, host)
         .problem()
         .map(|(at, words)| (at, words.to_owned()));
+    let saved = |check: &Check| {
+        matches!(reveal, Some(DetailReveal::SavedCheck(index))
+            if event.checks.get(index).is_some_and(|found| std::ptr::eq(found, check)))
+    };
     for (label, check, at) in &block.rows {
         let line = check_line(
             root,
@@ -300,7 +304,8 @@ pub(crate) fn render_in(
             cx,
         )
         .into_any_element();
-        let align = (reveal == Some(CheckReveal::Result(*at))).then_some(kit::reveal::Align::Least);
+        let align = (reveal == Some(DetailReveal::Result(*at)) || check.is_some_and(saved))
+            .then_some(kit::reveal::Align::Least);
         // When Undo immediately follows the rolled day, reveal the two together.
         // Ctrl+Z otherwise has to scroll the unseen button into view before it acts.
         let line = if align.is_some()
@@ -337,20 +342,28 @@ pub(crate) fn render_in(
             ),
         ));
     }
-    if block.waiting.len() > 1 {
+    if let Some(batch) = state(root, host).batch(&block.waiting) {
         let owner = id.to_owned();
-        let roll = Act::Roll(OnTable::of(&event), Roll::All(block.waiting.clone()));
+        let table = OnTable::of(&event);
+        let waiting = block.waiting;
+        let count = batch.offsets().len();
         column = column.child(
             div().pt(XS).child(
                 kit::Button::secondary(
                     part(host, id, "roll-all"),
-                    format!("Roll all {}", block.waiting.len()),
+                    if count == waiting.len() {
+                        format!("Roll all {count}")
+                    } else {
+                        format!("Roll empty rows ({count})")
+                    },
                 )
                 .icon(icons::DICE)
                 .density(Density::Read)
                 .blocked(block.blocked)
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    act(root, host, &owner, roll.clone(), cx);
+                    if let Some(batch) = state(root, host).batch(&waiting) {
+                        act(root, host, &owner, Act::Roll(table.clone(), batch), cx);
+                    }
                 })),
             ),
         );
@@ -360,7 +373,7 @@ pub(crate) fn render_in(
             .child(kit::gap(XS))
             .child(kit::secondary_text("Outside this journey now"));
         for (label, check) in &block.outside {
-            column = column.child(check_line(
+            let line = check_line(
                 root,
                 host,
                 id,
@@ -371,6 +384,10 @@ pub(crate) fn render_in(
                 block.blocked,
                 label_width,
                 cx,
+            );
+            column = column.child(kit::reveal::revealed(
+                line,
+                saved(check).then_some(kit::reveal::Align::Least),
             ));
         }
     }
@@ -407,24 +424,35 @@ fn check_line(
         None => {
             let at = at.unwrap_or_default();
             let owner = id.to_owned();
-            let action = Act::Roll(OnTable::of(view.event), Roll::One(at, None));
-            let roll = kit::Button::quiet(part(host, id, &format!("roll-{at}")), "Roll")
-                .icon(icons::DICE)
-                .name(format!("Roll for {label}"))
-                .density(Density::Read)
-                .blocked(blocked)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    act(root, host, &owner, action.clone(), cx);
-                }));
+            let table = OnTable::of(view.event);
+            let submit = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
+                let field = state(root, host);
+                let action = if field.typed(at).trim().is_empty() {
+                    Some(Act::Roll(table.clone(), Roll::One(at, None)))
+                } else {
+                    field.enter(&table, at)
+                };
+                if let Some(action) = action {
+                    act(root, host, &owner, action, cx);
+                }
+                state(root, host).submitted(&table, at);
+                cx.notify();
+            };
             let typed = state(root, host).typed(at).to_owned();
-            let owner = id.to_owned();
+            let label_words = kit::field::roll_label(&typed, "Roll");
+            let roll =
+                kit::Button::quiet(part(host, id, &format!("roll-{at}")), label_words.clone())
+                    .icon(icons::DICE)
+                    .name(format!("{label_words} for {label}"))
+                    .density(Density::Read)
+                    .blocked(blocked)
+                    .on_click(cx.listener({
+                        let submit = submit.clone();
+                        move |root, _, _, cx| submit(root, cx)
+                    }));
             let editing = OnTable::of(view.event);
-            let entering = editing.clone();
-            let field = kit::TextField::new(part(host, id, &format!("enter-{at}")), typed)
-                .placeholder("Enter a roll")
+            let field = kit::field::roll(part(host, id, &format!("enter-{at}")), typed, label)
                 .focus_selected(state(root, host).select_error(at))
-                .name(format!("Enter a roll for {label}"))
-                .width(XXL * 3.0)
                 .disabled(blocked.is_some())
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     state(root, host).set_typed(&editing, at, words);
@@ -433,11 +461,9 @@ fn check_line(
                     let root = cx.entity().downgrade();
                     move |_, cx| {
                         let _ = root.update(cx, |root, cx| {
-                            if let Some(found) = state(root, host).enter(&entering, at) {
-                                act(root, host, &owner, found, cx);
+                            if !state(root, host).typed(at).trim().is_empty() {
+                                submit(root, cx);
                             }
-                            state(root, host).submitted(&entering, at);
-                            cx.notify();
                         });
                     }
                 });

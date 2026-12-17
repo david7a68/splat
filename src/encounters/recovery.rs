@@ -38,6 +38,8 @@ struct Editor<E, G, C> {
     plan_on_save: bool,
     group_in_plan: bool,
     expanded: Option<String>,
+    #[serde(default)]
+    roster_numbers: BTreeMap<String, RejectedNumbers>,
 }
 
 /// A crash can come between the file write and retiring the draft. Check the actual
@@ -138,6 +140,11 @@ impl Encounters {
             }
             if let Some(draft) = &mut editor.encounter {
                 draft.resume(snapshot);
+                for slot in &mut draft.setup.roster {
+                    if let Some(rejected) = editor.roster_numbers.remove(&slot.key) {
+                        slot.rejected = rejected;
+                    }
+                }
             }
             if let Some(group) = &mut editor.group {
                 group.resume(snapshot);
@@ -175,6 +182,13 @@ impl Encounters {
             plan_on_save: self.plan_on_save,
             group_in_plan: self.group_in_plan,
             expanded: self.expanded.clone(),
+            roster_numbers: self
+                .draft
+                .iter()
+                .flat_map(|draft| &draft.setup.roster)
+                .filter(|slot| !slot.rejected.is_empty())
+                .map(|slot| (slot.key.clone(), slot.rejected.clone()))
+                .collect(),
         });
     }
 }

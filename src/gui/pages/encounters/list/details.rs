@@ -175,10 +175,7 @@ pub(super) fn pane(
                     let rewards = page.history_rewards(read.id);
                     if let Some(rewards) = rewards {
                         let xp = rewards.xp_words();
-                        let text = std::iter::once(xp.clone())
-                            .chain(rewards.loot.iter().map(|line| format!("- {line}")))
-                            .collect::<Vec<_>>()
-                            .join("\n");
+                        let text = rewards.copy_text();
                         let owner = (read.id, text);
                         let copied = root
                             .pages
@@ -224,7 +221,7 @@ pub(super) fn pane(
                         &mut root.app.timeline,
                         read.id,
                         run,
-                        rewards.map(|rewards| (session.as_str(), rewards)),
+                        rewards.map(|rewards| (session.as_str(), rewards, &row.target)),
                         cx,
                     ));
                     // Keep the recap and Continue in place. Rewards must be
@@ -530,7 +527,7 @@ fn read_run(read: &ReadRun, row: &PastRow, names: Pixels, cx: &mut Context<Splat
                 )
                 .icon(icons::RUN)
                 .blocked(read.continue_blocked)
-                .on_click(act(cx, ListAction::ContinueFight(row.path.clone()))),
+                .on_click(act(cx, ListAction::ContinueFight(row.target.clone()))),
             ),
         ),
     };

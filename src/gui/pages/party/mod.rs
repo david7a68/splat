@@ -40,6 +40,8 @@ pub struct State {
     /// `Filter this page`.
     pub(crate) search: sheet::Search,
     run_search: sheet::Search,
+    /// Keep the narrow overview in place while the filter shows only matches.
+    overview_scroll: gpui::ScrollHandle,
     run_reader: Option<(uuid::Uuid, uuid::Uuid)>,
     reveal_sync: std::cell::Cell<Option<&'static str>>,
     /// The linked member whose filter and editor are on screen.
@@ -118,6 +120,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     if state.reading != selected {
         state.reveal_sync.set(None);
         state.reading = selected;
+        state.overview_scroll = gpui::ScrollHandle::new();
         state.search.clear();
         state.filter = sheet::Filter::Closed;
     }
@@ -599,14 +602,17 @@ fn body(
         && let Some(bag) =
             widths.inventory_right(root.app.party.reader.inventory.count().unwrap_or(0))
     {
-        let rest = Widths::new(widths.room - bag - L);
+        // Keep stock fixed while switching sheets. Two attack tiles or a
+        // spell column beside actions use at most two reading measures.
+        let sheet_limit = widths.stats() + READER_MEASURE * 2. + L * 3.;
+        let rest = Widths::new((widths.room - bag - L).min(sheet_limit));
         kit::flex_row()
             .size_full()
             .gap(L)
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w(rest.room)
+                    .flex_none()
                     .h_full()
                     .child(sheet::view(root, connected, rest, None, window, cx)),
             )

@@ -15,6 +15,7 @@ pub mod key {
     pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
     pub const JOURNEY_LENGTHS: &str = "journey-lengths";
+    pub const LIBRARY_COPY: &str = "library-copy";
     pub const LIBRARY_FORMS: &str = "library-forms";
     pub const LIBRARY_SOURCE: &str = "library-source/";
     pub const LOOKUP_NPC: &str = "lookup-npc";
@@ -71,7 +72,7 @@ impl Kind {
     pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
     pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
     pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed(key::JOURNEY_LENGTHS));
-    pub const LIBRARY_COPY: Self = Self(Cow::Borrowed("library-copy"));
+    pub const LIBRARY_COPY: Self = Self(Cow::Borrowed(key::LIBRARY_COPY));
     pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed(key::LIBRARY_FORMS));
     pub const LOOT: Self = Self(Cow::Borrowed("loot"));
     pub const PACKAGE_REVIEW: Self = Self(Cow::Borrowed("package-review"));
@@ -143,6 +144,9 @@ pub struct Drafts {
     entries: BTreeMap<String, Entry>,
     #[serde(skip)]
     changed: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
+    encodings: BTreeMap<String, usize>,
     /// Each pass can issue short-lived claims, including for new entries.
     #[serde(skip)]
     pass: Arc<()>,
@@ -151,12 +155,63 @@ pub struct Drafts {
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
 struct Entry {
-    value: Value,
+    value: Arc<Stored>,
     #[serde(skip)]
     state: State,
     /// Close decisions can outlive a pass but never an edit or a new owner.
     #[serde(skip)]
     revision: Arc<()>,
+}
+
+/// Every draft file write takes cheap references to immutable revisions. A large
+/// editor can defer conversion to JSON until the writer needs its bytes.
+#[derive(Deserialize)]
+#[serde(from = "Value")]
+enum Stored {
+    Ready(Value),
+    Deferred(Deferred),
+}
+
+struct Deferred {
+    encode: Box<dyn Fn() -> serde_json::Result<Box<serde_json::value::RawValue>> + Send + Sync>,
+    bytes: std::sync::OnceLock<Box<serde_json::value::RawValue>>,
+}
+
+impl From<Value> for Stored {
+    fn from(value: Value) -> Self {
+        Self::Ready(value)
+    }
+}
+
+impl Deferred {
+    fn raw(&self) -> serde_json::Result<&serde_json::value::RawValue> {
+        if let Some(raw) = self.bytes.get() {
+            return Ok(raw);
+        }
+        let encoded = (self.encode)()?;
+        Ok(self.bytes.get_or_init(|| encoded))
+    }
+}
+
+impl Stored {
+    fn restore<'a, T: Deserialize<'a>>(&'a self) -> serde_json::Result<T> {
+        match self {
+            Self::Ready(value) => T::deserialize(value),
+            Self::Deferred(draft) => serde_json::from_str(draft.raw()?.get()),
+        }
+    }
+}
+
+impl Serialize for Stored {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Ready(value) => value.serialize(serializer),
+            Self::Deferred(draft) => draft
+                .raw()
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -225,12 +280,16 @@ impl Claim {
             return;
         }
         let key = self.kind.0;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *drafts.encodings.entry(key.to_string()).or_default() += 1;
+        }
         let Ok(value) = serde_json::to_value(work) else {
             let entry = drafts
                 .entries
                 .entry(key.into_owned())
                 .or_insert_with(|| Entry {
-                    value: Value::Null,
+                    value: Arc::new(Stored::Ready(Value::Null)),
                     state: State::Invalid,
                     revision: Arc::default(),
                 });
@@ -238,23 +297,43 @@ impl Claim {
             entry.revision = Arc::default();
             return;
         };
-        if let Some(entry) = drafts.entries.get_mut(key.as_ref()) {
+        if let Some(entry) = drafts.entries.get_mut(key.as_ref())
+            && matches!(&*entry.value, Stored::Ready(old) if old == &value)
+        {
             entry.state = State::Seen(self.editor);
-            if entry.value == value {
-                return;
-            }
-            entry.value = value;
-            entry.revision = Arc::default();
-        } else {
-            drafts.entries.insert(
-                key.into_owned(),
-                Entry {
-                    value,
-                    state: State::Seen(self.editor),
-                    revision: Arc::default(),
-                },
+            return;
+        }
+        Self::install(drafts, key, self.editor, Stored::Ready(value));
+    }
+
+    /// The editor tracks its own revisions and calls unchanged between edits.
+    pub fn defer<T: Serialize>(
+        self,
+        drafts: &mut Drafts,
+        freeze: impl Fn() -> T + Send + Sync + 'static,
+    ) {
+        if self.can_write(drafts) {
+            Self::install(
+                drafts,
+                self.kind.0,
+                self.editor,
+                Stored::Deferred(Deferred {
+                    encode: Box::new(move || serde_json::value::to_raw_value(&freeze())),
+                    bytes: Default::default(),
+                }),
             );
         }
+    }
+
+    fn install(drafts: &mut Drafts, key: Cow<'static, str>, editor: Weak<()>, value: Stored) {
+        drafts.entries.insert(
+            key.into_owned(),
+            Entry {
+                value: Arc::new(value),
+                state: State::Seen(editor),
+                revision: Arc::default(),
+            },
+        );
         drafts.changed = true;
     }
 
@@ -274,6 +353,49 @@ impl Claim {
         if self.can_write(drafts) {
             drafts.changed |= drafts.entries.remove(self.kind.0.as_ref()).is_some();
         }
+    }
+}
+
+/// The last inputs captured by one editor, valid only for the exact entry
+/// they produced. A restart, replacement or new owner needs a new capture.
+pub struct Checkpoint<K>(Option<(K, Weak<()>)>);
+
+impl<K> Default for Checkpoint<K> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<K: PartialEq> Checkpoint<K> {
+    pub fn capture<T: Serialize>(
+        &mut self,
+        claim: Claim,
+        drafts: &mut Drafts,
+        key: Option<K>,
+        work: impl FnOnce() -> T,
+    ) {
+        let Some(key) = key else {
+            self.0 = None;
+            claim.resolved(drafts);
+            return;
+        };
+        if !claim.can_write(drafts) {
+            return;
+        }
+        if let Some((previous, revision)) = &self.0
+            && let Access::Held(current) = &claim.access
+            && current.ptr_eq(revision)
+            && key == *previous
+        {
+            claim.unchanged(drafts);
+            return;
+        }
+        let kind = claim.kind.0.clone();
+        claim.update(drafts, work());
+        self.0 = drafts
+            .entries
+            .get(kind.as_ref())
+            .map(|entry| (key, Arc::downgrade(&entry.revision)));
     }
 }
 
@@ -335,8 +457,29 @@ impl Drafts {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn encodings(&self, kind: Kind) -> usize {
+        self.encodings
+            .get(kind.0.as_ref())
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn campaign(&self) -> Option<Uuid> {
         self.campaign
+    }
+
+    /// For a kind that stores its drafts as a list or a map, count owners
+    /// at the write, without decoding their words again.
+    pub fn multiple_owners(&self, key: &str) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| match &*entry.value {
+                Stored::Ready(Value::Array(rows)) => rows.len() > 1,
+                Stored::Ready(Value::Object(rows)) => rows.len() > 1,
+                // Deferred package choices belong to one form.
+                _ => false,
+            })
     }
 
     pub fn keys(&self, prefix: &str) -> Vec<String> {
@@ -392,6 +535,34 @@ impl Drafts {
             .collect()
     }
 
+    /// Reading a waiting edit for the rail never claims it for an editor.
+    pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
+        let key = Kind::source(slot);
+        if !self.is_pending(&key.0) {
+            return None;
+        }
+        self.entries.get(key.0.as_ref())?.value.restore().ok()
+    }
+
+    /// Undo puts the exact edit back in the waiting list. Never displace an
+    /// open editor or reuse its claim, even if the old slot has been filled.
+    pub fn restore_source(&mut self, source: impl Serialize) -> bool {
+        let Ok(value) = serde_json::to_value(source) else {
+            return false;
+        };
+        let slot = self.free_source();
+        self.entries.insert(
+            Kind::source(slot).0.into_owned(),
+            Entry {
+                value: Arc::new(Stored::Ready(value)),
+                state: State::Pending,
+                revision: Arc::default(),
+            },
+        );
+        self.changed = true;
+        true
+    }
+
     pub fn free_source(&self) -> usize {
         (0..)
             .find(|&slot| !self.entries.contains_key(Kind::source(slot).0.as_ref()))
@@ -434,7 +605,7 @@ impl Drafts {
             }
             Some(entry) => {
                 entry.revision = Arc::default();
-                match T::deserialize(&entry.value) {
+                match entry.value.restore::<T>() {
                     Ok(value) => {
                         restored = Some(value);
                         Access::Held(Arc::downgrade(&entry.revision))
@@ -474,6 +645,24 @@ impl Drafts {
         for entry in self.entries.values_mut() {
             entry.state = State::Pending;
         }
+    }
+
+    /// Capture only the file fields. Claims and pass tokens stay with the editor.
+    pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
+        #[derive(Serialize)]
+        struct File {
+            campaign: Option<Uuid>,
+            entries: BTreeMap<String, Arc<Stored>>,
+        }
+        let snapshot = File {
+            campaign: self.campaign,
+            entries: self
+                .entries
+                .iter()
+                .map(|(k, v)| (k.clone(), v.value.clone()))
+                .collect(),
+        };
+        move || serde_json::to_vec(&snapshot)
     }
 
     pub fn changed(&self) -> bool {
@@ -556,5 +745,28 @@ mod tests {
         let current = drafts.review(Backup::Session).unwrap();
         drafts.discard(&current);
         assert!(drafts.is_empty(), "the current decision can discard");
+
+        let mut cache = Checkpoint::default();
+        cache.capture(
+            note(&mut drafts, &editor),
+            &mut drafts,
+            Some(1),
+            || "same words",
+        );
+        drafts.restart();
+        let replacement = Editor::default();
+        note(&mut drafts, &replacement).update(&mut drafts, "another editor");
+        drop(replacement);
+        cache.capture(
+            note(&mut drafts, &editor),
+            &mut drafts,
+            Some(1),
+            || "same words",
+        );
+        assert_eq!(
+            saved(&drafts),
+            "same words",
+            "another owner invalidates the cached entry"
+        );
     }
 }

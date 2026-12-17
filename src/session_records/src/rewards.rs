@@ -1,6 +1,6 @@
 use splat::content::loot::{self, Loot};
 use splat::content::sides::Role;
-use splat_campaign::encounter_run::{State, read_saved};
+use splat_campaign::encounter_run::{State, read_saved_bytes, reopen_file};
 /// Whose loot: the encounter's, or one participant's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Holder {
@@ -116,7 +116,23 @@ pub fn rewards(
     campaign: uuid::Uuid,
     run: uuid::Uuid,
 ) -> Result<Rewards, String> {
-    let saved = read_saved(path, campaign)?;
+    checked_rewards(path, campaign, run, None)
+}
+
+pub fn checked_rewards(
+    path: &std::path::Path,
+    campaign: uuid::Uuid,
+    run: uuid::Uuid,
+    shown: Option<&crate::encounter_run::RunTarget>,
+) -> Result<Rewards, String> {
+    let bytes = read_saved_bytes(path)?;
+    if shown.is_some_and(|target| !target.matches(path, run, &bytes)) {
+        return Err(format!(
+            "Check {}. The saved fight changed.",
+            path.display()
+        ));
+    }
+    let saved = reopen_file(path, &bytes, campaign)?;
     if saved.id != run
         || !matches!(
             saved.state.phase,
@@ -129,6 +145,13 @@ pub fn rewards(
 }
 
 impl Rewards {
+    pub fn copy_text(&self) -> String {
+        std::iter::once(self.xp_words())
+            .chain(self.loot.iter().map(|line| format!("- {line}")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn from_saved(saved: &splat_campaign::encounter_run::SavedRun) -> Self {
         let prep = crate::encounter_run::prep_parts(&saved.setup_details).0;
         Self::of(&saved.name, prep, &saved.state)

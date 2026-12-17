@@ -45,7 +45,7 @@ pub(super) fn picker_keys(
                 cx.notify();
             });
         })
-        .on_enter(super::editor::on_key(cx, move |root| {
+        .on_enter(kit::on_act(cx, move |root| {
             if count > 0 {
                 pick(root, active_choice(root, &id, count));
             }
@@ -512,9 +512,9 @@ pub(super) fn side_choice(
                         words.clone_into(text);
                     }
                 }))
-                .on_enter(super::editor::on_key(cx, send))
-                .on_blur(super::editor::on_key(cx, blur))
-                .on_escape(super::editor::on_key(cx, |root| {
+                .on_enter(kit::on_act(cx, send))
+                .on_blur(kit::on_act(cx, blur))
+                .on_escape(kit::on_act(cx, |root| {
                     root.pages.encounters.other_side = None;
                 })),
         );
@@ -905,14 +905,20 @@ pub(super) fn row_block(
         .into_any_element()
 }
 
+/// Keep room for three digits (up to 100) and the caret, even on an empty row.
+pub(super) fn count_well(window: &Window) -> Pixels {
+    kit::stepper::well_for(window, 3)
+}
+
 /// Both builders use the same keyboard controls up to the row's limit.
 pub(super) fn count_stepper(
     id: ElementId,
     name: &str,
-    count: u64,
+    (count, rejected): (u64, Option<&str>),
     maximum: u64,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-    change: impl Fn(&mut SplatRoot, u64) + 'static,
+    change: impl Fn(&mut SplatRoot, &Result<i64, String>) + 'static,
 ) -> kit::stepper::Bound {
     kit::Stepper::new(
         id,
@@ -920,10 +926,9 @@ pub(super) fn count_stepper(
         i64::try_from(count).unwrap_or(i64::MAX),
         1..=i64::try_from(maximum).unwrap_or(i64::MAX),
     )
+    .well(count_well(window))
     .grouped()
-    .on_change(kit::on_edit(cx, move |root, number: &i64| {
-        change(root, u64::try_from(*number).unwrap_or(1));
-    }))
+    .review(rejected, kit::on_edit(cx, change))
 }
 
 pub(super) fn composition_heading(label: &str, count: usize, cost: Div) -> Div {

@@ -503,8 +503,8 @@ pub struct Reader {
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
     /// Characters whose campaign notes have local edits, each with the note that stopped its save.
-    /// Shared, so the page's footer holds them each frame with no copy.
-    pub conflicts: BTreeMap<String, std::sync::Arc<std::path::Path>>,
+    /// Each path has a new revision when it moves or the reader changes.
+    pub conflicts: BTreeMap<String, crate::design::memo::Revised<PathBuf>>,
     /// Archives that hold edits a force read replaced: one kept result each, with the order of
     /// the read that made it. Each stays until its close icon.
     pub archived: crate::design::Results<ArchivedSheet, Archived>,
@@ -1152,21 +1152,26 @@ impl Reader {
                 self.stored(what, Ok(()));
             }
             Err(CampaignCopyError::Conflict(path)) => {
-                self.conflicts.insert(id, std::sync::Arc::from(path));
+                self.conflicts.entry(id).or_default().set(path);
                 self.stored(what, Ok(()));
             }
             Err(CampaignCopyError::Failed(message)) => self.stored(what, Err(message)),
         }
     }
-    /// Reads every character with a conflict again, and replaces its edits with that read.
-    /// It waits its turn behind a running refresh or a rate limit.
-    pub fn force_read(&mut self) {
-        self.force.extend(self.conflicts.keys().cloned());
-        self.refresh_requested = true;
-        self.next = None;
+    /// A replacement belongs to this reader and the exact conflict it showed.
+    /// A campaign or account change replaces the reader and all its conflicts.
+    pub fn replace_conflict(&mut self, id: &str, shown: crate::design::memo::Revision) {
+        if !self.force_waiting()
+            && self
+                .conflicts
+                .get(id)
+                .is_some_and(|path| path.revision() == shown)
+        {
+            self.force_read_character(id);
+        }
     }
     /// Replace only the named character's edited notes, keeping the other drafts intact.
-    pub fn force_read_character(&mut self, id: &str) {
+    fn force_read_character(&mut self, id: &str) {
         if self.conflicts.contains_key(id) {
             self.force.insert(id.to_owned());
             self.refresh_requested = true;
@@ -1579,10 +1584,14 @@ mod tests {
         let mut reader = Reader::default();
         reader
             .conflicts
-            .insert("12".into(), std::path::Path::new("/campaign/12.md").into());
+            .entry("12".into())
+            .or_default()
+            .set("/campaign/12.md".into());
         reader
             .conflicts
-            .insert("13".into(), std::path::Path::new("/campaign/13.md").into());
+            .entry("13".into())
+            .or_default()
+            .set("/campaign/13.md".into());
         reader.force_read_character("12");
         reader.force_read_character("missing");
         assert_eq!(
@@ -1630,7 +1639,7 @@ mod tests {
 
         reader.next = Some(Instant::now() + Duration::from_secs(600));
         assert!(!reader.wants_refresh(Instant::now()));
-        reader.force_read();
+        reader.force_read_character("12");
         assert!(reader.force_waiting());
         assert!(reader.wants_refresh(Instant::now()));
         assert_eq!(reader.force.iter().collect::<Vec<_>>(), ["12"]);

@@ -337,6 +337,7 @@ impl Encounters {
 
 /// An In progress row: a paused run, or the open one.
 pub struct RunRow {
+    pub target: super::RunTarget,
     pub path: PathBuf,
     pub name: String,
     /// Its second line; it starts with the run icon unless the run is open.
@@ -531,6 +532,7 @@ pub struct History {
 }
 
 pub struct PastRow {
+    pub target: super::RunTarget,
     pub id: Option<Uuid>,
     pub path: PathBuf,
     pub name: String,
@@ -743,9 +745,29 @@ impl Encounters {
 
     /// New group, from the list's header or its empty state.
     pub fn new_group(&mut self) {
+        self.new_named_group("");
+    }
+
+    pub(super) fn new_named_group(&mut self, name: &str) {
+        let group = GroupDraft::new();
+        let base = if name.trim().is_empty() {
+            group.title()
+        } else {
+            name
+        };
+        let name = groups::free_name(
+            base,
+            self.snapshot.iter().flat_map(|s| {
+                s.plan_groups
+                    .iter()
+                    .map(|g| g.name.as_str())
+                    .chain(s.templates.iter().map(|t| t.name.as_str()))
+            }),
+        );
         self.search.clear();
         self.group_in_plan = false;
-        self.group_draft = Some(GroupDraft::new());
+        self.group_draft = Some(group);
+        self.edit_group(|group| group.name(&name));
         self.expanded = None;
         self.focus_name = true;
         self.error = None;
@@ -882,12 +904,13 @@ impl Encounters {
             summary: &read.summary,
             not_last: history_blocked,
         });
+        let unread: Vec<_> = snapshot.unread_files.values().cloned().collect();
         let history = history_view(
             &page,
             start_blocked,
             live.as_ref(),
             read.as_ref(),
-            &snapshot.unread_files,
+            &unread,
             (now, &mut until),
         );
         let body = Body::Ledger(Box::new(Ledger {
@@ -895,7 +918,7 @@ impl Encounters {
             in_progress_order: page.in_progress_order(),
             in_progress,
             in_progress_reason,
-            unread: snapshot.unread_files.clone(),
+            unread,
             played: history
                 .sessions
                 .iter()
@@ -960,6 +983,7 @@ fn in_progress_rows(
             let open = live.is_some_and(|live| live.id == run.id);
             let template = templates.of(run);
             RunRow {
+                target: run.target(),
                 path: run.path.clone(),
                 name: run.encounter.clone(),
                 detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
@@ -1159,6 +1183,7 @@ fn history_view(
                             read_run(read.summary, blocked.filter(|_| !here), not_last)
                         });
                     PastRow {
+                        target: run.target(),
                         id: run.id,
                         path: run.path.clone(),
                         name: run.encounter.clone(),
@@ -1348,6 +1373,7 @@ pub struct RosterRow {
     pub name: String,
     /// How many of its creature the row brings to a fight (the Roster's Count).
     pub count: u64,
+    pub rejected_count: Option<String>,
     pub can_repeat: bool,
     pub extra_character: bool,
     /// The row's unread roster rows above it (`Line N: …`).
@@ -1417,6 +1443,7 @@ pub struct StartingValue {
     pub label: &'static str,
     pub value: Option<i64>,
     pub initial: Option<i64>,
+    pub rejected: Option<String>,
 }
 
 pub struct SyncView {
@@ -1567,6 +1594,7 @@ impl Draft {
             RosterAct::Duplicate => {
                 let mut slot = slot.repeatable(snapshot)?.clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
+                slot.rejected = Default::default();
                 self.new_results.push(DraftUndo::Added {
                     name: Addition::Named(name),
                     rows: vec![slot.clone()],
@@ -1588,13 +1616,35 @@ impl Draft {
 
     /// Every side a row names is one of the encounter's sides.
     pub(super) fn keep_sides(&mut self) {
-        self.include_sides(&Sides::default());
+        self.setup.include_sides(&Sides::default());
+    }
+}
+
+impl Setup {
+    /// A preview uses the same side declarations, counts and changes as Add.
+    /// Only rows that actually join the roster need a new identity.
+    fn include_group(&mut self, group: &RunGroup, key: impl Fn() -> String) {
+        for member in &group.members {
+            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
+            let party = row_count::is_party(side);
+            for _ in 0..if party { member.count } else { 1 } {
+                let slot = self.add_slot(member.entry.id, false, key());
+                slot.side.clone_from(&group.side);
+                slot.count = if party {
+                    RowCount::ONE
+                } else {
+                    RowCount::new(member.count)
+                };
+                slot.overrides = member.overrides.to_mapping();
+            }
+        }
+        self.include_sides(&group.sides);
     }
 
     fn include_sides(&mut self, group: &Sides) {
-        for slot in &self.setup.roster {
+        for slot in &self.roster {
             for name in [slot.side.as_str(), slot.side_now()] {
-                sides::include(&mut self.setup.sides, name, group);
+                sides::include(&mut self.sides, name, group);
             }
         }
     }
@@ -2105,17 +2155,59 @@ impl Encounters {
         })
     }
 
+    /// Both the picker and Lookup use the card order to distinguish identical names.
+    fn add_targets(&self) -> Vec<(Uuid, String, bool)> {
+        let Some(draft) = &self.draft else {
+            return Vec::new();
+        };
+        let mut names = std::collections::HashSet::new();
+        let mut repeated = std::collections::HashSet::new();
+        for group in &draft.groups {
+            let name = splat::content::links::fold(group.title());
+            if !names.insert(name.clone()) {
+                repeated.insert(name);
+            }
+        }
+        draft
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(at, group)| {
+                let name = group.title();
+                let label = if name.is_empty() {
+                    format!("Group {}", at + 1)
+                } else if repeated.contains(&splat::content::links::fold(name)) {
+                    format!("Group {} · {name}", at + 1)
+                } else {
+                    name.to_owned()
+                };
+                (
+                    group.id(),
+                    label,
+                    draft.add_to.as_deref() == Some(group.path()),
+                )
+            })
+            .collect()
+    }
+
     /// Add participants (`add_pane`) of `roster`, as data: the encounter's, or Add creatures in
     /// the group editor (every creature no NPC links, none on a roster). The ranking is kept
     /// until its key changes.
     pub fn add_view(&mut self, roster: Roster, filter: Filter) -> Option<AddView> {
         let snapshot = self.snapshot.as_ref()?;
+        let targets = match roster {
+            Roster::Encounter => self.add_targets(),
+            Roster::Group => Vec::new(),
+        };
         let (party, adding_to, on_roster) = match roster {
             Roster::Encounter => {
                 let draft = self.draft.as_mut()?;
                 let party = draft.party_button(snapshot);
                 let has_groups = !draft.groups.is_empty();
-                let target = draft.target_group().map(|group| group.name());
+                let target = targets
+                    .iter()
+                    .find(|(_, _, selected)| *selected)
+                    .map(|(_, label, _)| label.clone());
                 let on_roster = target.is_none().then_some(&*draft);
                 (
                     party,
@@ -2158,24 +2250,7 @@ impl Encounters {
             roster,
             party,
             adding_to,
-            targets: self
-                .draft
-                .as_ref()
-                .filter(|_| roster == Roster::Encounter)
-                .map(|draft| {
-                    draft
-                        .groups
-                        .iter()
-                        .map(|group| {
-                            (
-                                group.id(),
-                                group.name(),
-                                draft.add_to.as_deref() == Some(group.path()),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            targets,
             search: self.search.clone(),
             filter,
             sort: self.result_sort,
@@ -2186,13 +2261,37 @@ impl Encounters {
 
     /// Use a stable group identity, even while its card moves or is renamed.
     pub fn add_destination(&self) -> Option<String> {
-        let draft = self.draft.as_ref()?;
-        let path = draft.add_to.as_deref()?;
-        draft
-            .groups
-            .iter()
-            .find(|group| group.path() == path)
-            .map(GroupDraft::name)
+        self.add_targets()
+            .into_iter()
+            .find(|(_, _, selected)| *selected)
+            .map(|(_, name, _)| name)
+    }
+
+    /// The identity and words on a Lookup command while this destination is open.
+    pub fn drop_destination(&self, roster: Roster) -> Option<(Uuid, String)> {
+        match roster {
+            Roster::Encounter => {
+                let draft = self.draft.as_ref()?;
+                Some(
+                    self.add_targets()
+                        .into_iter()
+                        .find(|(_, _, selected)| *selected)
+                        .map_or_else(|| (draft.id, "roster".into()), |(id, name, _)| (id, name)),
+                )
+            }
+            Roster::Group => {
+                let group = self.group_draft.as_ref()?;
+                let name = group.title();
+                Some((
+                    group.id(),
+                    if name.is_empty() {
+                        "group".into()
+                    } else {
+                        name.to_owned()
+                    },
+                ))
+            }
+        }
     }
 
     pub fn choose_destination(&mut self, group: Option<Uuid>) {
@@ -2512,8 +2611,17 @@ impl DraftEdit<'_> {
             slot.side = side.trim().to_lowercase();
         }
     }
+    pub fn review_count(&mut self, key: &str, input: &Result<i64, String>) {
+        if let Some(value) = self
+            .slot(key)
+            .and_then(|slot| slot.rejected.edit("count", input))
+        {
+            self.count(key, u64::try_from(value).unwrap_or(1));
+        }
+    }
+
     /// How many of a row's creature come to the fight, from 1 to a group member's most.
-    pub fn count(&mut self, key: &str, count: u64) {
+    pub(super) fn count(&mut self, key: &str, count: u64) {
         let snapshot = self.1;
         if let Some(slot) = self.slot(key)
             && count <= count_limit(slot.count(), slot.repeatable(snapshot).is_some())
@@ -2532,13 +2640,16 @@ impl DraftEdit<'_> {
         }
     }
     /// A row's starting value (`hp`, `temporary_hp`): on with a value, or off.
-    pub fn value(&mut self, key: &str, field: &str, value: Option<i64>) {
+    pub fn value(&mut self, key: &str, field: &str, value: Option<&Result<i64, String>>) {
         if let Some(slot) = self.slot(key) {
             match value {
-                Some(value) => {
-                    slot.initial.insert(field.into(), value.max(0).into());
+                Some(input) => {
+                    if let Some(value) = slot.rejected.edit(field, input) {
+                        slot.initial.insert(field.into(), value.max(0).into());
+                    }
                 }
                 None => {
+                    slot.rejected.0.remove(field);
                     slot.initial.remove(field);
                 }
             }
@@ -2593,7 +2704,15 @@ fn roster_row(
     let definition = resolved
         .and_then(|id| snapshot.catalogue.entries.get(&id))
         .map(|e| &e.entry);
-    let name = roster_name(slot, definition, &snapshot.known_creature_names);
+    let draft = groups::view::editing(&slot.overrides).ok();
+    let overrides = draft.as_ref().map(|(values, _)| values);
+    let name = groups::preview_name(
+        overrides,
+        roster_base_name(slot, definition, &snapshot.known_creature_names),
+    );
+    let stats = overrides
+        .filter(|values| !values.is_empty())
+        .and_then(|values| values.resolve_for(definition?, &slot.side).ok());
     let missing = definition.is_none();
     let unreadable = slot
         .creature
@@ -2604,36 +2723,25 @@ fn roster_row(
     let sheet = live
         .zip(creature)
         .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
-    let hp_missing = sheet.is_none()
-        && creature.zip(definition).is_some_and(|(creature, entry)| {
-            groups::shown_hp_missing(&slot.overrides, entry, &slot.side, creature)
-        });
-    let detail = sheet.map_or_else(
-        || {
-            creature
-                .zip(definition)
-                .map_or_else(String::new, |(creature, entry)| {
-                    let detail = groups::shown_detail(&slot.overrides, entry, &slot.side, creature);
-                    if synced || slot.initial.is_empty() {
-                        return detail;
-                    }
-                    let changed = Overrides::parse(&slot.overrides)
-                        .ok()
-                        .and_then(|changes| changes.resolve_for(entry, &slot.side).ok());
-                    if let Some(max) = max_hp(entry, changed.as_ref()) {
-                        let party = creature.member.is_some();
-                        detail.replacen(
-                            &format!("HP {}", starting_hp(max, None, party)),
-                            &format!("HP {}", starting_hp(max, Some(&slot.initial), party)),
-                            1,
-                        )
-                    } else {
-                        detail
-                    }
-                })
-        },
-        |record| crate::party::SheetNow::of(record).line(),
-    );
+    let (detail, hp_missing) = match (sheet, creature, definition) {
+        (Some(record), ..) => (crate::party::SheetNow::of(record).line(), false),
+        (_, Some(creature), Some(entry)) => {
+            let (mut detail, hp_missing) = groups::shown_detail(entry, creature, stats.as_ref());
+            if !synced
+                && !slot.initial.is_empty()
+                && let Some(max) = max_hp(entry, stats.as_ref())
+            {
+                let party = creature.member.is_some();
+                detail = detail.replacen(
+                    &format!("HP {}", starting_hp(max, None, party)),
+                    &format!("HP {}", starting_hp(max, Some(&slot.initial), party)),
+                    1,
+                );
+            }
+            (detail, hp_missing)
+        }
+        _ => Default::default(),
+    };
     let detail = detail
         .strip_prefix("Party copy · ")
         .map_or_else(|| detail.clone(), str::to_owned);
@@ -2667,21 +2775,19 @@ fn roster_row(
         parts.truncate(1);
         parts.push((fault_words.to_owned(), muted, false));
     }
-    let change_word = (changed && !open && !missing)
-        .then(|| {
-            definition.and_then(|entry| {
-                Overrides::parse(&slot.overrides).ok().map(|overrides| {
-                    groups::change_words(
-                        &overrides,
-                        entry,
-                        &slot.side,
-                        &crate::loot_editor::missing_in(ctx, overrides.loot.as_deref()),
-                    )
-                })
-            })
-        })
-        .flatten()
-        .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
+    let change_word = definition.filter(|_| changed && !open).map(|entry| {
+        overrides.map_or_else(
+            || "Changed".to_owned(),
+            |values| {
+                groups::change_words(
+                    values,
+                    entry,
+                    &slot.side,
+                    &crate::loot_editor::missing_in(ctx, values.loot.as_deref()),
+                )
+            },
+        )
+    });
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
         sides: sides.to_vec(),
@@ -2702,9 +2808,11 @@ fn roster_row(
                     .as_i64()
             };
             let hp = definition.and_then(|entry| {
-                let changes = Overrides::parse(&slot.overrides).ok()?;
-                if changes.max_hp.is_some() {
-                    changes.resolve_for(entry, &slot.side).ok()?.max_hp
+                let (values, pending) = draft.as_ref()?;
+                if pending.contains_key("max_hp") {
+                    None
+                } else if values.max_hp.is_some() {
+                    stats.as_ref()?.max_hp
                 } else {
                     initial("hp").or_else(|| entry.stat("max_hp").filter(|max| *max > 0))
                 }
@@ -2722,6 +2830,7 @@ fn roster_row(
                 field,
                 label,
                 initial,
+                rejected: slot.rejected.get(field).map(str::to_owned),
                 value: slot
                     .initial
                     .get(field)
@@ -2746,6 +2855,7 @@ fn roster_row(
         index: i,
         name,
         count: slot.count(),
+        rejected_count: slot.rejected.get("count").map(str::to_owned),
         can_repeat: creature.is_some_and(Creature::can_repeat),
         extra_character: false,
         faults_before,
@@ -2892,9 +3002,43 @@ impl GroupMatches {
             .then_some("Repair the group before copying it.")
     }
 
-    pub fn row(&self, at: usize) -> Option<(String, String, Option<String>)> {
+    pub fn row(&self, at: usize, page: &Encounters) -> Option<(String, String, Option<String>)> {
         let group = self.group(at)?;
-        Some((group.name.clone(), group.heading(), group.problem.clone()))
+        let mut detail = group.heading();
+        if group.problem.is_none() {
+            let snapshot = page.snapshot.as_ref()?;
+            let mut setup = page.draft.as_ref()?.setup.clone();
+            let first = setup.roster.len();
+            setup.include_group(group, String::new);
+            let after = roster_difficulty(
+                &setup,
+                &snapshot.catalogue,
+                &snapshot.known_creature_names,
+                &snapshot.scale,
+                None,
+            );
+            detail.push_str(&format!(
+                " · After Add: {}",
+                Snapshot::starting_words(after)
+            ));
+            let mut warned = BTreeSet::new();
+            for row in &setup.roster[first..] {
+                let side = row.side_now().trim();
+                let role = sides::encounter(&setup.sides, side);
+                if role != group.sides.role(side) && warned.insert(side) {
+                    let relation = if role == Role::Foe {
+                        "hostile"
+                    } else {
+                        "neutral"
+                    };
+                    detail.push_str(&format!(
+                        ". In this encounter, {} are {relation} to the party.",
+                        design::reader::human_label(side)
+                    ));
+                }
+            }
+        }
+        Some((group.name.clone(), detail, group.problem.clone()))
     }
 }
 
@@ -2948,21 +3092,7 @@ impl Encounters {
             return;
         };
         draft.add_rows(super::Addition::Group(group.name.clone()), |draft| {
-            for member in &group.members {
-                let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-                let party = row_count::is_party(side);
-                for _ in 0..if party { member.count } else { 1 } {
-                    let slot = draft.add(member.entry.id, false);
-                    slot.side.clone_from(&group.side);
-                    slot.count = if party {
-                        RowCount::ONE
-                    } else {
-                        RowCount::new(member.count)
-                    };
-                    slot.overrides = member.overrides.to_mapping();
-                }
-            }
-            draft.include_sides(&group.sides);
+            draft.setup.include_group(group, actor_key);
         });
     }
 

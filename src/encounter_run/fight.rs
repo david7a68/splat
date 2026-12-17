@@ -837,6 +837,11 @@ impl Fight {
             }
             Command::FromSheets(_) => "HP from the sheets".to_owned(),
             Command::Several(commands) => {
+                if let [Command::Concentrate(_, spell), Command::Damage(row, amount)] =
+                    commands.as_slice()
+                {
+                    return format!("{spell} and {amount} damage to {}", name(row));
+                }
                 if let [
                     Command::Initiative(i, Some(total)),
                     Command::Presence(row, true),
@@ -894,6 +899,9 @@ impl Fight {
                     })
                     .collect::<Vec<_>>();
                 let most = halves.iter().copied().max().unwrap_or(0);
+                if halves.iter().any(|&n| n > 0 && n != most && n != most / 2) {
+                    return format!("damage to {}{SEVERAL_TARGETS}", commands.len());
+                }
                 let half = halves.iter().filter(|&&n| n > 0 && n < most).count();
                 let none = halves.iter().filter(|&&n| n == 0).count();
                 let mut saved = String::new();
@@ -1285,8 +1293,11 @@ impl Fight {
                 p.set_temporary_hp(amount)?;
                 format!("Temporary HP replaced with {amount}.")
             }
+            Command::Damage(_, 0) => "0 damage applied.".into(),
             Command::Damage(_, amount) => {
-                let (absorbed, remaining) = p.damage(amount)?;
+                let (absorbed, remaining) = p
+                    .damage(amount)
+                    .map_err(|reason| format!("{} · {reason}", p.shown_name()))?;
                 let taken_by_temp = if absorbed > 0 {
                     format!(" ({absorbed} absorbed by temporary HP)")
                 } else {

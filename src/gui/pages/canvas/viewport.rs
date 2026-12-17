@@ -23,7 +23,7 @@ const GAP: i32 = 36;
 #[derive(Default)]
 pub(super) struct State {
     host: Option<crate::Page>,
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
     gesture: kit::scroll::Gesture,
     layout: Option<Rc<geometry::Layout>>,
     reveal: Option<String>,
@@ -243,7 +243,7 @@ pub(crate) fn key_section() -> key_table::Section {
         "the card title has the keyboard",
         CARD_KEYS,
     )
-    .note("Enter edits the note. Escape returns to its title or cancels a move. Drag empty space to pan.")
+    .note("Enter edits the note or reconnects a missing note. Escape returns to its title or cancels a move. Drag empty space to pan.")
 }
 
 fn card_key(event: &gpui::KeyDownEvent, cx: &gpui::App) -> Option<CardKey> {
@@ -473,9 +473,16 @@ fn header(
                 }
             }))
         }
-        _ => handle.with_tooltip(format!(
-            "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter edits. Right-click or Shift+F10 for more."
-        )),
+        _ => {
+            let enter = if super::resolved(root, id).is_some() {
+                "edits"
+            } else {
+                "opens Reconnect"
+            };
+            handle.with_tooltip(format!(
+                "{title} · Drag or use arrows to move. Hold Shift for larger steps. Ctrl+Alt+arrows go to another card. A draws an arrow. Enter {enter}. Right-click or Shift+F10 for more."
+            ))
+        }
     };
     let handle = kit::named_target(handle, gpui::Role::Button, format!("Card {title}"));
     let handle = kit::focus::tab_stop(handle, &focus, kit::focus::Ring::Border, window, cx);
@@ -756,7 +763,6 @@ fn render_card(
             jump = jump.child(kit::tooltip::focus_tip(
                 hint.into(),
                 format!("Links from {title}"),
-                gpui::Anchor::TopLeft,
             ));
         }
         if roomy {
@@ -1112,16 +1118,21 @@ pub(super) fn render(
         };
         let picker = kit::target(picker, "Canvas note picker");
         area = area.child(kit::surface::raised(picker));
-    } else if let Some(form) = super::controls::arrow_form(root, cx) {
-        let (rect, _) = layout.picker(view, None);
+    } else if let Some((form, from, to)) = super::controls::arrow_form(root, cx)
+        && let Some(board) = super::board(root)
+    {
+        let rect = layout.label(view, board, &from, &to);
         let label = kit::menu::raised()
             .absolute()
-            .right(S)
-            .bottom(S)
+            .left(rect.left())
+            .top(rect.top())
             .w(rect.size.width)
+            .max_h(rect.size.height)
+            .flex()
+            .flex_col()
             .occlude()
             .p(S)
-            .child(form);
+            .child(kit::scroll_column("canvas-arrow-form", form).fit());
         area = area.child(kit::surface::raised(label));
     }
     kit::target(area, "Canvas area").into_any_element()

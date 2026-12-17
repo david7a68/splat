@@ -435,6 +435,14 @@ impl Reading {
     }
 }
 
+/// A choice is valid only in the reader visit that offered it.
+pub struct LinkChoices {
+    opening: design::memo::Revision,
+    source: Reading,
+    heading: Option<String>,
+    pub rows: Vec<(usize, String, Reading)>,
+}
+
 /// The reader pane this frame.
 pub struct ReaderView {
     pub note: usize,
@@ -452,7 +460,7 @@ pub struct ReaderView {
     /// The draft's words, shared: made once for each revision of the draft, so a frame that
     /// draws them copies none (`TextDraft::shared`).
     pub draft: Arc<str>,
-    pub link_choices: Vec<(usize, String)>,
+    pub link_choices: Option<Arc<LinkChoices>>,
     /// The entry as the reader reads it (the draft's words while one is open), parsed once for
     /// each revision of the draft and shared, so a frame copies none ([`Self::entry`]); with the
     /// note's name and where it comes from, for the entry reader.
@@ -572,6 +580,7 @@ impl Library {
 
     /// Note `at` of the notes as they are now is the open note (None: no note is open).
     pub(crate) fn set_open(&mut self, at: Option<usize>) {
+        self.dismiss_links();
         self.cancel_restore();
         self.open_note = at
             .zip(self.loaded.as_ref())
@@ -1187,6 +1196,9 @@ impl Library {
         let i = found.note(row)?;
         let note = &loaded.notes[i];
         let mut subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
+        if note.error.is_some() && self.selected() == Some(i) && self.dirty() {
+            subtitle = format!("On disk · {subtitle}");
+        }
         let mut hover = format!("{}\n{}\n{}", note.name(), subtitle, note.path);
         if let Some(words) = found.excerpt(i, note) {
             hover.push('\n');
@@ -2272,7 +2284,14 @@ impl Library {
             ),
             _ if let Some(fault) = owner_fault => {
                 let (icon, color) = tone_parts(fault.severity().tone());
-                (icon, fault.words(owner_name), color)
+                let mut words = fault.words(owner_name);
+                if note.error.is_some() && dirty && !manifest_gone && !stopped_reading {
+                    words.push_str(" on disk");
+                    if repair_problem.is_none() && failed.is_none() && !conflict {
+                        words.push_str(" · Correction ready");
+                    }
+                }
+                (icon, words, color)
             }
             Owner::Package(module) if read_only => (
                 icons::READ_ONLY,
@@ -2592,23 +2611,7 @@ impl Library {
         }
         page_faults(&mut messages, &[self.error.as_ref()]);
         let footer = messages.into_plain();
-        let link_choices = if self.link_choices.len() > 1 {
-            // Every file with each id, each with its owner: two files with one id are two
-            // choices the DM tells apart, never one that opens the first.
-            self.link_choices
-                .iter()
-                .flat_map(|id| {
-                    loaded
-                        .notes
-                        .iter()
-                        .enumerate()
-                        .filter(move |(_, n)| n.entry.as_ref().is_some_and(|e| e.id == *id))
-                        .map(|(at, note)| (at, format!("{} · {}", note.name(), note.owner.label())))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let link_choices = self.link_choices.clone();
         Some((
             ReaderView {
                 note: i,
@@ -2660,6 +2663,7 @@ impl Library {
             return;
         }
         self.use_reader();
+        self.dismiss_links();
         self.source = source;
         let _ = self.kept.take_scope_notice();
         self.focus_repair = self.source && error;
@@ -2882,35 +2886,112 @@ impl Library {
         }
     }
 
-    /// A link in the reader's body: it opens its entry, offers its choices, or, beside a draft,
-    /// opens in Lookup. True when an entry opened (in the Library or Lookup).
-    pub fn follow_link(
-        &mut self,
-        target: &str,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> bool {
-        let Some(index) = index else {
-            return false;
+    pub fn missing_event(&mut self) {
+        self.error = Some(PageError::Own(crate::sentence!(
+            "This event is no longer on the Timeline."
+        )));
+    }
+
+    pub fn dismiss_links(&mut self) -> bool {
+        self.link_choices.take().is_some()
+    }
+
+    /// Resolve once per press. A bare ID shared by two files is not a
+    /// choice between names. Keep the exact paths of actual name matches.
+    pub fn offer_links(&mut self, target: &str, index: &crate::lookup::ContentIndex) {
+        use content::links::{Leads, leads_to};
+        let Some(source) = self.reading() else { return };
+        let Some(loaded) = self.loaded.as_ref() else {
+            return;
         };
-        use crate::lookup::card::Destination;
-        self.link_choices.clear();
-        match self.note_destination(target, index) {
-            Destination::Object { id, path, .. } => self.open_link_to(id, &path, None),
-            Destination::Several { mut ids, .. } => {
-                // Two files of one id and path are no choice: the link opens neither.
-                ids.dedup();
-                if ids.len() > 1 {
-                    self.link_choices = ids;
+        let (Leads::Many(found), link) = leads_to(index, target) else {
+            return;
+        };
+        // Group duplicate claims before consulting the ID index. A sync
+        // copy must neither multiply the choices nor bypass the ID guard.
+        let mut paths = std::collections::HashMap::new();
+        let mut ids = Vec::new();
+        for position in found {
+            let entry = &index.items[position].entry;
+            paths
+                .entry(entry.id)
+                .or_insert_with(|| {
+                    ids.push(entry.id);
+                    std::collections::HashSet::new()
+                })
+                .insert(entry.path.as_str());
+        }
+        if ids.len() < 2 {
+            return;
+        }
+        let mut files = Vec::new();
+        for id in ids {
+            for &at in loaded.entries_with_id(id) {
+                let note = &loaded.notes[at];
+                if paths[&id].contains(note.path.as_str()) {
+                    let path = note.owner.root().unwrap_or(Path::new("")).join(&note.path);
+                    files.push((
+                        at,
+                        format!("{} · {}", note.name(), note.owner.label()),
+                        path,
+                    ));
                 }
-                false
             }
-            Destination::Nothing { .. } | Destination::Timeline(_) | Destination::Pending(_) => {
-                false
-            }
+        }
+        if files.len() > 1 {
+            let labels = crate::campaigns::folder_labels(
+                files
+                    .iter()
+                    .map(|(_, name, path)| (name.as_str(), path.as_path())),
+            );
+            self.link_choices = Some(Arc::new(LinkChoices {
+                opening: design::memo::Revised::new(()).revision(),
+                source,
+                heading: link
+                    .heading
+                    .map(|h| h.rsplit('#').next().unwrap_or(h).to_owned()),
+                rows: files
+                    .iter()
+                    .zip(labels)
+                    .filter_map(|((at, ..), label)| {
+                        let note = &loaded.notes[*at];
+                        Some((
+                            *at,
+                            label,
+                            Reading {
+                                id: note.entry.as_ref()?.id,
+                                file: Loaded::file_key(note),
+                            },
+                        ))
+                    })
+                    .collect(),
+            }));
         }
     }
 
-    /// Where a note link in the open note goes, for its press (`follow_link`) and its card: the
+    pub fn choose_link(
+        &mut self,
+        shown: &LinkChoices,
+        at: usize,
+    ) -> Option<(Uuid, Option<String>)> {
+        if !self
+            .link_choices
+            .as_ref()
+            .is_some_and(|current| current.opening == shown.opening)
+            || self.reading().as_ref() != Some(&shown.source)
+        {
+            return None;
+        }
+        let (_, _, target) = shown.rows.iter().find(|(row, ..)| *row == at)?;
+        let note = self.loaded.as_ref()?.notes.get(at)?;
+        if note.entry.as_ref()?.id != target.id || Loaded::file_key(note) != target.file {
+            return None;
+        }
+        self.open_link(at)
+            .then(|| (target.id, shown.heading.clone()))
+    }
+
+    /// Where a note link in the open note goes, for its press and its card: the
     /// link index's destination, where an object whose id and path two loaded files have is
     /// those files, which the link cannot choose between. The open note's own file is no such
     /// choice: the link is in it (`in_open_file`).
@@ -2930,8 +3011,9 @@ impl Library {
             _ => 0,
         };
         match to {
-            Destination::Object { id, .. } if files > 1 => Destination::Several {
-                ids: vec![id; files],
+            Destination::Object { id, path, heading } if files > 1 => Destination::Several {
+                heading,
+                files: vec![crate::lookup::NoteFile::new(id, &path); files],
                 words: target.to_owned(),
             },
             to => to,
@@ -2957,25 +3039,15 @@ impl Library {
         let Some(loaded) = self.loaded.as_ref() else {
             return false;
         };
-        let matching: Vec<usize> = loaded
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, note)| {
-                note.entry
-                    .as_ref()
-                    .is_some_and(|entry| entry.id == id && entry.path == path)
-                    && owner.is_none_or(|owner| format!("{:?}", note.owner.key()) == owner)
-            })
-            .map(|(at, _)| at)
-            .collect();
-        let has_id = loaded
-            .notes
-            .iter()
-            .any(|note| note.entry.as_ref().is_some_and(|entry| entry.id == id));
-        match matching.as_slice() {
-            [at] => self.open_link(*at),
-            [] if !has_id => {
+        let files = loaded.entries_with_id(id);
+        let mut matching = files.iter().copied().filter(|&at| {
+            let note = &loaded.notes[at];
+            note.entry.as_ref().is_some_and(|entry| entry.path == path)
+                && owner.is_none_or(|owner| format!("{:?}", note.owner.key()) == owner)
+        });
+        match (matching.next(), matching.next()) {
+            (Some(at), None) => self.open_link(at),
+            (None, _) if files.is_empty() => {
                 self.peek = Some(Peek::Link(id));
                 true
             }
@@ -2985,7 +3057,7 @@ impl Library {
 
     /// One of a link's choices, or a link that found one entry. Lookup receives the exact file beside a draft.
     pub fn open_link(&mut self, index: usize) -> bool {
-        self.link_choices.clear();
+        self.dismiss_links();
         if self.dirty() {
             self.peek_file(index);
             self.peek.is_some()
@@ -3065,7 +3137,7 @@ pub struct PackageFormView {
     pub creation: design::layout::Creation<String>,
     pub discard: bool,
     pub chosen: Option<bool>,
-    pub registered: Vec<Module>,
+    pub registered: Vec<(Module, String)>,
     pub unregister_blocked: Option<String>,
 }
 
@@ -3083,6 +3155,7 @@ pub struct CopyView {
 
 /// Count the affected entries at the same press that checks their users.
 pub(super) struct UnregisterReason {
+    label: String,
     count: usize,
     words: String,
 }
@@ -3516,7 +3589,10 @@ impl Library {
             creation,
             discard: self.package.creation.changed(),
             chosen: campaign.then_some(!self.package.creation.not_used),
-            registered: campaigns.modules().to_vec(),
+            registered: campaigns
+                .labeled_packages()
+                .map(|(m, label)| (m.clone(), label))
+                .collect(),
             unregister_blocked: self.page_locked().map(str::to_owned),
         }
     }
@@ -3749,6 +3825,7 @@ impl Library {
             return;
         }
         let reason = unregister_users(module, campaigns).map(|words| UnregisterReason {
+            label: registered_label(module, campaigns),
             count: self
                 .loaded
                 .as_ref()
@@ -3766,7 +3843,7 @@ impl Library {
         let count = review.reason.count;
         Some(UnregisterView {
             question: review.question,
-            title: format!("Unregister {}?", module.name),
+            title: format!("Unregister {}?", review.reason.label),
             words: format!(
                 "{} {} Splat’s lists. Campaigns lose access to these entries.",
                 design::count(count, "entry", "entries"),
@@ -3805,16 +3882,53 @@ thread_local! {
     pub static UNREGISTER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(super) fn registered_label(module: &Module, campaigns: &Campaigns) -> String {
+    campaigns
+        .labeled_packages()
+        .find(|(m, _)| *m == module)
+        .map_or_else(|| module.name.clone(), |(_, label)| label)
+}
+
 /// Name every registered campaign that uses this package. A failed check still asks first.
 fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
     #[cfg(any(test, feature = "test-support"))]
     UNREGISTER_READS.with(|reads| reads.set(reads.get() + 1));
-    let mut reasons: Vec<_> = campaigns
-        .all()
+    // Read each package once. Resolve each campaign against its own private
+    // copies, which can take precedence over a package in a link by name.
+    let modules = campaigns.modules();
+    let packages: Vec<_> = modules
         .iter()
-        .filter_map(|campaign| campaign_users_of(module, campaigns, campaign))
+        .map(|m| content::read_folder(&m.path))
         .collect();
-    if Library::can_restore_module(module).is_err() {
+    let mut reasons: Vec<_> = campaigns
+        .labeled_campaigns()
+        .filter_map(|(campaign, label)| {
+            let mut folders = packages.clone();
+            folders.push(crate::content_workspace::read_campaign_folder(
+                &campaign.path,
+            ));
+            match crate::content_workspace::Catalogue::from_folders(
+                modules,
+                Some(campaign),
+                folders,
+            ) {
+                Ok(catalogue) => campaign_users_of(module, &catalogue, &label),
+                Err(_) => Some(format!(
+                    "Splat could not check which entries in {label} use this package."
+                )),
+            }
+        })
+        .collect();
+    let restorable = modules
+        .iter()
+        .zip(&packages)
+        .find(|(m, _)| *m == module)
+        .and_then(|(_, folder)| folder.as_ref().ok())
+        .and_then(|folder| module_from_entries(module.path.clone(), &folder.entries).ok());
+    if restorable
+        .as_ref()
+        .is_none_or(|found| found.id != module.id)
+    {
         reasons.push("Undo needs the original package folder and a readable manifest.".into());
     }
     (!reasons.is_empty()).then(|| reasons.join(" "))
@@ -3822,34 +3936,21 @@ fn unregister_users(module: &Module, campaigns: &Campaigns) -> Option<String> {
 
 fn campaign_users_of(
     module: &Module,
-    campaigns: &Campaigns,
-    campaign: &Campaign,
+    catalogue: &crate::content_workspace::Catalogue,
+    campaign: &str,
 ) -> Option<String> {
-    let Ok(catalogue) =
-        crate::content_workspace::Catalogue::load(campaigns.modules(), Some(campaign))
-    else {
-        return Some(format!(
-            "Splat could not check which entries in {} use this package.",
-            campaign.name
-        ));
-    };
-    let entry_ids: Vec<_> = catalogue
-        .entries
-        .values()
-        .filter(|entry| entry.owner == module.id && catalogue.selectable(entry.entry.id))
-        .map(|entry| crate::content_workspace::EntryRef::id(entry.entry.id))
-        .collect();
-    let selection = crate::content_workspace::PackageSelection {
-        name: Some(module.name.clone()),
-        package: crate::content_workspace::EntryRef::id(module.id),
-        selection: crate::content_workspace::Selection::Selected { entries: entry_ids },
-    };
-    let usage = selection.campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None);
-    let users = usage.notes;
+    let selection =
+        crate::content_workspace::PackageSelection::all(Some(module.name.clone()), module.id);
+    let usage = selection.campaign_users(catalogue, catalogue.campaign_files.as_deref(), None);
+    let mut users = usage.notes;
+    if let Some(path) = catalogue.package_selection_path(module.id)
+        && !users.iter().any(|(_, name)| name == path)
+    {
+        users.insert(0, (None, path.to_owned()));
+    }
     let incomplete = usage.partial || !usage.unknown.is_empty();
     if users.is_empty() {
-        return incomplete
-            .then(|| format!("Splat could not check every note in {}.", campaign.name));
+        return incomplete.then(|| format!("Splat could not check every note in {campaign}."));
     }
     let mut names = Vec::new();
     for id in users.iter().filter_map(|(id, _)| id.as_ref()) {
@@ -3880,7 +3981,7 @@ fn campaign_users_of(
     } else {
         name_list(&names)
     };
-    let mut reason = format!("{} uses {}, in {}.", campaign.name, used, name_list(&users));
+    let mut reason = format!("{campaign} uses {used}, in {}.", name_list(&users));
     if incomplete {
         reason.push_str(" Splat could not check every note.");
     }

@@ -66,6 +66,7 @@ pub struct State {
     recording_find: kit::FindHandle,
     recording_preview: Option<(&'static str, gpui::SharedString)>,
     found_recording: gpui::ScrollHandle,
+    recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     /// Focus the template editor or name field once (New template or Keep editing).
     pub(crate) focus_template: bool,
     /// The plan's scroll and what its last frame measured.
@@ -246,6 +247,7 @@ pub(crate) fn with_plan<R>(
 ) -> Option<R> {
     let app = &mut root.app;
     let campaign = app.campaigns.active_campaign()?.clone();
+    app.sessions.deleted_run = app.encounters.deleted_run.clone();
     let kept = app.encounters.plan_kept();
     let (fights, groups, fight_of_run) = (&kept.fights, &kept.groups, &kept.fight_of_run);
     let fights_revision = app.encounters.plan_fights_revision();
@@ -483,10 +485,18 @@ fn notes_view(
         return (pane.into_any_element(), Columns::single(width));
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
-        let has_notes = !sessions.gv_notes().is_empty();
-        let previous = sessions.gv_selected_note().map(|note| {
-            kit::secondary_text(format!("{} · {}", note.label(), note.date)).pb(theme::S)
-        });
+        let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
+        let previous = sessions
+            .gv_selected_note()
+            .filter(|_| !show_list)
+            .map(|note| {
+                kit::secondary_text(format!(
+                    "Previously selected · {} · {}",
+                    note.label(),
+                    note.date
+                ))
+                .pb(theme::S)
+            });
         // Include the quiet Cancel button's hanging target in the scroll area.
         let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
             "session-form",
@@ -495,7 +505,7 @@ fn notes_view(
                 .children(previous)
                 .child(form::fields(root, cx)),
         ));
-        if !has_notes || width < TWO_COLUMNS_FROM {
+        if !show_list {
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);

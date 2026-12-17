@@ -62,9 +62,8 @@ pub(super) fn written_target(text: &str, at: usize) -> Option<LinkTarget> {
 }
 
 /// A source input never rolls dice.
-pub(crate) fn link_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
-    links(text)
-        .filter_map(|(range, target)| (!matches!(target, LinkTarget::Roll(_))).then_some(range))
+pub(crate) fn link_ranges(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
+    links(text).filter(|(_, target)| !matches!(target, LinkTarget::Roll(_)))
 }
 
 /// Resolve the pressed link as the Reader does, against its enclosing note.
@@ -74,7 +73,14 @@ pub(crate) fn link_at(
     from: Option<&crate::lookup::NoteFile>,
     cx: &gpui::App,
 ) -> Option<LinkTarget> {
-    let link = written_target(text, at)?;
+    resolve(written_target(text, at)?, from, cx)
+}
+
+pub(super) fn resolve(
+    link: LinkTarget,
+    from: Option<&crate::lookup::NoteFile>,
+    cx: &gpui::App,
+) -> Option<LinkTarget> {
     if let LinkTarget::Relative(path) = &link
         && let Some(index) = super::markdown::link_index_of(cx)
     {

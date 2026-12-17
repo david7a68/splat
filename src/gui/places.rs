@@ -157,6 +157,7 @@ fn navigate(
     if root.modal_open(window, cx) {
         return;
     }
+    crate::gui::pages::canvas::history(root, true);
     if root.places.go(step, choice, &mut root.app) {
         if matches!(root.app.page, crate::Page::World | crate::Page::Sessions) {
             window.focus(&root.focus, cx);
@@ -177,6 +178,7 @@ pub(crate) fn observe(root: &mut SplatRoot) {
     // A destination without an editable body must not take focus on a later visit.
     root.pages.world.jump.resume_text = None;
     root.places.observe(&root.app);
+    crate::gui::pages::canvas::history(root, false);
 }
 
 /// The two adjacent arrows beside the app name always step the window.

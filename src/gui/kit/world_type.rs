@@ -11,19 +11,41 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// A proposed parent may be left empty. Only an unambiguous location may be assigned.
+pub enum Place<'a> {
+    Id(Option<Uuid>),
+    Suggested(Option<&'a world::SuggestedPlace>),
+}
+
 pub fn place(
     id: impl Into<gpui::ElementId>,
-    current: Option<Uuid>,
+    current: Place<'_>,
     index: &ContentIndex,
     source: impl super::PickerSource<SplatRoot, Key = Uuid>,
     cx: &mut Context<SplatRoot>,
     pick: impl Fn(&mut SplatRoot, Option<Uuid>) + 'static,
 ) -> AnyElement {
-    let label = current
-        .and_then(|id| index.position(id))
-        .map_or_else(|| "Choose a place".to_owned(), |at| index.shown_name(at));
-    Picker::new(id, "Place for new note", source, cx)
-        .chosen(label, current)
+    let picker = Picker::new(id, "Place for new note", source, cx);
+    let picker = match current {
+        Place::Suggested(Some(place)) if place.id(index).is_none() => {
+            picker.placeholder(format!("{} · Unavailable", place.name))
+        }
+        Place::Suggested(place) => picker.chosen(
+            place
+                .map_or("Choose a place", |place| place.name.as_str())
+                .to_owned(),
+            place.and_then(|place| place.id(index)),
+        ),
+        Place::Id(id) => {
+            let label = match id {
+                Some(id) => index
+                    .position(id)
+                    .map_or_else(|| "Unavailable place".to_owned(), |at| index.shown_name(at)),
+                None => "Choose a place".to_owned(),
+            };
+            picker.chosen(label, id)
+        }
+    };
+    picker
         .search_name("Find a location")
         .clear("Clear place")
         .on_pick(move |root, choice, _, cx| {
@@ -194,7 +216,11 @@ pub fn with_source<V: 'static>(
         menu = menu.item(item(
             WorldType::NONE,
             "Plain note",
-            "No type",
+            if matches!(action, Action::Create { .. }) {
+                "No type or place"
+            } else {
+                "No type"
+            },
             "Create note",
         ));
     }

@@ -66,9 +66,15 @@ impl Reminder {
         line.reminder.as_deref() == Some(self.original.as_str())
     }
 
+    pub(super) fn unique(&self, file: &str) -> Option<Self> {
+        let mut same = read(file).into_iter().filter(|cue| self.same_prompt(cue));
+        let cue = same.next()?;
+        same.next().is_none().then_some(cue)
+    }
+
     /// Remove just the prompted bullet. A stale form never clears a different reminder.
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
-        if !read(before).contains(self) {
+        if self.unique(before).as_ref() != Some(self) {
             return Err(
                 "The reminder changed. Check the note before recording the outcome.".into(),
             );
@@ -200,12 +206,12 @@ impl Stories {
         }
         let mut destinations = Vec::with_capacity(item.reminders.len());
         for (i, reminder) in item.reminders.iter().enumerate() {
-            destinations.push(match index.resolve_link(&reminder.target, None) {
+            destinations.push(match index.follow(&reminder.target, item) {
                 Go::Item(target, _) => {
                     self.by_target.entry(target).or_default().insert((at, i));
                     Destination::Note(target)
                 }
-                Go::Many(_) => Destination::Warning(format!(
+                Go::Many(..) => Destination::Warning(format!(
                     "Several notes match {}. Add the folder to the link to see this reminder in play.",
                     reminder.link
                 )),

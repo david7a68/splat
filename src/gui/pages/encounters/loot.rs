@@ -19,7 +19,40 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use uuid::Uuid;
 
+const ITEM_PROMPT: &str = "Find or describe an item";
 const QUICK_SUGGESTIONS: usize = 6;
+
+/// A valid choice still saves as a number. Keep the last value for Escape,
+/// but only a corrected choice can be used by an action.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Count {
+    Valid(u32),
+    Rejected(u32, String),
+}
+
+impl Count {
+    fn edited(&self, edit: &Result<i64, String>) -> Self {
+        match edit {
+            Ok(n) => Self::Valid(*n as u32),
+            Err(words) => Self::Rejected(self.field().0, words.clone()),
+        }
+    }
+
+    fn field(&self) -> (u32, Option<&str>) {
+        match self {
+            Self::Valid(n) => (*n, None),
+            Self::Rejected(n, words) => (*n, Some(words)),
+        }
+    }
+
+    fn checked(&self) -> Result<u32, &'static str> {
+        match self {
+            Self::Valid(n) => Ok(*n),
+            Self::Rejected(..) => Err("Correct the count first."),
+        }
+    }
+}
 
 struct Undo {
     before: Vec<String>,
@@ -45,7 +78,7 @@ pub struct LootState {
     add: String,
     filter: Filter,
     item_page: usize,
-    quantity: Option<u32>,
+    quantity: Option<Count>,
     highlight: Option<String>,
     #[serde(skip)]
     reveal_item: std::cell::Cell<bool>,
@@ -93,7 +126,11 @@ impl LootState {
         }
     }
 
-    // Quick and Add item share the description. Either can submit it as plain text.
+    // Quick and Add item share both the description and the quantity.
+    fn quantity(&self) -> &Count {
+        self.quantity.as_ref().unwrap_or(&Count::Valid(1))
+    }
+
     fn item_pending(&self) -> bool {
         !self.add.is_empty() || self.quantity.is_some()
     }
@@ -620,7 +657,7 @@ pub(super) fn list(
         kit::TextField::new(list.id("quick-mirror"), state.add.clone())
             .name("Quick loot")
             .search()
-            .placeholder("Find an item or type your own…")
+            .placeholder(ITEM_PROMPT)
             .disabled(true),
     );
     let title = if state.mode == Mode::Tables {
@@ -693,7 +730,9 @@ impl List {
             .or_else(|| state.invalid_counts.get(&at))
             .cloned()
             .unwrap_or_else(|| count.to_string());
-        let invalid = valid_count(&shown_count, max).is_none();
+        let warning = valid_count(&shown_count, max)
+            .is_none()
+            .then(|| gpui::SharedString::from(format!("Enter 1–{max}. Esc keeps {count}.")));
         let target = self.clone();
         let change = move |root: &mut SplatRoot, words: &str| {
             target.change(root, |lines, s| {
@@ -748,11 +787,11 @@ impl List {
                 icon,
                 format!("{action} {label}"),
             )
-            .blocked(if invalid {
-                Some("Correct the quantity first.")
-            } else {
-                next.is_none().then_some("Quantity limit reached.")
-            })
+            .blocked(
+                warning
+                    .clone()
+                    .or_else(|| next.is_none().then(|| "Quantity limit reached.".into())),
+            )
             .on_click(kit::clicked(cx, move |root| {
                 if let Some(n) = next {
                     change(root, &n.to_string());
@@ -771,11 +810,8 @@ impl List {
                         .name(label)
                         .width(XXL + L)
                         .on_change(kit::on_edit(cx, change))
-                        .on_blur(super::editor::on_key(
-                            cx,
-                            self.update(move |s| s.finish_count(at)),
-                        ))
-                        .on_escape(super::editor::on_key(
+                        .on_blur(kit::on_act(cx, self.update(move |s| s.finish_count(at))))
+                        .on_escape(kit::on_act(
                             cx,
                             self.update(move |s| {
                                 s.finish_count(at);
@@ -788,13 +824,9 @@ impl List {
         let mut menu = Vec::new();
         match (parsed, catalog) {
             (Loot::Roll { key, .. }, _) if !editing => {
-                let blocked = if invalid {
-                    Some("Correct the roll count first.")
-                } else if !state.tables.idle() {
-                    Some("Finish or clear the pending roll first.")
-                } else {
-                    None
-                };
+                let blocked = warning.clone().or_else(|| {
+                    (!state.tables.idle()).then(|| "Finish or clear the pending roll first.".into())
+                });
                 let table = catalog.and_then(|c| c.table(&key));
                 below = catalog.and_then(|_| match table {
                     Some(t) => t.fault(),
@@ -809,7 +841,7 @@ impl List {
                             .icon(icons::DICE)
                             .icon_after(icons::DOWN)
                             .name(format!("Table for {row_name}"))
-                            .blocked(blocked)
+                            .blocked(blocked.clone())
                             .on_click(kit::clicked(cx, self.open_roll(at, false))),
                     ),
                 );
@@ -871,7 +903,7 @@ impl List {
                                     }
                                 })
                             }))
-                            .on_blur(super::editor::on_key(cx, move |root| {
+                            .on_blur(kit::on_act(cx, move |root| {
                                 blur.change(root, |lines, s| {
                                     if s.edits.remove(&at).is_some()
                                         && lines.get(at).is_some_and(|l| l.trim().is_empty())
@@ -932,7 +964,7 @@ impl List {
         };
         kit::v_flex()
             .child(row)
-            .children(invalid.then(|| reason(format!("Enter 1–{max}. Esc keeps {count}."))))
+            .children(warning.map(reason))
             .children(below.map(reason))
     }
 }

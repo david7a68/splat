@@ -882,8 +882,8 @@ impl Run {
     /// Only a lone save rolled here already has its share in Amount.
     /// A typed total keeps its marks even when another target leaves.
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        if self.avoids_damage(row) {
-            return 0;
+        if let Some(fixed) = self.fixed_damage(row) {
+            return fixed;
         }
         let exact = self.save_caster().is_some()
             && self.page.also().is_empty()
@@ -915,9 +915,9 @@ impl Run {
         }
         self.clear_targets();
         if self.page.selected() != index {
-            self.page.select_row(index);
             self.page.scroll();
         }
+        self.page.select_row(index);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
@@ -926,7 +926,6 @@ impl Run {
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
         if self.page.lookup_open() {
-            self.dock.step(super::rolling::Move::ClearAmount);
             self.page.focus = Some(FocusTarget::Side);
         } else {
             self.page.focus = Some(FocusTarget::Amount);
@@ -1300,6 +1299,11 @@ impl Run {
         )
     }
 
+    pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
+        self.page.inspect_record(row);
+        self.focus_row(row, field);
+    }
+
     pub fn open_conditions_tab(&mut self) {
         self.conditions_for(self.page.selected());
     }
@@ -1412,8 +1416,7 @@ impl Run {
             .fight
             .storage()
             .and_then(|s| s.baseline())
-            .and_then(|bytes| serde_json::from_slice::<super::SavedRun>(bytes).ok())
-            .map_or(0, |saved| saved.state.log.len());
+            .map_or(0, super::FileBytes::log_len);
         let changes: Vec<_> = self
             .fight
             .history()

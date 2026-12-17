@@ -437,6 +437,9 @@ pub fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BackupRevision(crate::note_editor::history::BodyRevision, u64, u64, bool);
+
 /// A draft keeps its original file, even when the DM edits over a conflict.
 /// A displaced note retains only the header that proves its identity.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -452,6 +455,17 @@ pub struct Backup {
 }
 
 impl<F: NoteFile> FileDraft<F> {
+    /// Body writes have their own revision. A publication or displacement
+    /// can change the original bytes without editing the body.
+    pub fn backup_revision(&self) -> BackupRevision {
+        BackupRevision(
+            self.body.revision(),
+            self.revision,
+            self.writes,
+            self.based_on().is_none(),
+        )
+    }
+
     pub fn backup(&self) -> Backup {
         Backup {
             source: self
@@ -547,6 +561,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     pub fn propose_header(&mut self, header: String) {
         self.proposed_header = Some(header);
+        self.revision = next_revision();
     }
 
     /// The file's bytes as this draft last read or wrote them (a test's check).

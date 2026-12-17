@@ -101,8 +101,10 @@ impl ValueShown {
         let entry = &item.entry;
         if is_link_list(key) {
             let shown = |name: &str, target: Option<usize>| {
-                let name = target.map_or(name, |at| &index.items[at].entry.name);
-                (name.to_owned(), target)
+                (
+                    target.map_or_else(|| name.to_owned(), |at| index.shown_name(at)),
+                    target,
+                )
             };
             return Self::Groups(if use_cache && key == "part_of" {
                 index
@@ -127,7 +129,7 @@ impl ValueShown {
             index.world_value_target(value)
         };
         if let Some(at) = target {
-            Self::Link(at, index.items[at].entry.name.clone())
+            Self::Link(at, index.shown_name(at))
         } else if place && !index.place_choices(entry.id).is_empty() {
             Self::PlaceChoices(place_choices_words(
                 &link_name(value, label),
@@ -241,6 +243,9 @@ impl FieldValue {
 
 /// An open `Add to Log` field.
 pub struct LogFieldView {
+    pub offer: Option<String>,
+    pub more: bool,
+    pub moved: bool,
     pub reminder: Option<String>,
     /// `[[Session 1]], Day 2:` in the session's name, or none.
     pub stamp: Option<String>,
@@ -605,6 +610,7 @@ impl Reader {
             .filter(|error| error.starts_with(&format!("{}:", item.entry.path)))
             .cloned()
             .chain(self.loop_words(item, index))
+            .chain(super::date_warning(&item.entry))
             .collect();
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let has_prose = self.has_prose(item, index);
@@ -843,8 +849,9 @@ impl Reader {
             Go::Own(heading) => Go::Item(index.at_file(from.id(), from.path())?, heading),
             go => go,
         };
-        if let Go::Many(positions) = &followed {
-            self.choose_link(positions.clone(), target);
+        if let Go::Many(positions, heading) = followed {
+            self.choose_link(index, positions, target, heading);
+            return None;
         }
         self.settle(followed)
     }
@@ -863,11 +870,13 @@ impl Reader {
             Destination::Object { id, path, heading } => {
                 Go::Item(index.place(*id, path)?, heading.clone())
             }
-            Destination::Several { ids, words } => {
-                let positions: Vec<usize> =
-                    ids.iter().filter_map(|&id| index.position(id)).collect();
-                self.choose_link(positions.clone(), words);
-                Go::Many(positions)
+            Destination::Several {
+                files,
+                words,
+                heading,
+            } => {
+                self.offer_files(index, files, words, heading.clone());
+                return None;
             }
             Destination::Nothing { words } => {
                 // The note's name, as a missing note's link names it: no heading, no alias.
@@ -886,17 +895,17 @@ impl Reader {
 
     /// The notes a link to several files waits on, with the words above them.
     pub fn link_choices(&self) -> &[usize] {
-        &self.many
+        self.many.as_ref().map_or(&[], |choice| &choice.positions)
     }
 
     /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        let target = self
-            .link_words()
-            .and_then(|words| splat::content::links::LinkText::of(words).heading)
-            .and_then(|heading| heading.rsplit('#').next())
-            .map(|heading| super::Passage::Heading(heading.trim().to_owned()));
-        self.drop_choice();
+        self.refresh_choice(index);
+        let choice = self.many.as_ref()?;
+        if !choice.positions.contains(&position) {
+            return None;
+        }
+        let target = self.many.take()?.heading.map(super::Passage::Heading);
         self.show_passage(Some(index.items[position].entry.id), target);
         Some(Nav::Item(position))
     }
@@ -919,8 +928,10 @@ impl Reader {
         let editable = reader.is_some() && edit::editable(item, index);
         let offered = |key| {
             editable
-                && (matches!(key, "in" | "part_of")
-                    || definition.is_some_and(|definition| definition.suggests(key)))
+                && definition.map_or_else(
+                    || super::WorldDefinition::common(key),
+                    |kind| kind.suggests(key),
+                )
         };
         for key in std::iter::once("creature").chain(CREATION_FIELDS.iter().copied()) {
             let blocked = if key == "part_of" {
@@ -1140,10 +1151,19 @@ impl Reader {
     }
 
     /// One Remove action per link, in the order the picker shows them.
-    pub fn picker_removes(&self, item: &Item) -> Vec<String> {
+    pub fn picker_removes(&self, item: &Item, index: &ContentIndex) -> Vec<String> {
         self.picked_links(item)
             .iter()
-            .map(|link| format!("Remove {}", link_name(link, "note")))
+            .map(|link| {
+                let name = index
+                    .world_value_target(link)
+                    .filter(|&at| index.shares_name(at))
+                    .map_or_else(
+                        || link_name(link, "note").to_owned(),
+                        |at| index.shown_name(at),
+                    );
+                format!("Remove {name}")
+            })
             .collect()
     }
 
@@ -1384,6 +1404,32 @@ impl Reader {
         let open = self.held.log_fields.get(&key)?;
         let current = self.current_stamp();
         Some(LogFieldView {
+            offer: open.offer.as_ref().map(|next| {
+                let what = match &next.source {
+                    LogSource::Reminder(reminder) => reminder.describe(),
+                    _ => next.field.words.clone(),
+                };
+                next.stamp
+                    .clone()
+                    .unwrap_or_else(|| self.initial_stamp(&next.source))
+                    .words()
+                    .map_or_else(
+                        || what.clone(),
+                        |stamp| {
+                            format!(
+                                "{} · {what}",
+                                plain_named_links(&stamp, index.session_names())
+                            )
+                        },
+                    )
+            }),
+            more: self
+                .held
+                .log_fields
+                .parked
+                .get(&key)
+                .is_some_and(|lines| !lines.is_empty()),
+            moved: open.moved.is_some(),
             reminder: match &open.source {
                 LogSource::Reminder(cue) => Some(cue.describe()),
                 _ => None,
@@ -1418,7 +1464,12 @@ impl Reader {
 
     pub fn set_log_words(&mut self, campaign: Uuid, id: Uuid, words: &str) {
         let key = (campaign, id);
-        let Some(open) = self.held.log_fields.get(&key) else {
+        let Some(open) = self
+            .held
+            .log_fields
+            .get(&key)
+            .filter(|open| open.offer.is_none())
+        else {
             return;
         };
         let stamp = (!words.is_empty()).then(|| {
@@ -1442,13 +1493,23 @@ impl Reader {
         }
     }
 
+    pub fn reconnect_reminder(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
+        let open = self
+            .held
+            .log_fields
+            .get_mut(&(campaign.id, item.entry.id))?;
+        open.source = LogSource::Reminder(open.moved.take()?);
+        self.log_enter(item, campaign)
+    }
+
     /// Enter (or `Add`) in the Log field keeps an empty line open for typing.
     pub fn log_enter(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         let key = (campaign.id, item.entry.id);
         let words = self
             .held
             .log_fields
-            .get(&key)?
+            .get(&key)
+            .filter(|open| open.offer.is_none())?
             .field
             .words
             .trim()
@@ -1655,7 +1716,7 @@ impl Reader {
     ) -> Vec<plain::PlainLine<FooterAct>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
-        self.footer(&frame, &mut messages, item, index, campaign, None);
+        self.footer(&frame, &mut messages, item, index, campaign, (None, false));
         more(&frame, &mut messages);
         messages.into_plain()
     }
@@ -1718,11 +1779,6 @@ impl Reader {
                 let ticket = press.ticket?;
                 let shown = self.held.results.get_by(&ticket)?;
                 match shown.value() {
-                    ReaderResult::LogDiscarded(key, _)
-                        if self.held.log_fields.contains_key(key) =>
-                    {
-                        return None;
-                    }
                     ReaderResult::InlineDiscarded((_, id), draft)
                         if self.inline.get(*id, draft.field).is_some()
                             || self.showing != Some(*id) =>
@@ -2157,9 +2213,10 @@ mod tests {
         assert!(press(&mut reader, &lookup).is_none());
         assert!(
             reader
-                .error
-                .as_deref()
-                .is_some_and(|why| why.contains("NPCs/Nerava.md"))
+                .footer_plain(item, &refreshed, Some(&campaign), |_, _| {})
+                .iter()
+                .any(|row| row.words.contains("NPCs/Nerava.md") && row.undo.is_some()),
+            "the refused action names NPCs/Nerava.md"
         );
         unchanged();
         lookup.open_item(target);
@@ -2171,6 +2228,62 @@ mod tests {
         assert!(
             press(&mut reader, &lookup).is_none(),
             "a pending Log link needs Nerava"
+        );
+        // A deferred refusal belongs to the pressed action even after navigation.
+        let mut checks = super::super::creation::Creations::default();
+        let owner = NoteOwner::of(item, &campaign).unwrap();
+        let ticket = reader
+            .held
+            .results
+            .get(&Slot::Note(owner))
+            .unwrap()
+            .ticket_for_caller_test();
+        let fresh = std::sync::Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        checks.press_links(
+            &reader,
+            ticket,
+            fresh.clone(),
+            &crate::state_context::StateContext::new(),
+        );
+        let frame = PaneFrame::new();
+        let mut messages = Messages::new();
+        reader.footer(
+            &frame,
+            &mut messages,
+            item,
+            &fresh,
+            Some(&campaign),
+            (None, checks.checking()),
+        );
+        assert!(
+            messages.into_plain().iter().any(|row| row
+                .undo
+                .as_ref()
+                .is_some_and(|step| matches!(step.lock, design::outcome::Lock::Blocked(_)))),
+            "relationship Undo explains the pending check"
+        );
+        reader.open_item(unrelated);
+        checks.wait();
+        let _ = checks.poll(
+            Some(&campaign),
+            [&mut reader, &mut lookup],
+            Some(&fresh),
+            |_| false,
+            |_| Ok(()),
+        );
+        let refused = |reader: &mut Reader, note: &Item| {
+            reader
+                .footer_plain(note, &fresh, Some(&campaign), |_, _| {})
+                .iter()
+                .any(|row| row.words.contains("Nerava") && row.undo.is_some())
+        };
+        assert!(
+            !refused(&mut reader, unrelated),
+            "Mara cannot inherit the other note’s refusal"
+        );
+        assert!(
+            refused(&mut reader, item),
+            "the Guild keeps the reason and the retry"
         );
         lookup.discard_log(campaign.id, member, "Ask [[Nerava]]");
         lookup.press_change("occupation", unrelated);
@@ -2273,7 +2386,10 @@ mod tests {
             );
             reader.press_change(key, item);
             assert_eq!(reader.picker_leave_out(item, &index), [guild, target]);
-            assert_eq!(reader.picker_removes(item), [format!("Remove {name}")]);
+            assert_eq!(
+                reader.picker_removes(item, &index),
+                [format!("Remove {name}")]
+            );
         }
         reader.press_change("allies", item);
         let later = before.replace(
@@ -2321,5 +2437,58 @@ mod tests {
                 "{key} {value:?}"
             );
         }
+        // Both links carry identical labels. A removal must name its file.
+        fs::create_dir(dir.path().join("North")).unwrap();
+        fs::rename(dir.path().join("Ford.md"), dir.path().join("North/Ford.md")).unwrap();
+        fs::write(
+            &path,
+            before.replace(
+                "- '[[Ford]]'",
+                "- '[[North/Ford|Ford]]'\n- '[[Organizations/Ford|Ford]]'",
+            ),
+        )
+        .unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(guild).unwrap()];
+        for reader in [&mut reader, &mut lookup] {
+            reader.open_item(item);
+            reader.press_change("allies", item);
+            let names = reader.picker_removes(item, &index);
+            assert_eq!(
+                names,
+                [root, ford]
+                    .map(|id| format!("Remove {}", index.shown_name(index.position(id).unwrap()))),
+                "name the particular Ford on each Remove"
+            );
+        }
+        let custom = create_entry(&campaign, "Pilots", &WorldType::from_words("faction")).unwrap();
+        for (reader, field, words) in [
+            (&mut reader, InlineField::Aliases, "River watch"),
+            (&mut lookup, InlineField::Relationships, "Owes [[Mara]]"),
+        ] {
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let note = &index.items[index.position(custom).unwrap()];
+            reader.open_item(note);
+            let rows = reader.value_rows(note, &index);
+            assert!(
+                rows.iter().any(|row| row.key == field.key()),
+                "offer {} on a faction",
+                field.key()
+            );
+            reader.press_change(field.key(), note);
+            reader.set_field_text(campaign.id, field, words);
+            reader.save_field(field, note, &index, &campaign).unwrap();
+        }
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert!(
+            index.names_exactly("river watch"),
+            "the faction alias is searchable"
+        );
+        let target = &index.items[index.position(member).unwrap()];
+        let facts = super::super::related::related_facts(target, &index);
+        assert!(
+            facts.relationships.iter().any(|page| page.name == "Pilots"),
+            "the faction appears on Mara"
+        );
     }
 }

@@ -274,9 +274,14 @@ column and cover every result the dice can roll.
 
 Select **Roll** or type a result from your own dice. The result stays under
 the table, with **Copy** and **Add to Log**, until the next roll or a change to
-the note. During a fight, the result goes in the run log and can be undone. In Timeline, **Roll for encounters** on
-a Travel row uses the campaign's marked encounter tables. Results stay with
-that journey. If a result links an encounter, you can add it to the plan.
+the note. During a fight, the result goes in the run log and can be undone.
+
+In Timeline, open a **Travel** event. Under **Encounter checks**, choose a
+marked table from **Table for new rolls**. In the session plan, choose
+**Roll for encounters** to start checks. On either page, select **Roll** or
+type your result and choose **Use roll**. **Roll empty rows** skips results
+you have typed. Saved checks stay with the journey. If a result links to an
+encounter, you can add it to the plan.
 
 ## Set up a house rule and its trackers
 

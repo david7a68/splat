@@ -796,7 +796,14 @@ pub(super) fn gone_words(gone: &super::GoneLog) -> String {
         super::GoneField::Status => "The status was not saved",
         super::GoneField::When => "The start date was not saved",
         super::GoneField::Until => "The end date was not saved",
-        super::GoneField::Detail(_) => "The field was not saved",
+        super::GoneField::Detail(field) => {
+            return format!(
+                "“{}” was deleted. {} was not saved: “{}”",
+                gone.name,
+                field.name(),
+                gone.words.trim()
+            );
+        }
         super::GoneField::Log => "The Log line was not added",
     };
     format!(
@@ -884,7 +891,7 @@ impl Reader {
             || super::CREATION_FIELDS
                 .iter()
                 .any(|key| self.has_creation(id, key))
-            || self.held.log_fields.iter().any(|((owner, at), open)| {
+            || self.held.log_fields.all().any(|((owner, at), open)| {
                 *at == id && here(*owner) && !open.field.words.trim().is_empty()
             })
     }
@@ -925,7 +932,7 @@ impl Reader {
                             .chain(&draft.now.groups)
                             .any(|value| target.field(value)))
             })
-            || self.held.log_fields.iter().any(|((owner, id), open)| {
+            || self.held.log_fields.all().any(|((owner, id), open)| {
                 *owner == campaign && !open.field.words.is_empty() && linked(*id, &open.field.words)
             })
             || self
@@ -1010,7 +1017,7 @@ impl Reader {
     fn typed_log_lines(&self) -> impl Iterator<Item = (Uuid, &str)> + '_ {
         self.held
             .log_fields
-            .iter()
+            .all()
             .filter(|(_, open)| !open.field.words.trim().is_empty())
             .map(|((_, id), open)| (*id, open.name.as_str()))
     }
@@ -1032,9 +1039,10 @@ impl Reader {
             .copied()
             .collect();
         for key in gone {
-            if let Some(open) = self.held.log_fields.remove(&key)
-                && !open.field.words.trim().is_empty()
-            {
+            while let Some(open) = self.held.log_fields.remove(&key) {
+                if open.field.words.trim().is_empty() {
+                    continue;
+                }
                 // Each lost draft keeps its own notice, also a second one from the same entry.
                 self.held.gone_log_lines.push(super::GoneLog {
                     field: super::GoneField::Log,
@@ -1309,7 +1317,7 @@ impl Reader {
             .chain(
                 self.held
                     .results
-                    .anywhere_in(&PaneFrame::new(), campaign.id, id, index),
+                    .anywhere_in(&PaneFrame::new(), campaign.id, Some(id), index),
             )
             .find_map(|shown| match shown.value() {
                 super::ReaderResult::Discarded(at, draft)
@@ -2427,6 +2435,16 @@ mod tests {
                 reader.field_words(InlineField::Relationships),
                 Some("Owes Rook"),
                 "keep the unrelated draft"
+            );
+            let mut drafts = Drafts::new(Some(campaign.id));
+            for _ in 0..3 {
+                reader.recover(&mut drafts, kind(), &campaign, Some(&index));
+                drafts.finish();
+            }
+            assert_eq!(
+                drafts.encodings(kind()),
+                1,
+                "idle reader fields, compact {compact}"
             );
         }
     }

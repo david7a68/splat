@@ -7,9 +7,14 @@
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
-use crate::gui::harness::{Query, Shell};
+use crate::gui::harness::{Exit, Query, Shell};
 use crate::library::model::ListHeading;
 use gpui::px;
+
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
 
 /// Open the Library and settle its load.
 fn library(shell: &mut Shell) {
@@ -1109,6 +1114,33 @@ fn same_name_package(shell: &mut Shell) -> (std::path::PathBuf, uuid::Uuid) {
     (second, id)
 }
 
+fn notes_in(folder: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+    for item in std::fs::read_dir(folder).expect("the campaign folder reads") {
+        let path = item.expect("a folder entry reads").path();
+        if path.is_dir() {
+            notes_in(&path, out);
+        } else {
+            out.push((path.clone(), std::fs::read(&path).unwrap()));
+        }
+    }
+}
+
+fn second_campaign(shell: &mut Shell, name: &str, folder: &str) -> crate::persistence::Campaign {
+    let active = shell.campaign();
+    let campaign = crate::persistence::Campaign::local(
+        uuid::Uuid::new_v4(),
+        name,
+        active.path.with_file_name(folder),
+    );
+    std::fs::create_dir(&campaign.path).unwrap();
+    crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
+    shell.update_app(|app| {
+        app.campaigns.open_for_test(&campaign);
+        app.campaigns.open_for_test(&active);
+    });
+    campaign
+}
+
 /// The fixture package's folder.
 fn package_folder(shell: &mut Shell) -> std::path::PathBuf {
     shell.read_app(|app| {
@@ -1195,10 +1227,6 @@ fn library_scope() {
         .expect("the campaign Fireball's file");
     let bytes = std::fs::read(&file).unwrap();
     let says = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
-    let set_mode = |path: &std::path::Path, mode| {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
     // A read-only file stays, as it does for Save, and the reason says so.
     set_mode(&file, 0o444);
     reader_action(&mut shell, "Delete entry");
@@ -1926,7 +1954,17 @@ fn remove_package_in_use() {
     shell.click_through(&["Manage packages…"]);
     let reads = || crate::library::model::UNREGISTER_READS.get();
     let before = reads();
+    let walks = splat::content::work::folders_walked();
     shell.click(remove);
+    assert_eq!(
+        splat::content::work::folders_walked() - walks,
+        4,
+        "one package and three campaigns"
+    );
+    assert!(
+        shell.has_text(|line| line.contains("Campaign.md")),
+        "name the referring manifest"
+    );
     assert!(shell.read_app(|app| app.library.unregister_open()));
     // The packages are read once as the dialog opens, not on each frame it shows.
     shell.frame_cost(5);
@@ -1960,6 +1998,40 @@ fn remove_package_in_use() {
         shell.read_app(|app| app.campaigns.modules().len()),
         1,
         "Undo registers it again"
+    );
+
+    let active = shell.campaign();
+    let other = second_campaign(&mut shell, &active.name, "another");
+    let module = shell.read_app(|app| app.campaigns.modules()[0].clone());
+    crate::content_workspace::use_in_campaign(&other, module.id, &module.name, None).unwrap();
+    let shrine = active.path.join("Encounters/Shrine of Cinders.md");
+    let text = std::fs::read_to_string(&shrine).unwrap();
+    std::fs::write(shrine, text.replace("Shrine of Cinders", "Bridge Ambush")).unwrap();
+    same_name_package(&mut shell);
+    shell.click("Unregister ashen-marches · Ashen Marches");
+    let review = shell.read_app(|app| app.library.unregister_view().unwrap());
+    assert!(
+        review.title.contains("ashen-marches · Ashen Marches"),
+        "name the chosen package folder"
+    );
+    for name in [
+        "emberfall · The Emberfall Marches",
+        "another · The Emberfall Marches",
+        "Encounters/Bridge Ambush.md",
+        "Encounters/Shrine of Cinders.md",
+    ] {
+        assert!(
+            review.reason.contains(name),
+            "missing reference {name} in {}",
+            review.reason
+        );
+    }
+    shell.capture("remove-package-in-use__03-equal-names__1200x800");
+    shell.click("id:library-unregister-confirm");
+    loaded(&mut shell);
+    assert!(
+        shell.has_target("Undo unregister ashen-marches · Ashen Marches"),
+        "Undo names the removed folder"
     );
 }
 
@@ -3549,6 +3621,28 @@ fn package_rename() {
     );
     assert!(!shown(&mut shell, "Splat cannot find Ashen Marches"));
     shell.capture("package-rename__08-package-folder-moved-on-disk__1200x800");
+    let check_users = |shell: &mut Shell| {
+        shell.expect_no_target(
+            "Open The Emberfall Marches",
+            "Campaign.md is a selection record",
+        );
+        for name in ["Bridge Ambush", "Shrine of Cinders"] {
+            shell.click(&format!("Open {name}"));
+            shell.expect_index();
+            assert_eq!(
+                shell.lookup_entry_name().as_deref(),
+                Some(name),
+                "the warning opens its note"
+            );
+            shell.press("escape");
+        }
+    };
+    check_users(&mut shell);
+    shell.click("Remove from this campaign");
+    shell.expect_campaign_content();
+    check_users(&mut shell);
+    shell.click("Undo remove Ashen Marches");
+    shell.expect_campaign_content();
     // 09: a folder that holds another package is refused.
     let wrong = package.with_file_name("wrong-package");
     std::fs::create_dir(&wrong).unwrap();
@@ -4544,7 +4638,23 @@ fn package_file_changed() {
         "the save row says Unsaved: {row:?}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+    assert!(
+        reader_shows(&mut shell, "on disk · Correction ready"),
+        "the draft is distinct from the unreadable file"
+    );
     shell.capture("package-file-changed__16-repair-draft-parses__1200x800");
+    set_mode(&path, 0o444);
+    shell.click("id:library-save");
+    set_mode(&path, 0o644);
+    assert!(
+        !reader_shows(&mut shell, "Correction ready"),
+        "a failed save ends the ready notice"
+    );
+    assert_eq!(
+        shell.library_draft(),
+        valid,
+        "a failed save retains the correction"
+    );
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.click("Read");
@@ -4876,6 +4986,105 @@ fn library_navigation() {
         "the sections are one document that builds the rows near the view (issue 1003): \
          {sections:?}"
     );
+    // A heading belongs to the chosen file. Even the two package names
+    // and relative paths are equal, so the folder must distinguish them.
+    let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
+    for folder in ["north", "south"] {
+        let module =
+            crate::library::create_module(&shell.home().join(folder), "Book", folder).unwrap();
+        let guide = crate::library::note_text("Guide", "rule", None);
+        std::fs::write(
+            module.path.join("Guide.md"),
+            format!("{guide}\n{filler}## Travel\n\n{folder}\n"),
+        )
+        .unwrap();
+        document
+            .selections
+            .push(crate::content_workspace::PackageSelection::all(
+                Some(module.name.clone()),
+                module.id,
+            ));
+        shell.update_app(|app| app.campaigns.register_module(module).unwrap());
+    }
+    document.save().unwrap();
+    let rule = crate::library::note_text("Routes", "rule", None);
+    std::fs::write(package_folder(&mut shell).join("Routes.md"), format!("{rule}\n[[Guide#Travel|Choose route]]\n\n[[Timeline#^t-storm|Storm at the ford]]\n\n[[Timeline#^missing|Lost event]]\n")).unwrap();
+    shell.update_app(|app| {
+        let mut event =
+            crate::timeline::Event::new("t-storm".into(), crate::timeline::Kind::Event, None);
+        event.title = "Storm at the ford".into();
+        app.timeline.events_mut().push(event);
+        app.timeline.touch();
+        app.timeline.save();
+    });
+    reload(&mut shell);
+    shell.reload_index(None);
+    open_row(&mut shell, "Routes · ");
+    let ask = |shell: &mut Shell| shell.click(Query::link("Choose route"));
+    ask(&mut shell);
+    let north = "north/Guide.md · Guide · Package · Book";
+    let south = "south/Guide.md · Guide · Package · Book";
+    assert!(shell.has_target(north), "the north file is distinct");
+    shell.press("escape");
+    assert!(!shell.has_target(north), "Escape closes the choices");
+    ask(&mut shell);
+    shell.click("Edit Markdown");
+    shell.click("Read");
+    assert!(!shell.has_target(north), "editing closes the choices");
+    ask(&mut shell);
+    open_row(&mut shell, "Ash Exposure · ");
+    assert!(
+        !shell.has_target(north),
+        "changing the source closes the choices"
+    );
+    open_row(&mut shell, "Routes · ");
+    ask(&mut shell);
+    shell.click(south);
+    assert!(
+        heading_shown(&mut shell, "Travel"),
+        "the chosen file lands at its heading"
+    );
+    shell.press("alt-left");
+    assert_eq!(
+        open_name(&mut shell).as_deref(),
+        Some("Routes"),
+        "Back restores the link source"
+    );
+    shell.click(Query::link("Storm at the ford"));
+    assert_eq!(
+        shell
+            .read_app(|app| app.timeline_page.selected.clone())
+            .as_deref(),
+        Some("t-storm"),
+        "the event link selects its event"
+    );
+    shell.press("alt-left");
+    shell.click("Edit Markdown");
+    let draft = format!("{}\nKeep this route.", shell.library_draft());
+    shell.update_app(|app| app.library.edit_draft(&draft));
+    shell.click("Read");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    for _ in 0..80 {
+        shell.press("tab");
+        if shell.has_target(&format!(
+            "{}Storm at the ford",
+            crate::gui::kit::markdown::FOCUSED
+        )) {
+            break;
+        }
+    }
+    shell.press("enter");
+    assert!(
+        shell.read_app(|app| app.page == Page::Timeline),
+        "Enter opens the event beside a draft"
+    );
+    shell.press("alt-left");
+    assert_eq!(shell.library_draft(), draft, "Back keeps the open draft");
+    shell.click(Query::link("Lost event"));
+    assert!(
+        shell.read_app(|app| app.page == Page::Library),
+        "a missing event leaves the note open"
+    );
     a_heading_added_on_disk_does_not_jump();
     a_second_copy_with_the_heading_does_not_jump();
     a_link_to_a_missing_heading_ends_at_once();
@@ -4901,6 +5110,22 @@ fn share_to_package() {
     assert_eq!(
         shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
         Some("Watch/Captains".to_owned())
+    );
+    shell.click("Review files and fields");
+    let copied_id = shell.read_app(|app| {
+        let plan = app.copy_dialog.as_ref().unwrap().plan().unwrap();
+        crate::content_workspace::note_id(&plan.shared[0].text)
+            .unwrap()
+            .to_string()
+    });
+    assert!(
+        shell.has_text(|words| words.contains("splat_requires") && words.contains(&copied_id)),
+        "the preview includes the redirected field"
+    );
+    scroll_over(&mut shell, "Review files and fields", px(-1600.));
+    assert!(
+        shell.has_text(|words| words.contains("Private route across the ford.")),
+        "the linked file can be inspected before sharing"
     );
     shell.capture("share-to-package__02-share-to-new-folder__1200x800");
     // 03: the dependency is copied and the new rule points at the new copy.
@@ -4965,6 +5190,11 @@ fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
         .iter()
         .find(|entry| entry.name == "Captain Varra")
         .unwrap();
+    if !two_dependencies {
+        let path = root.join(&varra.path);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, format!("{text}\nPrivate route across the ford.\n")).unwrap();
+    }
     let mut required = vec![crate::content_workspace::EntryRef::id(varra.id)];
     if two_dependencies {
         let note = crate::library::note_text("Night Watch", "rule", None);
@@ -5023,13 +5253,21 @@ fn copy_review_layout() {
             shell.replace_in("Copy name", "Orders for the Ford");
             wait_for_copy_plan(shell);
             assert_eq!(field, shell.expect_unclipped("Copy name"));
-            (commit.origin.y, field.size.width)
+            shell.click("Review files and fields");
+            shell.capture_layout("copy-review-files");
+            let expanded = shell.expect_unclipped("Copy 3 entries");
+            (commit.origin.y, field.size.width, expanded.origin.y)
         },
     );
     assert!(
         views.minimum.0 < views.compact.0 && views.compact.0 <= views.desktop.0,
         "the taller dialog gives the review more room: {views:?}"
     );
+    assert!(
+        views.compact.2 < views.desktop.2 && views.desktop.2 < views.tall.2,
+        "a taller review shows more of the files"
+    );
+    let views = views.map(|v| (v.0, v.1));
     assert_eq!(views.desktop, views.narrow, "one reading width");
     assert_eq!(views.desktop, views.tall, "the full review fits");
     assert_eq!(views.tall, views.full_4k, "the form stays at reading width");
@@ -5232,6 +5470,31 @@ fn book_to_package() {
     );
     shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
     wait_for_copy_plan(&mut shell);
+    let hollow = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.name == "Hollow Keep")
+            .unwrap()
+            .path
+            .clone()
+    });
+    let moved = hollow.with_extension("moved");
+    std::fs::rename(&hollow, &moved).unwrap();
+    std::fs::create_dir(&hollow).unwrap();
+    shell.click("Copy");
+    assert!(
+        std::fs::read_dir(&hollow).unwrap().next().is_none(),
+        "the replacement folder stays empty"
+    );
+    assert!(
+        shell.has_text(|line| line.contains("Cannot find Campaign.md")),
+        "the missing owner is named"
+    );
+    std::fs::remove_dir(&hollow).unwrap();
+    std::fs::rename(&moved, &hollow).unwrap();
+    shell.click("id:copy-retry");
+    wait_for_copy_plan(&mut shell);
     shell.click("Copy");
     wait_for_copy(&mut shell);
     shell.expect_no_target("Edit the copy", "Hollow Keep is not active");
@@ -5270,6 +5533,183 @@ fn book_to_package() {
     wait_for_copy(&mut shell);
     assert!(second.join("River Watch.md").is_file());
     assert_eq!(std::fs::read(manifest).unwrap(), before);
+
+    // Keep a checked, unresolved task and an unsent explicit package choice
+    // while another campaign's folder is replaced after review.
+    shell.click("Close");
+    let target = second_campaign(&mut shell, "Hollow Keep", "hollow-keep-east");
+    let spare =
+        crate::library::create_module(&shell.home().join("spare"), "Spare", "spare").unwrap();
+    let explicit = spare.id;
+    shell.update_app(|app| app.campaigns.register_module(spare).unwrap());
+    let manifest = active.path.join("Campaign.md");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace(
+        "## Packages",
+        "## Packages\n\n- [x] Guide\n  - Only: [[Goblin]]",
+    );
+    std::fs::write(&manifest, text).unwrap();
+    shell.show_page(Page::Campaign);
+    shell.expect_campaign_content();
+    shell.click(&format!("id:content-use-{explicit}"));
+    let selected = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            (
+                app.campaign_content.selection_draft(),
+                app.campaign_content
+                    .package_rows(&app.campaigns)
+                    .iter()
+                    .find(|row| row.id == explicit)
+                    .map(|row| row.checked),
+            )
+        })
+    };
+    assert_eq!(
+        selected(&mut shell),
+        (Some(active.id), Some(true)),
+        "start with an unsent explicit choice"
+    );
+    library(&mut shell);
+    search(&mut shell, "Aboleth");
+    open_row(&mut shell, "Aboleth · ");
+    reader_action(&mut shell, "Copy to…");
+    shell.click_through(&["Destination", "Campaign · hollow-keep-east · Hollow Keep"]);
+    wait_for_copy_plan(&mut shell);
+    let moved = target.path.with_extension("moved");
+    std::fs::rename(&target.path, &moved).unwrap();
+    std::fs::create_dir(&target.path).unwrap();
+    let roots = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .map(|c| c.path.clone())
+            .chain(app.campaigns.modules().iter().map(|m| m.path.clone()))
+            .chain([moved])
+            .collect::<Vec<_>>()
+    });
+    let files = || {
+        let mut files = Vec::new();
+        for root in &roots {
+            notes_in(root, &mut files);
+        }
+        files.sort();
+        files
+    };
+    let before = files();
+    shell.click("Copy");
+    assert!(
+        files() == before,
+        "a refused copy leaves all campaigns and packages intact"
+    );
+    assert_eq!(
+        selected(&mut shell),
+        (Some(active.id), Some(true)),
+        "refusal keeps the unsent package selection"
+    );
+}
+
+#[test]
+fn two_paused_copies_keep_their_inputs_after_a_move() {
+    let mut shell = Shell::sized("paused-copies", Seed::Campaign, 960., 640.);
+    library(&mut shell);
+    let root = package_folder(&mut shell);
+    for (name, copy) in [("Ash Exposure", "First copy"), ("Ashfall", "Second copy")] {
+        shell.replace_in("id:library-search", name);
+        shell.click_starting(&format!("{name} · "));
+        shell.click("Copy to…");
+        shell.replace_in("Copy name", copy);
+        shell.click("Keep draft");
+    }
+    shell.update_and_notify(|root| root.checkpoint());
+    let mut shell = shell.restart("paused-copies", Exit::Crash);
+    shell.press("escape");
+    let path = root.join("Rules/Ash Exposure.md");
+    std::fs::rename(&path, root.join("Moved.md")).unwrap();
+    let menu = "Draft saved locally";
+    for (file, copy) in [
+        ("Rules/Ash Exposure.md", "First copy"),
+        ("Spells/Ashfall.md", "Second copy"),
+    ] {
+        shell.click(menu);
+        if copy == "First copy" {
+            shell.press("end");
+            shell.capture("paused-copies__01-resume__960x640");
+            shell.press("home enter");
+        } else {
+            shell.click_starting(&format!("Copy · ashen-marches/{file} → Campaign"));
+        }
+        assert_eq!(
+            shell
+                .read_app(|app| app.copy_dialog.as_ref().map(|d| d.name().to_owned()))
+                .as_deref(),
+            Some(copy),
+            "resume the selected copy"
+        );
+        if copy == "First copy" {
+            shell.click("Discard draft");
+            shell.click("Undo discard");
+            assert_eq!(
+                shell.read_app(|app| app.copy_dialog.as_ref().unwrap().name().to_owned()),
+                copy,
+                "Undo restores the moved source’s fields"
+            );
+        }
+        shell.press("escape");
+        assert!(
+            !shell.campaign().path.join(format!("{copy}.md")).exists(),
+            "resume does not create a file"
+        );
+    }
+}
+
+#[test]
+fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
+    let mut shell = Shell::new("waiting-source", Seed::Campaign);
+    library(&mut shell);
+    shell.replace_in("id:library-search", "Ash Exposure");
+    shell.click_starting("Ash Exposure · ");
+    shell.click("Edit Markdown");
+    let draft = format!("{}\nThe road is closed.", shell.library_draft());
+    shell.update_and_notify(|root| {
+        root.app.library.edit_draft(&draft);
+        root.checkpoint();
+    });
+    shell.update_app(|app| {
+        let module = app.campaigns.modules()[0].clone();
+        app.campaigns.unregister_module(&module).unwrap();
+    });
+    let mut shell = shell.restart("waiting-source", Exit::Crash);
+    library(&mut shell);
+    shell.replace_in("id:library-search", "Captain Varra");
+    shell.click_starting("Captain Varra · ");
+    shell.click("Edit Markdown");
+    shell.update_and_notify(|root| {
+        root.app.library.edit_draft("A second edit");
+        root.checkpoint();
+    });
+    shell.click("Drafts saved locally");
+    shell.click("Review Ashen Marches · Rules/Ash Exposure.md");
+    shell.click("Copy draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(draft.as_str()),
+        "copy the exact missing source"
+    );
+    shell.click("Discard draft");
+    shell.click_starting("Undo discard of Ashen Marches");
+    assert_eq!(
+        shell.library_draft(),
+        "A second edit",
+        "Undo keeps the live editor"
+    );
+    shell.update_and_notify(|root| {
+        root.app.library.discard();
+        root.checkpoint();
+    });
+    shell.click("Draft saved locally");
+    assert!(
+        shell.has_target("Review Ashen Marches · Rules/Ash Exposure.md"),
+        "the first source remains reachable"
+    );
 }
 
 /// An unavailable campaign blocks the choice only. Its retry does not write a second copy.
@@ -5281,8 +5721,31 @@ fn copy_retries() {
     open_row(&mut shell, "Aboleth · ");
     shell.click("Copy to…");
     wait_for_copy_plan(&mut shell);
+    let package = package_folder(&mut shell);
+    let broken = package.join("Creatures/Broken.md");
+    let invalid = "---\nsplat_id: [\n---\n";
+    std::fs::write(&broken, invalid).unwrap();
     let previous = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
+    let inspected = crate::copy_dialog::INSPECTIONS.get();
     shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    wait_for_copy_plan(&mut shell);
+    let walks = splat::content::work::folders_walked();
+    for n in 0..20 {
+        shell.replace_in("Copy name", &format!("River Watch {n}"));
+        shell.replace_in("Folder", &format!("Watch {n}"));
+    }
+    assert_eq!(
+        splat::content::work::folders_walked(),
+        walks,
+        "typing must not walk the destination"
+    );
+    assert_eq!(
+        crate::copy_dialog::INSPECTIONS.get(),
+        inspected + 1,
+        "one background walk for the new destination"
+    );
+    shell.click("Folder");
+    shell.press("ctrl-a backspace");
     shell.replace_in("Copy name", "River Watch");
     wait_for_copy_plan(&mut shell);
     let manifest = shell.campaign().path.join("Campaign.md");
@@ -5305,6 +5768,19 @@ fn copy_retries() {
     let chosen = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
     shell.click("Choose for this campaign");
     submit(&mut shell, &chosen);
+    let owner = package.join("Module.md");
+    let valid = std::fs::read(&owner).unwrap();
+    std::fs::write(&owner, invalid).unwrap();
+    shell.click("Copy");
+    assert!(!file.exists(), "a broken package manifest blocks Copy");
+    assert!(
+        shell.has_text(|words| words.contains("Module.md")),
+        "identify the damaged manifest"
+    );
+    std::fs::remove_file(&broken).unwrap();
+    std::fs::write(&owner, valid).unwrap();
+    shell.click("id:copy-retry");
+    wait_for_copy_plan(&mut shell);
     shell.click("Choose for this campaign");
     std::fs::write(&manifest, "Campaign note under repair.").unwrap();
     shell.click("Copy");
@@ -5328,6 +5804,13 @@ A new paragraph from outside.
     assert_eq!(std::fs::read(&file).unwrap(), changed);
     shell.expect_unclipped("Try again to choose for this campaign");
     std::fs::write(&file, &written).unwrap();
+    let package_files = || {
+        let mut files = Vec::new();
+        notes_in(&package, &mut files);
+        files.sort();
+        files
+    };
+    let saved_files = package_files();
     shell.click("Try again to choose for this campaign");
     shell.expect_no_target(
         "Try again to choose for this campaign",
@@ -5339,12 +5822,42 @@ A new paragraph from outside.
     shell.click("Close");
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.library.total()), before + 1);
+    assert!(
+        package_files() == saved_files,
+        "retrying the campaign choice leaves every package file unchanged"
+    );
     shell.click("Undo copy River Watch to Ashen Marches");
     assert!(!file.exists());
     assert_eq!(
         std::fs::read(&manifest).unwrap(),
         campaign,
         "one Undo for the whole copy"
+    );
+
+    // No campaign choice and no files to repair for an independent copy.
+    loaded(&mut shell);
+    std::fs::write(&broken, invalid).unwrap();
+    search(&mut shell, "Aboleth");
+    open_row(&mut shell, "Aboleth · ");
+    reader_action(&mut shell, "Copy to…");
+    shell.click_through(&["Destination", "Package · Ashen Marches"]);
+    shell.replace_in("Copy name", "River Watch");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Choose for this campaign");
+    shell.click("Copy");
+    assert!(
+        file.is_file(),
+        "an unrelated broken note allows an independent copy"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&broken).unwrap(),
+        invalid,
+        "Copy keeps the unrelated broken note"
+    );
+    assert_eq!(
+        std::fs::read(&manifest).unwrap(),
+        campaign,
+        "Copy with the box off leaves the choices alone"
     );
 }
 
@@ -5692,16 +6205,6 @@ fn package_folder_copied() {
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     // 09: Use the copy in encounters, with its own Undo; the registration result keeps its.
     library(&mut shell);
-    fn notes_in(folder: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
-        for item in std::fs::read_dir(folder).expect("the campaign folder reads") {
-            let path = item.expect("a folder entry reads").path();
-            if path.is_dir() {
-                notes_in(&path, out);
-            } else {
-                out.push((path.clone(), std::fs::read(&path).unwrap()));
-            }
-        }
-    }
     let campaign = shell.campaign().path;
     let notes = || {
         let mut notes = Vec::new();

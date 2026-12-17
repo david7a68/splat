@@ -114,7 +114,7 @@ pub(super) fn title_menu(
     )
     .item(
         kit::MenuItem::new("Copy link").on_click(cx.listener(move |root, _, window, cx| {
-            super::list::copy_link(root, id, window, cx);
+            super::list::copy_title(root, id, window, cx);
         })),
     )
     .item(

@@ -46,10 +46,19 @@ enum Receipt {
 
 impl Receipt {
     fn for_drafts(drafts: &Drafts) -> Self {
+        use splat_content::recovery::key;
         match drafts.len() {
             0 => Self::Empty,
             1 => match drafts.keys("").first().map(String::as_str) {
-                Some(splat_content::recovery::key::SESSION_NOTE) => Self::Session,
+                Some(
+                    kind @ (key::ENTRY_NAMES
+                    | key::SLASH_NPCS
+                    | key::WORLD_THREADS
+                    | key::WORLD_TEXT
+                    | key::SCREEN_SETTINGS
+                    | key::JOURNEY_LENGTHS),
+                ) if drafts.multiple_owners(kind) => Self::Several,
+                Some(key::SESSION_NOTE) => Self::Session,
                 Some(splat_content::recovery::key::WORLD_TEXT) => Self::World,
                 key => Self::One(key.and_then(SettingsForm::for_key)),
             },
@@ -192,20 +201,21 @@ impl File {
             self.write_error = None;
             return;
         }
-        let bytes = match serde_json::to_vec(&self.drafts) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                self.write_error = Some(format!(
-                    "Could not save drafts in {}. {e}",
-                    self.path.display()
-                ));
-                return;
-            }
-        };
+        let encode = self.drafts.writer();
         let path = self.path.clone();
         let receipt = Receipt::for_drafts(&self.drafts);
         let before = self.before.take();
         let write = move || {
+            let bytes = match encode() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    return Write {
+                        receipt,
+                        baseline: before,
+                        error: Some(format!("Could not save drafts in {}. {e}", path.display())),
+                    };
+                }
+            };
             let result = file_batch::write(&path, before.as_deref(), &bytes);
             Write {
                 receipt,
@@ -405,7 +415,15 @@ mod tests {
         recovery.finish_writes(true);
         assert_eq!(recovery.sole_saved_form(), Some(SettingsForm::Recording));
         let file = recovery.global.as_mut().unwrap();
-        edit(file, "new prompt");
+        let writer = std::sync::Arc::new(std::sync::OnceLock::new());
+        let observed = writer.clone();
+        file.drafts
+            .claim::<String>(&editor, Kind::RECORDING)
+            .0
+            .defer(&mut file.drafts, move || {
+                observed.get_or_init(|| std::thread::current().id());
+                "new prompt"
+            });
         file.save(Some(&ctx));
         assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
         // Hold a result over the next poll while a third edit arrives.
@@ -415,6 +433,11 @@ mod tests {
         let result = std::mem::replace(&mut pending.result, receive)
             .recv()
             .unwrap();
+        assert_ne!(
+            writer.get().copied().unwrap(),
+            std::thread::current().id(),
+            "draft encoding runs on the writer"
+        );
         edit(file, "third prompt");
         file.save(Some(&ctx));
         assert_eq!(recovery.status().unwrap().word, "Saving draft");

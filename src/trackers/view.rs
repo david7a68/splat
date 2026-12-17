@@ -19,6 +19,9 @@ use std::sync::Arc;
 pub(crate) struct ViewState {
     /// The one number field open in any view: an action's amount or a line's value.
     asking: Option<Asking>,
+    rolls: std::collections::HashMap<RollTarget, String>,
+    /// An interrupted tile command has no focus and accepts no field events.
+    parked: Vec<Asking>,
     focus_asking: bool,
     /// The quick action of the newest act, by the entries that act made: it reads as
     /// nothing once the newest act is another (`Trackers::newest_on`).
@@ -184,18 +187,20 @@ impl ViewState {
     /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
     pub(super) fn ask_again(&mut self, asked: Asked, amount: i64, asker: Asker) {
-        self.start_asking(asked, amount.to_string(), asker);
+        self.start_asking(asked, amount.to_string(), asker)
+            .original
+            .clear();
     }
 
-    fn start_asking(&mut self, asked: Asked, typed: String, asker: Asker) {
-        self.asking = Some(Asking {
+    fn start_asking(&mut self, asked: Asked, typed: String, asker: Asker) -> &mut Asking {
+        self.focus_asking = true;
+        self.asking.insert(Asking {
             asked,
             original: typed.clone(),
             typed,
             invalid: false,
             asker,
-        });
-        self.focus_asking = true;
+        })
     }
 
     /// The words in the amount field, while it is open.
@@ -289,7 +294,7 @@ pub enum Act {
     /// The value typed for a line. One that records nothing opens the field there again, with
     /// the number.
     SetValue(TrackerLine, i64),
-    Roll(super::Notice, String),
+    Roll(super::Notice, RollTarget, Option<i64>),
     Done(super::Notice, Vec<bool>),
     Dismiss(super::Notice),
     DismissAll(super::Notice),
@@ -297,7 +302,7 @@ pub enum Act {
     /// The exact set the press's ticket named, even when dispatch waits a frame.
     UndoSet(super::SetKept),
     AddToTimeline(String, String, String),
-    UndoAdd(String),
+    UndoAdd(String, String),
     ReadAgain,
 }
 
@@ -419,9 +424,28 @@ impl Trackers {
         self.view.pressed = Some((act, asking.asker));
     }
 
+    pub fn can_resume(&self, asker: &Asker, action: &super::ActionRef) -> bool {
+        self.parked_amount(asker, action).is_some()
+    }
+
+    fn parked_amount(&self, asker: &Asker, action: &super::ActionRef) -> Option<usize> {
+        self.view
+            .parked
+            .iter()
+            .position(|ask| &ask.asker == asker && ask.asked.amount() == Some(action))
+    }
+
+    /// Removed tabs must not pass a command to a future tab with the same id.
+    pub fn forget_tiles(&mut self, gone: &dyn Fn(&str, &str) -> bool) {
+        self.view.parked.retain(
+            |ask| !matches!(&ask.asker.from, AskedIn::Tile { grid, tile } if gone(grid, tile)),
+        );
+    }
+
     /// DM screen tiles are hidden (another grid shows, Arrange begins, another page shows, the
     /// file no longer holds a tile): an amount field open in one of them (`left`, by its grid and
-    /// tile ids) ends there, and presses nothing; why its act recorded nothing ends too, so it
+    /// tile ids) closes without a press. An edited amount can resume only on the same action.
+    /// The reason its act recorded nothing ends too, so it
     /// does not show again when the tile does. Both are this object's, so they end here, at the
     /// event that hides the tiles, and no later key of the same batch types into the field or
     /// presses its action.
@@ -434,7 +458,11 @@ impl Trackers {
             .as_ref()
             .is_some_and(|asking| gone(&asking.asker.from))
         {
-            self.view.asking = None;
+            if let Some(ask) = self.view.asking.take()
+                && ask.typed != ask.original
+            {
+                self.view.parked.push(ask);
+            }
             self.view.focus_asking = false;
         }
         if self.reason.as_ref().is_some_and(|(from, _)| gone(from)) {
@@ -558,7 +586,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
             match amount {
                 // A typed number of an act that recorded nothing stays in its field, which opens
                 // now, for the owner shown now.
-                Some(amount) if trackers.reason.is_some() => {
+                Some(amount) if trackers.reason.is_some() || trackers.unreadable.is_some() => {
                     let again = trackers.asker(asker.from);
                     trackers
                         .view
@@ -572,14 +600,26 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         }
         Act::SetValue(line, value) => {
             trackers.set_value(&line.tracker, line.line.as_deref(), value, from);
-            if trackers.reason.is_some() {
+            if trackers.reason.is_some() || trackers.unreadable.is_some() {
                 let again = trackers.asker(asker.from);
                 trackers.view.ask_again(Asked::Value(line), value, again);
             } else if trackers.newest.first().map(|entry| &entry.id) != before.as_ref() {
                 trackers.record_set(&line.tracker, line.line.as_deref());
             }
         }
-        Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
+        Act::Roll(notice, target, typed) => {
+            trackers.act(
+                super::Act::Roll {
+                    drawn: &notice,
+                    table: &target.table,
+                    typed,
+                },
+                from,
+            );
+            if trackers.reason.is_none() && trackers.unreadable.is_none() {
+                trackers.view.rolls.remove(&target);
+            }
+        }
         Act::Done(notice, ticked) => trackers.done(&notice, &ticked, from),
         Act::Dismiss(notice) => trackers.dismiss(&notice, from),
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
@@ -589,7 +629,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
             trackers.wants_timeline = Some((entry, label, notes))
         }
         // The Timeline's result answers: it goes, or it holds the refusal (`Added::refused`).
-        Act::UndoAdd(event) => trackers.wants_undo_add = Some(event),
+        Act::UndoAdd(entry, event) => trackers.wants_undo_add = Some((entry, event)),
         Act::ReadAgain => {
             trackers.baseline = None;
             trackers.read_disk();
@@ -604,10 +644,64 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
     }
 }
 
+/// A physical roll belongs to this notice, table and next player. A new session,
+/// a changed die or another roll must never inherit it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RollTarget {
+    notice: NoticeRef,
+    session: Option<uuid::Uuid>,
+    pub table: String,
+    next: Option<String>,
+    count: usize,
+    range: (i64, i64),
+}
+
+impl RollTarget {
+    pub fn typed<'a>(&self, trackers: &'a Trackers) -> &'a str {
+        trackers.view.rolls.get(self).map_or("", String::as_str)
+    }
+
+    pub fn edit(&self, trackers: &mut Trackers, words: &str) {
+        if words.is_empty() {
+            trackers.view.rolls.remove(self);
+        } else {
+            trackers.view.rolls.insert(self.clone(), words.to_owned());
+        }
+    }
+
+    fn number(&self, trackers: &Trackers) -> Option<i64> {
+        let (low, high) = self.range;
+        crate::design::parse_signed(self.typed(trackers)).filter(|n| (low..=high).contains(n))
+    }
+
+    pub fn warning(&self, trackers: &Trackers) -> Option<String> {
+        let (low, high) = self.range;
+        (!self.typed(trackers).trim().is_empty() && self.number(trackers).is_none())
+            .then(|| format!("Enter a whole number from {low} to {high}."))
+    }
+
+    pub fn submit(
+        &self,
+        trackers: &mut Trackers,
+        notice: &super::Notice,
+        asker: &Asker,
+        automatic: bool,
+    ) {
+        let typed = self.number(trackers);
+        if typed.is_none() && (!automatic || !self.typed(trackers).trim().is_empty()) {
+            return;
+        }
+        trackers.press_in_view(
+            Act::Roll(notice.clone(), self.clone(), typed),
+            asker.clone(),
+        );
+    }
+}
+
 /// A roll and the results it owns. Two tables can have the same heading.
 pub struct DueRoll {
-    pub table: String,
     pub label: String,
+    pub target: RollTarget,
     pub for_names: Option<String>,
     pub progress: Option<String>,
     pub blocked: Option<&'static str>,
@@ -658,7 +752,18 @@ fn change_words(rules: &Rules, key: &str, line: Option<&str>, change: &super::Ch
 
 fn effects(rules: &Rules, action: &super::ActionRef) -> Option<String> {
     let changes = &action.does.changes;
-    (changes.len() > 1).then(|| {
+    (changes.len() > 1
+        || changes.iter().any(|change| {
+            change
+                .tracker
+                .as_ref()
+                .is_some_and(|key| key != &action.tracker)
+                || change
+                    .instance
+                    .as_ref()
+                    .is_some_and(|line| Some(line) != action.line.as_ref())
+        }))
+    .then(|| {
         changes
             .iter()
             .map(|change| change_words(rules, &action.tracker, action.line.as_deref(), change))
@@ -683,7 +788,14 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
             by_table.entry(key).or_insert(at);
             let name = rules.table_name(key);
             DueRoll {
-                table: key.to_owned(),
+                target: RollTarget {
+                    notice: notice.id.clone(),
+                    session: None,
+                    table: key.to_owned(),
+                    next: None,
+                    count: 0,
+                    range: super::roll_range(rules, key).unwrap_or((i64::MIN, i64::MAX)),
+                },
                 progress: None,
                 for_names: (headings[name] > 1 && !table.names().is_empty())
                     .then(|| format!("For {}", table.names().join(", "))),
@@ -721,6 +833,8 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
     for (at, table) in mark.tables.iter().enumerate() {
         let names = table.names();
         let count = rolls[by_table[table.key()]].results.len();
+        rolls[at].target.count = count;
+        rolls[at].target.next = names.get(count).cloned();
         if let Some(next) = names.get(count) {
             rolls[at].progress = Some(format!("Next {next} · {count} of {} rolled", names.len()));
         } else if !names.is_empty() {
@@ -780,6 +894,9 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         .filter_map(|notice| {
             let mark = super::mark_of(rules, notice)?;
             let mut parts = due_parts(rules, notice, mark);
+            for roll in &mut parts.rolls {
+                roll.target.session = trackers.played;
+            }
             if !parts.ticks.is_empty() && trackers.view.needs_choice(&notice.id) {
                 let instruction = " Choose the changes again. Earlier choices are unavailable.";
                 parts.words.push_str(instruction);
@@ -926,7 +1043,12 @@ impl Trackers {
             // Read on the press only: a dice amount is parsed to tell it from `ask`.
             .is_some_and(super::Quick::asks);
         if asks {
-            self.ask(action.clone(), from);
+            if let Some(at) = self.parked_amount(&from, action) {
+                self.view.asking = Some(self.view.parked.swap_remove(at));
+                self.view.focus_asking = true;
+            } else {
+                self.ask(action.clone(), from);
+            }
         } else {
             self.press_in_view(
                 Act::Press {
@@ -954,11 +1076,15 @@ impl Trackers {
             if line.root != owner.root || line.session != owner.session {
                 return None;
             }
-            match press {
-                TrackerPress::ShowNotice => return result_notice(self, entries).cloned(),
-                TrackerPress::UndoSet => {
+            match (press, self.added_for(&entries.first()?.id)) {
+                (TrackerPress::ShowNotice, _) => return result_notice(self, entries).cloned(),
+                (TrackerPress::UndoSet, None) => {
                     self.press_in_view(Act::UndoSet(shown.value().clone()), from)
                 }
+                (TrackerPress::ShowEvent, Some(added)) => {
+                    self.wants_event = Some(added.event.clone())
+                }
+                (TrackerPress::UndoAdd, Some(added)) => self.press_in_view(added.undo(), from),
                 _ => {}
             }
             return None;
@@ -986,10 +1112,7 @@ impl Trackers {
             return result_notice(self, &self.newest).cloned();
         }
         if press == TrackerPress::ShowEvent {
-            let added = self.added.as_ref()?;
-            if added.entry == self.newest.first()?.id {
-                self.wants_event = Some(added.event.clone());
-            }
+            self.wants_event = Some(self.added()?.event.clone());
             return None;
         }
         if let Some(act) = footer_act(self, press) {
@@ -1000,29 +1123,40 @@ impl Trackers {
 
     /// Only the original press names this result. A later roll or resolution
     /// can have a different owner and must be disclosed before it goes too.
-    fn undo_review(&self, mut number: impl FnMut(uuid::Uuid) -> Option<u32>) -> Option<Sentence> {
+    fn undo_review(&self, number: impl FnMut(uuid::Uuid) -> Option<u32>) -> Option<Sentence> {
         let (name, _) = self.result.as_ref()?;
-        let mut words = crate::sentence!("Undoing “{}” also removes these changes.", name);
-        for entry in &self.newest[self.last_press_entries().len()..] {
-            let session = match entry.session {
-                None => "No session".to_owned(),
-                Some(id) => {
-                    number(id).map_or_else(|| format!("Session {id}"), |n| format!("Session {n}"))
-                }
-            };
-            let what = super::result_words(
-                &self.rules,
-                &self.ledger,
-                &self.state,
-                std::slice::from_ref(entry),
-            );
-            words = words.then(crate::sentence!(
-                "{} · {}.",
-                session,
-                what.as_str().trim_end_matches('.')
-            ));
-        }
-        Some(words)
+        Some(self.related_changes(
+            crate::sentence!("Undoing “{}” also removes these changes.", name),
+            self.newest[self.last_press_entries().len()..].iter(),
+            number,
+        ))
+    }
+
+    pub(super) fn related_changes<'a>(
+        &self,
+        lead: Sentence,
+        entries: impl Iterator<Item = &'a Entry>,
+        mut number: impl FnMut(uuid::Uuid) -> Option<u32>,
+    ) -> Sentence {
+        let changes = super::history::Changes::new(&self.ledger);
+        let details = entries
+            .map(|entry| {
+                let session = match entry.session {
+                    None => "No session".to_owned(),
+                    Some(id) => number(id)
+                        .map_or_else(|| format!("Session {id}"), |n| format!("Session {n}")),
+                };
+                let what = super::result_words(
+                    &self.rules,
+                    &changes,
+                    &self.state,
+                    std::slice::from_ref(entry),
+                );
+                format!("{} · {}", session, what.as_str().trim_end_matches('.'))
+            })
+            .collect::<Vec<_>>()
+            .join(". ");
+        lead.then(crate::sentence!("{}.", details))
     }
 
     /// `Done` pressed on a Due row's notice as drawn, by `from`, with its proposed changes'
@@ -1232,6 +1366,9 @@ pub fn set_lines<'f>(
             let words =
                 super::result_words(&trackers.rules, &trackers.ledger, &trackers.state, entries);
             shown.outcome(frame, |_| {
+                if let Some(added) = entries.first().and_then(|e| trackers.added_for(&e.id)) {
+                    return added.outcome(trackers, entries, words);
+                }
                 let said = Said::new(words)
                     .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoSet));
                 with_notice(said, trackers, entries).into()
@@ -1256,6 +1393,48 @@ pub fn reason(trackers: &Trackers, view: &AskedIn) -> Option<TrackerFault> {
     }
 }
 
+impl super::Added {
+    fn undo(&self) -> Act {
+        Act::UndoAdd(self.entry.clone(), self.event.clone())
+    }
+
+    fn outcome(
+        &self,
+        trackers: &Trackers,
+        entries: &[Entry],
+        words: Sentence,
+    ) -> KeptOutcome<TrackerPress> {
+        // The event waits in the Timeline's draft when its save failed: say so, not success.
+        match (&self.refused, &self.not_saved) {
+            // The Timeline refused the Undo: its reason, and the Undo to press again.
+            (Some(refusal), _) => KeptOutcome::Fault(
+                FaultMessage::new(&TrackerFault::Refused(refusal.clone())),
+                UndoStep::of(Verb::Add, self.title.clone()).pressed_as(TrackerPress::UndoAdd),
+            ),
+            (None, Some(words)) => KeptOutcome::Fault(
+                FaultMessage::new(&TrackerFault::TimelineNotSaved(words.clone())),
+                UndoStep::of(Verb::Add, self.title.clone()).pressed_as(TrackerPress::UndoAdd),
+            ),
+            (None, None) => with_notice(
+                Said::new(words.then(crate::sentence!("Added to the Timeline.")).then(
+                    crate::sentence!("Undo the add first, then undo the tracker change."),
+                )),
+                trackers,
+                entries,
+            )
+            .choice(Choice::new(
+                MessageChoice::Link {
+                    word: "Show event",
+                    hover: None,
+                },
+                TrackerPress::ShowEvent,
+            ))
+            .undo(UndoStep::of(Verb::Add, self.title.clone()).pressed_as(TrackerPress::UndoAdd))
+            .into(),
+        }
+    }
+}
+
 /// The newest act of the session being played as the trackers' kept result: its words with
 /// `Undo: <label>` and `Add to Timeline`, or, after `Add to Timeline`, `Added to the Timeline.`
 /// with `Undo add`. Its ticket is the trackers' store's, so every view that shows it shows one
@@ -1268,50 +1447,13 @@ pub fn kept<'f>(
         return None;
     }
     let entries = trackers.newest();
-    let (Some(first), Some((label, words))) = (entries.first(), trackers.result.as_ref()) else {
-        return None;
-    };
-    let added = trackers
-        .added
-        .as_ref()
-        .filter(|added| added.entry == first.id);
+    let (label, words) = trackers.result.as_ref()?;
+    let added = trackers.added();
     let shown = trackers
         .played_owner()
         .and_then(|owner| trackers.results.get(&owner))?;
     let line = shown.outcome(frame, |_| match added {
-        // The event waits in the Timeline's draft when its save failed: say so, not success.
-        Some(added) => match (&added.refused, &added.not_saved) {
-            // The Timeline refused the Undo: its reason, and the Undo to press again.
-            (Some(refusal), _) => KeptOutcome::Fault(
-                FaultMessage::new(&TrackerFault::Refused(refusal.clone())),
-                UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
-            ),
-            (None, Some(words)) => KeptOutcome::Fault(
-                FaultMessage::new(&TrackerFault::TimelineNotSaved(words.clone())),
-                UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd),
-            ),
-            (None, None) => with_notice(
-                Said::new(
-                    words
-                        .clone()
-                        .then(crate::sentence!("Added to the Timeline."))
-                        .then(crate::sentence!(
-                            "Undo the add first, then undo the tracker change."
-                        )),
-                ),
-                trackers,
-                entries,
-            )
-            .choice(Choice::new(
-                MessageChoice::Link {
-                    word: "Show event",
-                    hover: None,
-                },
-                TrackerPress::ShowEvent,
-            ))
-            .undo(UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd))
-            .into(),
-        },
+        Some(added) => added.outcome(trackers, entries, words.clone()),
         None if let Some(review) = &trackers.view.review => crate::design::outcome::Offer::new(
             review.clone(),
             Choice::new(MessageChoice::Choice("Cancel"), TrackerPress::CancelUndo),
@@ -1360,14 +1502,9 @@ pub fn kept<'f>(
 fn footer_act(trackers: &Trackers, pressed: TrackerPress) -> Option<Act> {
     let entries = trackers.newest();
     let first = entries.first();
-    let added = first.and_then(|first| {
-        trackers
-            .added
-            .as_ref()
-            .filter(|added| added.entry == first.id)
-    });
+    let added = trackers.added();
     match (pressed, first, added) {
-        (TrackerPress::UndoAdd, _, Some(added)) => Some(Act::UndoAdd(added.event.clone())),
+        (TrackerPress::UndoAdd, _, Some(added)) => Some(added.undo()),
         (TrackerPress::UndoAct | TrackerPress::ConfirmUndo, Some(_), None) => {
             Some(Act::Undo(entries.to_vec()))
         }

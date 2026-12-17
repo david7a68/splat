@@ -28,7 +28,7 @@ pub struct ResultRow {
 /// A row number has meaning only in the list the DM saw.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Results {
-    made: u64,
+    pub made: u64,
     pub count: usize,
 }
 
@@ -64,6 +64,21 @@ pub struct ReaderTarget(Option<Uuid>, ResultAddress);
 pub struct Excerpt {
     pub text: std::sync::Arc<str>,
     pub at: usize,
+}
+
+/// Find in a read-only entry can span several rendered documents.
+pub struct ReaderMatch {
+    pub words: String,
+    pub options: crate::matching::FindOptions,
+    pub occurrence: usize,
+    pub source: Option<std::ops::Range<usize>>,
+}
+
+pub struct OpenEntry {
+    pub entry: splat::content::Entry,
+    pub file: super::EntryFile,
+    pub passage: Option<world::Passage>,
+    pub find: Option<ReaderMatch>,
 }
 
 /// What the reader part of the panel shows now.
@@ -208,7 +223,7 @@ impl Lookup {
                     if self.written.get(at)?.place != *place {
                         return None;
                     }
-                    hits.iter().position(|hit| hit == Hit::Written(at))
+                    hits.position(&found.source.index, Hit::Written(at))
                 }
                 ResultAddress::Entry(file) => {
                     let index = self.index.as_ref()?;
@@ -216,16 +231,17 @@ impl Lookup {
                     if self.reading_written.is_some() || self.current != Some(index.entry_of(at)) {
                         return None;
                     }
-                    hits.iter().position(|hit| match hit {
-                        Hit::Entry(pos) => {
-                            pos == at
-                                && (file.heading.is_none() || index.target_of(at).1 == file.heading)
+                    let hit = match row.section {
+                        Some(n)
+                            if index.items[at].searchable_headings().get(n)
+                                == file.heading.as_ref() =>
+                        {
+                            Hit::Heading(at, n)
                         }
-                        Hit::Heading(pos, n) => {
-                            pos == at && index.items[at].headings.get(n) == file.heading.as_ref()
-                        }
-                        Hit::Written(_) => false,
-                    })
+                        Some(_) => return None,
+                        None => Hit::Entry(at),
+                    };
+                    hits.position(index, hit)
                 }
             }
         });
@@ -247,12 +263,16 @@ impl Lookup {
                 .written
                 .get(at)
                 .map(|note| ResultAddress::Written(note.place.clone())),
-            _ => self.result_file(row).map(ResultAddress::Entry),
+            _ => self.row_file(row).map(ResultAddress::Entry),
         }) else {
             return;
         };
         self.highlight = Some(row);
         self.selected = Some(Selection {
+            section: match hit {
+                Hit::Heading(_, n) => Some(n),
+                _ => None,
+            },
             query: self.query.as_str().to_owned(),
             result,
             expanded: self.show_all,
@@ -367,6 +387,11 @@ impl Lookup {
         Some(match hit {
             Hit::Entry(position) => {
                 let selected = self.reading_written.is_none() && Some(row) == self.highlight;
+                let line = index
+                    .shared_world_names
+                    .get(&position)
+                    .map(|(_, short)| short.clone())
+                    .or(line);
                 ResultRow {
                     title: index.name_of(&index.items[position]).to_owned(),
                     detail: {
@@ -397,11 +422,17 @@ impl Lookup {
             }
             Hit::Heading(at, n) => {
                 let note = &index.items[at];
-                let title = note.headings.get(n)?.clone();
+                let title = note.searchable_headings().get(n)?.clone();
                 let selected = self.reading_written.is_none() && Some(row) == self.highlight;
                 ResultRow {
-                    detail: format!("Heading in {}", note.entry.path),
-                    to: Some(index.object_at(at, Some(title.clone()))),
+                    detail: if note.unique_heading(&title) {
+                        format!("Heading in {}", note.entry.path)
+                    } else {
+                        format!("Section {} · {}", n + 1, note.entry.path)
+                    },
+                    to: note
+                        .unique_heading(&title)
+                        .then(|| index.object_at(at, Some(title.clone()))),
                     title,
                     line,
                     terms,
@@ -476,12 +507,24 @@ impl Lookup {
     /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
     /// (`ContentIndex::entry_file`). `None` for a note the DM wrote.
     pub fn result_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
+        let file = self.row_file(row)?;
+        if let Some(heading) = file.heading.as_deref() {
+            let index = &self.query.matches()?.source.index;
+            let at = index.entry_of(index.at_entry_file(&file).ok()?);
+            if !index.items[at].unique_heading(heading) {
+                return None;
+            }
+        }
+        Some(file)
+    }
+
+    fn row_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
         let found = self.query.matches()?;
         let index = &found.source.index;
         match found.hits.get(row)? {
             Hit::Entry(position) if row < self.result_count() => index.entry_file(position),
             Hit::Heading(at, n) if row < self.result_count() => Some(crate::lookup::EntryFile {
-                heading: Some(index.items[at].headings.get(n)?.clone()),
+                heading: Some(index.items[at].searchable_headings().get(n)?.clone()),
                 ..index.entry_file(at)?
             }),
             _ => None,
@@ -511,7 +554,11 @@ impl Lookup {
 
     /// The last create's or generate's error.
     pub fn create_error(&self) -> Option<&str> {
-        self.create_error.as_deref()
+        if self.generated_on_screen() || !self.held.is_held() && self.query.create_error.is_none() {
+            self.create_error.as_deref()
+        } else {
+            self.query.create_error.as_deref()
+        }
     }
 
     /// World notes that cannot be read, and the first one's path.
@@ -555,9 +602,32 @@ impl Lookup {
                     .index
                     .as_ref()
                     .and_then(|index| self.open_target(index))
-                    .map(|current| (current.entry.clone(), file.clone()));
+                    .map(|current| OpenEntry {
+                        entry: current.entry.clone(),
+                        file: file.clone(),
+                        passage: self.passage_for(file.id),
+                        find: self.automatic_match(current),
+                    });
             }
         }
+    }
+
+    fn automatic_match(&self, item: &super::Item) -> Option<ReaderMatch> {
+        if item.in_world() {
+            return None;
+        }
+        let matches = self.query.matches()?;
+        if item.entry.name.to_lowercase().contains(&matches.query) {
+            return None;
+        }
+        let line = matches.excerpt(self.highlight?)?.0;
+        let hit = crate::matching::first_found(&line, &matches.terms)?;
+        Some(ReaderMatch {
+            words: line[hit].to_owned(),
+            occurrence: 0,
+            options: Default::default(),
+            source: None,
+        })
     }
 
     /// The typed name, when no entry or note has it: `New NPC “…”` and `New location “…”`.
@@ -583,6 +653,7 @@ impl Lookup {
     }
 
     pub fn set_search_place(&mut self, place: Option<world::SuggestedPlace>) {
+        self.query.create_error = None;
         self.query.place = place;
     }
 
@@ -603,24 +674,22 @@ impl Lookup {
             kind,
             "",
         );
-        self.made(made.map(|made| {
-            let change = super::Changed::note(campaign.id, &made.relative);
-            (creations.record(&campaign, made, None), change)
-        }));
+        match made {
+            Ok(made) => {
+                let change = super::Changed::note(campaign.id, &made.relative);
+                self.made(creations.record(&campaign, made, None), change);
+            }
+            Err(error) => self.query.create_error = Some(error),
+        }
     }
 
-    fn made(&mut self, made: Result<(Uuid, super::Changed), String>) {
-        match made {
-            Ok((id, change)) => {
-                self.create_error = None;
-                self.query.clear();
-                self.results_open = false;
-                self.files_written(change);
-                self.waiting_for = Some(super::WaitingFor::Id(id));
-                self.reader.focus_new_text(id);
-            }
-            Err(error) => self.create_error = Some(error),
-        }
+    fn made(&mut self, id: Uuid, change: super::Changed) {
+        self.create_error = None;
+        self.query.clear();
+        self.results_open = false;
+        self.files_written(change);
+        self.waiting_for = Some(super::WaitingFor::Id(id));
+        self.reader.focus_new_text(id);
     }
 
     /// Generate a new NPC only while the slot is still free.
@@ -712,6 +781,7 @@ impl Lookup {
 
     pub fn set_generated_place(&mut self, place: Option<world::SuggestedPlace>) {
         if self.generated_on_screen() {
+            self.create_error = None;
             self.held.set_place(place);
         }
     }
@@ -739,7 +809,10 @@ impl Lookup {
             );
             (id, change)
         });
-        self.made(result);
+        match result {
+            Ok((id, change)) => self.made(id, change),
+            Err(error) => self.create_error = Some(error),
+        }
     }
 
     /// Undo may come from World, or after the DM has opened another note or card.
@@ -776,7 +849,7 @@ impl Lookup {
 
     /// `Use your own names`: the NPC moves to the World page.
     pub fn generated_to_world(&mut self) {
-        self.open_world_names = self.held.end(super::HeldEnd::ToWorld);
+        self.open_world_names = self.held.is_held();
         self.create_error = None;
     }
 

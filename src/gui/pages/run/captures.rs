@@ -597,6 +597,84 @@ fn run_rolls() {
     assert!(shell.lookup_open() && shell.read_run(|run| run.armed().is_none()));
 }
 
+#[test]
+fn action_and_concentration_saves_have_separate_choices() {
+    let mut shell = Shell::sized("run-two-saves", Seed::Campaign, 960., 640.);
+    open_saved(&mut shell, RUN);
+    let row = index(&mut shell, TARGET);
+    on_run(&mut shell, |run| {
+        run.concentrate_on(row, "Hold Person");
+        run.run_command(Command::Damage(row, 1));
+    });
+    shell.screen_reader();
+    shell.click(CASTER);
+    shell.press("ctrl-2");
+    shell.click(TARGET);
+    shell.press("shift-f10");
+    let action = "Cinder Wolf 2’s Dexterity save against Ember Burst · Save made";
+    shell.accessible("MenuItem", action);
+    shell.accessible("MenuItem", "Concentration save, DC 10 · Save made");
+    shell.capture("run-two-saves__menu__960x640");
+    shell.click(Query::menu(action));
+    assert_eq!(
+        shell.read_run(|run| run.save_outcome(row)).as_deref(),
+        Some("Save made"),
+        "record the action save"
+    );
+    assert_eq!(
+        shell.read_run(|run| run.conc_save_dc(row)),
+        Some(10),
+        "concentration still needs a save"
+    );
+    on_run(&mut shell, |run| {
+        let entry = std::sync::Arc::make_mut(&mut run.fixture_state().participants[row].definition);
+        entry.fields.get_mut("splat_creature").unwrap()["resistances_text"] = "Fire".into();
+    });
+    shell.click(ATTACKER);
+    shell.click("Roll damage");
+    shell.right_click(TARGET);
+    shell.capture("run-two-saves__defence__960x640");
+    shell.press("end");
+    shell.capture("run-two-saves__end__960x640");
+    let last = shell.bounds("Tag").unwrap();
+    shell.scroll(
+        last.center(),
+        gpui::ScrollDelta::Lines(point(0., 100.)),
+        Default::default(),
+    );
+    shell.settle();
+    shell.capture("run-two-saves__wheel__960x640");
+    shell.press("enter");
+    shell.capture("run-two-saves__reveal__960x640");
+    shell.press("escape");
+    let player = index(&mut shell, PLAYER);
+    on_run(&mut shell, |run| {
+        run.disarm();
+        run.select(player);
+    });
+    on_run(&mut shell, |run| {
+        let sheet = std::sync::Arc::make_mut(run.sheet.as_mut().unwrap());
+        crate::gui::pages::party::tests::add_cantrip(sheet);
+        sheet.character.attacks.push(serde_json::json!({
+            "name":"Ash Veil", "toHit":4, "damage":{"value":{"diceString":"1d4"},"type":"Fire"}
+        }));
+        let number = run.chips(player).len();
+        run.arm_by_number(number);
+    });
+    shell.right_click(TARGET);
+    shell.capture("run-two-saves__physical__960x640");
+    shell.click(Query::menu("Ash Veil against Cinder Wolf 2 · Record miss"));
+    assert_eq!(
+        shell
+            .read_run(|run| run.state().participants[player]
+                .conc_spell()
+                .map(str::to_owned))
+            .as_deref(),
+        Some("Ash Veil"),
+        "the linked spell starts concentration on a physical miss"
+    );
+}
+
 /// A save on one player by keyboard. Only the listed participant changes, including
 /// after overriding the share by hand and after Undo restores the preview.
 #[test]
@@ -973,6 +1051,41 @@ fn party_sync_layout() {
     check_growth("run-sync-correct", play.map(|pair| pair.0));
     check_growth("run-sync-ended", play.map(|pair| pair.1));
 
+    let _ = layout(
+        "run-correct-lost-rest",
+        Seed::Campaign,
+        |shell| {
+            every_sync_state(shell);
+            shell.click_through(&[PLAYER, "Correct"]);
+            on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                let sync = run.sync_editor(who).unwrap();
+                sync.open_rest(true);
+                sync.take_rest().unwrap();
+                sync.simulate_lost_action();
+            });
+            shell.scroll_into_view("Read now");
+        },
+        |shell| {
+            crate::gui::pages::party::tests::check_dismiss(
+                shell,
+                "No reply about the rest",
+                crate::design::outcome::DISMISS_NAME,
+            );
+            assert!(
+                shell.has_text(|text| text.starts_with("Next read in ")),
+                "Correct names the next read"
+            );
+            let follow_up = on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                run.sync_editor(who)
+                    .unwrap()
+                    .simulate_failure("Read failed.")
+            });
+            assert!(follow_up.is_none(), "Correct never replays the lost rest");
+        },
+    );
+
     let no_reply = layout(
         "run-sync-no-reply",
         Seed::Campaign,
@@ -1001,12 +1114,23 @@ fn party_sync_layout() {
             shell.expect_no_target("Stop sync", "the request has finished");
             assert_eq!(shell.read_run(|run| run.close_block()), None);
             let size = shell.expect_unclipped("run-ended-panel-body").size;
+            crate::gui::pages::party::tests::check_dismiss(
+                shell,
+                rest,
+                crate::design::outcome::DISMISS_NAME,
+            );
             let read = "The next sheet read failed.";
             on_run(shell, |run| {
                 let who = index_in(run, PLAYER);
                 run.sync_editor(who).unwrap().simulate_read_error(read);
             });
             assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
+            shell.click(crate::design::outcome::DISMISS_NAME);
+            assert_eq!(
+                shell.read_run(|run| run.page.panel()),
+                Panel::Log,
+                "Dismiss leaves Log open"
+            );
             size
         },
     );
@@ -1733,6 +1857,12 @@ fn run_conditions_layout() {
             );
         },
         |shell| {
+            if shell.size().width == px(1920.) {
+                assert!(
+                    shell.has_target("Wreathed in the cinders…"),
+                    "desktop keeps the second effect"
+                );
+            }
             let first = shell.expect_unclipped("Blinded");
             let second = shell.expect_unclipped("Charmed");
             assert!(first.right() <= second.left());
@@ -1747,7 +1877,22 @@ fn run_conditions_layout() {
             let id = shell
                 .read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
             let height = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size.height);
-            (shell.expect_unclipped(EDGE_TARGET).size.width, height)
+            let width = shell.expect_unclipped(EDGE_TARGET).size.width;
+            shell.click_through(&["id:run-dock-conditions", ATTACKER]);
+            shell.click_starting("Bite");
+            let size = shell.size();
+            shell.capture(&format!(
+                "run-conditions__aiming-with-effects__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            if size.width == px(1920.) {
+                assert!(
+                    shell.has_target("Wreathed in the cinders…"),
+                    "aiming keeps the second effect"
+                );
+            }
+            (width, height)
         },
     );
     assert!(views.desktop.0 > views.compact.0 && views.full_4k.0 >= views.desktop.0);
@@ -2266,6 +2411,94 @@ fn run_overrides() {
             .any(|p| p.name == "Rival Captain")
     }));
     shell.capture("run-overrides__04-setup-with-a-changed-row__1200x800");
+
+    let mut shell = Shell::small("run-overrides", Seed::Groups);
+    open_saved(&mut shell, RUN_ARENA);
+    let captain = "Rival Captain";
+    let changes = kit::probe::unique_name(|name| {
+        name.ends_with("\u{a0}changes") || name.ends_with("\u{a0}more")
+    })
+    .expect("a narrow row folds the captain’s bonuses");
+    let hp = |shell: &mut Shell| {
+        shell.read_run(|run| {
+            [HERO, PLAYER, captain].map(|name| {
+                let p = &run.state().participants[index_in(run, name)];
+                p.hp().unwrap() + p.temporary_hp
+            })
+        })
+    };
+    let [a, b, c] = hp(&mut shell);
+    shell.click(HERO);
+    shell.press("ctrl-down space ctrl-up h 9");
+    shell.click(&changes);
+    assert!(
+        shell.shows_text("Attack bonus: "),
+        "the captain’s changes are readable"
+    );
+    shell.capture("run-overrides__05-inspect__960x640");
+    shell.click("Close Correct");
+    for action in ["Correct", "Tag"] {
+        shell.right_click(captain);
+        shell.click(Query::menu(action));
+        shell.click("Close Correct");
+    }
+    shell.press("enter");
+    assert_eq!(
+        hp(&mut shell),
+        [a - 4, b - 9, c],
+        "inspection keeps the original split"
+    );
+    shell.click(captain);
+    shell.press("ctrl-2");
+    shell.click(HERO);
+    shell.click("Roll damage");
+    let pending = |shell: &mut Shell| {
+        shell.read_run(|run| (run.save_caster(), run.targets(), run.amount().to_owned()))
+    };
+    let before = pending(&mut shell);
+    shell.click(&changes);
+    shell.press("escape");
+    assert_eq!(
+        pending(&mut shell),
+        before,
+        "inspection keeps the armed save"
+    );
+
+    let views = crate::gui::harness::layout(
+        "run-interrupted",
+        Seed::Groups,
+        |shell| {
+            open_saved(shell, RUN_ARENA);
+            shell.click(captain);
+            shell.press("ctrl-2");
+            shell.click(PLAYER);
+            shell.click("Roll damage");
+            on_run(shell, |run| {
+                run.simulate_sync_conflict(HERO);
+                run.review_conflict(None);
+            });
+            if shell.size().width == px(960.) {
+                assert!(
+                    shell.has_target("Connect"),
+                    "a compact sync action fits beside the conflict"
+                );
+            }
+            shell.capture_layout("run-interrupted-review");
+            on_run(shell, |run| {
+                run.inspect_record(
+                    index_in(run, captain),
+                    crate::encounter_run::RowFocus::Changes,
+                );
+            });
+        },
+        |shell| shell.expect_unclipped("id:run-resume-action").size.width,
+    );
+    assert!(
+        views.compact > views.minimum
+            && views.desktop >= views.compact
+            && views.full_4k >= views.desktop,
+        "Resume uses the available card width"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2534,6 +2767,16 @@ fn run_lookup() {
     shell.expect_no_target("Dice", "the compact dock leaves room for targets");
     let caster = index(&mut shell, CASTER);
     shell.capture("run-lookup__02-reading-spell-beside-run__960x640");
+    let first = shell.expect_unclipped(TARGET);
+    assert_eq!(
+        first.top(),
+        shell.read(|root| root.pages.run.roster_scroll.bounds().top()),
+        "the first visible row starts with its name"
+    );
+    assert!(
+        shell.shows_text("2 above"),
+        "count both hidden participants above the selection"
+    );
     shell.click("+1 action");
     let item = shell.expect_unclipped("Cinder Dart +3");
     let edge = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
@@ -3185,6 +3428,34 @@ fn run_restart() {
         (Page::Sessions, Page::Sessions),
         "row and strip keep the original return page across a restart"
     );
+
+    // A session change while paused cannot move an unfinished effect to the active actor.
+    open_saved(&mut resumed, RUN);
+    resumed.click(CASTER);
+    resumed.type_in("Effect: words for this row", "Warded");
+    resumed.click("Pause fight");
+    resumed.show_page(Page::Sessions);
+    crate::gui::pages::sessions::tests::new_session(&mut resumed, "Harbor");
+    resumed.click("Play session");
+    open_saved(&mut resumed, RUN);
+    // The harness holds the clock still. Let the new editor claim the draft.
+    resumed.advance_clock(std::time::Duration::from_secs(2));
+    resumed.settle();
+    resumed.read_run(|run| {
+        let owner = &run.state().participants[index_in(run, CASTER)];
+        assert_eq!(
+            run.effect_fields
+                .get(&owner.key)
+                .map(|field| field.words.as_str()),
+            Some("Warded"),
+            "the pending effect returns to its author’s row after a session switch"
+        );
+        assert_eq!(
+            Some(run.key_row()),
+            run.current(),
+            "resume selects the saved turn"
+        );
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3419,12 +3690,51 @@ fn run_folder_defect() {
     // not, so the warning says its count apart from the unfinished runs'.
     let campaign = shell.campaign();
     let folder = shell.read_app(|app| app.encounters.run_directory(&campaign).unwrap());
+    // 2,001 files sharing one folder. Of these, one is this campaign’s,
+    // one cannot be read and the others belong to another campaign.
+    let path = shell.read_app(|app| {
+        app.encounters
+            .saved_runs()
+            .iter()
+            .next()
+            .unwrap()
+            .path
+            .clone()
+    });
+    let mut foreign = splat_campaign::encounter_run::read_saved(&path, campaign.id).unwrap();
+    foreign.campaign = uuid::Uuid::new_v4();
+    foreign.undo = None;
+    let bytes = serde_json::to_vec(&foreign).unwrap();
+    for n in 0..1999 {
+        splat_campaign::file_batch::outside::write(
+            folder.join(format!("Foreign {n}.json")),
+            &bytes,
+        )
+        .unwrap();
+    }
     splat_campaign::file_batch::outside::write(folder.join("Broken run.json"), "{ not a run")
         .expect("a file that does not read");
     let id = campaign.id;
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
-    shell.type_text("Elsewhere");
+    let start = crate::encounter_run::folder_work();
+    shell.type_text("E");
+    shell.settle();
+    let before = crate::encounter_run::folder_work();
+    assert_eq!(
+        [before[0] - start[0], before[1] - start[1]],
+        [1, 2001],
+        "one source pass at 2001 files"
+    );
+    for letter in "lsewhere".chars() {
+        shell.type_text(&letter.to_string());
+        shell.settle();
+    }
+    assert_eq!(
+        crate::encounter_run::folder_work(),
+        before,
+        "typing the destination does not scan the source"
+    );
     assert_eq!(
         shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).map(str::to_owned)),
         Some("Elsewhere".to_owned())
@@ -3453,6 +3763,10 @@ fn run_folder_defect() {
         ),
         "the unknown count is said apart: {warning}"
     );
+    assert!(
+        warning.contains("1 saved run in"),
+        "only verified saves count: {warning}"
+    );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
     // A frame with no change reads no folder and opens no run for the warning.
     shell.settle();
@@ -3462,6 +3776,34 @@ fn run_folder_defect() {
         crate::encounters::runs_left_reads() - reads,
         0,
         "an unchanged frame does not read the runs the change leaves"
+    );
+}
+
+#[test]
+fn run_folder_choices_layout() {
+    let fields = crate::gui::harness::layout(
+        "run-folder-choices",
+        Seed::Campaign,
+        |shell| {
+            shell.show_page(Page::Campaign);
+            shell.click("Link and folder");
+            shell.poll_until(200, |shell| {
+                shell.read_app(|app| app.encounters.run_form().is_some())
+            });
+            shell.update_app(|app| app.encounters.set_folder(CombatFolder::Runs, "Elsewhere"));
+            shell.scroll_into_view("Save without moving");
+        },
+        |shell| {
+            shell.expect_unclipped("Move runs and save");
+            shell.expect_unclipped("Save without moving");
+            shell
+                .expect_bounds("Save run folder", "the disabled commit stays in place")
+                .top()
+        },
+    );
+    assert!(
+        fields.desktop < fields.narrow,
+        "more width brings both columns into view"
     );
 }
 
@@ -3655,8 +3997,26 @@ fn linked_spell_layout() {
             let log = shell.read_run(Run::log_len);
             shell.click_through(&["id:run-sheet-pages-Spells", "Ash Veil"]);
             assert_eq!(shell.read_run(Run::log_len), log, "reading does not roll");
+            if shell.size().height == px(640.) {
+                shell.expect_unclipped("id:run-sheet-pages-Spells");
+            }
         },
-        cantrip_layout,
+        |shell| {
+            let layout = cantrip_layout(shell);
+            if shell.size().height == px(640.) {
+                let tabs = "id:run-sheet-pages-Spells";
+                assert!(
+                    (0..8).any(|_| {
+                        shell.press("shift-tab");
+                        kit::probe::focused()
+                            .is_some_and(|(focus, _)| Some(focus) == shell.bounds(tabs))
+                    }),
+                    "Shift-Tab returns to Spells"
+                );
+                shell.expect_unclipped(tabs);
+            }
+            layout
+        },
     );
     assert!(
         views.narrow.height > views.desktop.height,
@@ -4006,6 +4366,10 @@ fn live_spellbook() {
         shell.click(Query::under("run-reader", "Fireball").role(gpui::Role::Button));
         shell.expect_unclipped("Spend Fireball · 1 of 1 left");
         shell.expect_unclipped("Choose targets for Fireball");
+        assert!(
+            shell.shows_text("Save: half on a success"),
+            "Fireball gives its save rule"
+        );
         capture(&mut shell, "11-fireball");
         if w == 1200 {
             // The claw’s secondary save can be targeted without rolling the attack.
@@ -4048,6 +4412,10 @@ fn live_spellbook() {
         for name in [attack, "1d10", save, "3d6"] {
             shell.expect_unclipped(name);
         }
+        assert!(
+            shell.shows_text("Hit or miss: no damage on a success"),
+            "Ice Knife gives the explosion rule"
+        );
         capture(&mut shell, "12-ice-knife");
         if w == 1200 {
             let mut cast = None;
@@ -4072,6 +4440,16 @@ fn live_spellbook() {
                 }
                 shell.click(TARGET);
                 assert!(shell.read_run(Run::log_len) > log);
+                if action == attack {
+                    shell.replace_in("Amount", "9");
+                } else {
+                    shell.right_click(TARGET);
+                    shell.click(Query::menu("Save failed"));
+                    assert!(
+                        shell.read_run(|run| run.amount().is_empty()),
+                        "the failed save cannot spend the hit"
+                    );
+                }
             }
             shell.click("Roll damage");
             assert!(shell.read_run(|run| run.armed().unwrap().damage.is_some()));

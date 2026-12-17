@@ -506,6 +506,14 @@ fn search_open_and_back() {
         npc,
         "Clear keeps the unsaved NPC"
     );
+    shell.replace_in(crate::lookup::SEARCH_NAME, "???");
+    shell.click("id:lookup-new-1");
+    shell.click("Clear");
+    shell.update_app(|app| app.lookup.show_card());
+    assert!(
+        shell.read_app(|app| app.lookup.create_error().is_none()),
+        "the location refusal belongs to its search"
+    );
     // A new location made while the NPC is held keeps it: only Save, Discard or a new roll
     // ends it.
     shell.click(crate::lookup::SEARCH_NAME);
@@ -592,6 +600,39 @@ fn search_open_and_back() {
     shell.click("Try again");
     shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error().is_none()));
+    let undo = crate::gui::kit::npc_card::UNDO_REROLL;
+    // Help takes the first card to World. A second card stays in Lookup.
+    shell.update_app(|app| app.lookup.show_card());
+    shell.click("Reroll look");
+    shell.click(crate::lookup::USE_OWN_NAMES);
+    shell.click(undo);
+    let world_card = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.world_page
+                .card(&app.lookup.index().unwrap())
+                .unwrap()
+                .npc
+        })
+    };
+    assert_eq!(
+        world_card(&mut shell),
+        after,
+        "names help keeps the previous Look"
+    );
+    shell.press("ctrl-k");
+    shell.click("Generate NPC");
+    shell.replace_in(Query::under("lookup-panel", "NPC look"), "Silver whistle");
+    let second = held(&mut shell);
+    shell.click(Query::under("lookup-panel", "Reroll look"));
+    shell.click(crate::lookup::USE_OWN_NAMES);
+    assert_eq!(
+        world_card(&mut shell),
+        after,
+        "help leaves the World NPC alone"
+    );
+    shell.press("ctrl-k");
+    shell.click(Query::under("lookup-panel", undo));
+    assert_eq!(held(&mut shell), second, "help returns Lookup's full card");
     // Visiting Trackers keeps the Discard's Undo.
     let discard = |shell: &mut Shell| {
         shell.update_app(|app| app.lookup.show_card());
@@ -705,10 +746,15 @@ fn escape_in_the_field_closes() {
     shell.type_text("a");
     let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
     let before = measured(&mut shell);
+    let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
     shell.click("id:lookup-show-all");
     let rows = shell.read_app(|app| app.lookup.result_count());
     assert!(rows > 512, "Show all lists many rows: {rows}");
     let once = measured(&mut shell);
+    assert!(
+        crate::gui::kit::key_list::ROWS_INDEXED.get() - indexed < 200,
+        "Show all builds only visible keys"
+    );
     // A row is made, and its detail fitted, only when it comes into view.
     assert!(
         once - before < 200,
@@ -798,8 +844,25 @@ fn escape_in_the_field_closes() {
     shell.press("ctrl-k ctrl-a");
     shell.type_text("Watchfire");
     let count = shell.read_app(|app| app.lookup.match_count());
+    let preview = shell.read_app(|app| app.lookup.showing());
+    shell.right_click("id:lookup-result-1");
+    shell.click(Query::menu("Copy link"));
+    shell.expect_copied_on("id:lookup-result-1");
+    assert_eq!(
+        shell.read_app(|app| app.lookup.showing()),
+        preview,
+        "copy leaves the first event open"
+    );
+    let from_menu = shell.clipboard_text();
+    shell.click(crate::lookup::SEARCH_NAME);
     shell.press("down shift-f10");
     shell.click(Query::menu("Copy link"));
+    shell.expect_copied_on("id:lookup-result-1");
+    assert_eq!(
+        shell.clipboard_text(),
+        from_menu,
+        "both keys and pointer copy the second event"
+    );
     let event_link = |shell: &mut Shell| {
         shell.read_app(|app| {
             let crate::lookup::panel_view::Showing::Written(at) = app.lookup.showing() else {
@@ -904,14 +967,18 @@ fn lookup_reader_layout() {
                 let one = entries.next().expect("first package entry");
                 let two = entries.next().expect("second package entry");
                 (
-                    vec![one.entry.id, two.entry.id],
+                    vec![
+                        crate::lookup::NoteFile::of(&one.entry),
+                        crate::lookup::NoteFile::of(&two.entry),
+                    ],
                     format!("{} · {}", two.owner, two.entry.path),
                 )
             });
-            let chosen = ids[1];
-            let source = ids[0];
+            let chosen = ids[1].id();
+            let source = ids[0].id();
             let several = crate::lookup::card::Destination::Several {
-                ids,
+                files: ids,
+                heading: Some("Lair".into()),
                 words: "Dragon#Lair|The den".into(),
             };
             shell.update_and_notify(|root| root.app.lookup.open_id(source));
@@ -971,8 +1038,7 @@ fn lookup_reader_layout() {
     );
 }
 
-/// Growing the window gives the generated description more space. The actions
-/// stay at the bottom even with an unusually long name and file path.
+/// A short card ends beside its actions. The details scroll when space runs out.
 #[test]
 fn lookup_card_layout() {
     let views = crate::gui::harness::layout(
@@ -1005,18 +1071,55 @@ fn lookup_card_layout() {
             shell.click("Clear entry");
             shell.click("Generate NPC");
             shell.update_and_notify(|root| {
-                root.app.lookup.set_generated_name(&"Quillback ".repeat(14))
+                root.app.lookup.set_generated_name(&"Quillback ".repeat(14));
+                for part in 0..3 {
+                    root.app.lookup.set_generated_attribute(
+                        part,
+                        &"The ferryman wears brass spectacles. ".repeat(6),
+                    );
+                }
             });
+            shell.click("Reroll look");
+            shell.expect_unclipped(crate::gui::kit::npc_card::UNDO_REROLL);
         },
         |shell| {
             shell.expect_unclipped("Reroll all");
             shell.expect_unclipped("Discard");
-            shell.expect_unclipped("Save NPC").top()
-                - shell.expect_unclipped(crate::lookup::SEARCH_NAME).bottom()
+            let save = shell.expect_unclipped("Save NPC");
+            let want = shell.expect_bounds("NPC want", "the last detail");
+            assert!(
+                save.top() - want.bottom() < crate::gui::theme::L * 6.,
+                "keep the save path close to Want"
+            );
+            let height = save.top() - shell.expect_unclipped(crate::lookup::SEARCH_NAME).bottom();
+            let path =
+                "People and customs in the ferry districts and the highlands of the north.md";
+            let file = shell.campaign().path.join(path);
+            std::fs::write(file, "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Ferryman |\n\n<!-- splat:rolls key=npc-want dice=1d6 -->\n\n| d6 | Want |\n|---|---|\n| 1 | Tally |\n").unwrap();
+            shell.reload_index(None);
+            shell.click("Reroll all");
+            let open = format!("Open {path}");
+            shell.scroll_into_view(&open);
+            shell.expect_unclipped(&open);
+            shell.expect_unclipped("Save NPC");
+            shell.expect_unclipped(crate::gui::kit::npc_card::UNDO_REROLL);
+            let size = shell.size();
+            shell.capture(&format!(
+                "lookup-card__sources__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            height
         },
     );
-    assert!(views.narrow > views.minimum && views.desktop > views.compact);
-    assert!(views.tall > views.desktop && views.full_4k >= views.tall);
+    assert!(
+        views.narrow > views.minimum,
+        "height reveals more details until the card fits"
+    );
+    assert!(
+        views.full_4k <= views.desktop + crate::gui::theme::L,
+        "spare space stays after the card"
+    );
 }
 
 /// Nothing found says so, and offers New NPC for the typed name.
@@ -1082,6 +1185,33 @@ fn nothing_found_offers_new_entries() {
     shell.replace_in(crate::lookup::SEARCH_NAME, "Twilight Guild");
     shell.type_in("Place for new note", "Qorvax Pier");
     shell.press("enter");
+    let pier = shell.campaign().path.join("Locations/Qorvax Pier.md");
+    let words = std::fs::read(&pier).unwrap();
+    std::fs::remove_file(&pier).unwrap();
+    shell.reload_index(None);
+    assert!(
+        shell.shows_text("Qorvax Pier · Unavailable"),
+        "a named creation keeps its missing place"
+    );
+    shell.click("id:lookup-new-1");
+    assert!(
+        shell.read_app(|app| app.lookup.create_error().is_some()),
+        "a missing parent blocks the named creation"
+    );
+    std::fs::write(pier, words).unwrap();
+    shell.reload_index(None);
+    shell.type_in("Place for new note", "Qorvax Pier");
+    shell.press("enter");
+    assert!(
+        shell.read_app(|app| app.lookup.create_error().is_none()),
+        "a replacement ends the named refusal"
+    );
+    shell.click("Create by type");
+    assert!(
+        shell.has_text(|words| words.contains("No type or place")),
+        "Plain note explains the omission"
+    );
+    shell.press("escape");
     shell.choose_menu("Create by type", "Create organization");
     let guild = shell
         .campaign()
@@ -1181,6 +1311,27 @@ fn nothing_found_offers_new_entries() {
     shell.click_through(&["Clear", "Generate NPC"]);
     shell.type_in("Place for new note", "Moor");
     shell.press("enter");
+    let location = campaign.path.join("Places/Moor.md");
+    let data = std::fs::read(&location).unwrap();
+    std::fs::remove_file(&location).unwrap();
+    shell.reload_index(None);
+    shell.capture("lookup-new__04-unavailable__960x1080");
+    assert!(
+        shell.has_text(|text| text.contains("Moor") && text.contains("Unavailable")),
+        "the unverified place remains named"
+    );
+    shell.click("Save NPC");
+    shell.click("Place for new note");
+    shell.capture("lookup-new__05-clear-place__960x1080");
+    shell.click("Clear place");
+    assert!(
+        shell.read_app(|app| app.lookup.create_error().is_none()),
+        "clearing the place clears the refusal"
+    );
+    std::fs::write(&location, data).unwrap();
+    shell.reload_index(None);
+    shell.type_in("Place for new note", "Moor");
+    shell.press("enter");
     shell.replace_in("NPC name", "Moor Warden");
     shell.replace_in("NPC want", "A boat of my own");
     shell.press("ctrl-s");
@@ -1259,6 +1410,68 @@ fn nothing_found_offers_new_entries() {
         Some(moor),
         "Undo restores the warden’s place"
     );
+}
+
+/// After a restart a retained parent can be missing in both creation hosts.
+#[test]
+fn a_missing_place_survives_recovery_until_cleared() {
+    const NAME: &str = "lookup-recover-place";
+    let mut shell = Shell::sized(NAME, Seed::Campaign, 960., 640.);
+    shell.show_page(crate::Page::World);
+    world_entry(&mut shell, "Places/Moor.md", "Moor", "location", "");
+    shell.reload_index(None);
+    shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.type_in("Place for new note", "Moor");
+    shell.press("enter");
+    shell.replace_in("NPC name", "The ferryman");
+    shell.show_page(crate::Page::Sessions);
+    shell.press("ctrl-k");
+    shell.click("Generate NPC");
+    shell.click(Query::under("lookup-panel", "Place for new note"));
+    shell.type_text("Moor");
+    shell.press("enter");
+    shell.replace_in(Query::under("lookup-panel", "NPC name"), "The toll keeper");
+    shell.advance_clock(std::time::Duration::from_secs(2));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    std::fs::remove_file(shell.campaign().path.join("Places/Moor.md")).unwrap();
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    shell.show_page(crate::Page::World);
+    shell.reload_index(None);
+    shell.update_and_notify(|root| root.app.world_page.press_show_held());
+    for label in ["World", "Lookup"] {
+        if label == "Lookup" {
+            shell.show_page(crate::Page::Sessions);
+            shell.click("Lookup");
+            shell.update_and_notify(|root| root.app.lookup.show_card());
+        }
+        assert!(
+            shell.has_text(|text| text.contains("Moor") && text.contains("Unavailable")),
+            "{label} names the missing place on recovery"
+        );
+        shell.click("Save NPC");
+        shell.click("Place for new note");
+        shell.capture(&format!("lookup-recover-place__{label}__960x640"));
+        shell.expect_no_target(
+            "Clear place (checked)",
+            "the unavailable place is still set",
+        );
+        if label == "World" {
+            shell.click(Query::child("world-new-place", "clear", "Clear place"));
+        } else {
+            shell.click("Clear place");
+        }
+        shell.click("Save NPC");
+        shell.settle();
+        let held = shell.read_app(|app| {
+            if label == "World" {
+                app.world_page.has_generated()
+            } else {
+                app.lookup.generated().is_some()
+            }
+        });
+        assert!(!held, "{label} saves the recovered card after Clear");
+    }
 }
 
 /// A World entry of `kind` at `path` in the open campaign.
@@ -1603,6 +1816,8 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     std::fs::write(&run_path, b"outside").unwrap();
     shell.click("Initiative");
     shell.press("enter");
+    shell.settle();
+    shell.expect_unclipped("Initiative");
     let refused = shell.page() == crate::Page::World
         && participants(&mut shell) == 0
         && shell.has_text(|words| words.contains("changed on disk"));
@@ -1673,6 +1888,8 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
                     shell.read_window(|window, _| focus.is_focused(window)),
                     "refused NPC Enter keeps initiative focus"
                 );
+                shell.settle();
+                shell.expect_unclipped("Initiative");
                 linked = Some(std::fs::read(&note).unwrap());
                 if choice != "adding Goblin Wave" {
                     shell.capture(&format!("world-add-to-fight__01-refused-in-lookup__{size}"));

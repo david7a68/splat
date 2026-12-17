@@ -74,7 +74,7 @@ pub(super) fn preview(
     let exclude = if key == "in" { id } else { Uuid::nil() };
     form = form.child(kit::world_type::place(
         host.id("world-link-place"),
-        creation.place,
+        kit::world_type::Place::Id(creation.place),
         index,
         place_choices(exclude),
         cx,

@@ -198,7 +198,13 @@ struct Splat {
     /// Where Close fight goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
-    carry_key: Option<(Option<uuid::Uuid>, design::memo::Revision, bool, Page, bool)>,
+    carry_key: Option<(
+        Option<uuid::Uuid>,
+        design::memo::Revision,
+        bool,
+        design::memo::Revision,
+        bool,
+    )>,
     /// New events and runs go to a session dated before today.
     old_session: bool,
     art: art::Loader,
@@ -638,7 +644,7 @@ impl Splat {
             session,
             self.timeline.revision(),
             self.run_fact.is_some(),
-            self.page,
+            self.encounters.saved_runs_revision(),
             directory.is_some(),
         );
         let only_words = self.carry_key.as_ref().is_some_and(|kept| {
@@ -669,17 +675,12 @@ impl Splat {
         let state = timeline::party_state(self.timeline.events(), session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
-            .map(|campaign| {
+            .map(|_| {
                 let mut tonight = party::Tonight::new(state.rest_order, state.rested);
                 for (run, name) in state.fights {
-                    let read = directory
-                        .as_ref()
-                        .ok_or_else(String::new)
-                        .and_then(|directory| encounter_run::find_run(directory, campaign.id, run))
-                        .and_then(|path| encounter_run::party_at_end(&path, campaign.id));
-                    match read {
-                        Ok(values) => tonight.after_fight(run, &name, values),
-                        Err(_) => tonight.missing.push(name),
+                    match self.encounters.saved_party(run) {
+                        Some(values) => tonight.after_fight(run, &name, values.clone()),
+                        None => tonight.missing.push(name),
                     }
                 }
                 tonight
@@ -748,13 +749,12 @@ impl Splat {
             self.lookup.close();
             self.page = Page::World;
         }
-        if let Some(card) = self.lookup.open_world_names.take() {
+        if std::mem::take(&mut self.lookup.open_world_names) {
             // An unsaved NPC on the World page is never replaced. Lookup keeps its own, and the
             // World page's card shows the same help.
             if self.world_page.has_generated() {
-                self.lookup.keep_generated(card);
                 self.world_page.lookup_kept();
-            } else {
+            } else if let Some(card) = self.lookup.take_generated() {
                 self.world_page.show_generated(card);
             }
             self.lookup.close();
@@ -1034,7 +1034,15 @@ impl Splat {
     /// `Add to Timeline` after a tracker act: a second act, a Major event with the act's label
     /// and its line in the session being played, with the Timeline's own `Undo add`.
     fn add_tracker_act_to_timeline(&mut self) {
-        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take() {
+        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take()
+            && let Some(key) = self.trackers.addition_key(&entry)
+            && self
+                .trackers
+                .newest()
+                .first()
+                .is_some_and(|first| first.id == entry)
+            && !self.trackers.additions.contains_key(&key)
+        {
             let event = self
                 .timeline
                 .add(timeline::Kind::Event, self.trackers.played);
@@ -1043,39 +1051,58 @@ impl Splat {
                 added.notes = notes;
             }
             // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
-            self.trackers.added =
-                self.timeline
-                    .record_added(&event)
-                    .map(|ticket| trackers::Added {
+            if let Some(ticket) = self.timeline.record_added(&event) {
+                self.trackers.additions.insert(
+                    key,
+                    trackers::Added {
                         entry,
                         event,
                         title,
                         not_saved: None,
                         ticket,
                         refused: None,
-                        seen: None,
-                    });
+                    },
+                );
+            }
         }
-        if let Some(event) = self.trackers.wants_undo_add.take()
-            && let Some(added) = &self.trackers.added
+        if let Some((entry, event)) = self.trackers.wants_undo_add.take()
+            && let Some(added) = self.trackers.added_for(&entry)
             && added.event == event
         {
             self.timeline.undo_added(&added.ticket);
         }
-        // Read the Timeline's result again only when its events' acts changed.
-        let revision = self.timeline.acts_revision();
-        if let Some(added) = &mut self.trackers.added
-            && added.seen != Some(revision)
-        {
-            added.seen = Some(revision);
-            match self.timeline.added_by(&added.ticket) {
-                Some(refused) => added.refused = refused,
-                None => self.trackers.added = None,
+        if self.trackers.additions.is_empty() {
+            return;
+        }
+        let version = (
+            self.timeline.acts_revision(),
+            self.timeline.changes(),
+            self.timeline.not_saved(),
+        );
+        if self.trackers.additions_seen == Some(version) {
+            return;
+        }
+        self.trackers.additions_seen = Some(version);
+        // Older direct sets can still show their own addition. The Timeline's
+        // index visits each event once even when several lines have an Undo add.
+        let Some(campaign) = self.trackers.campaign_root() else {
+            return;
+        };
+        self.trackers.additions.retain(|(root, _), added| {
+            if *root != campaign {
+                return true;
             }
-        }
-        if let Some(added) = &mut self.trackers.added {
+            let Some(shown) = self
+                .timeline
+                .event_act(&added.event)
+                .filter(|act| act.value().is_added())
+            else {
+                return false;
+            };
+            added.refused = shown.refusal().cloned();
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
+            true
+        });
     }
 
     /// One panel beside the page at a time.
@@ -1113,9 +1140,13 @@ impl Splat {
     }
 
     fn toggle_notes(&mut self) {
-        self.notes_gave_way = false;
+        let waiting = std::mem::take(&mut self.notes_gave_way);
         if self.page != Page::Sessions {
             self.lookup.close();
+            if waiting {
+                self.sessions.notes_come_back();
+                return;
+            }
         }
         self.sessions.toggle_notes(self.page == Page::Sessions);
     }
@@ -1507,6 +1538,7 @@ impl Splat {
             }
             let asked = self.sessions.wants_fight.is_some()
                 || self.sessions.wants_saved_run.is_some()
+                || self.sessions.wants_resume.is_some()
                 || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
@@ -1515,8 +1547,19 @@ impl Splat {
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
             }
-            if let Some(path) = self.sessions.wants_continue.take() {
-                self.encounters.continue_saved_run(&path, campaign);
+            if let Some(target) = self.sessions.wants_resume.take() {
+                self.encounters.list_act(
+                    encounters::ListAction::Resume(target),
+                    campaign,
+                    &self.campaigns,
+                );
+            }
+            if let Some(target) = self.sessions.wants_continue.take() {
+                self.encounters.list_act(
+                    encounters::ListAction::ContinueFight(target),
+                    campaign,
+                    &self.campaigns,
+                );
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
@@ -1700,19 +1743,30 @@ impl Splat {
                 }
                 self.page = Page::Sessions;
             }
-            Some((lookup::WrittenIn::Event(id), _)) => {
-                self.timeline_page.reveal(&id, &self.timeline);
+            Some((lookup::WrittenIn::Event(id), excerpt)) => {
+                self.timeline_page.open_written(
+                    &id,
+                    &self.timeline,
+                    self.lookup.query(),
+                    excerpt.as_ref(),
+                );
                 self.page = Page::Timeline;
             }
             None => {}
         }
-        if let Some((entry, file)) = self.lookup.open_in_library.take() {
+        if let Some(lookup::panel_view::OpenEntry {
+            entry,
+            file,
+            passage,
+            find,
+        }) = self.lookup.open_in_library.take()
+        {
             // Lookup offers this for typed World notes and plain ones alike.
             if (entry.kind == "world" || entry.kind == world::NOTE_KIND)
                 && let Some(campaign) = self.campaigns.active_campaign()
             {
                 self.world_page.reveal(campaign.id, entry.id);
-                if let Some(target) = self.lookup.passage_for(entry.id) {
+                if let Some(target) = passage {
                     self.world_page.open_passage(entry.id, Some(target));
                 }
                 self.lookup.close();
@@ -1720,7 +1774,7 @@ impl Splat {
             } else if !self.library.dirty() {
                 self.page = Page::Library;
                 self.library
-                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id());
+                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id(), find);
                 self.lookup.close();
             }
         }
@@ -1734,6 +1788,9 @@ impl Splat {
     pub fn check_files(&mut self) {
         self.lookup.check_files();
         self.sessions.check_files();
+        if let Some(campaign) = self.campaigns.active_campaign() {
+            self.encounters.read_runs_again(&campaign);
+        }
         self.party.by_hand.reload();
     }
 

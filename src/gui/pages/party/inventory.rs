@@ -449,7 +449,18 @@ pub(super) fn pane(
                 cx,
             )
         };
-        pane = pane.child(div().flex_1().min_h_0().child(list));
+        let inv = &root.app.party.reader.inventory;
+        let mut rows = div().flex_1().min_h_0();
+        if !adding && inv.adjustment().is_some() {
+            // Only the edited row can grow to show an invalid count.
+            let extra = if inv.rejected_count().is_some() {
+                Density::Read.row()
+            } else {
+                Pixels::ZERO
+            };
+            rows = rows.max_h(kit::KeyList::height_for_rows(MIN_TARGET, lines) + extra);
+        }
+        pane = pane.child(rows.child(list));
     }
     // The stepper stays in its row. Its question stays in view even when a
     // filter, a closed bag or a scroll hides that row.
@@ -869,7 +880,6 @@ fn confirm_count(
         .px(S)
         .py(XS)
         .gap(S)
-        .justify_between()
         .child(kit::secondary_text(if rejected {
             format!("{} in {place} · Correct the count first.", item.name)
         } else {
@@ -877,6 +887,7 @@ fn confirm_count(
         }))
         .child(kit::button::inline_form_actions(cancel, action));
     kit::v_flex()
+        .flex_none()
         .child(kit::rule())
         .when(!rejected, |column| column.child(kit::help(WARNING)))
         .child(controls)

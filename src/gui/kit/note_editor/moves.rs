@@ -173,6 +173,17 @@ enum Tracked {
 }
 
 impl Tracked {
+    /// From the press until its release has been resolved on the painted rows.
+    fn selecting(&self) -> bool {
+        match self.now() {
+            Pointer::Idle | Pointer::Released { .. } => false,
+            Pointer::Pressed(_)
+            | Pointer::Waiting { .. }
+            | Pointer::Dragging { .. }
+            | Pointer::Releasing { .. } => true,
+        }
+    }
+
     fn now(&self) -> Pointer {
         match self {
             Self::Idle => Pointer::Idle,
@@ -718,12 +729,8 @@ impl NoteState {
         self.pointer(Step::Key, window, cx);
         // Opening or hiding previews can change the height above the caret.
         // Keep its place only if the DM has not scrolled it out of view.
-        let column = self.scroll.bounds();
-        if let Some(caret) = self.caret_line(cx)
-            && caret.bottom() > column.top()
-            && caret.top() < column.bottom()
-        {
-            self.note.keep_at(caret.top() - column.top());
+        if let Some(caret) = self.visible_caret(cx) {
+            self.note.keep_at(caret.top() - self.scroll.bounds().top());
         }
         self.note.program(window, cx, NoteModel::toggle_source);
         self.source_changed(window, cx);
@@ -969,23 +976,9 @@ impl NoteState {
                 false
             }
             Input::Focus => {
-                let at_rest = self.note.read().seat().is_none();
-                match self.pointer.now() {
-                    // A press on a note at rest gave the frame the keyboard: its release opens
-                    // the note, where it lands.
-                    Pointer::Pressed(_)
-                    | Pointer::Waiting { .. }
-                    | Pointer::Dragging { .. }
-                    | Pointer::Releasing { .. }
-                        if at_rest => {}
-                    Pointer::Idle
-                    | Pointer::Pressed(_)
-                    | Pointer::Waiting { .. }
-                    | Pointer::Dragging { .. }
-                    | Pointer::Releasing { .. }
-                    | Pointer::Released { .. } => {
-                        self.open_with_keyboard(window, cx);
-                    }
+                // A press that focused the frame opens the resting note on release.
+                if self.note.read().seat().is_some() || !self.pointer.selecting() {
+                    self.open_with_keyboard(window, cx);
                 }
                 false
             }
@@ -2989,6 +2982,17 @@ impl NoteState {
         }
     }
 
+    pub(super) fn visible_caret(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        // A resize between press and release must leave the rows under the pointer.
+        // The model starts holding only once the pointer has moved far enough.
+        if self.pointer.selecting() {
+            return None;
+        }
+        let column = self.scroll.bounds();
+        self.caret_line(cx)
+            .filter(|caret| caret.bottom() > column.top() && caret.top() < column.bottom())
+    }
+
     fn caret_line(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
         let head = self.note.read().display()?.selection.head.get();
         self.note.input().read(cx).range_to_bounds(&(head..head))
@@ -3007,12 +3011,10 @@ impl NoteState {
         let column = self.scroll.bounds();
         let offset = self.scroll.offset();
         let (top, bottom) = (caret.top() - line, caret.bottom() + line);
-        let y = match self.note.reveal() {
-            Some(Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
-            Some(Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
-            Some(Reveal::Nearest) if bottom > column.bottom() => {
-                offset.y - (bottom - column.bottom())
-            }
+        let y = match self.note.reveal().unwrap_or(Reveal::Nearest) {
+            Reveal::Keep(at) => offset.y + (column.top() + at - caret.top()),
+            Reveal::Nearest if top < column.top() => offset.y + (column.top() - top),
+            Reveal::Nearest if bottom > column.bottom() => offset.y - (bottom - column.bottom()),
             _ => return false,
         };
         let y = y.clamp(-self.scroll.max_offset().y, px(0.0));
@@ -3866,6 +3868,10 @@ impl NoteHandle {
         self.0.read(cx).read()
     }
 
+    pub(crate) fn search(&self, cx: &App) -> crate::gui::kit::FindHandle {
+        self.0.read(cx).search.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
         self.0.read(cx).fold_owner()
@@ -3944,11 +3950,6 @@ impl NoteHandle {
     /// The caret, as a byte of the words shown (0 at rest).
     pub fn caret(&self, cx: &App) -> usize {
         self.read(cx).caret()
-    }
-
-    /// Keep the insertion point in sight when a new pane takes part of the editor's height.
-    pub(crate) fn reveal_caret(&self, cx: &mut App) {
-        self.0.update(cx, |state, cx| state.note.reveal_caret(cx));
     }
 
     /// Toggle Markdown in this view only.

@@ -166,7 +166,7 @@ impl DndBeyond {
     }
 
     /// A list as a refresh would bring it: `(id, name)` per remote campaign (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn listed_for_test(list: &[(&str, &str)]) -> Self {
         Self {
             account: (0, true),
@@ -182,6 +182,13 @@ impl DndBeyond {
             loaded: true,
             ..Default::default()
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reply_for_test(&mut self, list: &[(&str, &str)]) {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(Self::listed_for_test(list).campaigns)).unwrap();
+        self.pending = Some(rx);
     }
 
     /// A list is on its way, so what is on screen is due to change.
@@ -267,6 +274,9 @@ impl DndBeyond {
                     self.error = Some("The campaign request stopped. Try refreshing.".into());
                 }
             }
+        }
+        if !local.import_available(self) {
+            local.pause_import();
         }
     }
 

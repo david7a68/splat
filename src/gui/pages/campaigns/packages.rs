@@ -332,7 +332,7 @@ fn repairs(
         let toggle_path = row.path.clone();
         column = column.child(
             div().pb(S).child(
-                Message::new(Tone::Error, row.words).actions_under().action(
+                Message::new(row.tone, row.words).actions_under().action(
                     Button::secondary(
                         ("content-repair-toggle", at),
                         if row.state.is_some() {
@@ -657,18 +657,6 @@ fn issues(
         }
         message.into_any_element()
     };
-    if !issues.shown {
-        if issues.flags.is_empty() {
-            return None;
-        }
-        let flags: Vec<AnyElement> = issues
-            .flags
-            .into_iter()
-            .enumerate()
-            .map(|(at, f)| flag(f, at, cx))
-            .collect();
-        return Some(kit::v_flex().gap(XS).children(flags).into_any_element());
-    }
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.needed_shown();
@@ -906,6 +894,16 @@ fn lists(
             cx,
         )
     };
+    // Keep both entry menus inside their column. Long paths can wrap above
+    // the row over the diagnostics when there is little space below it.
+    let right = kit::KeyList::menu_room(
+        div()
+            .relative()
+            .size_full()
+            .child(kit::layer::body_height_start(M))
+            .child(right)
+            .child(kit::layer::room_end()),
+    );
     kit::flex_row()
         .key_context(super::super::save::scope(SaveTarget::Selections))
         .w_full()
@@ -1241,6 +1239,7 @@ fn package_column(
                     root.pages.campaigns.entries.focus(window, cx);
                     cx.notify();
                 }));
+            let required = row.needed.is_some();
             let detail = match row.needed {
                 Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
                 Some(needed) => needed,
@@ -1262,6 +1261,11 @@ fn package_column(
                             .child(
                                 kit::text::one_line(Type::Body, c.text, row.name.clone())
                                     .min_w_0()
+                                    // A long list of users must leave the entry identifiable.
+                                    .when(required, |title| {
+                                        let share = if show_source { 0.4 } else { 0.6 };
+                                        title.flex_shrink_0().max_w(gpui::relative(share))
+                                    })
                                     .id(id("content-entry-title", entry))
                                     .with_tooltip(row.name),
                             )
@@ -1275,8 +1279,8 @@ fn package_column(
                                 let source =
                                     kit::text::path_line(Type::Small, c.muted, row.path.clone())
                                         .ml_auto()
-                                        .w(width / 3.0)
-                                        .min_w_0()
+                                        .min_w(width / 3.0)
+                                        .max_w(width * 0.6)
                                         .id(id("content-entry-file", entry))
                                         .with_tooltip(row.path);
                                 kit::target(source, format!("id:content-entry-file-{entry}"))

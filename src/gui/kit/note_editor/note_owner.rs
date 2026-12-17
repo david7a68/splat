@@ -112,7 +112,7 @@ pub(super) struct Note {
     /// The text the decorations and section rules were made from.
     styled: SharedString,
     pub(super) skip_spelling: Vec<Range<usize>>,
-    pub(super) links: Vec<Range<usize>>,
+    pub(super) links: Vec<(Range<usize>, crate::markdown_view::LinkTarget)>,
     /// The face the text area wraps this prose in, from the same styles as its decorations.
     pub(super) prose: Type,
     /// Where each section heading of the seat's text ends.
@@ -680,8 +680,8 @@ impl Note {
         if source.contains(['[', '<']) {
             self.links.extend(
                 crate::gui::kit::markdown_source::link_ranges(source)
-                    .filter(|range| range.start >= start)
-                    .map(|range| range.start - start..range.end - start),
+                    .filter(|(range, _)| range.start >= start)
+                    .map(|(range, target)| (range.start - start..range.end - start, target)),
             );
         }
         if let Some(map) = self.model.projection() {
@@ -693,7 +693,7 @@ impl Note {
                 .decorations
                 .retain_mut(|decoration| project(&mut decoration.range));
             style.skip_spelling.retain_mut(project);
-            self.links.retain_mut(project);
+            self.links.retain_mut(|(range, _)| project(range));
             for rule in &mut style.rules {
                 *rule = map.shown(*rule);
             }

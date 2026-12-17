@@ -7,7 +7,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{
-    CheckReveal, DetailAct, PlaceHelp, Session, saving_blocked, saving_now, saving_states,
+    DetailAct, DetailReveal, PlaceHelp, Session, saving_blocked, saving_now, saving_states,
 };
 use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
 use gpui::{
@@ -132,8 +132,8 @@ pub(crate) fn render(
             kit::MenuItem::new("Jump to encounter checks").on_click(kit::clicked(
                 cx,
                 move |root| {
-                    root.app.timeline_page.reveal_checks =
-                        Some((owner.clone(), CheckReveal::Table));
+                    root.app.timeline_page.reveal_detail =
+                        Some((owner.clone(), DetailReveal::Table));
                 },
             )),
         );
@@ -493,20 +493,34 @@ fn form(
     let owner = book.of_event(id);
     let from = event.kind;
     let kind = if event.run.is_some() {
+        let continued = event.sessions().nth(1).is_some();
+        let session = if continued {
+            root.app.sessions.timeline_destination()
+        } else {
+            event.own_session()
+        };
+        let name = session.and_then(|id| super::pickers::session_words(root, id));
+        let destination = name
+            .as_deref()
+            .map(crate::timeline::page::short_session)
+            .unwrap_or(if session.is_some() {
+                "Missing session"
+            } else {
+                "No session"
+            });
         kit::field(
             "Linked fight",
+            Some(format!("Rest · {destination}").into()),
             None,
-            None,
-            kit::button::line([
-                kit::Button::quiet(part(id, "rest"), "Add long rest after fight")
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, move |root| {
-                        let app = &mut root.app;
-                        if let Some(id) = app.timeline.rest_after_fight(&owner) {
-                            app.timeline_page.record_added(id, &mut app.timeline);
-                        }
-                    })),
-            ]),
+            kit::button::flush_line([kit::Button::quiet(part(id, "rest"), "Add long rest")
+                .name("Add long rest after fight")
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    let app = &mut root.app;
+                    if let Some(id) = app.timeline.rest_after_fight(&owner, session) {
+                        app.timeline_page.record_added(id, &mut app.timeline);
+                    }
+                }))]),
         )
     } else {
         kit::field(
@@ -538,8 +552,8 @@ fn form(
             .is_some_and(|sources| crate::timeline::checks::offered(event, &sources.tables));
     if event.kind != Kind::Day {
         let focus_length = matches!(
-            root.app.timeline_page.reveal_checks,
-            Some((_, CheckReveal::Length))
+            root.app.timeline_page.reveal_detail,
+            Some((_, DetailReveal::Length))
         );
         let hint = match event.kind {
             Kind::LongRest => "8 hours",

@@ -698,6 +698,10 @@ impl SpellLinks<'_> {
                         roll.name.clone_from(&spell.name);
                     }
                     roll.set_spell(spell.display.clone());
+                    if secondary && let Some(fact) = effect.link.save_fact() {
+                        roll.detail.push_str(&format!(" · {fact}"));
+                        roll.label.push_str(&format!(" · {fact}"));
+                    }
                     rolls.push(action_tile::SpellRoll {
                         view: roll,
                         link: effect.link.clone(),

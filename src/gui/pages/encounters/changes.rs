@@ -40,7 +40,7 @@ fn edit(
 fn close_on_escape(
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
-    super::editor::on_key(cx, |root| root.app.encounters.close_form())
+    kit::on_act(cx, |root| root.app.encounters.close_form())
 }
 
 /// The form, under its row.
@@ -272,49 +272,36 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
                 .edit_changes(&how_of, ChangeEdit::How(label_words, *how, effective));
         })),
     );
-    if row.how == ChangeHow::Set && (row.inherited.is_none() || row.pending.is_some()) {
-        let number_of = of.clone();
-        line = line.child(
-            kit::TextField::new(
-                ElementId::Name(format!("changes-set:{label_words}:{key}").into()),
-                row.pending
-                    .clone()
-                    .unwrap_or_else(|| row.number.to_string()),
-            )
-            .width(NUMBER_WELL)
-            .name(format!("{label_words}: value"))
-            .on_escape(close_on_escape(cx))
-            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                root.app.encounters.edit_changes(
-                    &number_of,
-                    ChangeEdit::SetText(label_words, words.to_owned()),
-                );
-            })),
-        );
-    } else if row.how != ChangeHow::Same {
-        let word = if row.how == ChangeHow::Set {
+    if row.how != ChangeHow::Same {
+        let how = row.how;
+        let word = if how == ChangeHow::Set {
             "value"
         } else {
             "amount"
         };
         let number_of = of.clone();
-        let mut stepper = kit::Stepper::new(
-            ElementId::Name(format!("changes-number:{label_words}:{key}").into()),
+        let stepper = kit::Stepper::new(
+            ElementId::Name(format!("changes-{word}:{label_words}:{key}").into()),
             format!("{label_words}: {word}"),
             row.number,
             row.range.clone(),
         )
         .well(NUMBER_WELL)
-        .on_change(kit::on_edit(cx, move |root, number: &i64| {
-            root.app
-                .encounters
-                .edit_changes(&number_of, ChangeEdit::Number(label_words, *number));
-        }));
-        if row.how == ChangeHow::Add {
-            // Zero changes nothing: an amount's steps go over it (`change_stepper`).
-            stepper = stepper.change();
-        }
-        line = line.child(stepper);
+        .on_escape(close_on_escape(cx))
+        .review(
+            row.pending.as_deref(),
+            kit::on_edit(cx, move |root, value: &Result<i64, String>| {
+                root.app.encounters.edit_changes(
+                    &number_of,
+                    ChangeEdit::Number(label_words, how, value.clone()),
+                );
+            }),
+        );
+        line = line.child(if how == ChangeHow::Add {
+            stepper.change()
+        } else {
+            stepper
+        });
     }
     if row.how == ChangeHow::Same
         && let Some(value) = row.inherited
@@ -461,7 +448,7 @@ fn conditions_block(
                             .other_effects
                             .insert(typing.clone(), words.to_owned());
                     }))
-                    .on_enter(super::editor::on_key(cx, add))
+                    .on_enter(kit::on_act(cx, add))
                     .on_escape(close_on_escape(cx)),
                 ),
             )

@@ -11,6 +11,8 @@ use std::{
 pub(super) struct InlineDraft {
     #[serde(default)]
     pub(super) field: InlineField,
+    #[serde(skip, default = "crate::note_draft::next_revision")]
+    pub(super) revision: u64,
     pub(super) start: String,
     #[serde(default)]
     pub(super) was_unread: bool,
@@ -74,6 +76,7 @@ impl Fields {
             item.entry.id,
             InlineDraft {
                 field,
+                revision: crate::note_draft::next_revision(),
                 words: start.clone(),
                 start,
                 was_unread: field.unread(&item.entry).is_some(),
@@ -197,6 +200,7 @@ impl Fields {
             return false;
         }
         words.clone_into(&mut draft.words);
+        draft.revision = crate::note_draft::next_revision();
         let dirty = draft.dirty();
         let save = if dirty && key.autosaves() {
             Save::Waiting(SaveDeadline::edited(draft.save.deadline(), now))
@@ -231,6 +235,14 @@ impl Reader {
         self.showing
             .and_then(|id| self.inline.drafts.get(&id))
             .is_some_and(|fields| !fields.is_empty())
+    }
+
+    /// Keep the normal field order even if the DM opened them in another order.
+    pub fn open_fields(&self) -> impl Iterator<Item = InlineField> + '_ {
+        InlineField::ALL
+            .iter()
+            .copied()
+            .filter(|&field| self.field_words(field).is_some())
     }
 
     pub fn field_words(&self, field: InlineField) -> Option<&str> {

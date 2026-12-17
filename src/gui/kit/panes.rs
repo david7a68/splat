@@ -53,6 +53,7 @@ pub struct Pane {
     review: Option<super::QuietSection>,
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
+    fit: bool,
     padding: Padding,
     /// The find in the pane's text. A placeholder asks for a bar above the scroll.
     /// Without it, the host swaps its own header for the bar.
@@ -70,6 +71,7 @@ impl Pane {
             review: None,
             footer: Vec::new(),
             scroll: BodyScroll::default(),
+            fit: false,
             padding: Padding::Sides,
             find: None,
             scope: None,
@@ -101,6 +103,12 @@ impl Pane {
     /// scope, its own footer's or one drawn elsewhere for it.
     fn scope(mut self, scope: &super::UndoScope) -> Self {
         self.scope = Some(scope.clone());
+        self
+    }
+
+    /// Use only the height of a short form when another control follows it.
+    pub fn fit(mut self) -> Self {
+        self.fit = true;
         self
     }
 
@@ -216,6 +224,7 @@ impl RenderOnce for Pane {
             crate::gui::theme::SCROLL_BAR_WIDTH
         };
         let fit = !lines.is_empty() && !matches!(self.scroll, BodyScroll::Fixed);
+        let compact = fit || self.fit;
         let handle = match &self.scroll {
             BodyScroll::Fixed => None,
             BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
@@ -236,15 +245,14 @@ impl RenderOnce for Pane {
         let body = match &handle {
             None => body.size_full().into_any_element(),
             Some(handle) if matches!(self.scroll, BodyScroll::Column) => {
-                if fit {
+                if compact {
                     super::scroll::fitting_column_with(body_id, handle, body).into_any_element()
                 } else {
                     super::scroll::scroll_column_with(body_id, handle, body).into_any_element()
                 }
             }
-            Some(handle) => {
-                super::scroll::reading(body_id, handle, body, !fit, window, cx).into_any_element()
-            }
+            Some(handle) => super::scroll::reading(body_id, handle, body, !compact, window, cx)
+                .into_any_element(),
         };
         let (find, bar, reader) = match self.find {
             None => (None, None, None),
@@ -284,7 +292,8 @@ impl RenderOnce for Pane {
         pane.flex()
             .flex_col()
             .relative()
-            .size_full()
+            .w_full()
+            .when(!self.fit, |pane| pane.h_full())
             .min_h_0()
             .when_some(reader, |pane, focus| pane.track_focus(&focus))
             .when_some(find, |pane, find| {
@@ -298,8 +307,8 @@ impl RenderOnce for Pane {
             .child(
                 div()
                     .relative()
-                    .when(fit, |frame| frame.flex().flex_col().flex_shrink(1.))
-                    .when(!fit, |frame| frame.flex_1())
+                    .when(compact, |frame| frame.flex().flex_col().flex_shrink(1.))
+                    .when(!compact, |frame| frame.flex_1())
                     .min_h_0()
                     .child(super::layer::body_room_start(lane, below))
                     .child(body)

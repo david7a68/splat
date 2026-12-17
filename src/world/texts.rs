@@ -341,6 +341,7 @@ impl Written {
             word,
             kind,
             created: Vec::new(),
+            link_refusal: None,
         })
     }
 }
@@ -354,6 +355,7 @@ struct Names {
 #[derive(Default)]
 struct Store {
     draft_editor: splat_content::recovery::Editor,
+    checkpoint: splat_content::recovery::Checkpoint<Vec<TextStamp>>,
     texts: Vec<Text>,
     recent: std::collections::VecDeque<Text>,
     /// A pending rename follows the note's identity in both readers.
@@ -497,6 +499,15 @@ thread_local! {
     pub static STORES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[derive(PartialEq)]
+struct TextStamp {
+    id: Uuid,
+    relative: String,
+    name: String,
+    place: Place,
+    revision: crate::note_draft::BackupRevision,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedText {
     relative: String,
@@ -557,23 +568,39 @@ impl Texts {
                 }
             }
         }
-        let work: BTreeMap<_, _> = store
-            .texts
+        let Store {
+            texts: open,
+            checkpoint,
+            ..
+        } = &mut *store;
+        let dirty = open
             .iter()
-            .filter(|text| text.campaign == campaign.id && text.draft.unsaved())
-            .map(|text| {
-                (
-                    text.id,
-                    SavedText {
-                        relative: text.relative.clone(),
-                        name: text.draft.file.name.clone(),
-                        place: text.place,
-                        backup: text.draft.backup(),
-                    },
-                )
+            .filter(|text| text.campaign == campaign.id && text.draft.unsaved());
+        let key: Vec<_> = dirty
+            .clone()
+            .map(|text| TextStamp {
+                id: text.id,
+                relative: text.relative.clone(),
+                name: text.draft.file.name.clone(),
+                place: text.place,
+                revision: text.draft.backup_revision(),
             })
             .collect();
-        texts.changes(drafts, !work.is_empty(), || work);
+        checkpoint.capture(texts, drafts, (!key.is_empty()).then_some(key), || {
+            dirty
+                .map(|text| {
+                    (
+                        text.id,
+                        SavedText {
+                            relative: text.relative.clone(),
+                            name: text.draft.file.name.clone(),
+                            place: text.place,
+                            backup: text.draft.backup(),
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+        });
     }
 
     #[cfg(test)]
@@ -991,6 +1018,7 @@ impl Texts {
             word,
             kind: super::ChangeKind::Edit,
             created: Vec::new(),
+            link_refusal: None,
         })
     }
 
@@ -1595,6 +1623,15 @@ mod tests {
         texts.edited(campaign.id, id, Place::World, "My draft.");
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         texts.recover(&mut drafts, &campaign);
+        for _ in 0..2 {
+            drafts.finish();
+            texts.recover(&mut drafts, &campaign);
+        }
+        assert_eq!(
+            drafts.encodings(splat_content::recovery::Kind::WORLD_TEXT),
+            1,
+            "idle World prose"
+        );
         let head = "---\ntags: [coast]\n---\n\n# Ash Cove\n\n";
         let outside = format!("{head}From disk.");
         fs::write(&path, &outside).unwrap();

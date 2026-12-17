@@ -27,9 +27,32 @@ pub struct SourceLine {
     start: usize,
     end: usize,
     stamp: u64,
+    original_stamp: u64,
 }
 
 impl SourceLine {
+    /// Session previews rewrite links. Check the unmodified line against the
+    /// current draft before positioning the editable caret.
+    pub fn session_start(self, body: &str, title: &str) -> Option<usize> {
+        let editor = super::edit::editor_body(body, title);
+        lines(body, title, &HashMap::new())
+            .into_iter()
+            .map(|line| line.source)
+            .find(|line| line.number == self.number && line.stamp == self.original_stamp)?
+            .range(editor)
+            .map(|range| body.len() - editor.len() + range.start)
+    }
+
+    /// Re-stamp this excerpt after a single replacement inside its verified range.
+    pub fn replaced(self, body: &str, added: usize, removed: usize) -> Self {
+        let end = self.end - removed + added;
+        Self {
+            end,
+            stamp: crate::lookup::text_hash(&body[self.start..end]),
+            ..self
+        }
+    }
+
     pub fn range(self, body: &str) -> Option<std::ops::Range<usize>> {
         let bytes = self.start..self.end;
         let raw = body.get(bytes.clone())?;
@@ -509,11 +532,13 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     let passage = |first: usize, last: usize| {
         let start = offsets[first];
         let end = offsets.get(last + 1).map_or(body.len(), |at| at - 1);
+        let stamp = crate::lookup::text_hash(&body[start..end]);
         SourceLine {
             number: first.saturating_sub(prefix),
             start: start.saturating_sub(head),
             end: end.saturating_sub(head),
-            stamp: crate::lookup::text_hash(&body[start..end]),
+            stamp,
+            original_stamp: stamp,
         }
     };
     let close = |found: &mut Vec<Line>,

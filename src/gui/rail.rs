@@ -208,13 +208,10 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         }
     }
     // The last item, with or without campaigns: it opens the add form.
-    dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
-        |root, _, _, cx| {
-            root.app.campaigns.focus_add();
-            root.app.settings_tab = SettingsTab::Account;
-            root.show_page(Page::Settings, cx);
-        },
-    )));
+    dropdown = dropdown.command(
+        kit::MenuItem::new("Add campaign")
+            .on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx))),
+    );
     div()
         .h(px(SELECTOR_HEIGHT))
         .flex_none()
@@ -273,19 +270,21 @@ fn status_slot(
         };
         let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
             .icon_color(theme::color(status.icon_color()));
-        let recording = app.sessions.recording();
-        let stop = if recording {
-            "Ctrl+Shift+R to stop recording. "
-        } else {
-            ""
+        let recording = app.sessions.recording_label();
+        let hint = match recording {
+            Some(session) => format!(
+                "{session} · {full} · Ctrl+Shift+R to stop recording. Open the recording in Session."
+            ),
+            None => format!("{full} · Open the recording in Session."),
         };
         let line = kit::status_link("rail-recording", shown)
-            .hint(format!("{full} · {stop}Open the recording in Session."))
+            .hint(hint)
+            .show_hint_on_focus()
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.open_live_recording();
                 root.show_page(Page::Sessions, cx);
             }));
-        if recording {
+        if recording.is_some() {
             live = Some(line);
         } else if app.sessions.job_warned() || state == "Failed" {
             slot = slot.child(line);
@@ -293,6 +292,7 @@ fn status_slot(
             information = information.child(line);
         }
     }
+    let mut menu = None;
     if let Some(state) = app.recovery.status() {
         let status = kit::Status::of(&state);
         let reasons: Vec<_> = app.recovery.errors().map(str::to_owned).collect();
@@ -301,7 +301,22 @@ fn status_slot(
             let link = kit::status_link("rail-draft-error", status)
                 .hint(format!("{advice} {}", reasons.join(" ")))
                 .show_hint_on_focus();
-            let details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
+            let mut details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
+            if !app.recovery.at_risk.is_empty() || root.has_discarded_drafts() {
+                menu = Some(kit::Status::new(
+                    icons::DRAFT,
+                    "Local drafts",
+                    colors().muted,
+                ));
+                details = details.child(kit::button::line([kit::Button::secondary(
+                    "fault-review-drafts",
+                    "Review drafts",
+                )
+                .on_click(|_, window, cx| {
+                    kit::menu::open_popup("rail-saved-drafts", window, cx);
+                    window.refresh();
+                })]));
+            }
             slot = slot.child(kit::layer::in_window(kit::Popover::on_status(
                 "rail-draft-help",
                 link,
@@ -315,10 +330,19 @@ fn status_slot(
             if app.recovery.slow_write() {
                 information = information.child(kit::status(&status).pl(XS));
             } else {
-                information =
-                    information.child(draft_links::saved_drafts(root, status, window, cx));
+                menu = Some(status);
             }
         }
+    }
+    if let Some(status) = menu {
+        information = information.child(draft_links::saved_drafts(root, status, window, cx));
+    } else if root.has_discarded_drafts() {
+        let status = kit::Status::new(icons::DRAFT, "Discarded drafts", colors().muted);
+        information = information.child(
+            kit::status_link("discarded-drafts", status)
+                .hint("Review discarded drafts")
+                .on_click(kit::clicked(cx, SplatRoot::show_discarded_drafts)),
+        );
     }
     if matches!(root.state_retry, Some(super::StateRetry::Repeated(_))) {
         let link = kit::status_link(
@@ -541,10 +565,6 @@ fn lower_group(
                             "{} due. Show the first notice.",
                             crate::design::count(due, "notice is", "notices are")
                         ))
-                        .blocked(
-                            (app.lookup.place() == crate::lookup::Place::Arranged)
-                                .then_some("Finish arranging to open Trackers."),
-                        )
                         .on_click(kit::clicked(cx, |root| {
                             if let Some(first) = root.app.trackers.state.due.first() {
                                 let notice = first.id.clone();
@@ -573,7 +593,7 @@ fn lower_group(
             )
             .waiting(waiting)
             .hint(if app.campaigns.active_id().is_none() {
-                "Open or add a campaign to take notes (Ctrl+J)".to_owned()
+                format!("{} (Ctrl+J)", super::keys::NOTES_SETUP)
             } else if app.page == Page::Sessions {
                 app.sessions.notes_hint()
             } else if waiting {

@@ -44,7 +44,12 @@ impl CloseReview {
 
     pub fn can_keep(&self, app: &Splat) -> bool {
         !self.backups.is_empty()
-            && self.backups.len() == self.items.len()
+            && self.backups.len()
+                == self
+                    .items
+                    .iter()
+                    .filter(|(_, work)| !(self.saved_party && work.effect == Effect::Sheet))
+                    .count()
             && app.recovery.campaign_saved()
     }
 
@@ -175,9 +180,8 @@ impl CloseWork {
         }
     }
 
-    /// A missing editor has the same explanation in the menu and at close.
-    pub(crate) fn unavailable(mut self, reason: &'static str) -> Self {
-        self.place = None;
+    /// A review remains reachable from a failed write, even without an editor.
+    pub(crate) fn review(mut self, reason: &'static str) -> Self {
         self.remedy = Some(reason.to_owned());
         self
     }

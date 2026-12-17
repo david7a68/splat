@@ -32,7 +32,11 @@ pub enum Destination {
         heading: Option<String>,
     },
     /// More than one object: the choice is the DM's.
-    Several { ids: Vec<Uuid>, words: String },
+    Several {
+        files: Vec<super::NoteFile>,
+        words: String,
+        heading: Option<String>,
+    },
     /// Nothing: the words that named it.
     Nothing { words: String },
     /// A Timeline event's link.
@@ -137,11 +141,12 @@ impl ContentIndex {
         }
     }
 
-    fn several(&self, positions: &[usize], words: &str) -> Destination {
+    fn several(&self, positions: &[usize], words: &str, heading: Option<String>) -> Destination {
         Destination::Several {
-            ids: positions
+            heading,
+            files: positions
                 .iter()
-                .map(|&at| self.items[at].entry.id)
+                .map(|&at| super::NoteFile::of(&self.items[at].entry))
                 .collect(),
             words: words.to_owned(),
         }
@@ -162,7 +167,7 @@ impl ContentIndex {
                     words: target.to_owned(),
                 },
             },
-            Go::Many(positions) => self.several(&positions, target),
+            Go::Many(positions, heading) => self.several(&positions, target, heading),
             Go::Timeline(id) => Destination::Timeline(id),
             Go::Missing(_) | Go::Reload(_) | Go::Join(_) => Destination::Nothing {
                 words: target.to_owned(),
@@ -175,7 +180,7 @@ impl ContentIndex {
     pub fn bold_name(&self, words: &str) -> Destination {
         match self.by_lower.get(&words.to_lowercase()).map(Vec::as_slice) {
             Some(&[at]) => self.object_at(at, None),
-            Some(positions) if positions.len() > 1 => self.several(positions, words),
+            Some(positions) if positions.len() > 1 => self.several(positions, words, None),
             _ => Destination::Nothing {
                 words: words.to_owned(),
             },

@@ -18,7 +18,7 @@ pub(super) struct Kept {
     /// The owners whose result may show on any note of their campaign, by campaign, oldest
     /// result first.
     anywhere: Revised<HashMap<Uuid, Vec<Slot>>>,
-    visible: FooterIndex<(Uuid, Uuid, u64), Vec<Slot>>,
+    visible: FooterIndex<(Uuid, Option<Uuid>, u64), Vec<Slot>>,
     /// Each owner's place in the order its last result came (newest highest), for the checks.
     #[cfg(test)]
     seq: HashMap<Slot, u64>,
@@ -55,7 +55,7 @@ impl Kept {
         &self,
         frame: &PaneFrame,
         campaign: Uuid,
-        note: Uuid,
+        note: Option<Uuid>,
         index: &crate::lookup::ContentIndex,
     ) -> Vec<Shown<'_, ReaderResult>> {
         let key = (campaign, note, index.generation());
@@ -66,7 +66,7 @@ impl Kept {
                 .flatten()
                 .rev()
                 .filter(|slot| match slot {
-                    Slot::Discarded(_, id) => *id == note || index.position(*id).is_none(),
+                    Slot::Discarded(_, id) => Some(*id) == note || index.position(*id).is_none(),
                     _ => true,
                 })
                 .cloned()
@@ -141,6 +141,28 @@ impl Kept {
         ticket: Ticket,
         run: impl FnOnce(&ReaderResult) -> Result<R, E>,
     ) -> Result<(ReaderResult, R), ByTicket<E>> {
+        self.undo_with_ticket(ticket, |result, _| run(result))
+    }
+
+    pub(super) fn refuse_links(&mut self, ticket: &Ticket, why: String) {
+        if let Some(store) = self
+            .stores
+            .values_mut()
+            .find(|store| store.get_by(ticket).is_some())
+        {
+            let _ = store.revise_by(ticket, |result| {
+                if let ReaderResult::Change(_, change) = result {
+                    change.link_refusal = Some(why);
+                }
+            });
+        }
+    }
+
+    pub(super) fn undo_with_ticket<R, E>(
+        &mut self,
+        ticket: Ticket,
+        run: impl FnOnce(&ReaderResult, Ticket) -> Result<R, E>,
+    ) -> Result<(ReaderResult, R), ByTicket<E>> {
         let Some(slot) = self
             .stores
             .iter()
@@ -152,7 +174,9 @@ impl Kept {
         let done = self
             .stores
             .get_mut(&slot)
-            .map_or(Err(ByTicket::Gone), |store| store.undo_by(ticket, run));
+            .map_or(Err(ByTicket::Gone), |store| {
+                store.undo_with_ticket(ticket, run)
+            });
         self.prune(&slot);
         done
     }

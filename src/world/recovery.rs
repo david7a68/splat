@@ -8,6 +8,12 @@ use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+#[derive(PartialEq)]
+pub(super) struct ReaderStamp {
+    fields: Vec<(Uuid, u64)>,
+    other: Option<serde_json::Value>,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
@@ -16,6 +22,8 @@ struct ReaderDraft<Form = EditDraft> {
     #[serde(default)]
     creations: Vec<(Uuid, String, super::model::FieldCreation)>,
     logs: BTreeMap<Uuid, SavedLog>,
+    #[serde(default)]
+    parked: Vec<(Uuid, SavedLog)>,
     gone: Vec<(super::GoneField, String, String)>,
     types: BTreeMap<Uuid, String>,
     adding: Vec<(JoinOwner, Adding)>,
@@ -145,7 +153,7 @@ impl Reader {
                     from,
                     check,
                 },
-            ) in saved.logs
+            ) in saved.logs.into_iter().chain(saved.parked)
             {
                 if let Some(checked) = &check
                     && LogCheck::count(
@@ -158,14 +166,21 @@ impl Reader {
                 {
                     continue;
                 }
-                let open = self.held.log_fields.open((campaign, id));
-                if open.field.words.is_empty() {
-                    open.field.words = words;
-                    open.name = name;
-                    open.source = source;
-                    open.stamp = stamp;
-                    open.from = from;
-                    open.check = check;
+                let key = (campaign, id);
+                let mut restored = super::LogField {
+                    name,
+                    source,
+                    stamp,
+                    from,
+                    check,
+                    ..Default::default()
+                };
+                restored.field.words = words;
+                let logs = &mut self.held.log_fields;
+                if logs.open(key).field.words.is_empty() {
+                    *logs.open(key) = restored;
+                } else {
+                    logs.parked.entry(key).or_default().push(restored);
                 }
             }
             self.held
@@ -196,14 +211,18 @@ impl Reader {
             }
         }
         let mut logs = BTreeMap::new();
-        let keys: Vec<_> = self.held.log_fields.keys().copied().collect();
-        for key @ (owner, id) in keys {
-            let words = self.held.log_fields[&key].field.words.trim();
+        let mut parked = Vec::new();
+        let fields = &mut self.held.log_fields;
+        for (&(owner, id), open) in fields.all_mut() {
+            let words = open.field.words.trim();
             if owner != campaign || words.is_empty() {
                 continue;
             }
-            let line = self.stamped_line(key, words);
-            let open = self.held.log_fields.get_mut(&key).expect("open field");
+            let line = open
+                .stamp
+                .clone()
+                .and_then(super::LogStamp::words)
+                .map_or_else(|| words.to_owned(), |stamp| format!("{stamp}: {words}"));
             let line = match &open.source {
                 LogSource::Reminder(reminder) => reminder.entry(&line),
                 _ => line,
@@ -220,36 +239,35 @@ impl Reader {
                     before,
                 });
             }
-            logs.insert(
-                id,
-                SavedLog {
-                    name: open.name.clone(),
-                    words: open.field.words.clone(),
-                    source: open.source.clone(),
-                    stamp: open.stamp.clone(),
-                    from: open.from,
-                    check: open.check.clone(),
-                },
-            );
+            let saved = SavedLog {
+                name: open.name.clone(),
+                words: open.field.words.clone(),
+                source: open.source.clone(),
+                stamp: open.stamp.clone(),
+                from: open.from,
+                check: open.check.clone(),
+            };
+            if let std::collections::btree_map::Entry::Vacant(slot) = logs.entry(id) {
+                slot.insert(saved);
+            } else {
+                parked.push((id, saved));
+            }
         }
-        let work = ReaderDraft {
+        let mut work = ReaderDraft {
             forms: self
                 .edits
                 .iter()
                 .filter(|(_, form)| form.campaign == campaign && form.dirty())
                 .map(|(&id, form)| (id, form))
                 .collect(),
-            fields: self
-                .inline
-                .unsaved()
-                .map(|(id, draft)| (id, draft.clone()))
-                .collect(),
+            fields: Vec::new(),
             creations: self
                 .creations
                 .iter()
                 .map(|(&(id, key), draft)| (id, key.to_owned(), draft.clone()))
                 .collect(),
             logs,
+            parked,
             gone: self
                 .gone_logs(campaign)
                 .map(|gone| (gone.field, gone.name.clone(), gone.words.clone()))
@@ -265,13 +283,39 @@ impl Reader {
                 .map(|(&owner, form)| (owner, form.clone()))
                 .collect(),
         };
-        let any = !work.forms.is_empty()
-            || !work.fields.is_empty()
+        let other = !work.forms.is_empty()
             || !work.creations.is_empty()
             || !work.logs.is_empty()
             || !work.gone.is_empty()
             || !work.types.is_empty()
             || !work.adding.is_empty();
-        draft.changes(drafts, any, || work);
+        let fields: Vec<_> = self.inline.unsaved().collect();
+        if fields.is_empty() {
+            draft.changes(drafts, other, || work);
+            return;
+        }
+        // The same file slot also holds forms and log entries. Keep their
+        // existing comparison separate from the potentially long field text.
+        let metadata = other.then(|| serde_json::to_value(&work)).transpose();
+        let key = fields
+            .iter()
+            .map(|(id, field)| (*id, field.revision))
+            .collect();
+        let capture = || {
+            work.fields = fields
+                .into_iter()
+                .map(|(id, field)| (id, field.clone()))
+                .collect();
+            work
+        };
+        match metadata {
+            Ok(other) => self.field_checkpoint.capture(
+                draft,
+                drafts,
+                Some(ReaderStamp { fields: key, other }),
+                capture,
+            ),
+            Err(_) => draft.update(drafts, capture()),
+        }
     }
 }

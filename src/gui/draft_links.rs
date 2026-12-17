@@ -4,6 +4,8 @@
     clippy::match_wildcard_for_single_variants
 )]
 
+#[path = "library_drafts.rs"]
+mod library_drafts;
 use super::{SplatRoot, pages};
 use crate::gui::{kit, rail::rail_status, theme};
 use crate::{Page, Splat, design::icons, unsaved::*};
@@ -23,23 +25,11 @@ pub(super) fn saved_drafts(
     let mut menu = kit::StatusMenu::new(MENU, status).hint("Resume a local draft");
     if kit::menu::is_open(&MENU.into(), window, cx) {
         let mut entries = switch_drafts(root, cx);
-        let owner = root.app.campaigns.active_id();
-        for (label, work) in root.app.local_drafts(&root.pages, false) {
-            let item = match work.local_choice() {
-                // A disabled explanation replaces the action. The kit retires
-                // the old keyboard stop if it was selected when the file changed.
-                Some((id, reason)) => kit::MenuItem::keyed(
-                    format!("local-{owner:?}-{}-{id}", reason.is_some()),
-                    label,
-                )
-                .blocked(reason.map(str::to_owned)),
-                None => kit::MenuItem::new(label),
-            };
-            entries.push(item.on_click(kit::clicked(cx, move |root| {
-                if root.app.campaigns.active_id() == owner {
-                    resume(root, &work);
-                }
-            })));
+        if root.has_discarded_drafts() {
+            entries.push(
+                kit::MenuItem::new("Discarded drafts")
+                    .on_click(kit::clicked(cx, SplatRoot::show_discarded_drafts)),
+            );
         }
         if root.app.party.unconfirmed() {
             entries.push(
@@ -81,6 +71,7 @@ impl Splat {
                 crate::unsaved::add_campaign(),
             ));
         }
+        rows.extend(self.import_draft_rows(failed_only));
         if open(key::LIBRARY_FORMS) && failed_only {
             rows.extend(self.library_forms());
         }
@@ -90,6 +81,7 @@ impl Splat {
                 crate::unsaved::recording_settings(),
             ));
         }
+        rows.extend(self.library_draft_rows(failed_only));
         let Some(campaign) = self.campaigns.active_id() else {
             return rows;
         };
@@ -120,18 +112,48 @@ impl Splat {
                 ));
             }
         }
-        for id in self.timeline.length.journeys() {
-            let Some(at) = self.timeline.position(id) else {
-                continue;
-            };
-            let title = &self.timeline.events()[at].title;
-            let id = id.to_owned();
+        if self.world_page.answer().is_some() {
             rows.push((
-                format!("Timeline · How long · {title}"),
+                "Unfinished answers".into(),
+                CloseWork::local("World", "world-answer", campaign.to_string(), move |root| {
+                    let app = &mut root.app;
+                    if app.campaigns.active_id() == Some(campaign)
+                        && app.world_page.answer().is_some()
+                    {
+                        app.lookup.close();
+                        app.sessions.notes_open = false;
+                        app.world_page
+                            .press_check_row(crate::world::page::View::Questions);
+                        app.page = Page::World;
+                    }
+                }),
+            ));
+        }
+        for id in self.timeline.length.journeys() {
+            let at = self.timeline.position(id);
+            let label = at.map_or_else(
+                || format!("Timeline · How long · Missing journey {id}"),
+                |at| format!("Timeline · How long · {}", self.timeline.events()[at].title),
+            );
+            let id = id.to_owned();
+            let title = label.clone();
+            rows.push((
+                if at.is_none() {
+                    format!("Review {label}")
+                } else {
+                    label
+                },
                 CloseWork::local("Timeline", key::JOURNEY_LENGTHS, id.clone(), move |root| {
                     let app = &mut root.app;
-                    app.page = Page::Timeline;
-                    app.timeline_page.reveal(&id, &app.timeline);
+                    if app.campaigns.active_id() != Some(campaign) {
+                        return;
+                    }
+                    if at.is_none() {
+                        root.review_length(&id, title.clone());
+                    } else if app.timeline.position(&id).is_some() {
+                        app.page = Page::Timeline;
+                        app.timeline_page.reveal(&id, &app.timeline);
+                    }
                 }),
             ));
         }
@@ -152,21 +174,52 @@ impl Splat {
                     .map(|at| index.items[at].entry.name.clone())
             })
         };
-        let mut session_name = |id| {
-            self.sessions
+        let session_name = |app: &mut Splat, id| {
+            app.sessions
                 .gv_note_of(id)
                 .map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
         };
         for (entry, session) in pages.world.thread_drafts(campaign) {
-            let name = entry_name(entry).unwrap_or_else(|| "World note".to_owned());
-            let label = format!("Thread · {name} · {}", session_name(session));
+            let subject = entry_name(entry);
+            let missing = subject.is_none();
+            let name = subject.unwrap_or_else(|| format!("Missing World note {entry}"));
+            let label = format!("Thread · {name} · {}", session_name(self, session));
             rows.push((
-                label,
+                if missing {
+                    format!("Review {label}")
+                } else {
+                    label.clone()
+                },
                 CloseWork::local(
                     "World",
                     key::WORLD_THREADS,
                     format!("{entry}-{session}"),
                     move |root| {
+                        if root.app.campaigns.active_id() != Some(campaign) {
+                            return;
+                        }
+                        if !root
+                            .pages
+                            .world
+                            .thread_drafts(campaign)
+                            .any(|pair| pair == (entry, session))
+                            || missing
+                                == root
+                                    .app
+                                    .lookup
+                                    .index()
+                                    .is_some_and(|index| index.position(entry).is_some())
+                        {
+                            return;
+                        }
+                        if missing {
+                            pages::world::State::review_thread(
+                                root,
+                                (campaign, entry, session),
+                                label.clone(),
+                            );
+                            return;
+                        }
                         root.app.page = Page::World;
                         root.app.world_page.press_note(entry);
                         root.pages.world.focus_thread(campaign, entry, session);
@@ -183,7 +236,10 @@ impl Splat {
                 key::SLASH_NPCS
             };
             let (place, name) = match &host {
-                Host::Session(id) => ("Session", id.map(&mut session_name).unwrap_or_default()),
+                Host::Session(id) => (
+                    "Session",
+                    id.map(|id| session_name(self, id)).unwrap_or_default(),
+                ),
                 Host::Template(path) => (
                     "Templates",
                     path.file_stem()
@@ -215,18 +271,32 @@ impl Splat {
             } else {
                 format!("{draft} · {place} · {name}")
             };
+            let missing = held.name.is_none() && !host.available(self);
             rows.push((
-                label,
+                if missing {
+                    format!("Review {label}")
+                } else {
+                    label.clone()
+                },
                 CloseWork::local(
                     place,
                     key,
                     format!("{host:?}-{:?}", held.name),
                     move |root| {
+                        if root.app.campaigns.active_id() != Some(campaign) {
+                            return;
+                        }
+                        if missing {
+                            root.review_npc(campaign, host.clone(), label.clone());
+                            return;
+                        }
                         let app = &mut root.app;
                         if let Some((kind, task)) = &held.name {
-                            root.pages
-                                .editor_drafts
-                                .request_name(campaign, (host.clone(), kind.clone(), task.clone()));
+                            root.pages.editor_drafts.request_name(
+                                campaign,
+                                (host.clone(), kind.clone(), task.clone()),
+                                label.clone(),
+                            );
                             app.lookup.close();
                             app.sessions.notes_open = false;
                         }
@@ -270,9 +340,45 @@ impl Splat {
     }
 }
 
+impl SplatRoot {
+    fn review_length(&mut self, id: &str, label: String) {
+        if self.app.timeline.position(id).is_some() {
+            return;
+        }
+        let Some(draft) = self.app.timeline.length.draft(id).cloned() else {
+            return;
+        };
+        let id = id.to_owned();
+        self.review_draft(
+            format!("length:{id}"),
+            label,
+            "Restore this journey to edit its length.".into(),
+            draft.0.clone(),
+            move |root| {
+                let book = &mut root.app.timeline;
+                if book.position(&id).is_some() || !book.length.discard(&id, &draft) {
+                    return None;
+                }
+                let owner = id.clone();
+                let target = id.clone();
+                let draft = draft.clone();
+                Some(super::DiscardedDraft::new(
+                    move |root| !root.app.timeline.length.pending(&owner),
+                    move |root| {
+                        root.app
+                            .timeline
+                            .length
+                            .restore(target.clone(), draft.clone())
+                    },
+                ))
+            },
+        );
+    }
+}
+
 /// A locked switcher lists the same owners as the rail. Only an open menu enumerates drafts.
 pub(in crate::gui) fn switch_drafts(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::MenuItem> {
     use RailAction::Resume;
@@ -284,7 +390,7 @@ pub(in crate::gui) fn switch_drafts(
                 .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Run, cx))),
         );
     }
-    let resume = |label: String, action: RailAction| {
+    let resume_item = |label: String, action: RailAction| {
         kit::MenuItem::new(format!("Resume {label}")).on_click(cx.listener(
             move |root, _, _, cx| {
                 follow_status(root, action.clone(), cx);
@@ -292,6 +398,21 @@ pub(in crate::gui) fn switch_drafts(
             },
         ))
     };
+    let campaign = app.campaigns.active_id();
+    for (owner, label) in app.sessions.form_drafts() {
+        let work = session(crate::sessions::page::CloseWork::Form(owner));
+        entries.push(
+            kit::MenuItem::keyed(
+                format!("session-form-{campaign:?}-{owner:?}"),
+                format!("Resume {label}"),
+            )
+            .on_click(kit::clicked(cx, move |root| {
+                if root.app.campaigns.active_id() == campaign {
+                    crate::unsaved::resume(root, &work);
+                }
+            })),
+        );
+    }
     for (state, action) in app.statuses() {
         let Some(action) = action.filter(|_| state.icon == icons::DRAFT) else {
             continue;
@@ -300,6 +421,7 @@ pub(in crate::gui) fn switch_drafts(
             continue;
         }
         let label = match action.link() {
+            Link::SessionForm(_) => continue,
             Link::Settings(crate::SettingsForm::Recording) => continue,
             Link::CampaignRepair => {
                 entries.extend(
@@ -326,13 +448,35 @@ pub(in crate::gui) fn switch_drafts(
             ),
             Link::Plain | Link::Page(_) | Link::Settings(_) => state.word.to_owned(),
         };
-        entries.push(resume(label, action));
+        entries.push(resume_item(label, action));
     }
     for edit in app.world_edits() {
         entries.push(world_item(edit, cx));
     }
     for (label, work) in app.switch_files() {
-        entries.push(resume(label, Resume(work)));
+        entries.push(resume_item(label, Resume(work)));
+    }
+    let owner = app.campaigns.active_id();
+    for (label, work) in root.app.local_drafts(&root.pages, false) {
+        let item = match work.local_choice() {
+            Some((id, reason)) => {
+                let item = kit::MenuItem::keyed(
+                    format!("local-{owner:?}-{}-{id}", label.starts_with("Review ")),
+                    label,
+                );
+                if let Some(reason) = reason {
+                    item.detail(reason.to_owned())
+                } else {
+                    item
+                }
+            }
+            None => kit::MenuItem::new(label),
+        };
+        entries.push(item.on_click(kit::clicked(cx, move |root| {
+            if root.app.campaigns.active_id() == owner {
+                resume(root, &work);
+            }
+        })));
     }
     entries
 }
@@ -539,6 +683,7 @@ pub(in crate::gui) fn draft_links(
                 Link::WorldRepair
                 | Link::WorldNpc
                 | Link::LookupNpc
+                | Link::SessionForm(_)
                 | Link::Page(_)
                 | Link::Plain
                 | Link::Settings(_) => {}
@@ -604,7 +749,9 @@ impl RailAction {
                 Link::Settings(form) if app.recovery.sole_saved_form() == Some(form) => {
                     Some(format!("{word} saved locally. Return to your edits."))
                 }
-                Link::Plain | Link::Settings(_) => Some(format!("{word}. Return to your edits.")),
+                Link::Plain | Link::SessionForm(_) | Link::Settings(_) => {
+                    Some(format!("{word}. Return to your edits."))
+                }
             },
         }
     }

@@ -1,5 +1,12 @@
-use splat_campaign::encounter_run::read_saved;
+use crate::{
+    design::{
+        self,
+        results::{Ends, FooterIndex, Kept, Ticket},
+    },
+    saved_runs::SavedRuns,
+};
 pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
+use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 use std::{
     fs,
@@ -24,17 +31,52 @@ pub enum FindRunFault {
 
 /// `find_run`, keeping the folder's cause typed, so a page says it as Encounters does.
 pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, FindRunFault> {
+    crate::saved_runs::SavedRuns::none().recheck(directory, campaign, id)
+}
+
+pub(crate) fn check_run(
+    directory: &Path,
+    campaign: Uuid,
+    id: Uuid,
+    known: &crate::saved_runs::Observations,
+) -> Result<PathBuf, FindRunFault> {
     let folder = |fault| FindRunFault::Folder(fault);
     let unreadable = |error: std::io::Error| folder(RunFolderFault::unreadable(directory, &error));
     let mut found = Vec::new();
     for file in RunFolderFault::read(directory).map_err(folder)? {
         let path = file.map_err(unreadable)?.path();
-        if path.extension().is_some_and(|ext| ext == "json")
-            && read_saved(&path, campaign).is_ok_and(|run| run.id == id)
+        if !path.extension().is_some_and(|ext| ext == "json") {
+            continue;
+        }
+        let meta = fs::symlink_metadata(&path);
+        if meta.as_ref().is_ok_and(|file| !file.is_file()) {
+            continue;
+        }
+        if known
+            .get(&path)
+            .filter(|seen| {
+                seen.campaign == campaign
+                    && seen.stamp.is_some()
+                    && meta
+                        .as_ref()
+                        .is_ok_and(|m| Some(crate::stamp::Stamp::of(m)) == seen.stamp)
+            })
+            .map_or_else(
+                || read_saved(&path, campaign).is_ok_and(|run| run.id == id),
+                |seen| seen.id == Some(id),
+            )
         {
             found.push(path);
         }
     }
+    resolve_run(directory, id, found)
+}
+
+pub(crate) fn resolve_run(
+    directory: &Path,
+    id: Uuid,
+    found: Vec<PathBuf>,
+) -> Result<PathBuf, FindRunFault> {
     match found.as_slice() {
         [path] => Ok(path.clone()),
         [] => Err(FindRunFault::File(format!(
@@ -42,7 +84,7 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
             directory.display()
         ))),
         _ => Err(FindRunFault::File(format!(
-            "Several files use run {id}: {}. Keep one identity before carrying HP.",
+            "Several files use run {id}: {}. Keep one file for this fight.",
             found
                 .iter()
                 .map(|path| path.display().to_string())
@@ -199,34 +241,113 @@ impl SavedRunInfo {
     }
 }
 
+/// What a saved-fight action saw. A later list refresh cannot retarget a press.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunTarget {
+    pub path: PathBuf,
+    pub id: Option<Uuid>,
+    pub seen: Option<splat_campaign::file_batch::Print>,
+}
+
+impl SavedRunInfo {
+    pub fn target(&self) -> RunTarget {
+        RunTarget {
+            path: self.path.clone(),
+            id: self.id,
+            seen: self.seen,
+        }
+    }
+}
+
+impl RunTarget {
+    pub fn matches(&self, path: &Path, run: Uuid, bytes: &[u8]) -> bool {
+        self.path == path
+            && self.id == Some(run)
+            && self.seen == Some(splat_campaign::file_batch::Print::of(bytes))
+    }
+
+    pub fn verify<'a>(
+        &self,
+        runs: &'a SavedRuns,
+        directory: Option<&Path>,
+        campaign: Uuid,
+    ) -> Result<&'a SavedRunInfo, String> {
+        let changed = || {
+            format!(
+                "Check {}. The saved fight changed. Reload the list.",
+                self.path.display()
+            )
+        };
+        let id = self.id.ok_or_else(changed)?;
+        let directory = directory.ok_or_else(changed)?;
+        let bytes = read_saved_bytes(&self.path)?;
+        let path = runs
+            .recheck(directory, campaign, id)
+            .map_err(|why| match why {
+                FindRunFault::Folder(folder) => folder.message(),
+                FindRunFault::File(words) => words,
+            })?;
+        let row = runs.at(&self.path).ok_or_else(changed)?;
+        if row.target() != *self
+            || runs.with_id(id).nth(1).is_some()
+            || !self.matches(&path, id, &bytes)
+        {
+            return Err(changed());
+        }
+        Ok(row)
+    }
+}
+
 /// A run file the DM deleted, kept in memory for one step of undo.
 pub struct DeletedRun {
     path: PathBuf,
     bytes: Vec<u8>,
     saved_at: Option<std::time::SystemTime>,
+    replaces: Option<u64>,
     pub encounter: String,
     pub unsent: Vec<String>,
     /// The file is gone, but the system did not confirm it: the DM's words.
     unsynced: Option<String>,
 }
 
-impl DeletedRun {
-    /// One deletion warning on every page, including the way to keep unsent changes.
-    pub fn message(&self) -> String {
-        let name = &self.encounter;
-        let mut words = if self.unsent.is_empty() {
-            format!("Deleted the saved run of “{name}”.")
-        } else {
-            format!(
-                "Deleted the saved run of “{name}”. It held changes for {} that D&D Beyond does not have. Undo to keep them.",
+impl design::outcome::Fault for DeletedRun {
+    fn severity(&self) -> design::outcome::Severity {
+        design::outcome::Severity::NeedsFixing
+    }
+
+    fn cause(&self) -> design::outcome::Sentence {
+        let mut words = crate::sentence!("Deleted the saved run of “{}”.", self.encounter);
+        if !self.unsent.is_empty() {
+            words = words.then(crate::sentence!(
+                "It held changes for {} that D&D Beyond does not have. Undo to keep them.",
                 self.unsent.join(", ")
-            )
-        };
-        if let Some(unsynced) = &self.unsynced {
-            words.push(' ');
-            words.push_str(unsynced);
+            ));
+        }
+        if let Some(why) = &self.unsynced {
+            words = words.then(crate::sentence!(
+                "Check the file. {}.",
+                why.trim_end_matches('.')
+            ));
         }
         words
+    }
+}
+
+impl DeletedRun {
+    pub fn outcome<A>(&self, action: A) -> design::outcome::KeptOutcome<A> {
+        use design::outcome::{Fault, FaultMessage, KeptOutcome, Said, UndoStep, Verb};
+        let undo =
+            UndoStep::of(Verb::Delete, format!("run “{}”", self.encounter)).pressed_as(action);
+        if self.unsent.is_empty() && self.unsynced.is_none() {
+            Said::new(self.cause()).undo(undo).into()
+        } else {
+            KeptOutcome::Fault(FaultMessage::new(self), undo)
+        }
+    }
+
+    /// One deletion warning on every page, including the way to keep unsent changes.
+    pub fn message(&self) -> String {
+        design::outcome::Fault::cause(self).as_str().to_owned()
     }
 
     /// Remove the run's file: only the file the row was drawn from (`info.seen`). The Undo keeps
@@ -255,6 +376,7 @@ impl DeletedRun {
             path: info.path.clone(),
             bytes,
             saved_at,
+            replaces: None,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
             unsynced,
@@ -272,6 +394,87 @@ impl DeletedRun {
             }
             Err(error) => Err(splat_content::file_fault::on_write(&self.path)(error)),
         }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RunFile(PathBuf);
+design::results::result_scope!(RunFile, ());
+
+impl Kept for DeletedRun {
+    type Owner = RunFile;
+    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
+    fn owner(&self) -> RunFile {
+        RunFile(self.path.clone())
+    }
+}
+
+/// The active campaign's deletion results. Encounters and the plan share the
+/// tickets and the bytes. Re-reading either page leaves the other fights alone.
+#[derive(Clone, Default)]
+pub struct RunDeletions(std::rc::Rc<std::cell::RefCell<Deletions>>);
+
+#[derive(Default)]
+struct Deletions {
+    files: design::Results<RunFile, DeletedRun>,
+    rows: FooterIndex<()>,
+    replaced: FooterIndex<(), std::collections::HashSet<u64>>,
+}
+
+impl RunDeletions {
+    pub fn record(&self, mut deleted: DeletedRun, replaces: Option<u64>) {
+        deleted.replaces = replaces;
+        self.0.borrow_mut().files.record(deleted);
+    }
+
+    pub fn undo(&self, ticket: Ticket) -> Result<(), design::results::ByTicket<String>> {
+        self.0
+            .borrow_mut()
+            .files
+            .undo_by(ticket, DeletedRun::restore)
+            .map(drop)
+    }
+
+    pub fn revision(&self) -> design::memo::Revision {
+        self.0.borrow().files.revision()
+    }
+
+    pub fn replaces(&self, action: u64) -> bool {
+        let held = self.0.borrow();
+        held.replaced
+            .get(held.files.revision(), (), || {
+                held.files
+                    .newest_first(&())
+                    .filter_map(|row| row.value().replaces)
+                    .collect()
+            })
+            .contains(&action)
+    }
+
+    pub fn visible(
+        &self,
+        frame: &design::outcome::PaneFrame,
+        mut add: impl FnMut(design::results::Shown<'_, DeletedRun>),
+    ) {
+        let held = self.0.borrow();
+        let rows = held.rows.positions(&held.files, ());
+        for shown in held.files.visible(frame, &rows) {
+            add(shown);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ticket(&self, file: &Path) -> Option<Ticket> {
+        self.0
+            .borrow()
+            .files
+            .get(&RunFile(file.to_owned()))
+            .map(|row| row.ticket_for_caller_test())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().files.is_empty()
     }
 }
 

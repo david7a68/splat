@@ -19,7 +19,7 @@ enum Review {
 
 struct SyncAlert {
     review: Option<Review>,
-    connect: bool,
+    connect: Option<&'static str>,
     icon: &'static str,
     /// The words shown: the whole words, or with a long name shortened to the line's room.
     words: String,
@@ -73,19 +73,26 @@ fn cut_with_suffix(name: &str, room: Pixels, small: impl Fn(&str) -> Pixels) -> 
     form(keep.min(letters.len()))
 }
 
-fn connect_button() -> kit::Button {
-    kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond").density(Density::Read)
+const CONNECT: &str = "Connect D&D Beyond";
+
+fn connect_button(words: &'static str) -> kit::Button {
+    let button = kit::Button::quiet("run-connect-to-sync", words).density(Density::Read);
+    if words == CONNECT {
+        button
+    } else {
+        button.name(CONNECT).hint(CONNECT)
+    }
 }
 
 /// The parts of sync_status beside its words. Only a review link has side padding.
-fn sync_extras(window: &Window, icon: &str, review: bool, connect: bool) -> Pixels {
+fn sync_extras(window: &Window, icon: &str, review: bool, connect: Option<&'static str>) -> Pixels {
     let mut width = kit::measure::icon_width(window, Type::Small, icon) + theme::XS;
     if review {
         width += theme::XS * 2.;
     }
-    if connect {
+    if let Some(words) = connect {
         // The spacer and a gap on each side.
-        width += theme::XS * 3. + connect_button().width(window);
+        width += theme::XS * 3. + connect_button(words).width(window);
     }
     width
 }
@@ -101,9 +108,49 @@ fn recording_width(window: &Window, with_separator: bool) -> Pixels {
 }
 
 pub(super) fn reminder_button(words: &str) -> kit::Button {
-    kit::Button::quiet("run-turn-reminders", words.to_owned())
+    reminder_trigger("run-turn-reminders", words)
+}
+
+fn reminder_trigger(id: impl Into<gpui::ElementId>, words: &str) -> kit::Button {
+    kit::Button::quiet(id, words.to_owned())
         .density(Density::Read)
         .icon(icons::PIN)
+}
+
+pub(crate) fn turn_reminder(
+    id: impl Into<gpui::ElementId>,
+    (words, count, full): (String, String, String),
+    room: Pixels,
+    window: &Window,
+) -> impl IntoElement {
+    let id = id.into();
+    let words = if reminder_button(&words).width(window) <= room {
+        words
+    } else if count == "1" {
+        "1 reminder".into()
+    } else {
+        format!("{count} reminders")
+    };
+    reminder_popup(
+        gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "details".into()),
+        reminder_trigger(id, &words),
+        full,
+    )
+}
+
+fn reminder_popup(
+    id: impl Into<gpui::ElementId>,
+    button: kit::Button,
+    full: String,
+) -> kit::Popover {
+    kit::Popover::new(
+        id,
+        button.name(full.clone()).hint(full.clone()),
+        div()
+            .w(theme::PANEL_MIN_WIDTH)
+            .p(theme::S)
+            .child(kit::body_text(full)),
+    )
 }
 
 /// Only the live header shares the sync line with Undo, Redo and recording.
@@ -133,12 +180,21 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     let offline = run
         .account_status
         .map_or(c.connection.offline, |status| theme::color(status.color));
-    let needs_connection = strip.sync_stopped || (run.sync_needs_sign_in() && !party_sync_off);
+    let connect =
+        (strip.sync_stopped || (run.sync_needs_sign_in() && !party_sync_off)).then_some(CONNECT);
     let small = |words: &str| measure::width(window, Type::Small, words);
-    let room = |icon, review| width - sync_extras(window, icon, review, needs_connection);
+    let room = |icon, review| width - sync_extras(window, icon, review, connect);
     let named = |review, icon: &'static str, prefix: &str, name: &str, color| {
-        let room = room(icon, true);
         let full = format!("{prefix}{name}");
+        // Keep the sync action whole and give the participant’s name the remaining space.
+        let connect = connect.map(|words| {
+            if small(&full) <= room(icon, true) {
+                words
+            } else {
+                "Connect"
+            }
+        });
+        let room = width - sync_extras(window, icon, true, connect);
         let words = if small(&full) <= room {
             full.clone()
         } else {
@@ -154,7 +210,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
             format!("{prefix}{shown}")
         };
         Some(SyncAlert {
-            connect: needs_connection,
+            connect,
             review: Some(review),
             icon,
             words,
@@ -164,7 +220,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     };
     let alert = |icon, words: String, color| {
         Some(SyncAlert {
-            connect: needs_connection,
+            connect,
             review: None,
             icon,
             full: words.clone(),
@@ -274,10 +330,10 @@ fn sync_status(alert: &SyncAlert, cx: &mut Context<SplatRoot>) -> gpui::Div {
             alert.words.clone(),
         ));
     }
-    if alert.connect {
+    if let Some(words) = alert.connect {
         left = left
             .child(kit::gap(px(0.0)).w(theme::XS))
-            .child(connect_button().on_click(on_run(cx, |run| run.page.request_sign_in())));
+            .child(connect_button(words).on_click(on_run(cx, |run| run.page.request_sign_in())));
     }
     left
 }
@@ -660,15 +716,10 @@ fn notice_line(
     if let Some((words, full)) = reminder {
         left = left
             .child(kit::gap(px(0.0)).w(theme::S))
-            .child(kit::Popover::new(
+            .child(reminder_popup(
                 "run-reminders",
-                reminder_button(&words)
-                    .name(full.clone())
-                    .hint(full.clone()),
-                div()
-                    .w(theme::PANEL_MIN_WIDTH)
-                    .p(theme::S)
-                    .child(kit::body_text(full)),
+                reminder_button(&words),
+                full,
             ));
     }
     if show_next && let Some(next) = &strip.next {

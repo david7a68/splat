@@ -288,18 +288,15 @@ pub(super) fn view(
     let mut stat_search = None;
     let mut spell_reader = None;
     if let Some(record) = record {
-        let live = root
-            .app
-            .party
-            .tonight_values(record)
-            .map(|(hp, temporary_hp)| LiveValues {
-                hp: Some(hp),
-                max_hp: record.stat("max_hp"),
-                temporary_hp,
-                death_saves: record.initial.death_saves.clone(),
-                death_saves_shown: false,
-                conditions: splat_party::party::sheet_labels(record),
-            });
+        let current = root.app.party.sheet_hp(&root.pages.party.fight, record);
+        let live = current.source.map(|_| LiveValues {
+            hp: current.hp,
+            max_hp: current.max,
+            temporary_hp: current.temp,
+            death_saves: record.initial.death_saves.clone(),
+            death_saves_shown: false,
+            conditions: splat_party::party::sheet_labels(record),
+        });
         let summary = identity(
             root,
             record,
@@ -311,7 +308,7 @@ pub(super) fn view(
                 root,
                 record,
                 live.as_ref(),
-                widths.stats() - SCROLL_BAR_WIDTH,
+                widths.stats() - SCROLL_BAR_WIDTH - XS,
                 compact,
                 cx,
             );
@@ -319,7 +316,7 @@ pub(super) fn view(
                 kit::Pane::new(id(format!("party-stats-{selected}")))
                     .flush()
                     .header(summary)
-                    .child(panel)
+                    .child(div().pr(XS).child(panel))
                     .into_any_element(),
             );
         } else {
@@ -332,7 +329,7 @@ pub(super) fn view(
                         record.definition.splat_name.clone(),
                     ))
                     .child(comparisons(record, live.as_ref()));
-                if page == 0 {
+                if page == 0 && root.pages.party.search.is_empty() {
                     body = body.child(stats::panel(
                         root,
                         record,
@@ -381,6 +378,11 @@ pub(super) fn view(
         .child(kit::rule());
     if editing {
         column = column.child(sync_heading(root, record, window));
+        if record.is_some_and(|r| root.pages.party.fight.contains_key(&r.definition.splat_id)) {
+            column = column.child(kit::secondary_text(
+                "Sync edits the D&D Beyond sheet. The ribbon shows fight HP.",
+            ));
+        }
         body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
         let entries = entries(root, record, page);
@@ -427,14 +429,20 @@ pub(super) fn view(
     } else if !root.app.party.reader.loading() {
         body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
     }
-    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope())
+    let mut pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope())
         .child(body)
         .messages(sync_footer(root, connected, cx));
+    if !separate && page == 0 && root.pages.party.search.is_empty() {
+        pane = pane.scroll(&root.pages.party.overview_scroll);
+    }
+    let frame = if spell_reader.is_some() && !root.pages.party.search.is_empty() {
+        pane = pane.fit();
+        kit::v_flex().min_h_0()
+    } else {
+        div().flex_1().min_h_0()
+    };
     column = column
-        .child(kit::target(
-            div().flex_1().min_h_0().child(pane),
-            "party-sheet-body",
-        ))
+        .child(kit::target(frame.child(pane), "party-sheet-body"))
         .children(spell_reader);
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()
@@ -449,15 +457,15 @@ pub(super) fn view(
 /// Lookup can hide the entire ribbon. Keep the selected member's vitals
 /// with their name, including HP carried from tonight's fight.
 fn comparisons(record: &EntitySnapshot, live: Option<&LiveValues>) -> gpui::Div {
-    let hp = live.and_then(|v| v.hp).unwrap_or(record.initial.hp);
+    let hp = live.map_or(Some(record.initial.hp), |v| v.hp);
     let temp = live.map_or(record.initial.temporary_hp, |v| v.temporary_hp);
     let [pp, insight, dc] = splat_party_page::compare_values(Some(record));
     kit::target(
         kit::wrapping_row()
             .gap_x(S)
             .child(kit::hp::readout(
-                Some(hp),
-                record.stat("max_hp"),
+                hp,
+                live.map_or_else(|| record.stat("max_hp"), |v| v.max_hp),
                 Type::Small,
             ))
             .when(temp > 0, |row| row.child(kit::hp::temp(temp, Type::Small)))
@@ -1378,10 +1386,13 @@ fn details(
                 .into_any_element(),
             };
             let align = (reveal.as_ref() == Some(&open_key)).then_some(kit::reveal::Align::Least);
-            column = column.child(kit::reveal::revealed(
-                div().pl(ICON_SLOT).pb(S).child(detail),
-                align,
-            ));
+            // The gap to the next spell may stay below the viewport.
+            column = column.child(
+                div()
+                    .pl(ICON_SLOT)
+                    .pb(S)
+                    .child(kit::reveal::revealed(detail, align)),
+            );
         }
     }
     column.into_any_element()

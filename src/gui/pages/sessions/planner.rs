@@ -76,16 +76,22 @@ impl State {
                         }
                     }
                     // On a rename another heading can take the old name and position.
-                    // Follow the original heading mark before falling back to its ordinal.
+                    // The editor may keep the first identical heading line when
+                    // deleting its passage. Never transfer play to its sibling.
                     let start = heading.lines.start;
                     let mut mark = start..start + 1;
                     for change in steps.iter().flat_map(|step| step.changes.iter()) {
                         mark = change.covering(mark);
                     }
                     if !mark.is_empty()
-                        && let Some(at) = model.headings.starting_at(mark.start)
+                        && let Some(now) = model.headings.starting_at(mark.start)
+                        && !old.order.places[&heading.key]
+                            .iter()
+                            .any(|&other| other != at && old.section(other) == model.section(now))
                     {
-                        *scene = Some(model.scene(at));
+                        *scene = Some(model.scene(now));
+                    } else if let Some(lost) = scene {
+                        lost.occurrence = None;
                     }
                 }
             }
@@ -869,6 +875,10 @@ pub(crate) fn live_section(
             &index,
             model.revision,
             model.scene(at),
+            root.app
+                .sessions
+                .gv_note_of(model.session)
+                .and_then(|note| super::note::document(&root.app.campaigns, &note.path)),
             model.section(at),
             cx,
         )

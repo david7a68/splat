@@ -187,7 +187,7 @@ pub fn shown(
         Go::Own(_) => fault(Fault::Itself {
             name: name.to_owned(),
         }),
-        Go::Many(found) => fault(Fault::Many {
+        Go::Many(found, _) => fault(Fault::Many {
             name: name.to_owned(),
             count: found.len(),
         }),

@@ -394,8 +394,12 @@ pub(crate) fn pin_button(
 
 /// Keep both choices reachable when Lookup jumps past the note's title.
 /// A section uses the same target as dragging that result.
-pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let file = root.app.lookup.reading_section()?;
+    let Kind::Section(target) = dragged(root, &file)? else {
+        return None;
+    };
+    let issue = super::tiles::section::pin_issue(root, &target);
     let heading = file.heading.as_ref()?;
     let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
     let section = kit::Button::quiet("lookup-pin-section", "Pin section…")
@@ -406,7 +410,8 @@ pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 .screen
                 .screen()
                 .is_err()
-                .then_some("Fix DM screen.json before pinning."),
+                .then_some("Fix DM screen.json before pinning.")
+                .or(issue),
         )
         .on_click(cx.listener(move |root, _, window, cx| {
             if root.app.lookup.reading_section().as_ref() == Some(&file)
@@ -483,9 +488,22 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
     cx.notify();
 }
 
+fn refuse(root: &mut SplatRoot, reason: String, cx: &mut Context<SplatRoot>) {
+    if let Some(picker) = &mut root.pages.screen.placement {
+        picker.error = Some(reason);
+        cx.notify();
+    }
+}
+
 fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let arranging =
         root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
+    if let Some(Kind::Section(section)) = root.pages.screen.placement.as_ref().map(|p| &p.kind) {
+        let section = section.clone();
+        if let Err(reason) = super::tiles::section::check_pin(root, &section) {
+            return refuse(root, reason, cx);
+        }
+    }
     let Some(p) = root.pages.screen.placement.as_ref() else {
         return;
     };
@@ -494,16 +512,13 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     };
     // A map can outlive the frame that opened it. A split always needs Arrange at the press.
     if z.keep.is_some() && !arranging {
-        root.pages.screen.placement.as_mut().unwrap().error =
-            Some("Open Arrange to split a tile.".into());
-        cx.notify();
-        return;
+        return refuse(root, "Open Arrange to split a tile.".into(), cx);
     }
+    let kind = &p.kind;
     let (picker_campaign, picker_grid) = (p.grid.campaign, p.grid.at);
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
     let centre = tile.clone().filter(|_| z.side == Side::Tab);
-    let kind = p.kind.clone();
     let new_id = TileId(crate::hermetic::new_uuid().to_string());
     let new = || Tile::new(new_id.clone(), z.place, kind.clone());
     let result = if let Some(key) = tile {
@@ -518,7 +533,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 .screen
                 .commit(held, OnTile::Split { keep, new: new() })
                 .map_err(|refused| refused.reason)
-        } else if let Some(tab) = z.existing(root, &p.grid.grid, &kind) {
+        } else if let Some(tab) = z.existing(root, &p.grid.grid, kind) {
             if root.app.page != crate::Page::Screen {
                 let neighbour = p.grid.grid.tile(key.tile()).and_then(|tile| {
                     tile.tabs()
@@ -531,7 +546,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 });
                 let answer = format!(
                     "Selected “{}” in {}{with}.",
-                    super::live_title(root, &kind),
+                    super::live_title(root, kind),
                     p.grid.label(),
                 );
                 root.pages.screen.pin_selection =
@@ -557,7 +572,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     };
     match result {
         Err(why) => {
-            root.pages.screen.placement.as_mut().unwrap().error = Some(match why {
+            let reason = match why {
                 screen::Reason::NotSaved(error) => {
                     format!("Could not save DM screen.json. {error}")
                 }
@@ -568,8 +583,8 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                     "This pin does not fit here. Choose another place.".to_owned()
                 }
                 _ => "The grid changed. Refresh the map and choose again.".to_owned(),
-            });
-            cx.notify();
+            };
+            refuse(root, reason, cx);
         }
         Ok(result) => {
             if root.app.page != crate::Page::Screen

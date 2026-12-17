@@ -1,7 +1,7 @@
 //! House rules in play, and the acts that read or change their tracker ledger.
 pub mod ledger;
 mod record;
-pub use record::{Act, ActionRef, QuickRef, find_quick};
+pub use record::{Act, ActionRef, QuickRef, find_quick, roll_range};
 
 use crate::loot::Sources;
 use ledger::{Entry, Ledger, NoticeRef, Op, Roll, TableRoll};
@@ -870,13 +870,6 @@ impl State {
             NoticeRef::Day { .. } => true,
         }
     }
-
-    fn count_unknown(&mut self, key: &str) {
-        match self.unknown.iter_mut().find(|(known, _)| known == key) {
-            Some((_, count)) => *count += 1,
-            None => self.unknown.push((key.to_owned(), 1)),
-        }
-    }
 }
 
 /// The value is a plain sum: `start`, then every change in ledger order. A row for a tracker
@@ -887,6 +880,19 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     // The entries about day notices: which days ended, and the rolls on each.
     let mut ended = std::collections::HashSet::new();
     let mut day_rolls: HashMap<NoticeRef, Vec<TableRoll>> = HashMap::new();
+    // Keep ledger order without shifting rows on every resolution. Only
+    // untouched marks of this line can end on a fall.
+    let mut positions: HashMap<NoticeRef, usize> = HashMap::new();
+    let mut unknown = HashMap::new();
+    let mut count_unknown = |key: &str| {
+        let at = *unknown.entry(key.to_owned()).or_insert_with(|| {
+            state.unknown.push((key.to_owned(), 0));
+            state.unknown.len() - 1
+        });
+        state.unknown[at].1 += 1;
+    };
+    let mut pending: HashMap<_, Vec<(usize, i64)>> = HashMap::new();
+    let mut closed = std::collections::HashSet::new();
     // The notices at a value that an entry anywhere in the ledger names: a roll on one, its
     // Done or its Dismiss. A fall never ends one of them, whatever act or edit put the fall
     // before the entry.
@@ -899,7 +905,7 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
         if let Some(id @ NoticeRef::Day { mark, day }) = &entry.notice {
             if rules.day_mark(mark).is_none() {
                 if !rules.day_marks.iter().any(|m| m.key == *mark) {
-                    state.count_unknown(mark);
+                    count_unknown(mark);
                 }
             } else if entry.done || entry.dismissed {
                 if rules.day_mark(mark).and_then(|def| def.at) == Some(*day) {
@@ -914,20 +920,19 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             continue;
         }
         if let Some(id) = &entry.notice {
-            let Some(at) = state.due.iter().position(|notice| notice.id == *id) else {
-                continue;
-            };
-            if entry.done || entry.dismissed {
-                state.due.remove(at);
-            } else if let Some(Roll::Table(roll)) = &entry.roll {
-                state.due[at].rolls.push(roll.clone());
+            if let Some(&at) = positions.get(id) {
+                if entry.done || entry.dismissed {
+                    closed.insert(at);
+                } else if let Some(Roll::Table(roll)) = &entry.roll {
+                    state.due[at].rolls.push(roll.clone());
+                }
             }
             continue;
         }
         let Some(key) = &entry.tracker else { continue };
         let Some(def) = rules.def(key) else {
             if !rules.trackers.iter().any(|tracker| tracker.key == *key) {
-                state.count_unknown(key);
+                count_unknown(key);
             }
             continue;
         };
@@ -946,16 +951,37 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             state.overflowed.push(entry.id.clone());
             continue;
         };
-        state.values.insert(place, after);
+        state.values.insert(place.clone(), after);
         state.after.insert(entry.id.clone(), after);
-        end_below_marks(&mut state, &acted_on, entry, after);
+        if after < before
+            && let Some(open) = pending.get_mut(&place)
+        {
+            open.retain(|&(index, at)| {
+                if at <= after {
+                    return true;
+                }
+                closed.insert(index);
+                state.lowered.entry(entry.id.clone()).or_default().push(at);
+                false
+            });
+        }
         for mark in &def.marks {
             if before < mark.at && mark.at <= after {
+                let id = NoticeRef::Value {
+                    change: entry.id.clone(),
+                    at: mark.at,
+                };
+                let index = state.due.len();
+                if acted_on.contains(&id) {
+                    positions.insert(id.clone(), index);
+                } else {
+                    pending
+                        .entry(place.clone())
+                        .or_default()
+                        .push((index, mark.at));
+                }
                 state.due.push(Notice {
-                    id: NoticeRef::Value {
-                        change: entry.id.clone(),
-                        at: mark.at,
-                    },
+                    id,
                     key: key.clone(),
                     instance: entry.instance.clone(),
                     rolls: Vec::new(),
@@ -969,6 +995,12 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             }
         }
     }
+    state.due = state
+        .due
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, notice)| (!closed.contains(&index)).then_some(notice))
+        .collect();
     let marks = rules
         .day_marks
         .iter()
@@ -1017,35 +1049,6 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     state
 }
 
-/// A notice at a value is due because the value is at or past its mark. A change that takes the
-/// value back below the mark ends each such notice of its line that no entry of the ledger
-/// names (no roll, `Done` or `Dismiss`, before or after the fall): a wrong press and its
-/// opposite leave nothing due. A notice the DM acted on stays. Nothing is written; Undo of the
-/// change brings the notice back.
-fn end_below_marks(
-    state: &mut State,
-    acted_on: &std::collections::HashSet<&NoticeRef>,
-    entry: &Entry,
-    after: i64,
-) {
-    let mut ended = Vec::new();
-    state.due.retain(|notice| match &notice.id {
-        NoticeRef::Value { at, .. }
-            if *at > after
-                && Some(&notice.key) == entry.tracker.as_ref()
-                && notice.instance == entry.instance
-                && !acted_on.contains(&notice.id) =>
-        {
-            ended.push(*at);
-            false
-        }
-        _ => true,
-    });
-    if !ended.is_empty() {
-        state.lowered.insert(entry.id.clone(), ended);
-    }
-}
-
 /// The notice the DM clicked, as the files on disk hold it now: the same change and mark, for
 /// the same tracker and name, or the same day of the same day mark. An outside edit that moved
 /// it, or a day count that went back, writes nothing.
@@ -1087,7 +1090,7 @@ pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64)
 }
 
 /// A day notice's short name: the mark's name and the day it is for.
-fn day_name(rules: &Rules, mark: &str, day: u64) -> String {
+pub fn day_name(rules: &Rules, mark: &str, day: u64) -> String {
     format!("{}, Day {day}", rules.day_title(mark))
 }
 
@@ -1160,12 +1163,23 @@ pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
         .collect()
 }
 
+/// A single label can look up its change directly. Batch readers build one index.
+pub trait ChangeLookup {
+    fn change(&self, id: &str) -> Option<&Entry>;
+}
+
+impl ChangeLookup for Ledger {
+    fn change(&self, id: &str) -> Option<&Entry> {
+        self.changes.iter().find(|entry| entry.id == id)
+    }
+}
+
 /// A notice's short name, from the ledger and the definitions alone: a day notice's mark and
 /// day, or the first sentence of a mark's words with the line of the change that raised it.
-pub fn notice_name(rules: &Rules, ledger: &Ledger, notice: &NoticeRef) -> String {
+pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef) -> String {
     match notice {
         NoticeRef::Value { change, at } => {
-            let raised = ledger.changes.iter().find(|entry| entry.id == *change);
+            let raised = ledger.change(change);
             short_name(
                 rules,
                 raised
@@ -1190,7 +1204,7 @@ pub fn head(entries: &[Entry]) -> Option<&Entry> {
 }
 
 /// The act's name: the action's own label, or the notice's.
-pub fn label(rules: &Rules, ledger: &Ledger, entries: &[Entry]) -> String {
+pub fn label(rules: &Rules, ledger: &impl ChangeLookup, entries: &[Entry]) -> String {
     let Some(entry) = head(entries) else {
         return String::new();
     };

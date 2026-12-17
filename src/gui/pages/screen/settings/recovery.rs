@@ -37,7 +37,7 @@ impl Field {
     }
 }
 
-#[derive(PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(in crate::gui::pages::screen) enum Value {
     Name(String),
     Section(tiles::section::Settings),
@@ -176,13 +176,17 @@ impl State {
                         }
                     }
                 };
+                let label = format!("DM screen · {name} · {label}");
                 let requested = field.clone();
+                let title = label.clone();
                 let work = CloseWork::local(
                     "DM screen",
                     splat_content::recovery::key::SCREEN_SETTINGS,
                     format!("{field:?}"),
                     move |root| {
-                        if let Some(loaded) = &mut root.pages.screen.loaded
+                        if let Some(reason) = unavailable {
+                            review(root, campaign, &requested, title.clone(), reason);
+                        } else if let Some(loaded) = &mut root.pages.screen.loaded
                             && loaded.campaign == Some(campaign)
                             && loaded.edits.contains_key(&requested)
                         {
@@ -191,11 +195,10 @@ impl State {
                         }
                     },
                 );
-                let work = match unavailable {
-                    Some(reason) => work.unavailable(reason),
-                    None => work,
-                };
-                (format!("DM screen · {name} · {label}"), work)
+                match unavailable {
+                    Some(reason) => (format!("Review {label}"), work.review(reason)),
+                    None => (label, work),
+                }
             })
     }
 
@@ -357,6 +360,72 @@ impl State {
     }
 }
 
+fn review(
+    root: &mut crate::gui::SplatRoot,
+    campaign: uuid::Uuid,
+    field: &Field,
+    label: String,
+    reason: &str,
+) {
+    let Some(edit) = root
+        .pages
+        .screen
+        .loaded
+        .as_ref()
+        .filter(|loaded| loaded.campaign == Some(campaign))
+        .and_then(|loaded| loaded.edits.get(field))
+        .cloned()
+    else {
+        return;
+    };
+    let words = match &edit.1 {
+        Value::Name(name) => name.clone(),
+        Value::Section(section) => section.draft_words(),
+        Value::Quick(actions) => actions
+            .iter()
+            .map(|action| format!("{} · {}", action.tracker, action.words(true)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    let field = field.clone();
+    let id = format!(
+        "{}:{field:?}",
+        splat_content::recovery::key::SCREEN_SETTINGS
+    );
+    root.review_draft(id.clone(), label, reason.to_owned(), words, move |root| {
+        // Resolve the same field against the latest layout before retiring it.
+        if !root
+            .pages
+            .screen
+            .draft_fields(campaign, &root.app.screen)
+            .any(|(_, work)| matches!(work.local_choice(), Some((key, Some(_))) if key == id))
+        {
+            return None;
+        }
+        let loaded = root.pages.screen.loaded.as_mut()?;
+        if loaded.edits.get(&field) != Some(&edit) {
+            return None;
+        }
+        let removed = loaded.edits.remove(&field)?;
+        let restore = field.clone();
+        let owner = field.clone();
+        Some(crate::gui::DiscardedDraft::new(
+            move |root| {
+                root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
+                    loaded.campaign == Some(campaign) && !loaded.edits.contains_key(&owner)
+                })
+            },
+            move |root| {
+                let Some(loaded) = root.pages.screen.loaded.as_mut() else {
+                    return false;
+                };
+                loaded.edits.insert(restore.clone(), removed.clone());
+                true
+            },
+        ))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,7 +487,7 @@ mod tests {
         });
         let mut shell = shell.reopen(name);
         shell.expect_index();
-        shell.click("Draft saved locally");
+        shell.click("Drafts saved locally");
         for entry in [
             "New section tile",
             "Tile 1 · Quick actions",
@@ -469,12 +538,19 @@ mod tests {
         assert!(shell.shows_text("Restore this tile in DM screen.json to open the draft."));
         assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
         shell.press("end");
-        assert!(
-            focused(
-                &mut shell,
-                "DM screen · 1 · Table · Tile 1 · New section tab"
-            ),
-            "unavailable drafts do not take the keyboard"
+        let last = "Review DM screen · 1 · Table · Tile 1 · Tab second · Section settings";
+        assert!(focused(&mut shell, last), "End reaches a read-only review");
+        shell.press("up enter");
+        shell.click("Copy draft");
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some("Recap draft"),
+            "the changed tab keeps its heading"
+        );
+        shell.click_through(&["Discard draft", "id:close-draft-review", trigger]);
+        shell.expect_no_target(
+            "Review DM screen · 1 · Table · Tile 1 · Section settings",
+            "discard only the reviewed tab",
         );
         shell.press("escape");
         shell

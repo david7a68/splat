@@ -5,7 +5,7 @@ use splat_campaign::roll_table::Table;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Selection {
     table: Table,
-    count: u32,
+    count: Count,
     /// Some while choosing a table or previewing results. After Add, the
     /// table is still handy for another roll, but nothing needs recovery.
     preview: Option<Vec<(i64, String)>>,
@@ -30,27 +30,40 @@ pub(super) struct Tables {
 
 impl Selection {
     fn results(&self) -> &[(i64, String)] {
-        self.preview.as_deref().unwrap_or_default()
+        // The first digit of 12 can hide the second result, never throw it away.
+        // Only the visible prefix is accepted. Rejected input keeps the full preview.
+        let rows = self.preview.as_deref().unwrap_or_default();
+        match self.count.checked() {
+            Ok(n) => &rows[..rows.len().min(n as usize)],
+            Err(_) => rows,
+        }
     }
 
-    fn resize(
+    fn revise(
         &mut self,
         ctx: &crate::state_context::StateContext,
-        count: u32,
+        edit: &Result<i64, String>,
     ) -> Result<(), String> {
-        // A failed draw must leave the earlier count and the DM's rolls together.
-        let rolled = self.results().len() as u32;
-        if rolled > 0 && count > rolled {
+        self.count = self.count.edited(edit);
+        let rolled = self.preview.get_or_insert_default().len() as u32;
+        if let Ok(n) = self.count.checked()
+            && rolled > 0
+            && n > rolled
+        {
             self.validate(ctx)?;
-            let more = loot_editor::draw(ctx, &self.table, count - rolled)?;
+            let more = loot_editor::draw(ctx, &self.table, n - rolled)?;
             self.preview.get_or_insert_default().extend(more);
-        } else {
-            self.preview
-                .get_or_insert_default()
-                .truncate(count as usize);
         }
-        self.count = count;
         Ok(())
+    }
+
+    // A table change can prevent a draw. Never add a partial preview.
+    fn accept_count(&self, later: bool) -> Result<u32, &'static str> {
+        let count = self.count.checked()?;
+        if !later && self.results().len() != count as usize {
+            return Err("Enter the count again to finish rolling.");
+        }
+        Ok(count)
     }
 
     // Check on a press, never scan a table's rows in a frame.
@@ -87,6 +100,7 @@ impl Tables {
         self.replace = None;
         if let Some(sel) = &mut self.selected {
             sel.preview = None;
+            sel.count = Count::Valid(sel.count.field().0);
         }
     }
 
@@ -94,7 +108,7 @@ impl Tables {
         self.browsing = false;
         self.selected = Some(Selection {
             table: table.clone(),
-            count,
+            count: Count::Valid(count),
             preview: Some(Vec::new()),
             page: 0,
         });
@@ -106,13 +120,14 @@ impl Tables {
         at: Option<usize>,
     ) -> Result<(), String> {
         if let Some(sel) = &mut self.selected {
+            let count = sel.count.checked()?;
             sel.validate(ctx)?;
             if let Some(at) = at {
                 if let Some(row) = sel.preview.as_mut().and_then(|rows| rows.get_mut(at)) {
                     *row = loot_editor::draw(ctx, &sel.table, 1)?.remove(0);
                 }
             } else {
-                sel.preview = Some(loot_editor::draw(ctx, &sel.table, sel.count)?);
+                sel.preview = Some(loot_editor::draw(ctx, &sel.table, count)?);
             }
         }
         Ok(())
@@ -162,6 +177,9 @@ impl List {
                 let Some(sel) = &state.tables.selected else {
                     return;
                 };
+                let Ok(count) = sel.accept_count(later) else {
+                    return;
+                };
                 if let Err(reason) = sel.validate(&ctx) {
                     state.reason = Some(reason);
                     return;
@@ -169,7 +187,7 @@ impl List {
                 let rewards = if later {
                     vec![
                         Loot::Roll {
-                            times: sel.count,
+                            times: count,
                             key: sel.table.key.clone(),
                         }
                         .line(),
@@ -240,7 +258,7 @@ impl List {
             .name("Find a roll table")
             .placeholder("Find a roll table…")
             .clearable(self.id("clear-table"), "Clear table search")
-            .on_escape(super::super::editor::on_key(
+            .on_escape(kit::on_act(
                 cx,
                 self.update(|s| {
                     if s.tables.word.is_empty() {
@@ -372,22 +390,24 @@ impl List {
                 );
         }
         let list = self.clone();
+        let (count, rejected) = sel.count.field();
+        let blocked = sel.count.checked().err();
         let times = kit::Stepper::new(
             self.id("times"),
             "loot rolls",
-            i64::from(sel.count),
+            i64::from(count),
             1..=i64::from(MAX_ROLLS),
         )
-        .on_change(kit::on_edit(
-            cx,
-            move |root: &mut SplatRoot, value: &i64| {
+        .review(
+            rejected,
+            kit::on_edit(cx, move |root: &mut SplatRoot, edit| {
                 let ctx = root.ctx.clone();
                 let state = list.state(root);
                 if let Some(sel) = &mut state.tables.selected {
-                    state.reason = sel.resize(&ctx, *value as u32).err();
+                    state.reason = sel.revise(&ctx, edit).err();
                 }
-            },
-        ));
+            }),
+        );
         let results = sel.results();
         let roll = if results.is_empty() {
             "Roll now"
@@ -402,6 +422,7 @@ impl List {
                 .child(kit::button::inline_line([
                     kit::Button::secondary(self.id("roll"), roll)
                         .icon(icons::DICE)
+                        .blocked(blocked)
                         .on_click(kit::clicked(cx, self.draw(None))),
                     kit::Button::quiet(
                         self.id("later"),
@@ -411,6 +432,7 @@ impl List {
                             "Save rolls for play"
                         },
                     )
+                    .blocked(blocked)
                     .on_click(kit::clicked(cx, self.accept(true))),
                 ])),
         );
@@ -430,6 +452,7 @@ impl List {
                                 icons::DICE,
                                 format!("Reroll result {}", at + 1),
                             )
+                            .blocked(blocked)
                             .on_click(kit::clicked(cx, self.draw(Some(at)))),
                         ),
                 );
@@ -444,6 +467,7 @@ impl List {
                             "Add to loot"
                         },
                     )
+                    .blocked(sel.accept_count(false).err())
                     .on_click(kit::clicked(cx, self.accept(false))),
                 ),
             );

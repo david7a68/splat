@@ -15,7 +15,7 @@ mod common;
 mod creature;
 mod disk;
 mod editor;
-pub(crate) use editor::lookup_width;
+pub(crate) use editor::{lookup_width, work_limit};
 mod filter;
 mod group;
 mod list;

@@ -16,6 +16,8 @@ use crate::gui::theme::TypeFace;
 
 mod close;
 mod draft_links;
+mod draft_review;
+pub(crate) use draft_review::DiscardedDraft;
 mod file;
 pub(crate) mod gallery;
 #[cfg(test)]
@@ -246,6 +248,7 @@ pub struct SplatRoot {
     pub(crate) cards: kit::link_card::Owner,
     /// The files a partial Save and close managed to save, until the prompt ends.
     close_saved: Vec<String>,
+    draft_review: draft_review::State,
     copied_draft: Option<kit::Copied<String>>,
     /// A failed window-state write waits before it retries. An idle frame does no I/O.
     state_retry: Option<StateRetry>,
@@ -291,6 +294,7 @@ impl SplatRoot {
             focus,
             cards: Default::default(),
             close_saved: Vec::new(),
+            draft_review: Default::default(),
             copied_draft: None,
             state_retry: None,
             places: Default::default(),
@@ -542,12 +546,16 @@ impl SplatRoot {
                 .and_then(|drafts| drafts.campaign())
         });
         app.campaigns.set_selection_draft(selection_draft);
+        let activated = ctx
+            .get(splat_content_ui::requests::WINDOW_ACTIVATED)
+            .is_some();
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
         app.sync_party(ctx);
         app.sessions.on_page = app.page == Page::Sessions;
         app.sessions.modal = modal;
         // The pages' own polls (their GPUI state follows the app's).
+        pages::canvas::poll(self, activated);
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
@@ -700,7 +708,9 @@ impl SplatRoot {
     /// A canvas can use the whole window, as can the draft with Lookup closed.
     fn work_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
         let room = window.viewport_size().width - self.rail_width(window, cx);
-        if self.app.page == Page::Sessions
+        if let Some(limit) = pages::encounters::work_limit(self) {
+            room.min(limit)
+        } else if self.app.page == Page::Sessions
             && self.app.lookup.place() == crate::lookup::Place::Panel
             && self.app.sessions.gv_left_panel() != (crate::sessions::page::Panel::Canvas, true)
         {
@@ -1034,6 +1044,12 @@ impl SplatRoot {
         (page, true)
     }
 
+    fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
+        self.app.campaigns.focus_add();
+        self.app.settings_tab = crate::SettingsTab::Account;
+        self.show_page(Page::Settings, cx);
+    }
+
     /// A page that needs a campaign, with none open: the page's purpose line, what a campaign is
     /// (no campaign yet, as at the first launch) or that none is open. Add and Open both
     /// keep the current page. The Library works without a campaign.
@@ -1057,8 +1073,11 @@ impl SplatRoot {
                 .child(kit::empty::steps(std::iter::once(library).chain(connect)))
                 .into_any_element()
         } else {
-            let first = kit::Button::primary("no-campaign-action", "Open a campaign")
-                .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
+            let first = kit::Button::primary(
+                "no-campaign-action",
+                self.app.campaigns.switcher_label().to_owned(),
+            )
+            .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
             kit::empty::steps([first, library]).into_any_element()
         };
         let (title, then) = if no_campaigns {
@@ -1349,11 +1368,14 @@ impl Render for SplatRoot {
             .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
+        self.expire_draft_results();
         let rail = rail::render(self, window, cx);
+        links::saved_name(self, window, cx);
         let dialogs = [
+            pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
-            links::saved_name(self, window, cx),
+            self.review_dialog(window, cx),
             self.app
                 .copy_dialog
                 .is_some()

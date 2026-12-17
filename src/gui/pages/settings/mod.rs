@@ -6,6 +6,7 @@
 pub(crate) mod account;
 mod archives;
 pub(crate) mod campaign_list;
+mod imports;
 mod recording;
 #[cfg(test)]
 mod tests;
@@ -46,7 +47,7 @@ impl Keep {
 pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
-    disconnect: bool,
+    account_question: Option<account::Question>,
     /// The DM opened the sign-in form.
     account_open: bool,
     /// `How to get your sign-in cookie` is open.
@@ -113,6 +114,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         root.pages.settings.recording.shown = false;
         root.app.processing.clear_focus();
     }
+    root.app.campaigns.poll_folder();
     archives::poll(root, kit::menu::any_open(window, cx));
 }
 

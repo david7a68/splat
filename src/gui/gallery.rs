@@ -67,13 +67,21 @@ enum Page {
     Settings,
 }
 
+struct Reference {
+    name: gpui::SharedString,
+    spell: crate::library::reader::SpellDisplay,
+    reveal: std::cell::Cell<bool>,
+}
+
 /// What the gallery's parts edit.
 #[derive(Default)]
 pub(crate) struct Gallery {
     page: Page,
     layouts: layouts::Samples,
     removals: Removals,
-    receipt: Option<&'static str>,
+    receipt: Option<gpui::SharedString>,
+    controls_scroll: gpui::ScrollHandle,
+    reference: Option<Reference>,
     campaign: usize,
     spell_open: bool,
     map: Option<tempfile::TempDir>,
@@ -81,6 +89,7 @@ pub(crate) struct Gallery {
     sample_versions: splat_content_ui::note_editor::history::Versions,
     pub name: String,
     pub notes: String,
+    roll: String,
     pub remember: bool,
     pub sync: bool,
     pub tab: usize,
@@ -235,8 +244,23 @@ fn press<V: Host>(
 }
 
 impl Gallery {
+    fn read_spell(&mut self, to: &crate::lookup::card::Destination, cx: &gpui::App) {
+        if let Some(crate::lookup::card::Card::Object(facts)) =
+            kit::markdown::link_index_of(cx).and_then(|index| index.card(to))
+            && let Some(spell) = facts.spell
+        {
+            let name = gpui::SharedString::from(facts.name);
+            self.receipt = Some(name.clone());
+            self.reference = Some(Reference {
+                name,
+                spell,
+                reveal: std::cell::Cell::new(true),
+            });
+        }
+    }
+
     fn record(&mut self, word: &'static str) {
-        self.receipt = Some(word);
+        self.receipt = Some(word.into());
         // The harness records stable event names.
         #[cfg(test)]
         self.pressed.push(match word {
@@ -313,12 +337,13 @@ fn undo_pane<V: Host>(
         }),
     );
     let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()), &scope)
+        .fit()
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
             format!("Edit {name}"),
         )
         .on_click(kit::clicked(cx, move |root| {
-            root.gallery_mut().receipt = Some(name)
+            root.gallery_mut().receipt = Some(name.into())
         }))]))
         .messages(lines);
     div()
@@ -365,7 +390,7 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
             if !kit::layer::raised_drawn(window, cx) {
                 let gallery = root.gallery_mut();
                 match gallery.page {
-                    Page::Controls => gallery.receipt = Some("Save"),
+                    Page::Controls => gallery.receipt = Some("Save".into()),
                     Page::Settings => gallery.layouts.save(),
                     Page::Editor => {}
                 }
@@ -423,7 +448,8 @@ pub(crate) fn ford() -> Option<tempfile::TempDir> {
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let c = colors();
     let row = || wrapping_row().gap(theme::S);
-    let show = |label: &'static str| move |root: &mut V| root.gallery_mut().receipt = Some(label);
+    let show =
+        |label: &'static str| move |root: &mut V| root.gallery_mut().receipt = Some(label.into());
     let buttons = kit::button::inline_line([
         kit::Button::primary("g-primary", "Start fight")
             .on_click(cx.listener(press("Start fight"))),
@@ -554,27 +580,27 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         "Rematch",
         None,
         None,
-        kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx)
-            .chosen(
-                gallery
-                    .rematch
-                    .map_or_else(|| "No rematch".to_owned(), |key| fight(key).0),
-                gallery.rematch,
-            )
-            .search_name("Find a rematch")
-            .initial_search(match &gallery.picked {
-                Some(kit::Pick::Create(words)) => words.clone(),
-                _ => String::new(),
-            })
-            .clear("No rematch")
-            .on_pick(|root, pick, _, cx| {
-                root.gallery_mut().rematch = match pick {
-                    kit::Pick::Row(key) => Some(key),
-                    _ => None,
-                };
-                cx.notify();
-                kit::Answer::Took
-            }),
+        {
+            let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
+            match gallery.rematch {
+                Some(key) => picker.chosen(fight(key).0, Some(key)),
+                None => picker.placeholder("Choose a rematch"),
+            }
+        }
+        .search_name("Find a rematch")
+        .initial_search(match &gallery.picked {
+            Some(kit::Pick::Create(words)) => words.clone(),
+            _ => String::new(),
+        })
+        .clear("No rematch")
+        .on_pick(|root, pick, _, cx| {
+            root.gallery_mut().rematch = match pick {
+                kit::Pick::Row(key) => Some(key),
+                _ => None,
+            };
+            cx.notify();
+            kit::Answer::Took
+        }),
     ));
     let fields = fields.child(fights).child(rematch);
     let choices = row()
@@ -687,17 +713,17 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                             kit::MenuItem::keyed("row-1:skip", "Skip the bite")
                                 .on_click(cx.listener(press("Skip the bite"))),
                         );
-                    column.child(div().relative().child(actions.at(Default::default())))
+                    column.relative().child(actions.on_row())
                 })
         });
     let saved = kit::UndoScope::new("g-saved");
-    let undo_save = kit::on_edit(cx, |root, _: &()| {
+    let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
     let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
     let revision = gallery.sample_versions.revision();
     let compare = gallery.comparison.action(1, revision);
-    let disk = "Ira\nBridge\nDusk";
+    let disk = "Ira\nBridge\nThe river runs past the tower and the houses by the old gate.\nDusk";
     let messages = saved
         .column()
         .gap(theme::S)
@@ -706,7 +732,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 &saved,
                 None,
                 kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
-                move |window, cx| undo_save(&(), window, cx),
+                undo_save,
             )),
         )
         .child(
@@ -728,11 +754,22 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::Tone::Error,
             "The timeline could not be read.",
         ))
-        .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        .child(
+            kit::Message::new(kit::Tone::Info, "Sync is off.")
+                .small()
+                .dismiss(
+                    kit::IconButton::new(
+                        "g-dismiss",
+                        icons::CLOSE,
+                        crate::design::outcome::DISMISS_NAME,
+                    )
+                    .on_click(kit::clicked(cx, show(crate::design::outcome::DISMISS_NAME))),
+                ),
+        )
         .child(kit::button::line([compare.button("g-compare").on_click(
             kit::clicked(cx, move |root| {
                 root.gallery_mut().comparison =
-                    compare.apply(1, revision, "Mira\nBridge\nDawn".into(), disk);
+                    compare.apply(1, revision, "Mira\nBridge\nThe river runs past the tower and the houses by the old gate.\nDawn".into(), disk);
             }),
         )]))
         .children(gallery.comparison.shown(1).map(|review| {
@@ -826,6 +863,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         5,
         "Dagger",
     );
+    let prestidigitation =
+        kit::markdown::link_index_of(cx).map(|index| index.bold_name("Prestidigitation"));
     let lists = div()
         .w(px(200.0))
         .flex_none()
@@ -860,7 +899,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::h_flex()
                 .gap(theme::S)
                 .mt(L)
-                .child(kit::body_text("Strength"))
+                .child(kit::tooltip::on_focus(
+                    div().id("g-strength-label").min_h(theme::MIN_TARGET).child(kit::body_text("Strength")),
+                    ("g-strength-label".into(), None),
+                    kit::focus::Ring::Border,
+                    "Strength measures physical power.",
+                    "Strength hint",
+                    window,
+                    cx,
+                ))
                 .child(
                     kit::RollNumber::new(
                         "g-strength",
@@ -878,12 +925,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         )
         .child(kit::roll_link::button(
             kit::Button::secondary("g-attack", "Dagger +5").hint(crate::rolls::hint(&dagger)),
-            crate::rolls::Ask::action(
-                None,
-                &crate::rolls::RollSource::text("Scout"),
-                dagger,
-                None,
-            ),
+            crate::rolls::Ask {
+                intent: crate::rolls::Intent::Number,
+                ..crate::rolls::Ask::action(
+                    None,
+                    &crate::rolls::RollSource::text("Scout"),
+                    dagger,
+                    None,
+                )
+            },
             false,
         ))
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
@@ -893,7 +943,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             column.child(
                 kit::action_tile::spell_reader(
                     "g-spell-reader",
-                    kit::action_tile::spell_heading(spell_name, "Level 6"),
+                    kit::action_tile::spell_heading(spell_name, "Level 6").child(
+                        kit::Link::new("g-close-spell", "Close").small()
+                            .on_click(kit::clicked(cx, |root| root.gallery_mut().spell_open = false)),
+                    ),
                     kit::spell::compact(
                         "g-spell-description",
                         &display,
@@ -907,20 +960,41 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::Link::object(
                 "g-spell-card",
                 "Prestidigitation",
-                kit::markdown::link_index_of(cx).map(|index| index.bold_name("Prestidigitation")),
+                prestidigitation.clone(),
             )
-            .on_click(kit::clicked(cx, show("Prestidigitation"))),
+            .on_click(cx.listener(move |root, _, _, cx| {
+                if let Some(to) = &prestidigitation {
+                    root.gallery_mut().read_spell(to, cx);
+                    cx.notify();
+                }
+            })),
         )
+        .children(gallery.reference.as_ref().map(|reference| {
+            kit::action_tile::spell_reader(
+                reference.name.clone(),
+                kit::action_tile::spell_heading(reference.name.clone(), "Spell"),
+                kit::spell::compact(
+                    "g-reference-text",
+                    &reference.spell,
+                    kit::spell::Mode::Reference,
+                ),
+            )
+            .max_h(theme::XL * 8.)
+            .children(reference.reveal.replace(false).then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
+        }))
         .child(kit::secondary_text(
             "Tab to preview the spell. Press the name to read. Page Down scrolls the card. Escape closes it.",
         ));
     let repair = cx.weak_entity();
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
-    ).read_note().on_missing_link(move |_, _, cx| {
+        "## Ash Exposure\n\nA creature **without** a mask makes a *DC 12* save in ash from [the spell\nFireball](splat-note:Fireball).\n\n- On failure gain one level of exhaustion\n- It lasts `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | Exhaustion gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
+    ).read_note().jump_in(&gallery.controls_scroll).on_note(cx.listener(|root, to, _, cx| {
+        root.gallery_mut().read_spell(to, cx);
+        cx.notify();
+    })).on_missing_link(move |_, _, cx| {
         let _ = repair.update(cx, |root, cx| {
-            root.gallery_mut().receipt = Some("Create a note or choose an existing one");
+            root.gallery_mut().receipt = Some("Create a note or choose an existing one".into());
             cx.notify();
         });
     })).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
@@ -935,6 +1009,29 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
     let ash_pane = undo_pane(gallery, "Ash", px(320.0), "Undo remove Ash", cx);
     let rook_pane = undo_pane(gallery, "Rook", px(420.0), "Undo remove Rook", cx);
+    let submit = |root: &mut V| {
+        let gallery = root.gallery_mut();
+        gallery.receipt = Some(kit::field::roll_label(&gallery.roll, "Roll").into());
+        gallery.roll.clear();
+    };
+    let entity = cx.weak_entity();
+    let roll = row()
+        .child(
+            kit::Button::quiet("g-roll", kit::field::roll_label(&gallery.roll, "Roll"))
+                .on_click(kit::clicked(cx, submit)),
+        )
+        .child(
+            kit::field::roll("g-roll-field", gallery.roll.clone(), "encounters")
+                .on_change(kit::on_edit(cx, |root, words: &str| {
+                    root.gallery_mut().roll = words.to_owned()
+                }))
+                .on_enter(move |_, cx| {
+                    let _ = entity.update(cx, |root, cx| {
+                        submit(root);
+                        cx.notify();
+                    });
+                }),
+        );
     let mut page = v_flex()
         .gap(L)
         .child(fields)
@@ -950,7 +1047,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                         .gap(L)
                         .child(markdown)
                         .child(rook_pane)
-                        .child(preview),
+                        .child(preview)
+                        .child(roll),
                 ),
         )
         .child(kit::empty_state(
@@ -976,7 +1074,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     kit::Button::destructive("g-discard", "Close and lose changes").on_click(
                         kit::clicked(cx, |root| {
                             root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Discard");
+                            root.gallery_mut().receipt = Some("Discard".into());
                         }),
                     ),
                 )
@@ -986,23 +1084,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                         cx,
                         |root| {
                             root.gallery_mut().dialog = false;
-                            root.gallery_mut().receipt = Some("Save and close");
+                            root.gallery_mut().receipt = Some("Save and close".into());
                         },
                     )),
                 )
-                .on_escape({
-                    let root = cx.entity().downgrade();
-                    move |_, cx| {
-                        let _ = root.update(cx, |root, cx| {
-                            root.gallery_mut().dialog = false;
-                            cx.notify();
-                        });
-                    }
-                })
+                .on_escape(kit::on_act(cx, |root| root.gallery_mut().dialog = false))
                 .present(window, cx),
         );
     }
-    let feedback = gallery.receipt.map_or_else(
+    let feedback = gallery.receipt.as_ref().map_or_else(
         || "Try an action to see its name here.".to_owned(),
         |label| format!("Last action · {label}"),
     );
@@ -1010,12 +1100,19 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     // after scrolling down to the other examples.
     v_flex()
         .size_full()
+        .relative()
+        .child(kit::layer::scroll_room_start(px(0.)))
         .child(buttons.flex_none().pb(L))
+        .child(kit::layer::room_end())
         .child(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(kit::scroll_column("g-scroll", page)),
+                .child(kit::scroll::scroll_column_with(
+                    "g-scroll",
+                    &gallery.controls_scroll,
+                    page,
+                )),
         )
         .child(kit::secondary_text(feedback).pt(theme::S))
         .into_any_element()

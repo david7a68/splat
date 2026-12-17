@@ -686,7 +686,6 @@ impl ProcessingSettings {
             return;
         }
         if self.probing.is_none() {
-            self.sound = None;
             self.probing = Some(recording::probe());
             self.probed = Some(std::time::Instant::now());
         }
@@ -702,9 +701,14 @@ impl ProcessingSettings {
         {
             self.look_again();
         }
-        if let Some(found) = self.probing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some(mut found) = self.probing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            found.label_inputs();
+            let previous = self.tool();
             self.probe = Some(found);
             self.probing = None;
+            if self.tool() != previous || self.missing_input(self.chosen_input()) {
+                self.sound = None;
+            }
         } else if self.probing.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -882,6 +886,16 @@ impl ProcessingSettings {
         let key = ProcessingKey::new(owner, "failed-key-fixture");
         self.field(slot)
             .put(KeyState::Held(prior, key, "Locked.".into()));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_matching_microphones(&mut self) {
+        let mut probe = recording::probe().recv().unwrap();
+        for input in &mut probe.inputs {
+            input.description = "USB microphone".into();
+        }
+        probe.label_inputs();
+        self.probe = Some(probe);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1902,6 +1916,75 @@ mod tests {
             settings.ready_recorder(),
             Ok(recording::Tool::Arecord),
             "saving the default makes recording available"
+        );
+    }
+
+    #[test]
+    fn a_replacement_input_keeps_its_identity_and_sound_check_across_refresh() {
+        let ctx = StateContext::new();
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
+        settings.simulate_input("table.mic");
+        let mut probe = recording::probe().recv().unwrap();
+        probe.inputs[1].description = "Table microphone".into();
+        for _ in 0..2 {
+            let (tx, rx) = mpsc::channel();
+            settings.probing = Some(rx);
+            tx.send(probe.clone()).unwrap();
+            settings.poll(&ctx);
+            let view::Recorder::Found {
+                inputs: Some(choices),
+                ..
+            } = settings.recorder()
+            else {
+                panic!("missing device choices");
+            };
+            let labels = choices
+                .into_iter()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(
+                labels[&Some("desk.mic".into())],
+                "desk.mic · Table microphone",
+                "the other input has its own label"
+            );
+            assert_eq!(
+                settings.recording_input_label(),
+                "table.mic · Table microphone",
+                "consent follows the saved key"
+            );
+            probe.inputs.reverse();
+        }
+        settings.simulate_input("unplugged");
+        settings.set_input(Some("table.mic".into()));
+        let (tx, rx) = mpsc::channel();
+        settings.sound = Some(SoundCheck::Listening(rx));
+        let refresh = |settings: &mut ProcessingSettings| {
+            settings.probed = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
+            settings.poll(&ctx);
+        };
+        refresh(&mut settings);
+        let _ = tx.send(Some(true));
+        settings.poll(&ctx);
+        assert_eq!(
+            settings.sound_status(),
+            Some("Heard sound."),
+            "a delayed check survives the automatic search"
+        );
+        refresh(&mut settings);
+        assert_eq!(
+            settings.sound_status(),
+            Some("Heard sound."),
+            "a completed check survives the next search"
+        );
+        let (tx, rx) = mpsc::channel();
+        settings.sound = Some(SoundCheck::Listening(rx));
+        settings.set_input(Some("desk.mic".into()));
+        let _ = tx.send(Some(true));
+        settings.poll(&ctx);
+        assert_eq!(
+            settings.sound_status(),
+            None,
+            "a late reply belongs only to the tested input"
         );
     }
 

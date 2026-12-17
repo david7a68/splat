@@ -11,7 +11,8 @@
 //!
 //! The digits 1 to 9 press action N while the tile has the keyboard, and each button shows its
 //! digit then; a digit typed in a field is the field's (`keys::key_down`), and while any amount
-//! field is open no digit presses anything. A chosen action no longer in play keeps its place as
+//! field is open no digit presses anything. A hidden tab parks a changed amount. Reopening
+//! that action resumes the field without recording a press. A chosen action no longer in play keeps its place as
 //! its name, muted, and its digit does nothing; one whose label now names two actions says so,
 //! and presses neither. The file keeps both references. With none chosen:
 //! `No quick actions chosen`.
@@ -365,6 +366,11 @@ pub(super) fn view(
                 continue;
             }
         };
+        let words = if root.app.trackers.can_resume(&asker, &slot.reference) {
+            format!("Resume {words}")
+        } else {
+            words
+        };
         let digit = (n < 9).then(|| (n + 1).to_string());
         let mut hint = match &digit {
             Some(digit) if !paused => format!("{words} ({digit})"),
@@ -480,7 +486,12 @@ pub(super) fn key(
 
 /// The settings form: one checkbox for each quick action, in the trackers' order, then each
 /// chosen action that names no one action now. Keep the key order beside the list.
-pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn form(
+    root: &SplatRoot,
+    draft: &Draft,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     // The trackers keep their list of actions, with each one's mark, for each revision
     // (`Trackers::quick_actions`); the chosen ones the DM ticked by hand are a small list.
@@ -536,13 +547,9 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
         ));
     }
     let mut choices = kit::v_flex()
-        .min_w_0()
-        .flex_1()
         .gap(XS)
         .child(kit::group_heading("Actions", 0, false));
     let mut keys = kit::v_flex()
-        .min_w_0()
-        .flex_1()
         .gap(XS)
         .child(kit::group_heading("Key order", 0, false));
     for (slot, (reference, words, effect)) in boxes.iter().enumerate() {
@@ -621,14 +628,24 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                 .child(controls),
         );
     }
+    // Bound each list separately, leaving the instructions and dialog actions in place.
+    use crate::gui::theme::{DIALOG_INSET, L, XXL};
+    let height = window.viewport_size().height - DIALOG_INSET * 2. - XXL * 5.;
+    let list = |id: &'static str, rows| {
+        kit::v_flex()
+            .min_w_0()
+            .flex_1()
+            .max_h(height)
+            .child(kit::scroll_column(id, rows).fit())
+    };
     column
         .child(
             kit::flex_row()
                 .w_full()
                 .items_start()
-                .gap(crate::gui::theme::L)
-                .child(choices)
-                .child(keys),
+                .gap(L)
+                .child(list("quick-choices", choices))
+                .child(list("quick-order", keys)),
         )
         .into_any_element()
 }

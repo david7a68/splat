@@ -184,7 +184,7 @@ fn suggested_place(
     };
     let menu = kit::world_type::place(
         "world-new-place",
-        place.and_then(|place| place.id(index)),
+        kit::world_type::Place::Suggested(place),
         index,
         super::reader::place_choices(uuid::Uuid::nil()),
         cx,
@@ -337,7 +337,7 @@ fn new_form(
             },
         );
         form = form.child(kit::field("Type (optional)", None, None, types))
-            .child(kit::help("Choose a type, enter your own or leave this blank for a plain note. For a quest, choose New, then Storyline."));
+            .child(kit::help("Choose a type, enter your own or leave this blank for a plain note. For a quest, choose Storyline under Type. You can also start with New → Storyline."));
     }
     form.children(suggested_place(root, index, cx))
         .children(crate::world::template_hint(index, &note_kind).map(kit::secondary_text))
@@ -532,6 +532,17 @@ fn answer_editor(
                             .answer_action(id, AnswerAction::Discard(&expected));
                     }))
             });
+            let reconnect = draft.moved.map(|at| {
+                kit::Button::secondary(
+                    "world-answer-reconnect",
+                    format!("Answer moved question on line {}", at + 1),
+                )
+                .on_click(act(cx, move |root, campaign, index, _, _| {
+                    root.app
+                        .world_page
+                        .answer_action(id, AnswerAction::Reconnect(index, campaign, at))
+                }))
+            });
             let save = kit::Button::secondary("world-answer-save", "Save answer")
                 .blocked(words.trim().is_empty().then_some("Type an answer first."))
                 .on_click(act(cx, move |root, campaign, index, _, _| {
@@ -539,7 +550,12 @@ fn answer_editor(
                         .world_page
                         .answer_action(id, AnswerAction::Save(index, campaign))
                 }));
-            kit::button::line(std::iter::once(back).chain(discard).chain([save]))
+            kit::button::line(
+                std::iter::once(back)
+                    .chain(discard)
+                    .chain(reconnect)
+                    .chain([save]),
+            )
         })
         .relative()
         .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
@@ -715,13 +731,10 @@ fn checks(
                     .when(questions, |line| line.pl(theme::XXL))
                     .child(note("In ".to_owned()))
                     .child(
-                        kit::Link::new(
-                            ("world-check-in", page),
-                            index.items[page].entry.name.clone(),
-                        )
-                        .wrap()
-                        .small()
-                        .on_click(open(cx, page, None)),
+                        kit::Link::new(("world-check-in", page), index.shown_name(page))
+                            .wrap()
+                            .small()
+                            .on_click(open(cx, page, None)),
                     )
                     .pb(theme::S),
             );
@@ -822,13 +835,26 @@ fn checks(
                     )),
             )
             .child(kit::gap(theme::S));
-        if let Some(draft) = page.answer() {
+        let count = page.answer_count();
+        if count > 0 && (resolved || !query.trim().is_empty()) {
+            column = column.child(kit::button::line([kit::Button::quiet(
+                "world-all-drafts",
+                format!("All unfinished answers ({count})"),
+            )
+            .on_click(kit::clicked(cx, |root| {
+                let page = &mut root.app.world_page;
+                page.show_resolved = false;
+                page.question_search.clear();
+                page.question_page = (0, 0);
+            }))]));
+        } else if let Some(draft) = page.answer() {
             let (owner, question, _) = draft.words();
             let target = draft.target();
             if let Some((previous, next)) = page.answer_neighbours() {
                 column = column.child(
                     kit::Pager::new("world-answer-drafts", previous, next)
                         .name("Unfinished answers")
+                        .count(format!("{count} unfinished answers"))
                         .on_turn(kit::on_edit(cx, |root, target| {
                             root.app.world_page.select_answer(target);
                         })),
@@ -922,8 +948,9 @@ fn checks(
         let current = cursors
             .requests
             .as_ref()
-            .filter(|at| wanted.get_next(*at).is_some())
-            .unwrap_or(first);
+            .filter(|(at, _)| wanted.get_next(at).is_some());
+        let saved_offset = current.map_or(0, |(_, offset)| *offset);
+        let current = current.map_or(first, |(at, _)| at);
         let previous = wanted
             .range(..current.clone())
             .rev()
@@ -934,14 +961,40 @@ fn checks(
             .range(current.clone()..)
             .nth(ROWS)
             .map(|(key, _)| key.clone());
+        let offset = if previous.is_none() {
+            0
+        } else if next.is_none() {
+            wanted.len() - wanted.range(current.clone()..).take(ROWS).count()
+        } else {
+            saved_offset
+        };
         column = column
             .child(kit::heading(kit::Heading::Section(title), false))
             .child(note(
                 "These links have no note. The most requested note comes first.".to_owned(),
             ))
-            .children(problem_controls(title, previous, next, cx, |pages, at| {
-                pages.requests = Some(at)
-            }));
+            .when(previous.is_some() || next.is_some(), |column| {
+                column.child(
+                    kit::Pager::new(
+                        title,
+                        previous.map(|at| (at, offset.saturating_sub(ROWS))),
+                        next.map(|at| (at, offset + ROWS)),
+                    )
+                    .name(title)
+                    .count(format!(
+                        "Notes {}–{} of {}",
+                        offset + 1,
+                        (offset + ROWS).min(wanted.len()),
+                        wanted.len()
+                    ))
+                    .on_turn(kit::on_edit(
+                        cx,
+                        |root, at: &(crate::world::checks::Requested, usize)| {
+                            root.app.world_page.problem_pages.requests = Some(at.clone())
+                        },
+                    )),
+                )
+            });
         for (row, ((lines, name), from)) in wanted.range(current.clone()..).take(ROWS).enumerate() {
             let name = name.clone();
             // One source at a time. A commonly missing name can occur across the
@@ -1516,7 +1569,11 @@ pub(super) fn review_draft(
                                 .flex_none()
                                 .child(kit::secondary_text(label.clone())),
                         )
-                        .child(kit::text(theme::Type::Small, c.text, words.clone()))
+                        .child(
+                            kit::text(theme::Type::Small, c.text, words.clone())
+                                .flex_1()
+                                .min_w_0(),
+                        )
                 }),
             ));
         }

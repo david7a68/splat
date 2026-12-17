@@ -13,7 +13,7 @@
 mod captures;
 mod dock;
 mod ended;
-pub(crate) use ended::{loot_line, reward_row};
+pub(crate) use ended::{loot_line, reward_row, xp_choice};
 mod footer;
 mod header;
 mod keys;
@@ -37,8 +37,9 @@ use gpui::{
     Styled, Window, div, prelude::*, px,
 };
 
+pub(crate) use header::turn_reminder;
 pub(crate) use keys::{KeySource, key_listener};
-pub(crate) use strip::{back_label, turn_reminder};
+pub(crate) use strip::back_label;
 pub(crate) use strip::{render_strip, strip_height};
 
 /// All conflict links reveal the choices at the start of the right character's card.
@@ -102,6 +103,7 @@ impl State {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopyOf {
     Log(usize),
+    Rewards,
     Loot,
 }
 
@@ -110,6 +112,7 @@ impl State {
         let (id, label) = match what {
             CopyOf::Log(_) => ("run-log-copy", "Copy log"),
             CopyOf::Loot => ("run-loot-copy", "Copy loot"),
+            CopyOf::Rewards => ("run-rewards-copy", "Copy rewards"),
         };
         let owner = (run.id(), **run.revision(), what);
         let copied = self.copied.as_ref().and_then(kit::Copied::owner) == Some(&owner);
@@ -125,6 +128,7 @@ impl State {
                 }) {
                     let text = match what {
                         CopyOf::Log(_) => run.log_text(),
+                        CopyOf::Rewards => run.rewards().copy_text(),
                         CopyOf::Loot => run.loot_markdown(&run.reward_holders()),
                     };
                     if !text.is_empty() {

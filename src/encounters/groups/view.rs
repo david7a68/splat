@@ -75,7 +75,7 @@ pub struct ChangeRowView {
     pub how: ChangeHow,
     pub inherited: Option<i64>,
     pub effective: Option<i64>,
-    /// A missing base has no safe default. Keep the typed value until it is valid.
+    /// Keep the typed value with its operation until the DM corrects it.
     pub pending: Option<String>,
     /// `Set to` is a choice (a bonus only changes by an amount).
     pub can_set: bool,
@@ -130,8 +130,7 @@ pub enum ChangeEdit {
     Name(String),
     Note(String),
     How(&'static str, ChangeHow, Option<i64>),
-    SetText(&'static str, String),
-    Number(&'static str, i64),
+    Number(&'static str, ChangeHow, Result<i64, String>),
     /// A changed side, or none (`Same as row`, `Same as group`).
     Side(Option<String>),
     /// An official condition on or off.
@@ -143,13 +142,13 @@ pub enum ChangeEdit {
 }
 
 /// The form's numbers, in its order.
-const CHANGE_LABELS: [&str; 6] = [
-    "Maximum HP",
-    "AC",
-    "Initiative bonus",
-    "Attack bonus",
-    "Damage bonus",
-    "Speed",
+const STATS: [(&str, &str); 6] = [
+    ("Maximum HP", "max_hp"),
+    ("AC", "armor_class"),
+    ("Initiative bonus", "initiative_bonus"),
+    ("Attack bonus", "attack_bonus"),
+    ("Damage bonus", "damage_bonus"),
+    ("Speed", "speed"),
 ];
 
 /// A number's `Set to` range (none for a bonus) and its `Add` range (`overrides_form`).
@@ -190,39 +189,65 @@ fn set_value(overrides: &mut Overrides, label: &str, value: Option<Change>) {
     }
 }
 
-const SET_FIELDS: [(&str, &str); 4] = [
-    ("Maximum HP", "max_hp"),
-    ("AC", "armor_class"),
-    ("Initiative bonus", "initiative_bonus"),
-    ("Speed", "speed"),
-];
-
 fn stat_key(label: &str) -> Option<&'static str> {
-    SET_FIELDS
+    STATS
         .iter()
         .find_map(|&(name, key)| (name == label).then_some(key))
 }
 
-fn unfinished_set(pending: &mut Mapping, label: &str, words: String) {
-    if let Some(key) = stat_key(label) {
-        let value = Mapping::from_iter([("set".into(), words.into())]);
-        pending.insert(key.into(), Value::Mapping(value));
+/// An unfinished change uses the same field and operation as a complete
+/// change. Only the draft can hold text in place of the number.
+fn unfinished<'a>(fields: &'a Mapping, key: &str) -> Option<(ChangeHow, &'a str)> {
+    let field = fields.get(key)?.as_mapping().filter(|m| m.len() == 1)?;
+    if let Some(words) = field.get("set") {
+        Some((ChangeHow::Set, words.as_str()?))
+    } else {
+        Some((ChangeHow::Add, field.get("add")?.as_str()?))
     }
 }
 
-/// Keep unfinished fields in the draft mapping. Only this form accepts them.
-/// Save and Start still parse the original mapping with all checks in force.
-fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
-    if let Ok(values) = Overrides::parse(block) {
-        return Ok((values, Mapping::new()));
+fn input<'a>(
+    pending: &'a Mapping,
+    key: &str,
+    value: Option<Change>,
+) -> (ChangeHow, Option<&'a str>) {
+    match unfinished(pending, key) {
+        Some((how, words)) => (how, Some(words)),
+        None => (ChangeHow::of(value), None),
     }
+}
+
+/// Show the field the DM can correct instead of the file syntax for a draft.
+pub(in crate::encounters) fn checked_changes(block: &Mapping) -> Result<Overrides, String> {
+    Overrides::parse(block).map_err(|reason| {
+        for (label, key) in STATS {
+            if unfinished(block, key).is_some() {
+                let stat = match label {
+                    "AC" => "AC".to_owned(),
+                    "Maximum HP" => "maximum HP".to_owned(),
+                    _ => label.to_lowercase(),
+                };
+                return format!("Correct the {stat} change before saving.");
+            }
+        }
+        reason
+    })
+}
+
+/// Forms and draft previews can show the other changes beside unfinished fields.
+/// Save and Start still parse the original mapping with all checks in force.
+pub(in crate::encounters) fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
+    Overrides::parse(block)
+        .map(|values| (values, Mapping::new()))
+        .or_else(|_| split_unfinished(block))
+}
+
+fn split_unfinished(block: &Mapping) -> Result<(Overrides, Mapping), String> {
     let mut fields = block.clone();
     let mut pending = Mapping::new();
-    for (_, key) in SET_FIELDS {
-        if fields
-            .get(key)
-            .and_then(Value::as_mapping)
-            .is_some_and(|value| value.len() == 1 && value.get("set").is_some_and(Value::is_string))
+    for (label, key) in STATS {
+        if let Some((how, _)) = unfinished(&fields, key)
+            && (how == ChangeHow::Add || ranges(label).0.is_some())
             && let Some(value) = fields.remove(key)
         {
             pending.insert(key.into(), value);
@@ -252,7 +277,11 @@ pub fn changes_form(
     side: &str,
     sides: Option<&[String]>,
 ) -> ChangesForm {
-    let shown = shown_name(block, entry.name.clone());
+    let draft = editing(block);
+    let shown = preview_name(
+        draft.as_ref().ok().map(|(values, _)| values),
+        entry.name.clone(),
+    );
     let mut form = ChangesForm {
         key: key.to_owned(),
         title: format!("Changes for {shown}"),
@@ -268,7 +297,7 @@ pub fn changes_form(
         loot: None,
         loot_name: shown,
     };
-    let (overrides, pending) = match editing(block) {
+    let (overrides, pending) = match draft {
         Ok(overrides) => overrides,
         Err(error) => {
             form.unreadable = Some(format!("{error} Repair it in Library → Campaign only."));
@@ -278,11 +307,16 @@ pub fn changes_form(
     let base = Base::of(entry, side);
     let linked = entry.fields.contains_key("splat_external");
     let inherited = Overrides::default().resolve(&base).ok();
-    form.rows = CHANGE_LABELS
+    form.rows = STATS
         .iter()
         // A linked character's sheet decides its HP. One already here can still be cleared.
-        .filter(|label| **label != "Maximum HP" || !linked || overrides.max_hp.is_some())
-        .map(|&label| {
+        .filter(|&&(label, key)| {
+            label != "Maximum HP"
+                || !linked
+                || overrides.max_hp.is_some()
+                || pending.contains_key(key)
+        })
+        .map(|&(label, key)| {
             let value = value_of(&overrides, label);
             let mut preview = Overrides::default();
             set_value(&mut preview, label, value);
@@ -294,43 +328,33 @@ pub fn changes_form(
                 "Speed" => stats.speed,
                 _ => None,
             };
-            let pending = stat_key(label)
-                .and_then(|key| pending.get(key))
-                .and_then(|field| field.get("set")?.as_str())
-                .map(str::to_owned);
+            let (how, pending) = input(&pending, key, value);
             let resolved = preview.resolve(&base);
             ChangeRowView {
                 label,
-                how: if pending.is_some() {
-                    ChangeHow::Set
-                } else {
-                    ChangeHow::of(value)
-                },
+                how,
                 inherited: inherited.as_ref().and_then(read),
                 effective: resolved
                     .as_ref()
                     .ok()
                     .and_then(read)
                     .filter(|n| set.as_ref().is_some_and(|range| range.contains(n))),
-                pending: pending.clone(),
+                pending: pending.map(str::to_owned),
                 can_set: set.is_some(),
                 number: match value {
                     Some(Change::Set(number) | Change::Add(number)) => number,
                     None => 0,
                 },
-                range: match value {
-                    Some(Change::Set(_)) => set.unwrap_or(0..=0),
-                    _ => add,
+                range: if how == ChangeHow::Set {
+                    set.unwrap_or(0..=0)
+                } else {
+                    add
                 },
                 preview: preview
                     .rows(&base)
                     .first()
                     .map(crate::encounter_run::change_preview),
-                fault: if pending.is_some() {
-                    Some(format!("Enter a whole number for {label}."))
-                } else {
-                    resolved.err().map(|e| override_error(&e))
-                },
+                fault: resolved.err().map(|e| override_error(&e)),
             }
         })
         .collect();
@@ -376,57 +400,33 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
             overrides.name = (!words.trim().is_empty()).then_some(words);
         }
         ChangeEdit::Note(words) => overrides.note = (!words.trim().is_empty()).then_some(words),
-        ChangeEdit::How(label, how, effective) => {
-            let current = if stat_key(label).is_some_and(|key| pending.contains_key(key)) {
-                ChangeHow::Set
-            } else {
-                ChangeHow::of(value_of(&overrides, label))
-            };
-            if current != how {
-                if let Some(key) = stat_key(label) {
-                    pending.remove(key);
-                }
-                let value = match how {
-                    ChangeHow::Same => None,
-                    ChangeHow::Set => effective.map(Change::Set).or_else(|| {
-                        unfinished_set(&mut pending, label, String::new());
-                        None
-                    }),
-                    ChangeHow::Add => Some(Change::Add(1)),
-                };
-                set_value(&mut overrides, label, value);
-            }
-        }
-        ChangeEdit::SetText(label, words) => {
+        ChangeEdit::How(label, how, _) | ChangeEdit::Number(label, how, _) => {
             let Some(key) = stat_key(label) else {
                 return false;
             };
+            let (current, _) = input(&pending, key, value_of(&overrides, label));
+            let number = match edit {
+                ChangeEdit::How(_, _, effective) if how != current => match how {
+                    ChangeHow::Set => Some(effective.ok_or_else(String::new)),
+                    ChangeHow::Add => Some(Ok(1)),
+                    ChangeHow::Same => None,
+                },
+                ChangeEdit::Number(_, _, result) if how == current => Some(result),
+                _ => return false,
+            };
             pending.remove(key);
-            let value = words
-                .parse::<i64>()
-                .ok()
-                .filter(|n| ranges(label).0.is_some_and(|range| range.contains(n)));
-            if value.is_none() {
-                unfinished_set(&mut pending, label, words);
-            }
-            set_value(&mut overrides, label, value.map(Change::Set));
-        }
-        ChangeEdit::Number(label, number) => {
-            let (set, add) = ranges(label);
-            match value_of(&overrides, label) {
-                Some(Change::Set(_)) => {
-                    let range = set.unwrap_or(0..=0);
-                    let number = number.clamp(*range.start(), *range.end());
-                    set_value(&mut overrides, label, Some(Change::Set(number)));
+            let value = match (how, number) {
+                (ChangeHow::Set, Some(Ok(n))) => Some(Change::Set(n)),
+                (ChangeHow::Add, Some(Ok(n))) => Some(Change::Add(n)),
+                (_, Some(Err(words))) => {
+                    let operation = if how == ChangeHow::Set { "set" } else { "add" };
+                    let field = Mapping::from_iter([(operation.into(), words.into())]);
+                    pending.insert(key.into(), Value::Mapping(field));
+                    None
                 }
-                // Zero changes nothing, so the choice for that is Same: a typed 0 keeps the
-                // amount (issue #586).
-                Some(Change::Add(_)) if number != 0 => {
-                    let number = number.clamp(*add.start(), *add.end());
-                    set_value(&mut overrides, label, Some(Change::Add(number)));
-                }
-                _ => {}
-            }
+                _ => None,
+            };
+            set_value(&mut overrides, label, value);
         }
         ChangeEdit::Side(side) => {
             overrides.side = side
@@ -463,7 +463,7 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
 }
 
 /// The creature a reference names in this read, if it has an entry.
-fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Option<&'a Entry> {
+pub(super) fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Option<&'a Entry> {
     snapshot
         .catalogue
         .resolve_ref(reference)
@@ -493,6 +493,13 @@ pub struct GroupFields {
     pub notes: NoteField,
 }
 
+/// An unresolved creature and the repair offered with its message.
+pub struct MemberProblem {
+    pub words: String,
+    pub error: bool,
+    pub check_packages: bool,
+}
+
 /// One member of a group.
 pub struct MemberRow {
     pub creature: Option<Uuid>,
@@ -503,6 +510,7 @@ pub struct MemberRow {
     pub name: String,
     pub parts: Vec<(String, crate::design::Color, bool)>,
     pub count: u64,
+    pub rejected_count: Option<String>,
     pub missing: bool,
     pub first: bool,
     pub last: bool,
@@ -511,8 +519,7 @@ pub struct MemberRow {
     pub open: bool,
     /// The change words at the end of its detail line while its form is closed.
     pub change_word: Option<String>,
-    /// A missing creature's fault (its words, and whether it is an error).
-    pub fault: Option<(String, bool)>,
+    pub fault: Option<MemberProblem>,
     /// A change that cannot stand, while its form is closed.
     pub change_fault: Option<String>,
     /// Under that fault, each change with the value it replaces (`change_rows`): its label,
@@ -1083,7 +1090,7 @@ impl Encounters {
     }
 
     /// A member's change from its row, in any group draft.
-    pub fn member_act(&mut self, target: MemberTarget, act: MemberAct) {
+    pub fn member_act(&mut self, target: MemberTarget, act: MemberAct<'_>) {
         let Encounters {
             snapshot,
             group_draft,
@@ -1114,10 +1121,7 @@ impl Encounters {
                     return;
                 };
                 let member = &group.setup.members[to];
-                let base = entry_of(snapshot, &member.creature).map_or_else(
-                    || missing_member_name(None, member.creature.link.as_deref()),
-                    |entry| entry.name.clone(),
-                );
+                let base = member_base(snapshot, &member.creature);
                 group.member_new.push(MemberUndo::Moved {
                     name: shown_name(&member.overrides, base),
                     member: member.clone(),
@@ -1137,6 +1141,7 @@ impl Encounters {
                     return;
                 }
                 member.id = Default::default();
+                member.rejected = Default::default();
                 self.row_focus = Some(member_key(&member));
                 let name = shown_name(&member.overrides, entry.name.clone());
                 group.member_new.push(MemberUndo::Added {
@@ -1154,7 +1159,10 @@ impl Encounters {
                 remove_member(group, index, snapshot);
             }
             MemberAct::Count(count) => {
-                group.setup.members[index].count = count.clamp(1, MAX_COUNT);
+                let member = &mut group.setup.members[index];
+                if let Some(value) = member.rejected.edit("count", count) {
+                    member.count = u64::try_from(value).unwrap_or(1).clamp(1, MAX_COUNT);
+                }
             }
         }
         group.members_saved = None;
@@ -1279,11 +1287,7 @@ impl Encounters {
         };
         let member = &mut group.setup.members[index];
         let reference = EntryRef::id(snapshot.stat_id(creature));
-        let name = missing_member_name(None, member.creature.link.as_deref());
-        let name = Overrides::parse(&member.overrides)
-            .ok()
-            .and_then(|overrides| overrides.name)
-            .map_or(name, |changed| changed.trim().to_owned());
+        let name = shown_name(&member.overrides, member_base(snapshot, &member.creature));
         let chosen = entry_of(snapshot, &reference)
             .map_or_else(|| reference.label(), |entry| entry.name.clone());
         let result = Replaced {
@@ -1291,6 +1295,7 @@ impl Encounters {
             before: std::mem::replace(&mut member.creature, reference.clone()),
             after: reference,
             words: format!("Replaced {name} with {chosen}."),
+            name,
         };
         group.member_new.push(MemberUndo::Replaced(result));
         group.members_saved = None;
@@ -1311,7 +1316,7 @@ fn member_row(
     saved_members: bool,
     (expanded, sources): (Option<&str>, Option<&crate::loot_editor::Sources>),
 ) -> MemberRow {
-    let parsed = Overrides::parse(&member.overrides);
+    let parsed = checked_changes(&member.overrides);
     let assessed = assess_member(
         snapshot,
         &member.creature,
@@ -1319,35 +1324,26 @@ fn member_row(
         parsed.as_ref().map_err(String::as_str),
     );
     let entry = assessed.entry();
-    let overrides = entry.and(parsed.as_ref().ok());
-    let base = entry.map_or_else(
-        || missing_member_name(None, member.creature.link.as_deref()),
-        |entry| entry.name.clone(),
-    );
+    // Keep the full assessment for the fault, even when some changes can be shown.
+    let partial = match (&parsed, entry) {
+        (Err(_), Some(_)) => split_unfinished(&member.overrides).ok(),
+        _ => None,
+    };
+    let preview = partial.as_ref().map(|(values, _)| values);
+    let overrides = entry.and(parsed.as_ref().ok().or(preview));
+    let base = member_base(snapshot, &member.creature);
     let edit_name = if entry.is_none() {
         format!("Replace {base}")
     } else {
         format!("Changes for {base}")
     };
-    let name = overrides
-        .and_then(|overrides| overrides.name.as_deref())
-        .map_or(base, |changed| changed.trim().to_owned());
+    let name = preview_name(overrides, base);
     let (detail, hp_missing) = match assessed.source {
         MemberSource::Found(entry, creature) => {
+            let stats = preview.and_then(|values| values.resolve_for(entry, side).ok());
             let changed = assessed.changed.as_ref().ok().and_then(Option::as_ref);
-            let (mut detail, hp_missing) = changed.map_or_else(
-                || (creature.detail.clone(), creature.hp_missing),
-                |changed| {
-                    (
-                        super::super::creature_detail(
-                            entry,
-                            creature.member.as_ref(),
-                            Some(changed),
-                        ),
-                        changed.max_hp.is_none(),
-                    )
-                },
-            );
+            let (mut detail, hp_missing) =
+                shown_detail(entry, creature, changed.or(stats.as_ref()));
             detail = super::super::roster_detail(&detail);
             if let Some(source) = &creature.source {
                 detail.push_str(&format!(" · {source}"));
@@ -1395,15 +1391,17 @@ fn member_row(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|changed| !changed.is_empty());
-            Some((
-                member_fault(
+            let deleted = missing_known(snapshot, &member.creature);
+            Some(MemberProblem {
+                words: member_fault(
                     changed.unwrap_or(&name),
-                    member.creature.link.is_some().then_some(name.as_str()),
+                    (member.creature.link.is_some() || deleted).then_some(name.as_str()),
                     line,
                     cause,
                 ),
-                kind.tone() == Tone::Error,
-            ))
+                error: kind.tone() == Tone::Error,
+                check_packages: !deleted,
+            })
         }
         _ => None,
     };
@@ -1442,6 +1440,7 @@ fn member_row(
         name,
         parts,
         count: member.count,
+        rejected_count: member.rejected.get("count").map(str::to_owned),
         missing: entry.is_none(),
         first: index == 0,
         last: index + 1 == total,
@@ -1634,18 +1633,11 @@ impl Encounters {
             return;
         };
         let mut group = GroupDraft::for_encounter(draft.id);
+        group.name = free_name(
+            source.map_or(&group.name, |source| &source.name),
+            draft.groups.iter().map(GroupDraft::title),
+        );
         if let Some(source) = source {
-            let names: std::collections::HashSet<_> = draft
-                .groups
-                .iter()
-                .map(|other| splat::content::links::fold(other.name.trim()))
-                .collect();
-            group.name.clone_from(&source.name);
-            let mut number = 1;
-            while names.contains(&splat::content::links::fold(&group.name)) {
-                number += 1;
-                group.name = format!("{} {number}", source.name);
-            }
             group.notes.loaded(&source.notes);
             group.setup.side.clone_from(&source.side);
             group.setup.sides.clone_from(&source.sides);
@@ -1654,6 +1646,7 @@ impl Encounters {
                 .iter()
                 .map(|member| MemberDraft {
                     id: MemberId::default(),
+                    rejected: Default::default(),
                     creature: EntryRef::id(member.entry.id),
                     count: member.count,
                     overrides: member.overrides.to_mapping(),

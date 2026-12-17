@@ -658,7 +658,7 @@ pub struct Book {
     /// Each saved event's place in `saved_events`, by its id.
     saved_at: std::collections::HashMap<String, usize>,
     pub renamed_links: BTreeMap<String, Vec<String>>,
-    link_titles: BTreeMap<String, (String, String)>,
+    link_titles: BTreeMap<String, String>,
     reordered: std::collections::HashSet<String>,
     /// Saved, an edit waiting for its pause, or a conflict (`unsaved`, `conflict`). It moves
     /// only through `move_edits`.
@@ -1330,13 +1330,8 @@ impl Book {
                         let days = day_numbers(&events);
                         self.link_titles = events
                             .iter()
-                            .enumerate()
-                            .map(|(at, event)| {
-                                (
-                                    event.id.clone(),
-                                    (event.title.clone(), reference_label(event, days[at])),
-                                )
-                            })
+                            .zip(days)
+                            .map(|(event, day)| (event.id.clone(), reference_label(event, day)))
                             .collect();
                         self.set_saved(events.clone());
                         self.accept_events(events);
@@ -1428,15 +1423,12 @@ impl Book {
         self.results.reloaded.owner_changed(&file);
     }
 
-    /// The link words of the event at `at`, on day `day`: a new title keeps the old words, so
-    /// the notes' links to it can follow (`renamed_links`).
+    /// A title, a change of kind or a new day number can change a link's words.
     fn follow_link_title(&mut self, at: usize, day: u64) {
         let event = &self.events[at];
         let label = reference_label(event, day);
-        if let Some((title, old_label)) = self
-            .link_titles
-            .insert(event.id.clone(), (event.title.clone(), label))
-            && title != event.title
+        if let Some(old_label) = self.link_titles.insert(event.id.clone(), label.clone())
+            && old_label != label
         {
             let labels = self.renamed_links.entry(event.id.clone()).or_default();
             if !labels.contains(&old_label) {
@@ -2726,17 +2718,13 @@ impl Book {
         )
     }
 
-    /// Record a separate rest immediately after the linked fight, in its starting session.
-    pub fn rest_after_fight(&mut self, owner: &OfEvent) -> Option<String> {
+    /// Insert the rest at the fight in story order, in the session shown before the press.
+    pub fn rest_after_fight(&mut self, owner: &OfEvent, session: Option<Uuid>) -> Option<String> {
         let at = self
             .position(&owner.id)
             .filter(|_| owner.file == self.file())?;
-        let fight = &self.events[at];
-        fight.run?;
-        Some(self.add_at(
-            at + 1,
-            Event::new(new_id(), Kind::LongRest, fight.own_session()),
-        ))
+        self.events[at].run?;
+        Some(self.add_at(at + 1, Event::new(new_id(), Kind::LongRest, session)))
     }
 
     fn add_at(&mut self, at: usize, event: Event) -> String {

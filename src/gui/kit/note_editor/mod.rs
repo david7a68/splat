@@ -68,8 +68,8 @@ mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
 pub use link_source::{
-    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey,
-    NoteLink, NoteLinks, NpcAction, NpcCard,
+    Attached, BEST, EntryName, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote,
+    NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use moves::NoteState;
 #[cfg(test)]
@@ -146,6 +146,8 @@ enum Height {
     Rows(usize),
 }
 
+type ResumeTask = Rc<dyn Fn(&str, usize, &mut App) -> bool>;
+
 /// One document with an active input and its surrounding Markdown blocks.
 #[derive(IntoElement)]
 pub struct NoteEditor {
@@ -157,6 +159,7 @@ pub struct NoteEditor {
     links: Links,
     visual: Visual,
     on_edit: Option<OnEdit>,
+    resume_task: Option<ResumeTask>,
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
     document: Option<crate::lookup::NoteFile>,
@@ -226,6 +229,7 @@ impl NoteEditor {
             links: Links::default(),
             visual: Visual::default(),
             on_edit: None,
+            resume_task: None,
             on_step: None,
             on_move: None,
             document: None,
@@ -276,6 +280,15 @@ impl NoteEditor {
     /// Scroll the text in this many lines. Results take their own space below the field.
     pub fn rows(mut self, rows: usize) -> Self {
         self.height = Height::Rows(rows);
+        self
+    }
+
+    /// A pending answer can consume an open task press before it toggles.
+    pub(crate) fn resume_task(
+        mut self,
+        resume: impl Fn(&str, usize, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.resume_task = Some(Rc::new(resume));
         self
     }
 
@@ -754,12 +767,23 @@ impl RenderOnce for NoteEditor {
                 });
             })
         };
-        // After the selection changed, the caret's line comes into view once it is laid out.
-        let after = reveal.is_some().then(|| {
+        // A warning or a comparison can take space without a selection
+        // change. Follow the line only if it was in view before this layout.
+        let previous = scroll.bounds().size;
+        let follow = !at_rest && state.read(cx).visible_caret(cx).is_some();
+        let after = (reveal.is_some() || follow).then(|| {
             let state = state.clone();
+            let scroll = scroll.clone();
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| {
+                    let now = scroll.bounds().size;
+                    if reveal.is_none()
+                        && now.height >= previous.height
+                        && now.width >= previous.width
+                    {
+                        return;
+                    }
                     let moved = state.update(cx, |state, cx| state.after_paint(cx));
                     if moved {
                         crate::gui::kit::refresh_next_frame(window);
@@ -965,7 +989,13 @@ impl RenderOnce for NoteEditor {
                         matches!(self.local_bar, SearchBar::Adaptive)
                             && scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH,
                     );
-                column.child(div().w_full().pt(S).child(bar))
+                column
+                    .relative()
+                    .when(scrolls, |column| {
+                        column.child(super::layer::scroll_room_start(frame_inset()))
+                    })
+                    .child(div().w_full().pt(S).child(bar))
+                    .when(scrolls, |column| column.child(super::layer::room_end()))
             })
         } else {
             frame
@@ -1213,6 +1243,10 @@ fn document(
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(editor.id.clone()), "document".into());
     let (pressed, ticked, repair) = (state.clone(), state.clone(), state.clone());
+    let resume = editor
+        .resume_task
+        .clone()
+        .map(|resume| (resume, words.clone()));
     let mut reader = Markdown::new(id, words)
         .start(window.start)
         .end(window.end)
@@ -1270,6 +1304,13 @@ fn document(
             });
         })
         .on_task_press(move |act, window, cx| {
+            if !act.done()
+                && resume
+                    .as_ref()
+                    .is_some_and(|(resume, words)| resume(words, act.at(), cx))
+            {
+                return;
+            }
             ticked.update(cx, |state, cx| {
                 state.input(moves::Input::Task(act), window, cx)
             });

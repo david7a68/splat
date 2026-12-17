@@ -12,16 +12,109 @@ pub(super) struct SourceStamp {
     draft: design::text_draft::DraftKey,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Source {
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Source<T = String> {
     file: FileId,
     unique_id: Option<Uuid>,
-    baseline: String,
+    baseline: T,
     manifest_gone: bool,
-    words: String,
+    words: T,
+}
+
+/// A menu holds the owner and path, never a copy of the Markdown.
+#[derive(Clone)]
+pub struct WaitingSource {
+    slot: usize,
+    campaign: Option<Uuid>,
+    file: FileId,
+    id: Option<Uuid>,
+}
+
+impl WaitingSource {
+    pub fn key(&self) -> String {
+        format!("{:?}:{:?}:{:?}", self.campaign, self.file, self.id)
+    }
+
+    pub fn registered(&self, campaigns: &Campaigns) -> bool {
+        match self.file.0 {
+            OwnerKey::Package(id) => campaigns.registered_module(id).is_some(),
+            OwnerKey::Campaign(id) => campaigns.active_id() == Some(id),
+            OwnerKey::Builtin => false,
+        }
+    }
+
+    pub fn label(&self, campaigns: &Campaigns) -> String {
+        let (owner, path) = &self.file;
+        let package = match *owner {
+            OwnerKey::Package(id) => campaigns
+                .labeled_packages()
+                .find(|(module, _)| module.id == id)
+                .map(|(_, label)| label)
+                .or_else(|| campaigns.unregistered_module(id).map(|m| m.name.clone()))
+                .unwrap_or_else(|| id.to_string()),
+            OwnerKey::Campaign(_) => "Campaign".to_owned(),
+            OwnerKey::Builtin => "Built-in".to_owned(),
+        };
+        format!("{package} · {path}")
+    }
+
+    pub fn read(&self, drafts: &Drafts) -> Option<Source> {
+        let source: Source = drafts.pending_source(self.slot)?;
+        (drafts.campaign() == self.campaign
+            && source.file == self.file
+            && source.unique_id == self.id)
+            .then_some(source)
+    }
+
+    pub fn discard(&self, drafts: &mut Drafts, reviewed: &Source) -> bool {
+        if drafts.campaign() != self.campaign
+            || reviewed.file != self.file
+            || reviewed.unique_id != self.id
+        {
+            return false;
+        }
+        let editor = splat_content::recovery::Editor::default();
+        let (claim, current) = drafts.claim::<Source>(&editor, Kind::source(self.slot));
+        if current.as_ref() != Some(reviewed) || !claim.can_write(drafts) {
+            return false;
+        }
+        claim.resolved(drafts);
+        true
+    }
+
+    pub fn vacant(&self, drafts: &Drafts, library: &Library) -> bool {
+        drafts.campaign() == self.campaign
+            && !library.unsaved_selection().is_some_and(|(loaded, at)| {
+                let note = &loaded.notes[at];
+                Loaded::file_key(note) == self.file
+                    || self
+                        .id
+                        .is_some_and(|id| note.entry.as_ref().is_some_and(|e| e.id == id))
+            })
+            && !Library::waiting_sources(drafts)
+                .any(|other| other.file == self.file || self.id.is_some() && self.id == other.id)
+    }
+}
+
+impl Source {
+    pub fn words(&self) -> &str {
+        &self.words
+    }
 }
 
 impl Library {
+    pub fn waiting_sources(drafts: &Drafts) -> impl Iterator<Item = WaitingSource> + '_ {
+        drafts.sources().into_iter().filter_map(|slot| {
+            let saved: Source<&str> = drafts.pending_source(slot)?;
+            Some(WaitingSource {
+                slot,
+                campaign: drafts.campaign(),
+                file: saved.file,
+                id: saved.unique_id,
+            })
+        })
+    }
+
     /// The incoming campaign must start with its own forms, even when it has
     /// never had a draft. The outgoing one was checkpointed before switching.
     pub fn release_forms(&mut self) {

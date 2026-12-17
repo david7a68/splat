@@ -145,6 +145,7 @@ pub struct State {
     /// (`history::rows_in_view`): only those are built.
     pub(crate) history_shown: history::Shown,
     history_menu: history::Previews,
+    deleting: Option<history::Review>,
 }
 
 /// The control survives a change of host by identity. Its GPUI handle only
@@ -566,23 +567,26 @@ pub(crate) fn render_body(
     };
     let body = if root.app.campaigns.active_id().is_none() {
         let add = root.app.campaigns.all().is_empty();
-        let button = kit::Button::secondary(
-            "trackers-campaign",
-            if add {
-                "Add campaign"
-            } else {
-                "Choose a campaign"
-            },
-        )
-        .on_click(cx.listener(move |root, _, window, cx| {
-            if add {
-                root.app.campaigns.focus_add();
-                root.app.settings_tab = crate::SettingsTab::Account;
-                root.show_page(crate::Page::Settings, cx);
-            } else {
-                kit::menu::open_popup("active-campaign", window, cx);
-            }
-        }));
+        let label = if add {
+            "Go to campaign setup"
+        } else {
+            root.app.campaigns.switcher_label()
+        };
+        let button = kit::Button::secondary("trackers-campaign", label.to_owned()).on_click(
+            cx.listener(move |root, _, window, cx| {
+                if !add {
+                    kit::menu::open_popup("active-campaign", window, cx);
+                } else {
+                    root.app.lookup.close();
+                    if root.app.content_page().is_none() {
+                        root.app.campaigns.focus_add();
+                        cx.notify();
+                    } else {
+                        root.add_campaign_in_settings(cx);
+                    }
+                }
+            }),
+        );
         div()
             .pt(S)
             .child(kit::empty_state(
@@ -783,7 +787,16 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .due
         .iter()
         .filter(|row| {
-            matches(&row.parts.short) || row.parts.rolls.iter().any(|roll| matches(&roll.label))
+            let parts = &row.parts;
+            matches(&parts.short)
+                || matches(&parts.words)
+                || parts.other_results.iter().any(|words| matches(words))
+                || parts.rolls.iter().any(|roll| {
+                    matches(&roll.label)
+                        || roll.results.iter().any(|words| matches(words))
+                        || roll.progress.as_deref().is_some_and(matches)
+                        || roll.for_names.as_deref().is_some_and(matches)
+                })
         })
         .collect();
     if !due.is_empty() {
@@ -1066,27 +1079,49 @@ fn due_row(
             .children(lines.iter().cloned().map(kit::body_text))
     };
     for (slot, roll) in parts.rolls.iter().enumerate() {
-        let (notice, table, rolled_by) = (row.notice.clone(), roll.table.clone(), asker.clone());
         let roll_id = id(&format!("roll-{slot}"));
         let (focus, reveal) = handle(&roll_id, first == Some(slot), cx);
-        block = block.child(
-            kit::button::inset_toolbar(
-                kit::Button::quiet(roll_id, roll.label.clone())
-                    .focus_handle(&focus)
-                    .fit()
-                    .icon(icons::DICE)
-                    .density(Density::Read)
-                    .blocked(roll.blocked)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.trackers.press_in_view(
-                            Act::Roll(notice.clone(), table.clone()),
-                            rolled_by.clone(),
-                        );
-                    })),
-            )
+        let typed = roll.target.typed(trackers);
+        let submit = |automatic| {
+            let (notice, target, by) = (row.notice.clone(), roll.target.clone(), asker.clone());
+            move |root: &mut SplatRoot| {
+                target.submit(&mut root.app.trackers, &notice, &by, automatic)
+            }
+        };
+        let label = kit::field::roll_label(typed, &roll.label);
+        let button = kit::Button::quiet(roll_id, label)
+            .focus_handle(&focus)
+            .fit()
+            .icon(icons::DICE)
+            .density(Density::Read)
+            .blocked(roll.blocked)
+            .on_click(kit::clicked(cx, submit(true)));
+        let mut controls = kit::button::inset_toolbar(button)
             .flex_wrap()
-            .children(roll.blocked.map(kit::secondary_text))
-            .children(reveal.map(kit::reveal::reveal)),
+            .children(reveal.map(kit::reveal::reveal));
+        if let Some(reason) = roll.blocked {
+            controls = controls.child(kit::secondary_text(reason));
+        } else {
+            let edit = roll.target.clone();
+            let cancel = edit.clone();
+            let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
+            controls = controls.child(
+                kit::field::roll(
+                    id(&format!("enter-{}", roll.target.table)),
+                    typed.to_owned(),
+                    label,
+                )
+                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                    edit.edit(&mut root.app.trackers, words);
+                }))
+                .on_escape(act(cx, move |root| cancel.edit(&mut root.app.trackers, "")))
+                .on_enter(act(cx, submit(false))),
+            );
+        }
+        block = block.child(controls).children(
+            roll.target
+                .warning(trackers)
+                .map(|why| kit::Message::new(crate::design::Tone::Warning, why).small()),
         );
         if let Some(progress) = &roll.progress {
             block = block.child(kit::secondary_text(progress.clone()));

@@ -707,7 +707,9 @@ impl Inventory {
         }
         if reply.is_err() {
             self.next = Some(Instant::now() + Duration::from_secs(60));
-            if self.adding() {
+            // A background read can fail while the DM is reviewing an add.
+            // Only a failed catalogue load or a submitted write ends that visit.
+            if self.adding() && !matches!(task, Some(Request::Refresh)) {
                 self.pane = Pane::Items;
             }
         }
@@ -1072,7 +1074,37 @@ mod tests {
         assert!(inv.take_proposal(&single, 1).is_none());
         inv.set_quantity(2);
         assert!(inv.take_proposal(&single, 1).is_none());
+        inv.filter("Rope");
         let pair = inv.proposal().unwrap();
+        let mut reader = Reader::default();
+        let read = |inv: &mut Inventory| {
+            let refresh = run(inv.fixture.as_mut().unwrap(), Request::Refresh, &gate);
+            inv.accept(refresh);
+        };
+        read(&mut inv);
+        inv.pending = Some(Pending {
+            task: Request::Refresh,
+            rx: mpsc::channel().1,
+        });
+        inv.accept(Err("No reply.".into()));
+        reader.inventory = inv;
+        assert_eq!(
+            reader.inventory_blocked(),
+            Some("Refresh the party to check the inventory."),
+            "a failed refresh blocks sending"
+        );
+        read(&mut reader.inventory);
+        assert_eq!(
+            reader.inventory_blocked(),
+            None,
+            "a fresh read permits review"
+        );
+        let mut inv = std::mem::take(&mut reader.inventory);
+        assert_eq!(
+            inv.query(),
+            "Rope",
+            "the catalogue search survives a failed read"
+        );
         assert!(
             matches!(inv.take_proposal(&pair, 1), Some(Request::Send(_, change))
             if change.quantity() == 2 && change.location() == Some(&bag))

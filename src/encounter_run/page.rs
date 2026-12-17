@@ -4,6 +4,12 @@ use super::{FocusTarget, Panel, Phase, RowFocus, Unend, view};
 use crate::lookup::EntryFile;
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy)]
+enum Selection {
+    Turn(usize),
+    Chosen(usize),
+}
+
 pub struct RunPage {
     /// The row the keyboard reached with Ctrl+Up or Ctrl+Down, without selecting it: Space,
     /// H, Enter and the row menu act on it (`Run::key_row`). By the participant's key, so a
@@ -12,7 +18,9 @@ pub struct RunPage {
     pub focus: Option<FocusTarget>,
     /// The first press on Next turn must start a new click sequence after Start.
     pub started_by_click: bool,
-    selected: usize,
+    selected: Selection,
+    /// A live row's Correct panel can inspect a different participant from the HP target.
+    record: Option<usize>,
     /// More targets for one amount, beside the selected row. Never saved.
     also: BTreeSet<usize>,
     /// The targets that take half of a damage amount, for a save.
@@ -54,7 +62,8 @@ impl RunPage {
                 Phase::Running => Some(FocusTarget::Amount),
                 Phase::Ended { .. } => None,
             },
-            selected: 0,
+            selected: Selection::Chosen(0),
+            record: None,
             also: BTreeSet::new(),
             halved: BTreeSet::new(),
             panel: Panel::Encounter,
@@ -95,7 +104,28 @@ impl RunPage {
         self.keyboard_row.as_deref()
     }
     pub fn selected(&self) -> usize {
-        self.selected
+        match self.selected {
+            Selection::Turn(row) | Selection::Chosen(row) => row,
+        }
+    }
+
+    pub(super) fn follows_turn(&self) -> bool {
+        matches!(self.selected, Selection::Turn(_))
+    }
+
+    pub(super) fn follow_turn(&mut self, row: usize) {
+        self.selected = Selection::Turn(row);
+        self.record = None;
+    }
+
+    pub fn record_row(&self) -> usize {
+        self.record.unwrap_or_else(|| self.selected())
+    }
+
+    pub(super) fn inspect_record(&mut self, index: usize) {
+        self.panel = Panel::Record;
+        self.record = Some(index);
+        self.make_room();
     }
     pub fn also(&self) -> &BTreeSet<usize> {
         &self.also
@@ -141,6 +171,7 @@ impl RunPage {
         self.reading_column = show;
     }
     pub fn show(&mut self, panel: Panel) {
+        self.record = None;
         self.panel = panel;
     }
     pub fn show_sheet_page(&mut self, at: usize) {
@@ -157,14 +188,14 @@ impl RunPage {
     }
 
     pub fn select_setup(&mut self, index: usize) {
-        self.selected = index;
+        self.select_row(index);
         self.reveal_card();
         self.make_room();
         self.focus = (self.lookup_open && !self.hide_panel).then_some(FocusTarget::Side);
     }
 
     pub fn correct(&mut self, index: usize) {
-        self.selected = index;
+        self.select_row(index);
         self.panel = Panel::Record;
         self.close_lookup = true;
     }
@@ -235,6 +266,7 @@ impl RunPage {
         self.live_initiative.take()
     }
     pub(super) fn keep_fields(&mut self, count: usize) {
+        self.record = self.record.filter(|row| *row < count);
         self.live_initiative = self.live_initiative.filter(|edit| edit.row < count);
     }
 
@@ -242,7 +274,8 @@ impl RunPage {
         self.keyboard_row = key;
     }
     pub(super) fn select_row(&mut self, row: usize) {
-        self.selected = row;
+        self.selected = Selection::Chosen(row);
+        self.record = None;
     }
     pub(super) fn clear_targets(&mut self) {
         self.also.clear();
@@ -250,7 +283,7 @@ impl RunPage {
         self.keyboard_row = None;
     }
     pub(super) fn attack_target(&mut self, row: usize) {
-        self.selected = row;
+        self.select_row(row);
         self.also.clear();
         self.halved.clear();
         self.focus = Some(FocusTarget::Amount);
@@ -261,11 +294,12 @@ impl RunPage {
         also: BTreeSet<usize>,
         halved: BTreeSet<usize>,
     ) {
-        self.selected = selected;
+        self.select_row(selected);
         self.also = also;
         self.halved = halved;
     }
     pub(super) fn add_target(&mut self, row: usize) {
+        self.selected = Selection::Chosen(self.selected());
         self.also.insert(row);
     }
     pub(super) fn mark_half(&mut self, row: usize, half: bool) {
@@ -278,11 +312,11 @@ impl RunPage {
     /// Manual and rolled shares belong to the row. Removing another target
     /// never changes them, even when only one target remains.
     pub(super) fn remove_target(&mut self, row: usize) -> bool {
-        if self.selected == row {
+        if self.selected() == row {
             let Some(next) = self.also.pop_first() else {
                 return false;
             };
-            self.selected = next;
+            self.select_row(next);
         } else {
             self.also.remove(&row);
         }
@@ -293,11 +327,11 @@ impl RunPage {
     pub(super) fn keep_targets(&mut self, rows: usize) -> bool {
         self.also.retain(|row| *row < rows);
         self.halved.retain(|row| *row < rows);
-        if self.selected >= rows {
+        if self.selected() >= rows {
             let Some(next) = self.also.pop_first() else {
                 return false;
             };
-            self.selected = next;
+            self.select_row(next);
         }
         true
     }

@@ -6,6 +6,7 @@ use crate::gui::kit::{flex_row, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XXL, colors};
 use gpui::FocusHandle;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, Size,
     StatefulInteractiveElement, Styled, StyledImage, Window, anchored, deferred, div, img, point,
@@ -101,10 +102,12 @@ enum Action {
     Pan(Point<Pixels>),
 }
 
+const MAX_ZOOM: f32 = 8.;
+
 impl Lens {
     fn position(self, image: Size<Pixels>, room: Size<Pixels>) -> (f32, Point<Pixels>) {
         let fit = fitted(image, room).width / image.width;
-        let scale = self.scale.unwrap_or(fit).clamp(fit, 8.);
+        let scale = self.scale.unwrap_or(fit).clamp(fit, MAX_ZOOM);
         let limit = |extent: Pixels| (extent / 2.).max(px(0.));
         let x = limit(image.width * scale - room.width);
         let y = limit(image.height * scale - room.height);
@@ -121,7 +124,12 @@ impl Lens {
         room: Size<Pixels>,
         window: &mut Window,
     ) {
-        let mut next = lens.get();
+        lens.set(lens.get().step(action, image, room));
+        window.refresh();
+    }
+
+    fn step(self, action: Action, image: Size<Pixels>, room: Size<Pixels>) -> Self {
+        let mut next = self;
         let (scale, pan) = next.position(image, room);
         next.pan = pan;
         match action {
@@ -134,13 +142,15 @@ impl Lens {
                     1.
                 });
                 let zoomed = next.position(image, room).0;
+                if zoomed == scale && matches!(zoom, Action::Zoom(_)) {
+                    return self;
+                }
                 next.scale = Some(zoomed);
                 next.pan = pan * (zoomed / scale);
             }
         }
         next.pan = next.position(image, room).1;
-        lens.set(next);
-        window.refresh();
+        next
     }
 }
 
@@ -170,10 +180,13 @@ pub(super) fn viewer(
         .w(room.width)
         .h(room.height)
         .overflow_hidden();
+    let mut can_pan = false;
     if let Some(image) = viewing.size {
         let lens = &viewing.lens;
         let (scale, offset) = lens.get().position(image, room);
         let shown = size(image.width * scale, image.height * scale);
+        let fit = fitted(image, room).width / image.width;
+        can_pan = scale > fit;
         let picture = kit::target(
             div()
                 .absolute()
@@ -208,9 +221,11 @@ pub(super) fn viewer(
                     .on_click(change(Action::Actual)),
                 kit::Button::quiet(child("out"), "Zoom out")
                     .key("−")
+                    .blocked((scale <= fit).then_some("Already at Fit."))
                     .on_click(change(Action::Zoom(0.8))),
                 kit::Button::quiet(child("in"), "Zoom in")
                     .key("+")
+                    .blocked((scale >= MAX_ZOOM).then_some("Already at 800%."))
                     .on_click(change(Action::Zoom(1.25))),
             ]))
             .child(kit::secondary_text(format!("{:.0}%", scale * 100.)));
@@ -239,7 +254,7 @@ pub(super) fn viewer(
         let drag = lens.clone();
         let up = lens.clone();
         pane = pane
-            .cursor_grab()
+            .when(can_pan, |pane| pane.cursor_grab())
             .child(picture)
             .on_scroll(move |event, window, cx| {
                 let dy = f32::from(event.delta.pixel_delta(window.line_height()).y);
@@ -305,7 +320,12 @@ pub(super) fn viewer(
                         .truncate(),
                 )
                 .child(
-                    kit::secondary_text("Wheel to zoom · Drag or use arrows to pan").flex_none(),
+                    kit::secondary_text(if can_pan {
+                        "Wheel to zoom · Drag or use arrows to pan"
+                    } else {
+                        "Wheel to zoom"
+                    })
+                    .flex_none(),
                 ),
         )
         .id(child("frame"))
@@ -374,7 +394,7 @@ impl RenderOnce for Preview {
             .child(
                 img(path.clone())
                     .size_full()
-                    .object_fit(ObjectFit::Contain)
+                    .object_fit(ObjectFit::ScaleDown)
                     .with_fallback(|| kit::secondary_text("Cannot read image.").into_any_element()),
             );
         if let Some(open) = kept.read(cx).clone() {
@@ -414,6 +434,20 @@ mod tests {
         assert_eq!(
             fitted(size(px(400.0), px(300.0)), room),
             size(px(400.0), px(300.0))
+        );
+        let map = size(px(1600.), px(600.));
+        let fit = Lens::default().step(Action::Zoom(0.8), map, room);
+        let smaller = size(px(400.), px(300.));
+        assert_eq!(
+            fit.position(map, smaller).0,
+            0.25,
+            "a blocked zoom preserves Fit across resize"
+        );
+        let enlarged = fit.step(Action::Zoom(20.), map, room);
+        assert_eq!(
+            enlarged.position(map, smaller).0,
+            8.,
+            "the zoom limit survives resize"
         );
     }
 }

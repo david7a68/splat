@@ -42,6 +42,7 @@ pub use pins::{Found, Pin, PinRef, resolve, resolve_at};
 pub use settings::{Kept, RowHeight, settings};
 #[cfg(test)]
 pub(crate) use state::ASKS_FOR_ITS_WAKE;
+pub(crate) use state::Follow;
 pub use state::{DmScreen, FileName, Screen, ScreenFile, Unreadable};
 pub use tabs::{SelectedTab, Tab, TabId, TabMove, Tabs};
 pub use view::{GridKey, ScreenKey, ShownGrid, TabKey, TileKey, View};

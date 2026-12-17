@@ -395,7 +395,7 @@ enum Move {
         editor: gpui::EntityId,
         range: Range<usize>,
     },
-    Occurrence(usize),
+    Occurrence(usize, FindOptions),
     /// Enter (`true`) or Shift+Enter, over `total` matches.
     Step {
         forward: bool,
@@ -494,9 +494,8 @@ impl Bar {
                 told: None,
                 ..open
             }),
-            (Bar::Open(open), Move::Occurrence(at)) => Bar::Open(Open {
-                // An excerpt's occurrence was counted with the default search.
-                options: FindOptions::default(),
+            (Bar::Open(open), Move::Occurrence(at, options)) => Bar::Open(Open {
+                options,
                 current: Current::Counted(Some(at)),
                 reveal: true,
                 ..open
@@ -978,7 +977,7 @@ impl FindHandle {
     pub(crate) fn excerpt(&self, word: &str, occurrence: usize, window: &mut Window, cx: &mut App) {
         self.open(window, cx);
         self.step(Move::Words(word.to_owned()));
-        self.step(Move::Occurrence(occurrence));
+        self.step(Move::Occurrence(occurrence, FindOptions::default()));
     }
 
     fn set_words(&self, words: &str, window: &mut Window) {
@@ -1056,6 +1055,9 @@ impl FindHandle {
                     "Replaced {done}. Skipped {left} for formatting. {read_only} read only."
                 )
                 .into(),
+                (_, 0) if matches!(open.current, Current::Counted(None)) && self.total() > 0 => {
+                    format!("{} left. Next starts over.", self.total()).into()
+                }
                 (_, 0) => format!("Replaced {done}").into(),
                 (0, 1) => "Not replaced: it crosses formatting".into(),
                 (done, left) => format!("Replaced {done}; {left} left (formatting)").into(),
@@ -1266,6 +1268,31 @@ impl FindHandle {
 
     fn take_keyboard(&self) -> bool {
         self.open_state().is_some_and(|open| open.take_keyboard)
+    }
+
+    /// A reader with several documents restores a Find by its occurrence
+    /// across the whole reader. Keep the same matching rules.
+    pub(crate) fn current_match(&self) -> Option<crate::lookup::panel_view::ReaderMatch> {
+        let open = self.open_state()?;
+        let occurrence = open.current.index()?;
+        let source = self.held()?.at.source;
+        Some(crate::lookup::panel_view::ReaderMatch {
+            words: open.words,
+            options: open.options,
+            occurrence,
+            source,
+        })
+    }
+
+    pub(crate) fn restore_match(
+        &self,
+        found: crate::lookup::panel_view::ReaderMatch,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.open(window, cx);
+        self.step(Move::Words(found.words));
+        self.step(Move::Occurrence(found.occurrence, found.options));
     }
 
     /// Source byte of the match in a single-document reader.
@@ -1963,11 +1990,13 @@ mod tests {
         assert!(matches!(&bar, Bar::Open(open) if open.current.index().is_none()));
         // With the same search words there may already be a numbered
         // match. A new selection must wait for its own source position.
-        let bar = bar.step(Move::Occurrence(0)).step(Move::Selected {
-            words: "ash".into(),
-            editor: gpui::EntityId::from(1_u64),
-            range: 9..12,
-        });
+        let bar = bar
+            .step(Move::Occurrence(0, FindOptions::default()))
+            .step(Move::Selected {
+                words: "ash".into(),
+                editor: gpui::EntityId::from(1_u64),
+                range: 9..12,
+            });
         assert!(matches!(&bar, Bar::Open(open) if open.current.index().is_none()));
         let bar = bar.step(Move::Counted {
             total: 2,

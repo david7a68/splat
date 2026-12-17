@@ -239,14 +239,28 @@ pub(crate) fn render(
             .into_any_element();
     }
     if empty {
+        let history = kit::messages::Footer::new("world-footer", window, cx);
+        let lines =
+            root.app
+                .world_page
+                .footer_plain(&history.frame, None, &index, &campaign, |_, _| {});
+        let footer = footer::render(root, history, lines, cx);
+        let body = super::page_empty(
+            crate::Page::World,
+            icons::WORLD,
+            "No world notes yet",
+            Some("Choose a type or start with a plain note."),
+            new_menu("world-empty-new", false, true, cx),
+        );
+        if footer.is_empty() {
+            return page.child(body).into_any_element();
+        }
         return page
-            .child(super::page_empty(
-                crate::Page::World,
-                icons::WORLD,
-                "No world notes yet",
-                Some("Choose a type or start with a plain note."),
-                new_menu("world-empty-new", false, true, cx),
-            ))
+            .child(
+                kit::Pane::form("world-empty", &detail_scope())
+                    .messages(footer)
+                    .child(body),
+            )
             .into_any_element();
     }
     let dialog = files::dialog(root, &index, window, cx);

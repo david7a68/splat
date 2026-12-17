@@ -77,12 +77,28 @@ impl Fields {
         }
     }
 
+    fn discard(
+        &mut self,
+        key: Key,
+        expected: &str,
+        label: String,
+    ) -> Option<design::results::Ticket> {
+        if self.drafts.get(&key)?.as_str() != expected {
+            return None;
+        }
+        let words = self.drafts.remove(&key)?;
+        Some(
+            self.discarded
+                .record_ticketed(Discarded { key, words, label }),
+        )
+    }
+
     pub(super) fn undo_discard(
         &mut self,
         campaign: Uuid,
         id: Uuid,
         ticket: design::results::Ticket,
-    ) {
+    ) -> bool {
         if let Ok((draft, ())) = self.discarded.undo_by(ticket, |draft| {
             ((draft.key.0, draft.key.1) == (campaign, id) && !self.drafts.contains_key(&draft.key))
                 .then_some(())
@@ -91,7 +107,9 @@ impl Fields {
             self.drafts.insert(draft.key, draft.words);
             self.copied = None;
             self.focus = Some(draft.key);
+            return true;
         }
+        false
     }
 
     pub(super) fn has_draft(&self, campaign: Uuid, id: Uuid) -> bool {
@@ -132,7 +150,47 @@ impl super::State {
             })
     }
 
+    pub(crate) fn review_thread(root: &mut SplatRoot, key: Key, label: String) {
+        let Some(words) = root.pages.world.threads.drafts.get(&key).cloned() else {
+            return;
+        };
+        root.review_draft(
+            format!("thread:{key:?}"),
+            label.clone(),
+            "Restore the World note to edit this thread.".into(),
+            words.clone(),
+            move |root| {
+                let (campaign, entry, _) = key;
+                if root.app.lookup.index()?.position(entry).is_some() {
+                    return None;
+                }
+                let ticket = root
+                    .pages
+                    .world
+                    .threads
+                    .discard(key, &words, label.clone())?;
+                let ticket = std::rc::Rc::new(std::cell::RefCell::new(Some(ticket)));
+                let current = ticket.clone();
+                Some(crate::gui::DiscardedDraft::new(
+                    move |root| {
+                        current.borrow().as_ref().is_some_and(|ticket| {
+                            root.pages.world.threads.discarded.get_by(ticket).is_some()
+                        })
+                    },
+                    move |root| {
+                        let Some(ticket) = ticket.take() else {
+                            return false;
+                        };
+                        let fields = &mut root.pages.world.threads;
+                        fields.undo_discard(campaign, entry, ticket)
+                    },
+                ))
+            },
+        );
+    }
+
     pub(crate) fn focus_thread(&mut self, campaign: Uuid, entry: Uuid, session: Uuid) {
+        self.hide_connections = false;
         self.threads.focus = Some((campaign, entry, session));
     }
 
@@ -185,16 +243,10 @@ fn discard_thread(key: Key, words: &str, label: &str, cx: &Context<SplatRoot>) -
     kit::Button::quiet(control, "Discard")
         .name(name)
         .on_click(kit::clicked(cx, move |root| {
-            let fields = &mut root.pages.world.threads;
-            if fields.drafts.get(&key) == Some(&expected)
-                && let Some(words) = fields.drafts.remove(&key)
-            {
-                fields.discarded.record(Discarded {
-                    key,
-                    words,
-                    label: label.clone(),
-                });
-            }
+            root.pages
+                .world
+                .threads
+                .discard(key, &expected, label.clone());
         }))
 }
 

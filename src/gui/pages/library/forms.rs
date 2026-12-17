@@ -532,9 +532,9 @@ fn package_form(
     if view.registered.is_empty() {
         form = form.child(kit::text(Type::Body, c.muted, "None yet."));
     }
-    for module in view.registered {
+    for (module, label) in view.registered {
         let id = module.id;
-        let name: SharedString = module.name.clone().into();
+        let name: SharedString = label.into();
         form = form
             .child(
                 kit::h_flex()

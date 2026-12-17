@@ -24,8 +24,10 @@ pub struct Settings {
     account_epoch: u64,
     initialized: bool,
     remember: bool,
+    /// The field still holds the cookie from a remembered session that expired.
+    retry_saved: bool,
     error: Option<String>,
-    warning: Option<String>,
+    warning: Option<(Request, String)>,
     /// An earlier sign-in may remain after a cancelled or failed restore, a
     /// failed removal, or an interrupted change of account. Keep Disconnect available.
     saved_session: bool,
@@ -93,6 +95,7 @@ impl Default for Settings {
             account_epoch: 0,
             initialized: false,
             remember: false,
+            retry_saved: false,
             error: None,
             warning: None,
             saved_session: false,
@@ -157,7 +160,10 @@ impl Settings {
             Account::RemovalWarning => {
                 self.session = session();
                 self.saved_session = true;
-                self.warning = Some("Could not remove the saved sign-in.".into());
+                self.warning = Some((
+                    Request::Store { remember: false },
+                    "Could not remove the saved sign-in.".into(),
+                ));
             }
             Account::Connected => {
                 self.session = session();
@@ -173,9 +179,10 @@ impl Settings {
             }
             Account::KeyringWarning => {
                 self.session = session();
-                self.warning = Some(
+                self.warning = Some((
+                    Request::Store { remember: true },
                     "Connected, but your sign-in could not be saved in the desktop keyring.".into(),
-                );
+                ));
             }
             Account::RefreshFailing => {
                 self.session = session();
@@ -193,7 +200,9 @@ impl Settings {
             Request::Forget => return Account::Disconnecting,
             Request::Idle | Request::Refresh => {}
         }
-        if self.session.is_some() && self.saved_session && self.warning.is_some() {
+        if self.session.is_some()
+            && matches!(self.warning, Some((Request::Store { remember: false }, _)))
+        {
             Account::RemovalWarning
         } else if self.session.is_some() && self.refresh_error.is_some() {
             Account::RefreshFailing
@@ -268,6 +277,22 @@ impl Settings {
         }
     }
 
+    fn expired(&mut self) {
+        if let Some(session) = &self.session
+            && self.cookie_input.is_empty()
+        {
+            self.retry_saved = self.remembered;
+            self.remember = self.remembered;
+            self.cookie_input = session.cookie().to_string();
+        }
+        self.clear_live_session();
+        self.refresh_failures = 0;
+        self.retry_at = None;
+        self.refresh_error = None;
+        self.failed_request = Request::Idle;
+        self.error = Some(SESSION_ENDED.into());
+    }
+
     pub fn poll(&mut self, ctx: &StateContext) {
         if !self.initialized {
             self.initialized = true;
@@ -284,11 +309,15 @@ impl Settings {
                         Ok(outcome) if matches!(request, Request::Store { .. }) => {
                             let saving = matches!(request, Request::Store { remember: true });
                             self.remembered = saving && outcome.warning.is_none();
-                            self.saved_session = !saving && outcome.warning.is_some();
-                            self.warning = outcome.warning;
+                            self.saved_session =
+                                outcome.warning.is_some() && (!saving || self.saved_session);
+                            self.warning = outcome.warning.map(|words| (request, words));
                         }
                         Ok(outcome) => {
+                            let unchanged =
+                                self.retry_saved && request == Request::Connect { remember: true };
                             if outcome.session.is_some() {
+                                self.retry_saved = false;
                                 self.cookie_input.zeroize();
                                 self.sign_in_again = false;
                             }
@@ -305,11 +334,14 @@ impl Settings {
                             self.error = None;
                             // A renewal changes neither the saved session nor its warning.
                             if request != Request::Refresh {
-                                self.remembered =
-                                    request == Request::Restore && self.session.is_some();
-                                self.saved_session = false;
+                                self.remembered = (request == Request::Restore || unchanged)
+                                    && self.session.is_some();
+                                if !matches!(request, Request::Connect { .. }) || unchanged {
+                                    self.saved_session = false;
+                                }
                             }
                             if let Request::Connect { remember } = request
+                                && !unchanged
                                 && let Some(session) = &self.session
                             {
                                 self.send(
@@ -332,6 +364,7 @@ impl Settings {
                                 Some(Instant::now() + refresh_backoff(self.refresh_failures));
                             self.refresh_error = Some(error);
                         }
+                        Err(_) if request == Request::Refresh => self.expired(),
                         Err(error) => {
                             self.clear_live_session();
                             self.error = Some(error);
@@ -355,14 +388,7 @@ impl Settings {
             && let Some(session) = &self.session
         {
             if session.expired() {
-                // Every retry failed. The cookie stays for one click on Connect.
-                self.cookie_input = session.cookie().to_string();
-                self.clear_live_session();
-                self.refresh_failures = 0;
-                self.retry_at = None;
-                self.refresh_error = None;
-                self.failed_request = Request::Idle;
-                self.error = Some(SESSION_ENDED.into());
+                self.expired();
             } else if session.needs_refresh() && self.retry_at.is_none_or(|at| Instant::now() >= at)
             {
                 self.send(Action::Refresh(session.cookie()), ctx);
@@ -374,7 +400,8 @@ impl Settings {
     }
 
     fn disconnect(&mut self, ctx: &StateContext) {
-        self.cookie_input.zeroize();
+        self.set_cookie("");
+        self.remember = false;
         self.sign_in_again = false;
         self.send(Action::Forget, ctx);
     }
@@ -716,12 +743,39 @@ mod tests {
 
     #[test]
     fn an_expired_session_ends_with_words_and_the_cookie_ready_to_retry() {
-        let (mut settings, ctx, commands, _results) = refreshing_settings(Duration::ZERO);
+        let (mut settings, ctx, commands, results) = refreshing_settings(Duration::ZERO);
+        settings.remembered = true;
         settings.poll(&ctx);
         assert!(commands.try_recv().is_err());
         assert!(settings.session.is_none());
         assert_eq!(settings.error.as_deref(), Some(SESSION_ENDED));
         assert_eq!(settings.cookie_input, "test-cookie");
+        assert!(settings.remember(), "retry keeps Remember");
+        assert_eq!(
+            settings.saved_change(),
+            None,
+            "same cookie needs no replacement"
+        );
+        settings.connect(&ctx);
+        let (id, _) = commands.try_recv().unwrap();
+        results
+            .send(Reply {
+                id,
+                result: Ok(Outcome {
+                    session: Some(splat_content_ui::auth::Credentials::for_test(
+                        Duration::from_secs(60),
+                        Duration::from_secs(600),
+                    )),
+                    warning: None,
+                }),
+            })
+            .unwrap();
+        settings.poll(&ctx);
+        assert!(
+            commands.try_recv().is_err(),
+            "unchanged retry leaves the vault alone"
+        );
+        assert!(settings.remembered(), "the saved sign-in still applies");
     }
 
     #[test]

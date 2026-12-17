@@ -1059,6 +1059,8 @@ pub struct SavedRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Box<serde_json::value::RawValue>>,
 }
+const WRONG_RUN: &str = "Unsupported run version or wrong campaign.";
+
 impl SavedRun {
     /// A run file's text as a run: of this campaign, or of any campaign when a folder is
     /// checked with no campaign open. Every reader of a run file comes through here.
@@ -1075,7 +1077,7 @@ impl SavedRun {
             return Err("Unsupported run version.".into());
         }
         if saved.version != 1 || campaign.is_some_and(|campaign| saved.campaign != campaign) {
-            return Err("Unsupported run version or wrong campaign.".into());
+            return Err(WRONG_RUN.into());
         }
         // Only a row of an Undo step may leave its definition out.
         if saved
@@ -1093,7 +1095,7 @@ impl SavedRun {
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
         let saved = Self::parse(bytes, campaign)?;
         if saved.id.is_nil() {
-            return Err("Unsupported run version or wrong campaign.".into());
+            return Err(WRONG_RUN.into());
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
@@ -1198,8 +1200,20 @@ pub fn check_saved_text(text: &str) -> Result<(), String> {
     SavedRun::reopen(text.as_bytes(), None).map(drop)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn body_reads() -> usize {
+    BODY_READS.get()
+}
+
 /// A saved run's file, within the size limit, including a file that grows during the read.
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    BODY_READS.set(BODY_READS.get() + 1);
     const LIMIT: u64 = 64 * 1024 * 1024;
     let too_large = "Saved run exceeds the size limit.";
     let file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
@@ -1229,13 +1243,31 @@ pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
 
 /// The run in this file's bytes, of this campaign, with the file named in a reason.
 pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, String> {
-    SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| {
-        let file = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into(),
-        );
-        format!("{file}: {reason}")
-    })
+    SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| run_problem(path, &reason))
+}
+
+/// A shared run folder can hold valid saves from more than one campaign.
+/// Classify them without parsing the bytes a second time.
+pub fn listed_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, ListedFault> {
+    let saved = SavedRun::reopen(bytes, None)
+        .map_err(|reason| ListedFault::Invalid(run_problem(path, &reason)))?;
+    if saved.campaign != campaign {
+        return Err(ListedFault::Foreign(run_problem(path, WRONG_RUN)));
+    }
+    Ok(saved)
+}
+
+pub enum ListedFault {
+    Foreign(String),
+    Invalid(String),
+}
+
+fn run_problem(path: &Path, reason: &str) -> String {
+    let file = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into(),
+    );
+    format!("{file}: {reason}")
 }
 
 /// Why a run file's text is not a run. A row's choice with a value Splat does not know is named
@@ -1275,13 +1307,17 @@ fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
 
 /// How the players stood when this run was last saved.
 pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {
-    Ok(read_saved(path, campaign)?
-        .state
+    Ok(party_hp(&read_saved(path, campaign)?.state))
+}
+
+/// The same HP facts for the run index and a direct file read.
+pub fn party_hp(state: &State) -> BTreeMap<Uuid, (i64, i64)> {
+    state
         .participants
         .iter()
         .filter(|p| is_player(p))
         .filter_map(|p| Some((p.definition.id, (p.hp?, p.temporary_hp))))
-        .collect())
+        .collect()
 }
 
 /// A finished or interrupted fight, to read in place.

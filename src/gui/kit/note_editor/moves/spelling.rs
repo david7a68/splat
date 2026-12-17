@@ -518,13 +518,10 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
     if let Some(mark) = &popup.mark {
         layer = spelling_actions(layer, state, popup, mark, window, cx);
     }
-    // With a spelling group first, put clipboard actions above table operations.
-    // Otherwise keep the first table action on Enter.
     let clipboard = |layer: menu::LayerMenu| {
         let empty = popup.selection.is_none();
         let cut = menu::MenuItem::new("Cut").key("Ctrl+X").held(empty);
-        let cut = if !empty || popup.link.is_some() || popup.mark.is_some() || popup.cell.is_some()
-        {
+        let cut = if !empty || popup.link.is_some() || popup.mark.is_some() {
             cut.rule_before()
         } else {
             cut
@@ -592,15 +589,14 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
             rectangular,
             columns,
         }) => {
-            let separate =
-                popup.mark.is_some() || popup.link.is_some() || popup.selection.is_some();
-            let structure =
-                |layer| table::cell_menu(layer, *cell, tables, *rectangular, *columns, separate);
-            layer = if popup.mark.is_some() {
-                structure(clipboard(layer))
-            } else {
-                clipboard(structure(layer))
-            };
+            layer = table::cell_menu(
+                clipboard(layer),
+                *cell,
+                tables,
+                *rectangular,
+                *columns,
+                true,
+            );
         }
         None => layer = clipboard(layer),
     }

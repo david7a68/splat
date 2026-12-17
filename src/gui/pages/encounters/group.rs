@@ -148,7 +148,7 @@ fn head(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_group(|group| group.name(words));
     }))
-    .on_enter(editor::on_key(cx, |root| {
+    .on_enter(kit::on_act(cx, |root| {
         super::filter::reset(root);
         root.app.encounters.ask_focus_search();
     }));
@@ -349,7 +349,7 @@ impl kit::PickerSource<SplatRoot> for Belongs {
 fn act(
     cx: &mut Context<SplatRoot>,
     target: MemberTarget,
-    act: MemberAct,
+    act: MemberAct<'static>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root: &mut SplatRoot, _, _, cx| {
         root.app.encounters.member_act(target, act);
@@ -392,8 +392,9 @@ fn member_row(
     let stepper = super::common::count_stepper(
         member_id(at, "member-count", index),
         &member.name,
-        count,
+        (count, member.rejected_count.as_deref()),
         splat_content::content::encounter_group::MAX_COUNT,
+        window,
         cx,
         move |root, number| {
             root.app
@@ -437,32 +438,35 @@ fn member_row(
                 items,
             )),
     );
-    if let Some((words, error)) = &member.fault {
+    if let Some(problem) = &member.fault {
         // The fault, its help under its words, then its repair at them.
-        block = block.child(
-            kit::Message::new(
-                if *error {
-                    kit::Tone::Error
-                } else {
-                    kit::Tone::Warning
-                },
-                words.clone(),
-            )
-            .small()
-            .detail(kit::help(
-                "Choose a replacement, check the packages it uses, or remove this member.",
-            ))
-            .action(
-                kit::Button::secondary(
-                    member_id(at, "member-packages", index),
-                    "Open Campaign packages",
+        let message = kit::Message::new(
+            if problem.error {
+                kit::Tone::Error
+            } else {
+                kit::Tone::Warning
+            },
+            problem.words.clone(),
+        )
+        .small();
+        block = block.child(if problem.check_packages {
+            message
+                .detail(kit::help(
+                    "Choose a replacement, check the packages it uses, or remove this member.",
+                ))
+                .action(
+                    kit::Button::secondary(
+                        member_id(at, "member-packages", index),
+                        "Open Campaign packages",
+                    )
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
+                    })),
                 )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-                })),
-            ),
-        );
+        } else {
+            message.detail(kit::help("Choose a replacement or remove this member."))
+        });
         if member.open {
             let key = member.key.clone();
             let gone = key.clone();

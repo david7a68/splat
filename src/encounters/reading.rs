@@ -113,7 +113,7 @@ fn lists_from(path: &std::path::Path, bytes: &[u8]) -> bool {
 /// A read in flight lands only while its basis holds; the list on screen keeps the basis of the
 /// read it came from, and the idle page reads again when that no longer holds.
 pub(super) struct Basis {
-    campaign: Campaign,
+    pub(super) campaign: Campaign,
     modules: Vec<Module>,
     seen: Seen,
 }
@@ -177,7 +177,10 @@ impl Read {
             if let Some(gate) = gate {
                 let _ = gate.recv();
             }
-            Snapshot::load(&campaign, &modules)
+            match kind {
+                Kind::Load => Snapshot::load(&campaign, &modules),
+                Kind::Refresh => Snapshot::roster(&campaign, &modules),
+            }
         });
         #[cfg(not(any(test, feature = "test-support")))]
         let _ = go;

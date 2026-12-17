@@ -252,7 +252,10 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     match action {
         RunKey::Escape => {
             // Only the initiative field's own Escape can cancel its draft.
-            if place == Place::Amount && !run.amount().is_empty() {
+            if run.page.panel() == Panel::Record {
+                run.page.show(Panel::Reference);
+                run.follow_with_keyboard();
+            } else if place == Place::Amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
             } else if run.page.panel() == Panel::Conditions
                 || (run.armed().is_none() && run.page.panel() != Panel::Reference)

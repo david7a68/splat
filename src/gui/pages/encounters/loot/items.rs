@@ -157,6 +157,9 @@ impl List {
         move |root| {
             let catalog = loot_editor::catalogue(&root.ctx);
             let state = list.state(root);
+            let Ok(n) = state.quantity().checked() else {
+                return;
+            };
             let choice = if enter {
                 state.highlight.clone().or_else(|| picked.clone())
             } else {
@@ -187,7 +190,7 @@ impl List {
                 if line.is_empty() {
                     return;
                 }
-                if let Some(n) = state.quantity.filter(|&n| n > 1) {
+                if n > 1 {
                     if matches!(Loot::parse(&line), Loot::Roll { .. }) {
                         state.reason = Some("Set quantity to 1 before adding a roll.".to_owned());
                         return;
@@ -263,6 +266,8 @@ impl List {
         beside: bool,
         cx: &mut Context<SplatRoot>,
     ) -> (Div, Option<Div>) {
+        let (quantity, rejected) = state.quantity().field();
+        let blocked = state.quantity().checked().err();
         let browse = state.mode == Mode::Items;
         let (rows, total) = catalog.map_or_else(Default::default, |c| self.suggestions(state, c));
         let first = rows.first().filter(|_| browse).map(|row| row.line.clone());
@@ -272,7 +277,7 @@ impl List {
             .name(format!("Add loot to {name}"))
             .search()
             .clearable(self.id("clear-description"), "Clear item")
-            .placeholder("Find an item or type your own…")
+            .placeholder(super::ITEM_PROMPT)
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 let s = list.state(root);
                 s.add = words.to_owned();
@@ -280,11 +285,8 @@ impl List {
                 s.reason = None;
                 s.item_page = 0;
             }))
-            .on_enter(super::super::editor::on_key(
-                cx,
-                self.submit(first.clone(), true),
-            ))
-            .on_escape(super::super::editor::on_key(
+            .on_enter(kit::on_act(cx, self.submit(first.clone(), true)))
+            .on_escape(kit::on_act(
                 cx,
                 self.update(|s| {
                     if s.highlight.take().is_none() {
@@ -334,23 +336,27 @@ impl List {
                     kit::Stepper::new(
                         self.id("quantity"),
                         "loot quantity",
-                        i64::from(state.quantity.unwrap_or(1)),
+                        i64::from(quantity),
                         1..=i64::from(loot_editor::MAX_QTY),
                     )
                     .well(XXL + L + S)
-                    .on_change(kit::on_edit(cx, move |root, n: &i64| {
-                        list.state(root).quantity = Some(*n as u32)
-                    })),
+                    .review(
+                        rejected,
+                        kit::on_edit(cx, move |root, edit| {
+                            let state = list.state(root);
+                            state.quantity = Some(state.quantity().edited(edit));
+                        }),
+                    ),
                 )
                 .child(
                     kit::Button::quiet(self.id("manual"), "Add as text")
-                        .blocked(
+                        .blocked(blocked.or_else(|| {
                             state
                                 .add
                                 .trim()
                                 .is_empty()
-                                .then_some("Type a description first."),
-                        )
+                                .then_some("Type a description first.")
+                        }))
                         .on_click(kit::clicked(cx, self.submit(None, false))),
                 );
             if state.quantity.is_some() && state.add.is_empty() {
@@ -423,6 +429,7 @@ impl List {
                         .child(
                             kit::Button::row_add(id)
                                 .name(format!("Add {} to loot", row.title))
+                                .blocked(blocked)
                                 .selected(selected)
                                 .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
                         ),
