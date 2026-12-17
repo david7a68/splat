@@ -811,6 +811,29 @@ enum Taken {
 }
 
 impl LengthDraft {
+    pub fn draft(&self, id: &str) -> Option<&(String, String)> {
+        self.lines.get(id)
+    }
+
+    pub fn discard(&mut self, id: &str, seen: &(String, String)) -> bool {
+        if self.draft(id) != Some(seen) {
+            return false;
+        }
+        self.lines.remove(id);
+        if self.typing.as_deref() == Some(id) {
+            self.typing = None;
+        }
+        true
+    }
+
+    pub fn restore(&mut self, id: String, draft: (String, String)) -> bool {
+        if self.pending(&id) {
+            return false;
+        }
+        self.lines.insert(id, draft);
+        true
+    }
+
     pub fn journeys(&self) -> impl Iterator<Item = &str> {
         self.lines.keys().map(String::as_str)
     }

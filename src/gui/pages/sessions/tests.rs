@@ -8203,7 +8203,7 @@ fn interrupted_entry_names() {
     let moved = "- [ ] Follow the tide. ^east\n- [ ] Cross the new bridge. ^west\n";
     load_note(&mut shell, moved);
     shell.click("World");
-    shell.click("Draft saved locally");
+    shell.click("Drafts saved locally");
     let west = shell.target_starting("Storyline title · Salt road · ^west · ");
     let east = shell.target_starting("Storyline title · Salt road · ^east · ");
     shell.click(&west);
@@ -8251,6 +8251,15 @@ fn interrupted_entry_names() {
     );
     shell.press("escape");
 
+    shell.click_through(&["Draft saved locally", &east]);
+    shell.settle();
+    assert!(
+        shell.shows_text(&east),
+        "the saved name identifies the session and task"
+    );
+    shell.click_through(&["id:discard-reviewed-draft", "id:close-draft-review"]);
+    shell.click("Discarded drafts");
+    shell.click_starting("Undo discard of Storyline title");
     // Reopening the task makes its own title editable again. Discarding
     // that last title ends the saved entry names for this campaign.
     set_note(&mut shell, &updated);
@@ -9046,14 +9055,14 @@ fn link_picker_in_the_note() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     std::fs::write(&path, &outside).unwrap();
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
-    shell.click("Draft saved locally");
+    shell.click("Drafts saved locally");
     let card = shell.target_starting("NPC · Mey Thistle · Session 5:");
     let other = shell.target_starting("NPC · Aldous Venn · Session 1:");
     let first = shell.expect_unclipped(&card).top() < shell.expect_unclipped(&other).top();
     shell.capture("session-notes__55a-saved-drafts__1200x800");
     shell.press(if first { "end enter" } else { "home enter" });
     assert_ne!(session_file(&mut shell), path);
-    shell.click("Draft saved locally");
+    shell.click("Drafts saved locally");
     shell.press(if first { "home enter" } else { "end enter" });
     assert_eq!(shell.page(), Page::Sessions);
     assert_eq!(session_file(&mut shell), path);

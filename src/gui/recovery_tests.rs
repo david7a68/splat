@@ -178,7 +178,30 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let mut shell = shell.restart(NAME, Exit::Crash);
     shell.click_through(&["DM screen", "Resume session"]);
     shell.reload_index(None);
-    shell.click("Draft saved locally");
+    let subject = shell.campaign().path.join("NPCs/Ira.md");
+    let original = std::fs::read(&subject).unwrap();
+    std::fs::remove_file(&subject).unwrap();
+    shell.reload_index(None);
+    shell.click("Drafts saved locally");
+    shell.click_starting("Review Thread · Missing World note");
+    shell.click("Copy draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("[[Ira]] owes a chart."),
+        "copy the missing subject’s thread"
+    );
+    shell.click_through(&[
+        "Discard draft",
+        "id:close-draft-review",
+        "Draft saved locally",
+    ]);
+    shell.click_starting("Thread · Esen");
+    shell.replace_in("Thread", "[[Esen]] waits here.");
+    shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+    shell.click_starting("Undo discard of Thread");
+    std::fs::write(subject, original).unwrap();
+    shell.reload_index(None);
+    shell.click("Drafts saved locally");
     shell.click_starting("Thread · Ira · ");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
@@ -207,7 +230,8 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     assert!(
         std::fs::read_to_string(&file)
             .unwrap()
-            .contains("- [ ] [[Esen]] waits.")
+            .contains("- [ ] [[Esen]] waits here."),
+        "keep the sibling edit through Undo"
     );
 }
 
@@ -366,4 +390,92 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     assert!(shell.read_app(|app| app.library.disk_changed()));
     assert_eq!(shell.library_draft(), draft);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+}
+
+#[test]
+fn review_missing_journey_layout() {
+    let sizes = super::harness::layouts("missing-journey", Seed::Campaign, |shell| {
+        let id = shell.update(|root, _, _| {
+            let book = &mut root.app.timeline;
+            let id = book.add(crate::timeline::Kind::Travel, None);
+            book.save();
+            let mut missing = book.events()[0].clone();
+            missing.id = "old-road".into();
+            book.length.type_words(&missing, "three ni");
+            root.checkpoint();
+            id
+        });
+        shell.click("Draft saved locally");
+        shell.press("enter");
+        shell.capture_layout("missing-journey");
+        let copy = shell.expect_unclipped("Copy draft");
+        shell.click("Copy draft");
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some("three ni"),
+            "copy the lost length"
+        );
+        shell.update_app(|app| {
+            let mut missing = app.timeline.events()[0].clone();
+            missing.id = "old-road".into();
+            app.timeline.length.type_words(&missing, "three nights");
+        });
+        shell.click("Discard draft");
+        assert!(
+            shell.has_text(|words| words.contains("The draft or its source changed.")),
+            "refuse to discard newer words"
+        );
+        shell.click_through(&["id:close-draft-review", "Draft saved locally"]);
+        shell.press("enter");
+        shell.click_through(&["Discard draft", "id:close-draft-review", "Discarded drafts"]);
+        shell.capture_layout("missing-journey-result");
+        shell.click_starting("Undo discard of Timeline");
+        assert!(
+            shell
+                .read_app(|app| app.timeline.length.draft("old-road").map(|d| d.0.clone()))
+                .as_deref()
+                == Some("three nights"),
+            "restore the missing journey"
+        );
+        assert!(
+            shell.read_app(|app| app.timeline.position(&id).is_some()),
+            "keep the surviving journey"
+        );
+        copy.size
+    });
+    assert_eq!(
+        sizes.minimum, sizes.full_4k,
+        "the short review fits at every size"
+    );
+}
+
+#[test]
+fn thread_write_fault_leads_back_to_the_editor() {
+    use super::pages::{lookup::tests::world_entry, sessions::tests::new_session_on_page};
+    let mut shell = Shell::small("thread-fault", Seed::Campaign);
+    let ira = world_entry(&mut shell, "Ira.md", "Ira", "npc", "");
+    new_session_on_page(&mut shell, "Bridge");
+    shell.click("Play session");
+    shell.show_page(crate::Page::World);
+    shell.reload_index(Some(ira));
+    shell.update_and_notify(|root| root.app.world_page.press_note(ira));
+    shell.block_campaign_drafts();
+    shell.click("Add thread…");
+    shell.replace_in("Thread", "[[Ira]] owes a chart.");
+    shell.click("Library");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click_through(&["Draft not saved", "Review drafts"]);
+    shell.capture("thread-fault__menu__960x640");
+    shell.press("end enter");
+    assert!(
+        shell.has_target("Thread"),
+        "the fault panel opens the thread by keyboard"
+    );
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::remove_dir(local).unwrap();
+    shell.update_and_notify(|root| root.checkpoint());
+    assert!(
+        shell.has_target("Draft saved locally"),
+        "a retry confirms the local copy"
+    );
 }

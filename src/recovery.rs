@@ -46,10 +46,19 @@ enum Receipt {
 
 impl Receipt {
     fn for_drafts(drafts: &Drafts) -> Self {
+        use splat_content::recovery::key;
         match drafts.len() {
             0 => Self::Empty,
             1 => match drafts.keys("").first().map(String::as_str) {
-                Some(splat_content::recovery::key::SESSION_NOTE) => Self::Session,
+                Some(
+                    kind @ (key::ENTRY_NAMES
+                    | key::SLASH_NPCS
+                    | key::WORLD_THREADS
+                    | key::WORLD_TEXT
+                    | key::SCREEN_SETTINGS
+                    | key::JOURNEY_LENGTHS),
+                ) if drafts.multiple_owners(kind) => Self::Several,
+                Some(key::SESSION_NOTE) => Self::Session,
                 Some(splat_content::recovery::key::WORLD_TEXT) => Self::World,
                 key => Self::One(key.and_then(SettingsForm::for_key)),
             },

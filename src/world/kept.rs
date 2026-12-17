@@ -18,7 +18,7 @@ pub(super) struct Kept {
     /// The owners whose result may show on any note of their campaign, by campaign, oldest
     /// result first.
     anywhere: Revised<HashMap<Uuid, Vec<Slot>>>,
-    visible: FooterIndex<(Uuid, Uuid, u64), Vec<Slot>>,
+    visible: FooterIndex<(Uuid, Option<Uuid>, u64), Vec<Slot>>,
     /// Each owner's place in the order its last result came (newest highest), for the checks.
     #[cfg(test)]
     seq: HashMap<Slot, u64>,
@@ -55,7 +55,7 @@ impl Kept {
         &self,
         frame: &PaneFrame,
         campaign: Uuid,
-        note: Uuid,
+        note: Option<Uuid>,
         index: &crate::lookup::ContentIndex,
     ) -> Vec<Shown<'_, ReaderResult>> {
         let key = (campaign, note, index.generation());
@@ -66,7 +66,7 @@ impl Kept {
                 .flatten()
                 .rev()
                 .filter(|slot| match slot {
-                    Slot::Discarded(_, id) => *id == note || index.position(*id).is_none(),
+                    Slot::Discarded(_, id) => Some(*id) == note || index.position(*id).is_none(),
                     _ => true,
                 })
                 .cloned()

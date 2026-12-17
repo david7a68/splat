@@ -1467,8 +1467,10 @@ keyboard to the previous control. Tab to `Keep editing` to open the named draft.
 only when each item has a Save that can run now. Use each item's own save checks. After a failed
 retry, name the files saved. Show each common cause and next step once above the affected items.
 Link each editor separately when several need attention. Name the participant and field for a fight draft.
-Offer `Keep draft and close` only when every remaining decision is about a failed direct write
-and its current draft is saved locally. Recheck the drafts and their file before closing.
+Offer `Keep draft and close` when at least one direct write failed and each failed write has a
+current local backup. Unsent sheets with verified local copies can stay alongside those backups.
+Keep the separate sheet prompt when only sheets remain. Other decisions still block this choice.
+Recheck the drafts and their file before closing.
 The next launch restores the unsaved words and leaves the campaign files alone.
 Reserve `Close and lose changes` for actual loss. Name each running operation that stops and
 each sheet change that stays on this computer. Closing never presses Create or Add for the DM.
@@ -1742,7 +1744,12 @@ than a form with many fields.
   `Draft saved locally` in the rail means a copy is safe on this computer. Name Session or World
   when that note editor owns the only draft. For a single settings draft, put that confirmation
   in its link’s hint. Otherwise open a list from the receipt. Name the object and the editor,
-  including the host note of an NPC and the subject of a thread. Keep all fields of a form
+  including the host note of an NPC and the subject of a thread. Count the drafts within a group.
+  **Unfinished answers** opens Questions at the selected draft. Keep the local list available
+  from the write error and the locked campaign switcher. When an editor is unavailable,
+  **Review** shows the saved words. Close or Escape keeps them. Offer Copy and Discard with
+  Undo. Keep **Discarded drafts** reachable even after the last draft goes.
+  Keep all fields of a form
   together until Save writes them to the
   file. Its row can still say `Unsaved` or `Invalid`. Only a successful file save earns `Saved`. In the rail, `Draft not read` and `Draft not saved` open
   a panel over the page at reading width. Name the campaign or the settings the draft protects.
@@ -6176,7 +6183,8 @@ Timeline work.
   unique block ID or by the whole task, including its substeps. Count completed and unavailable
   tasks too. If two tasks still match, ask for a different block ID or wording before starting
   a storyline. Reopen the chosen name at the matching unfinished task
-  or unique command. If that place is missing or ambiguous, offer **Copy name** and keep the draft.
+  or unique command. If that place is missing or ambiguous, show the task and its session.
+  Offer **Copy name** and reversible **Discard draft**.
   **Discard name** clears the field. Recovery never creates a file. Changing a name clears
   only its validation error. Undo restores the command and removes the unchanged file.
   The list also offers `Generate NPC` (a card

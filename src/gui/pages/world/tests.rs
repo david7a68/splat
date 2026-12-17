@@ -9816,3 +9816,188 @@ fn world_file_commands() {
         "more complete rows fit: {views:?}"
     );
 }
+
+#[test]
+fn last_world_note_recovery_layout() {
+    let sizes = crate::gui::harness::layouts("last-world-note", Seed::Campaign, |shell| {
+        let id = entry(shell, "Ira.md", "Ira", "npc", "");
+        shell.show_page(Page::World);
+        shell.reload_index(Some(id));
+        shell.update_app(|app| app.world_page.press_note(id));
+        shell.click("Text");
+        shell.press("ctrl-end");
+        shell.type_text(" Waiting for the ferry.");
+        let campaign = shell.campaign();
+        let expected =
+            shell.read_app(|app| app.world_page.reader.texts().words_of(campaign.id, id));
+        let path = campaign.path.join("Ira.md");
+        std::fs::remove_file(&path).unwrap();
+        shell.reload_index(None);
+        shell.capture_layout("last-world-note");
+        let copy = shell.expect_unclipped("Copy draft text");
+        shell.click("Copy draft text");
+        assert_eq!(
+            shell.clipboard_text(),
+            expected,
+            "copy the last note exactly"
+        );
+        shell.click("Discard draft");
+        shell.capture_layout("last-world-note-discard");
+        shell.click(&undo_words(crate::design::outcome::Verb::Discard, "Ira"));
+        assert!(
+            shell.has_target("Copy draft text"),
+            "Undo restores the waiting words"
+        );
+        assert!(!path.exists(), "recovery never recreates the missing file");
+        copy.size
+    });
+    assert_eq!(
+        sizes.minimum, sizes.full_4k,
+        "the short footer fits the smallest window"
+    );
+}
+
+#[test]
+fn missing_field_notices_keep_their_own_names() {
+    use crate::world::InlineField;
+    let name = "missing-world-fields";
+    let mut shell = world_over(name, Seed::Campaign, default_size());
+    let id = entry(&mut shell, "Ira.md", "Ira", "npc", "");
+    shell.reload_index(Some(id));
+    shell.update_app(|app| app.world_page.press_note(id));
+    shell.choose_menu("Add field", "Edit text fields");
+    let campaign = shell.campaign();
+    shell.update_and_notify(|root| {
+        let reader = &mut root.app.world_page.reader;
+        reader.set_field_text(campaign.id, InlineField::Occupation, "Harbour guard");
+        reader.set_field_text(campaign.id, InlineField::Role, "Harbour captain");
+        root.checkpoint();
+    });
+    std::fs::remove_file(campaign.path.join("Ira.md")).unwrap();
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    shell.show_page(Page::World);
+    shell.reload_index(None);
+    shell.update_and_notify(|root| root.checkpoint());
+    for (at, field, words) in [
+        (0, "Occupation", "Harbour guard"),
+        (1, "Role in organization", "Harbour captain"),
+    ] {
+        assert!(
+            shell.has_text(|text| text.contains(field) && text.contains(words)),
+            "identify {field}"
+        );
+        shell.click(Query::child(
+            "world-footer",
+            format!("line-{at}"),
+            "Copy field text",
+        ));
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some(words),
+            "copy {field}"
+        );
+    }
+    shell.click(Query::child(
+        "world-footer",
+        "line-0",
+        crate::design::outcome::DISMISS_NAME,
+    ));
+    shell.click(&undo_words(
+        crate::design::outcome::Verb::Dismiss,
+        "Ira’s Occupation",
+    ));
+    assert!(
+        shell.has_text(|text| text.contains("Harbour guard")),
+        "Undo restores the named notice"
+    );
+}
+
+#[test]
+fn unfinished_answers_return_from_the_rail() {
+    let name = "answer-rail";
+    let mut shell = world_over(name, Seed::Campaign, default_size());
+    let id = flat_entry(
+        &mut shell,
+        "Ira.md",
+        "Ira",
+        "splat_type: npc",
+        "- [ ] When?\n- [ ] Where?\n",
+    );
+    shell.reload_index(Some(id));
+    shell.click_starting("Questions ·");
+    for (question, words) in [("When?", "Yesterday"), ("Where?", "By the ford")] {
+        shell.click(&format!("Answer {question}"));
+        shell.insert_text(words);
+        shell.press("escape");
+    }
+    shell.click("Library");
+    // The same recovery file holds an unfinished journey on another page.
+    let (timeline, journey) = shell.update(|root, _, _| {
+        let book = &mut root.app.timeline;
+        let id = book.add(crate::timeline::Kind::Travel, None);
+        book.save();
+        let event = book.events()[book.position(&id).unwrap()].clone();
+        book.length.type_words(&event, "three ni");
+        let path = book.path().unwrap().to_owned();
+        root.checkpoint();
+        (path, id)
+    });
+    let original = std::fs::read(&timeline).unwrap();
+    std::fs::remove_file(&timeline).unwrap();
+    let path = shell.campaign().path.join("Ira.md");
+    let outside = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("- [ ] Where?", "");
+    std::fs::write(&path, &outside).unwrap();
+    let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+    shell.expect_index();
+    shell.click("Drafts saved locally");
+    shell.click_starting("Review Timeline · How long");
+    shell.click_through(&["Discard draft", "id:close-draft-review"]);
+    let stale = shell.update(|root, _, _| {
+        root.app
+            .local_drafts(&root.pages, false)
+            .into_iter()
+            .find(|(label, _)| label == "Unfinished answers")
+            .unwrap()
+            .1
+    });
+    std::fs::write(&timeline, &original).unwrap();
+    shell.choose_menu("id:active-campaign", crate::fixtures::QUIET_CAMPAIGN);
+    shell.show_page(Page::Library);
+    shell.update_and_notify(|root| crate::unsaved::resume(root, &stale));
+    assert_eq!(
+        shell.page(),
+        Page::Library,
+        "ignore another campaign’s answer link"
+    );
+    let mut shell = shell.reopen(name);
+    shell.choose_menu("id:active-campaign", crate::fixtures::CAMPAIGN);
+    shell.expect_index();
+    assert!(
+        !shell.read_app(|app| app.timeline.length.pending(&journey)),
+        "only the missing length was discarded"
+    );
+    shell.click("Drafts saved locally");
+    shell.press("enter");
+    assert!(
+        shell.has_target("Resume answer"),
+        "Questions offers the missing answer"
+    );
+    assert!(
+        shell.has_target("Previous · Unfinished answers"),
+        "the other answer survives switching and restart"
+    );
+    shell.click("Resume answer");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("By the ford"),
+        "resume the selected answer"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        outside,
+        "resuming never submits an answer"
+    );
+}

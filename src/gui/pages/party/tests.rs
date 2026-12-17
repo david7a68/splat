@@ -2890,6 +2890,46 @@ fn party_sync_editor_edits() {
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
 }
 
+#[test]
+fn keep_a_conflict_and_unsent_sheet_together() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, note_words};
+    let name = "party-keep-conflict";
+    let mut shell = signed_in(name, gpui::size(px(1200.), px(800.)));
+    read_sheet(&mut shell);
+    shell.click_through(&["Sync", "Decrease Current HP", "Combat sync", "Stop sync"]);
+    new_session_on_page(&mut shell, "Bridge");
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+    let mine = note_words(&mut shell);
+    let size = shell.size();
+    shell.press("ctrl-q");
+    assert!(
+        shell.has_target("Keep drafts and close"),
+        "keep the note and unsent sheet together"
+    );
+    assert!(
+        shell.click_to_close("Keep drafts and close"),
+        "close with both backups"
+    );
+    let mut shell = shell.restart_after_close(name, size);
+    shell.show_page(Page::Sessions);
+    assert_eq!(note_words(&mut shell), mine, "restore the conflict");
+    assert!(
+        shell.read_app(|app| app.party.unconfirmed()),
+        "the sheet is still unsent"
+    );
+    shell.press("ctrl-q");
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "simulate a replacement of the reviewed fixture"
+    )]
+    std::fs::write(local, "outside").unwrap();
+    assert!(
+        !shell.click_to_close("Keep drafts and close"),
+        "refuse a replaced backup with a sheet"
+    );
+}
+
 /// All three entry points use the same pending values, including when no live
 /// sheet can be opened. A review never selects or submits anything by itself.
 #[test]

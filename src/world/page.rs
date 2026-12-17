@@ -3147,6 +3147,8 @@ impl WorldPage {
                 self.page_messages(frame, &mut messages, None);
                 self.reader
                     .gone_log_messages(frame, &mut messages, Some(campaign.id));
+                self.reader
+                    .waiting_messages(frame, &mut messages, index, campaign, None);
             }
         }
         more(frame, &mut messages);

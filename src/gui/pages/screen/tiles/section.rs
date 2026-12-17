@@ -2061,6 +2061,14 @@ impl Choices {
 }
 
 impl Settings {
+    pub(in crate::gui::pages::screen) fn draft_words(&self) -> String {
+        if self.path.is_empty() {
+            self.heading.clone()
+        } else {
+            format!("{}\n{}", self.path, self.heading)
+        }
+    }
+
     pub(in crate::gui::pages::screen) fn this_session() -> Self {
         Self {
             on: On::ThisSession,

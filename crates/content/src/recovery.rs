@@ -467,6 +467,18 @@ impl Drafts {
         self.campaign
     }
 
+    /// For a kind that stores its drafts as a list or a map, count owners
+    /// at the write, without decoding their words again.
+    pub fn multiple_owners(&self, key: &str) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| match &entry.value {
+                Value::Array(rows) => rows.len() > 1,
+                Value::Object(rows) => rows.len() > 1,
+                _ => false,
+            })
+    }
+
     pub fn keys(&self, prefix: &str) -> Vec<String> {
         self.entries
             .keys()

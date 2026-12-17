@@ -16,6 +16,8 @@ use crate::gui::theme::TypeFace;
 
 mod close;
 mod draft_links;
+mod draft_review;
+pub(crate) use draft_review::DiscardedDraft;
 mod file;
 pub(crate) mod gallery;
 #[cfg(test)]
@@ -246,6 +248,7 @@ pub struct SplatRoot {
     pub(crate) cards: kit::link_card::Owner,
     /// The files a partial Save and close managed to save, until the prompt ends.
     close_saved: Vec<String>,
+    draft_review: draft_review::State,
     copied_draft: Option<kit::Copied<String>>,
     /// A failed window-state write waits before it retries. An idle frame does no I/O.
     state_retry: Option<StateRetry>,
@@ -291,6 +294,7 @@ impl SplatRoot {
             focus,
             cards: Default::default(),
             close_saved: Vec::new(),
+            draft_review: Default::default(),
             copied_draft: None,
             state_retry: None,
             places: Default::default(),
@@ -1364,12 +1368,14 @@ impl Render for SplatRoot {
             .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
+        self.expire_draft_results();
         let rail = rail::render(self, window, cx);
+        links::saved_name(self, window, cx);
         let dialogs = [
             pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
-            links::saved_name(self, window, cx),
+            self.review_dialog(window, cx),
             self.app
                 .copy_dialog
                 .is_some()

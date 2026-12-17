@@ -796,7 +796,14 @@ pub(super) fn gone_words(gone: &super::GoneLog) -> String {
         super::GoneField::Status => "The status was not saved",
         super::GoneField::When => "The start date was not saved",
         super::GoneField::Until => "The end date was not saved",
-        super::GoneField::Detail(_) => "The field was not saved",
+        super::GoneField::Detail(field) => {
+            return format!(
+                "“{}” was deleted. {} was not saved: “{}”",
+                gone.name,
+                field.name(),
+                gone.words.trim()
+            );
+        }
         super::GoneField::Log => "The Log line was not added",
     };
     format!(
@@ -1309,7 +1316,7 @@ impl Reader {
             .chain(
                 self.held
                     .results
-                    .anywhere_in(&PaneFrame::new(), campaign.id, id, index),
+                    .anywhere_in(&PaneFrame::new(), campaign.id, Some(id), index),
             )
             .find_map(|shown| match shown.value() {
                 super::ReaderResult::Discarded(at, draft)

@@ -5622,6 +5622,34 @@ impl Reader {
         );
     }
 
+    /// Waiting words and the Undo of a discarded draft need no open note.
+    pub fn waiting_messages<'f>(
+        &self,
+        frame: &'f PaneFrame,
+        messages: &mut Messages<'f, FooterAct>,
+        index: &ContentIndex,
+        campaign: &Campaign,
+        open: Option<Uuid>,
+    ) {
+        self.lost_messages(messages, index);
+        for shown in self
+            .held
+            .results
+            .anywhere_in(frame, campaign.id, open, index)
+        {
+            let name = match shown.value() {
+                ReaderResult::TextDiscarded(discarded) => discarded.name(),
+                ReaderResult::Discarded(id, draft)
+                    if self.edits.can_restore(*id, draft, campaign).is_ok() =>
+                {
+                    &draft.name
+                }
+                _ => continue,
+            };
+            messages.kept(shown.outcome(frame, |_| discarded_outcome(name, FooterAct::Undo)));
+        }
+    }
+
     /// This reader's messages for the open note, for its pane's footer (round 26): every result
     /// with its Undo from the reader's stores, then the reasons, then the notices. Each keeps
     /// its owner and its end events: a change, a kept form and an error belong to the open note
@@ -5642,7 +5670,9 @@ impl Reader {
         let editing = campaign.is_some_and(|campaign| self.editing(id, campaign));
         self.gone_log_messages(frame, messages, campaign.map(|campaign| campaign.id));
         // A draft whose note is gone, and its Undo, whatever note is open, also in an edit form.
-        self.lost_messages(messages, index);
+        if let Some(campaign) = campaign {
+            self.waiting_messages(frame, messages, index, campaign, Some(id));
+        }
         // Why the open run refused this entry's `Add to fight`.
         if let Some(words) = self.refusal_for(id, run_problem.as_deref()) {
             messages.outcome(Outcome::Refused(said(words)));
@@ -5778,11 +5808,10 @@ impl Reader {
             .into_iter()
             .chain(InlineField::ALL.iter().copied().map(Recovery::Inline))
             .chain(CREATION_FIELDS.iter().copied().map(Recovery::Link))
-            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)))
-            .chain(self.held.results.anywhere_in(frame, campaign.id, id, index));
+            .filter_map(|kind| self.held.results.get(&recovery(kind, campaign.id, id)));
         for shown in recoveries {
             let shows = match shown.value() {
-                ReaderResult::TextDiscarded(_) | ReaderResult::TextOverwritten(..) => true,
+                ReaderResult::TextOverwritten(..) => true,
                 ReaderResult::LogDiscarded(key, _) => {
                     !editing && !self.held.log_fields.contains_key(key)
                 }
@@ -5791,19 +5820,12 @@ impl Reader {
                 }
                 ReaderResult::LinkDiscarded(..) => !editing,
                 ReaderResult::TextReloaded(owner, at) => self.held.texts.reloaded(*owner, *at),
-                ReaderResult::Discarded(at, draft) => {
-                    self.edits.can_restore(*at, draft, campaign).is_ok()
-                }
                 _ => false,
             };
             if !shows {
                 continue;
             }
             messages.kept(shown.outcome(frame, |result| match result {
-                ReaderResult::TextDiscarded(discarded) => {
-                    discarded_outcome(discarded.name(), FooterAct::Undo)
-                }
-                ReaderResult::Discarded(_, draft) => discarded_outcome(&draft.name, FooterAct::Undo),
                 ReaderResult::LogDiscarded(..) => discarded_outcome("Log line", FooterAct::Undo),
                 ReaderResult::InlineDiscarded(_, draft) => discarded_outcome(draft.field.label(item), FooterAct::Undo),
                 ReaderResult::LinkDiscarded(_, _, draft) => discarded_outcome(&draft.name, FooterAct::Undo),

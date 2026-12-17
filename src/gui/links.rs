@@ -14,7 +14,7 @@ use super::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
 use crate::world::{UnmakeError, WorldType};
-use gpui::{App, Context, ParentElement as _, WeakEntity, Window};
+use gpui::{App, Context, WeakEntity, Window};
 use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
@@ -53,10 +53,7 @@ struct Drafts {
 
 /// A menu choice lasts one draw. If no editor can take it, offer the original
 /// words without creating a note or guessing a new place for the link.
-enum NameRequest {
-    Open(NameKey),
-    Copy(NameKey, Option<kit::Copied<()>>),
-}
+struct NameRequest(NameKey, String);
 
 fn task_line(task: &str) -> Option<(usize, &str)> {
     let (prior, line) = task.split_once(' ')?;
@@ -113,11 +110,11 @@ impl EditorDrafts {
         .collect()
     }
 
-    pub(super) fn request_name(&self, campaign: Uuid, key: NameKey) {
+    pub(super) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
         if let Some(local) = self.0.get(&campaign)
             && local.names.borrow().contains_key(&key)
         {
-            local.request.replace(Some(NameRequest::Open(key)));
+            local.request.replace(Some(NameRequest(key, label)));
         }
     }
 
@@ -169,62 +166,151 @@ impl EditorDrafts {
     }
 }
 
-/// The page draws its editors after the root assembles the page. Resolve an
-/// unclaimed request at the end of that draw, before another input can act.
-pub(super) fn saved_name(
-    root: &SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<gpui::AnyElement> {
-    let campaign = root.app.campaigns.active_id()?;
-    let local = root.pages.editor_drafts.0.get(&campaign)?;
-    let pending = &local.request;
-    let (name, copied) = match pending.borrow().as_ref()? {
-        NameRequest::Open(key) => {
-            let key = key.clone();
-            let pending = pending.clone();
-            window.defer(cx, move |window, _| {
-                let mut request = pending.borrow_mut();
-                if matches!(request.as_ref(), Some(NameRequest::Open(current)) if *current == key) {
-                    *request = Some(NameRequest::Copy(key, None));
-                    window.refresh();
-                }
-            });
-            return None;
+impl Drafts {
+    fn npc_action(&self, host: &Host, action: NpcAction) -> Option<NpcCard> {
+        let mut cards = self.cards.borrow_mut();
+        match (cards.get(host), action) {
+            (None | Some(Card::Discarded(..)), NpcAction::Rolled(card)) => {
+                cards.insert(host.clone(), Card::Held(card));
+            }
+            (Some(Card::Held(current)), NpcAction::Saved(id)) if current.id == id => {
+                cards.remove(host);
+            }
+            (Some(Card::Held(current)), NpcAction::Discard(id)) if current.id == id => {
+                let snapshot = Rc::new(current.draft.borrow().current().clone());
+                cards.insert(host.clone(), Card::Discarded(id, snapshot));
+            }
+            (Some(Card::Discarded(current, snapshot)), NpcAction::UndoDiscard(id))
+                if *current == id =>
+            {
+                let card = NpcCard::new((**snapshot).clone());
+                cards.insert(host.clone(), Card::Held(card.clone()));
+                return Some(card);
+            }
+            _ => {}
         }
-        NameRequest::Copy(key, copied) => (
-            local.names.borrow().get(key)?.words.clone(),
-            copied.as_ref().and_then(kit::Copied::owner).is_some(),
-        ),
+        None
+    }
+}
+
+impl Host {
+    pub(super) fn available(&self, app: &mut crate::Splat) -> bool {
+        match self {
+            Host::Session(Some(id)) => app.sessions.gv_note_of(*id).is_some(),
+            Host::Session(None) => app.sessions.gv_selected().is_none(),
+            Host::Template(path) => app
+                .sessions
+                .gv_templates()
+                .iter()
+                .any(|template| template.path.as_deref() == Some(path.as_ref())),
+            Host::Event(id) => app.timeline.position(id).is_some(),
+            Host::World(id) => app
+                .lookup
+                .index()
+                .is_some_and(|index| index.position(*id).is_some()),
+            Host::Encounter(id) => {
+                app.encounters.encounter_name(*id).is_some()
+                    || app.encounters.group_name(*id).is_some()
+            }
+        }
+    }
+}
+
+impl SplatRoot {
+    pub(super) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
+        if host.available(&mut self.app) {
+            return;
+        }
+        let Some(local) = self.pages.editor_drafts.0.get(&campaign).cloned() else {
+            return;
+        };
+        let (id, npc) = {
+            let cards = local.cards.borrow();
+            let Some(Card::Held(card)) = cards.get(&host) else {
+                return;
+            };
+            (card.id, card.draft.borrow().current().clone())
+        };
+        let words = format!("{}\n\n{}", npc.name, npc.details());
+        self.review_draft(format!("npc:{host:?}"), label,
+            "Restore the original note to edit this character.".into(), words, move |root| {
+                if host.available(&mut root.app) { return None; }
+                if !matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
+                    if card.id == id && card.draft.borrow().current() == &npc) { return None; }
+                local.npc_action(&host, NpcAction::Discard(id));
+                let owner = host.clone();
+                let target = host.clone();
+                let cards = local.cards.clone();
+                let drafts = local.clone();
+                Some(super::DiscardedDraft::new(
+                    move |_| matches!(cards.borrow().get(&owner), Some(Card::Discarded(now, _)) if *now == id),
+                    move |_| drafts.npc_action(&target, NpcAction::UndoDiscard(id)).is_some(),
+                ))
+            });
+    }
+}
+
+/// Editors claim requests while drawing. Only a name no editor claimed
+/// reaches the read-only review after that frame.
+pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let Some(campaign) = root.app.campaigns.active_id() else {
+        return;
     };
-    let close = pending.clone();
-    let escape = pending.clone();
-    let pending = pending.clone();
-    Some(
-        kit::Dialog::new("saved-entry-name", "Saved name")
-            .child(kit::help(
-                "Splat could not find where to put this link. You can copy the name. It stays in your drafts.",
-            ))
-            .child(kit::body_text(name.clone()))
-            .action(
-                kit::Button::secondary("close-saved-name", "Close").on_click(kit::clicked(cx, move |_| {
-                    close.take();
-                })),
-            )
-            .action(
-                kit::Button::primary("copy-saved-name", "Copy name").copied(copied)
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        if let Some(NameRequest::Copy(_, receipt)) = pending.borrow_mut().as_mut() {
-                            *receipt = Some(kit::Copied::write((), name.clone(), window, cx));
-                        }
-                    })),
-            )
-            .on_escape(move |window, _| {
-                escape.take();
-                window.refresh();
-            })
-            .present(window, cx),
-    )
+    let Some(local) = root.pages.editor_drafts.0.get(&campaign) else {
+        return;
+    };
+    if local.request.borrow().is_none() {
+        return;
+    }
+    let local = local.clone();
+    let weak = cx.weak_entity();
+    window.defer(cx, move |_, cx| {
+        let Some(NameRequest(key, label)) = local.request.take() else {
+            return;
+        };
+        let Some(name) = local.names.borrow().get(&key).cloned() else {
+            return;
+        };
+        let _ = weak.update(cx, |root, cx| {
+            if root.app.campaigns.active_id() != Some(campaign) {
+                return;
+            }
+            root.review_draft(
+                format!("entry-name:{key:?}"),
+                label,
+                "Splat could not find where to put this link. You can copy the name.".into(),
+                name.words.clone(),
+                move |root| {
+                    if let (Host::Session(Some(id)), kind, task) = &key
+                        && *kind == WorldType::STORYLINE
+                        && root.app.sessions.gv_selected() == Some(*id)
+                        && let Some(snapshot) = root.app.sessions.gv_note_snapshot()
+                        && crate::sessions::StoryTask::saved(&snapshot.headings(), task).is_some()
+                    {
+                        return None;
+                    }
+                    let mut names = local.names.borrow_mut();
+                    if names.get(&key) != Some(&name) {
+                        return None;
+                    }
+                    let removed = names.remove(&key)?;
+                    let owner = key.clone();
+                    let restore = key.clone();
+                    let entries = local.names.clone();
+                    let undo = entries.clone();
+                    Some(super::DiscardedDraft::new(
+                        move |_| !entries.borrow().contains_key(&owner),
+                        move |_| {
+                            undo.borrow_mut()
+                                .insert(restore.clone(), removed.clone())
+                                .is_none()
+                        },
+                    ))
+                },
+            );
+            cx.notify();
+        });
+    });
 }
 
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
@@ -1220,7 +1306,7 @@ impl kit::LinkSource for CampaignLinks {
             return;
         };
         let mut request = drafts.request.borrow_mut();
-        let Some(NameRequest::Open(key)) = request.as_ref() else {
+        let Some(NameRequest(key, _)) = request.as_ref() else {
             return;
         };
         let (owner, kind, task) = key;
@@ -1286,28 +1372,7 @@ impl kit::LinkSource for CampaignLinks {
 
     fn npc_action(&self, action: NpcAction) -> Option<NpcCard> {
         let (host, drafts) = self.owner.as_ref()?;
-        let mut cards = drafts.cards.borrow_mut();
-        match (cards.get(host), action) {
-            (None | Some(Card::Discarded(..)), NpcAction::Rolled(card)) => {
-                cards.insert(host.clone(), Card::Held(card));
-            }
-            (Some(Card::Held(current)), NpcAction::Saved(id)) if current.id == id => {
-                cards.remove(host);
-            }
-            (Some(Card::Held(current)), NpcAction::Discard(id)) if current.id == id => {
-                let snapshot = Rc::new(current.draft.borrow().current().clone());
-                cards.insert(host.clone(), Card::Discarded(id, snapshot));
-            }
-            (Some(Card::Discarded(current, snapshot)), NpcAction::UndoDiscard(id))
-                if *current == id =>
-            {
-                let card = NpcCard::new((**snapshot).clone());
-                cards.insert(host.clone(), Card::Held(card.clone()));
-                return Some(card);
-            }
-            _ => {}
-        }
-        None
+        drafts.npc_action(host, action)
     }
 
     fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
@@ -1501,6 +1566,76 @@ mod tests {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
     use kit::LinkSource as _;
+
+    #[test]
+    fn two_cards_and_one_missing_host() {
+        use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+        let name = "missing-card";
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "The gate");
+        let first = shell.selected_session();
+        let path = session_file(&mut shell);
+        new_session(&mut shell, "The road");
+        let other = shell.selected_session();
+        let npc = |name: &str| Generated {
+            name: name.into(),
+            attributes: [
+                "Red scarf".into(),
+                "Wants a map".into(),
+                "Lost at sea".into(),
+            ],
+        };
+        shell.update_and_notify(|root| {
+            let campaign = root.app.campaigns.active_id().unwrap();
+            let local = root.pages.editor_drafts.0.entry(campaign).or_default();
+            for (id, name) in [(first, "Mey"), (other, "Aldous")] {
+                local.npc_action(
+                    &Host::Session(id),
+                    NpcAction::Rolled(NpcCard::new(npc(name))),
+                );
+            }
+            root.checkpoint();
+        });
+        std::fs::remove_file(&path).unwrap();
+        let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+        shell.expect_index();
+        assert!(shell.has_target("Drafts saved locally"), "count both NPCs");
+        shell.click("Drafts saved locally");
+        shell.click_starting("Review NPC · Mey");
+        shell.click("Copy draft");
+        assert_eq!(
+            shell.clipboard_text(),
+            Some(format!("Mey\n\n{}", npc("Mey").details())),
+            "copy the whole card"
+        );
+        shell.click_through(&[
+            "Discard draft",
+            "id:close-draft-review",
+            "Draft saved locally",
+        ]);
+        shell.click_starting("NPC · Aldous");
+        assert_eq!(
+            shell.selected_session(),
+            other,
+            "the other host still opens"
+        );
+        shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+        shell.click_starting("Undo discard of NPC");
+        let mut shell = shell.reopen(name);
+        shell.click("Drafts saved locally");
+        assert!(
+            shell.has_target("Review NPC · Mey · Unavailable session"),
+            "restored card survives restart"
+        );
+        assert!(!path.exists(), "restore never creates the host");
+        let npcs = shell.campaign().path.join("NPCs");
+        for name in ["Mey", "Aldous"] {
+            assert!(
+                !npcs.join(format!("{name}.md")).exists(),
+                "no NPC created for {name}"
+            );
+        }
+    }
 
     /// The link a pick writes reads back to the FILE chosen, or says it is Splat's only, before
     /// the pick and after: a note at the vault's root beside one of the same name in a folder,
