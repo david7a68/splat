@@ -34,7 +34,7 @@ fn scope(shell: &mut Shell, words: &str) {
 fn scope_label_fits(shell: &mut Shell, label: &str) {
     let room = shell.expect_unclipped("What the Library shows value");
     assert_eq!(shell.expect_unclipped(label), room);
-    let width = shell.update(|_, window, _| {
+    let width = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, label)
     });
     assert!(
@@ -71,7 +71,7 @@ fn show_action(shell: &mut Shell, name: &str) {
 fn reader_action(shell: &mut Shell, name: &str) {
     show_action(shell, name);
     shell.click(name);
-    if shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)) {
+    if shell.read_window(crate::gui::kit::menu::any_open) {
         shell.press("escape");
     }
 }
@@ -461,9 +461,9 @@ fn library_browse() {
     // F6 goes round the page's panes and back to the list, to the control it left there (not the
     // list's first one: a pane keeps its place); Shift+F6 goes the other way.
     let pane = |shell: &mut Shell| {
-        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+        shell.read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
-    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let focused = |shell: &mut Shell| shell.read_window(gpui::Window::focused);
     shell.click("id:library-search");
     let first = focused(&mut shell);
     shell.press("tab");
@@ -882,7 +882,7 @@ fn library_author() {
     );
     assert!(shell.library_source_open());
     assert!(!shell.read_app(|app| app.library.campaign_draft()));
-    shell.update(|root, window, cx| {
+    shell.read_root_window(|root, window, cx| {
         let handle = &root.pages.library.editor.as_ref().unwrap().1;
         assert!(handle.focused(window, cx));
         assert!(handle.words(cx)[..handle.caret(cx)].ends_with("| Armor Class | "));
@@ -2335,7 +2335,7 @@ fn stat_formats() {
     shell.capture("stat-formats__02-flagged-hp-cell__1200x800");
     let fixes = names_starting("Fix line ");
     shell.click(fixes.first().expect("repair the flagged HP cell"));
-    shell.update(|root, window, cx| {
+    shell.read_root_window(|root, window, cx| {
         let editor = &root.pages.library.editor.as_ref().unwrap().1;
         assert!(editor.focused(window, cx));
         assert!(editor.words(cx)[editor.caret(cx)..].starts_with("| Hit Points |"));
@@ -4242,7 +4242,7 @@ fn package_file_changed() {
         names_starting("Undo")
     );
     let correction = shell.expect_unclipped("Library correction");
-    let needed = shell.update(|_, window, _| {
+    let needed = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(
             window,
             crate::gui::theme::Type::Small,
@@ -5817,7 +5817,7 @@ fn package_to_table() {
         shell.visible_words().collect::<Vec<_>>()
     );
     // The DM can see them: the screenshot has ink inside the words' bounds.
-    let picture = shell.screenshot();
+    let picture = shell.capture_pixels("package-to-table__07-new-spell-table-reader__1200x800");
     let words = shell
         .text_bounds(|text| text == "Describe the spell.")
         .expect("the spell's words laid out in view");
@@ -5827,7 +5827,6 @@ fn package_to_table() {
     );
     assert!(shell.shows_text("Range: 60 feet"));
     assert!(!shell.shows_text("Spell · Level 1 Evocation"));
-    shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
     // 08: the encounter is named and started; the new creature's stat block is read beside the
     // run.
     shell.click("id:nav-Encounters");
@@ -5881,12 +5880,12 @@ fn package_to_table() {
         cell.left() >= panel.left() && cell.bottom() <= shell.size().height,
         "the ability table is in the panel, in view: {cell:?}"
     );
-    let picture = shell.screenshot();
+    let picture =
+        shell.capture_pixels("package-to-table__08-authored-creature-beside-run__1200x800");
     assert!(
         inked(&picture, cell, shell.size().width),
         "the Strength modifier is drawn: {cell:?}"
     );
-    shell.capture("package-to-table__08-authored-creature-beside-run__1200x800");
 }
 
 /// Whether the footer lays out the outside-change reason of a blocked Undo at the words of the
@@ -6491,7 +6490,7 @@ fn reader_more_follows_the_open_file() {
             "enter",
         );
         assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
-        assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
+        assert!(!shell.read_window(crate::gui::kit::menu::any_open));
         assert!(!shell.lookup_open());
         // The toolbar must adapt on the next display signal without another input.
         shell.update_unsettled(|root, window, cx| root.lookup_key(window, cx));
@@ -6519,7 +6518,7 @@ fn reader_more_follows_the_open_file() {
             );
             shell.expect_unclipped("Start a fight with Cinder Wolf");
             assert_eq!(
-                shell.update(|root, window, cx| root.side_width(window, cx)),
+                shell.read_root_window(crate::gui::SplatRoot::side_width),
                 Some(crate::gui::theme::PANEL_MIN_WIDTH)
             );
         }
@@ -6528,7 +6527,7 @@ fn reader_more_follows_the_open_file() {
             .expect_unclipped("Search the Library words")
             .size
             .width;
-        let hint = shell.update(|_, window, _| {
+        let hint = shell.read_window(|window, _| {
             crate::gui::kit::measure::width(
                 window,
                 crate::gui::theme::Type::Body,

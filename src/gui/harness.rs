@@ -26,6 +26,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod capture;
+mod profile;
 mod renderer;
 
 /// Measurements of one populated state. Compare equal heights to isolate width and vice versa.
@@ -40,6 +42,20 @@ pub(crate) struct Layout<T> {
     pub full_4k: T,
 }
 
+impl<T> Layout<T> {
+    /// Compare one step of a multi-step layout across the same six windows.
+    pub(crate) fn map<U>(&self, get: impl Fn(&T) -> U) -> Layout<U> {
+        Layout {
+            minimum: get(&self.minimum),
+            narrow: get(&self.narrow),
+            compact: get(&self.compact),
+            desktop: get(&self.desktop),
+            tall: get(&self.tall),
+            full_4k: get(&self.full_4k),
+        }
+    }
+}
+
 /// Open a fresh copy of the same fixture at each size. Keep the shell name (and hence ids and
 /// dice) fixed. Only the capture name includes the size. Measure the frame we captured.
 pub(crate) fn layout<T>(
@@ -48,12 +64,34 @@ pub(crate) fn layout<T>(
     prepare: impl Fn(&mut Shell),
     measure: impl Fn(&mut Shell) -> T,
 ) -> Layout<T> {
+    layouts(name, seed, |shell| {
+        prepare(shell);
+        shell.capture_layout(name);
+        measure(shell)
+    })
+}
+
+/// A measurement that needs the very pixels the reviewer sees.
+pub(crate) fn layout_pixels<T>(
+    name: &str,
+    seed: Seed,
+    prepare: impl Fn(&mut Shell),
+    measure: impl Fn(&mut Shell, &image::RgbaImage) -> T,
+) -> Layout<T> {
+    layouts(name, seed, |shell| {
+        prepare(shell);
+        let name = shell.prepare_layout(name);
+        let pixels = shell.capture_pixels(&name);
+        measure(shell, &pixels)
+    })
+}
+
+/// Use one fresh fixture per size. Related states can each call `capture_layout`
+/// and return their measurements together, without reopening the whole app.
+pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T) -> Layout<T> {
     let at = |(width, height)| {
         let mut shell = Shell::sized(name, seed, width, height);
-        prepare(&mut shell);
-        shell.settle();
-        shell.capture(&format!("{name}__layout__{width}x{height}"));
-        measure(&mut shell)
+        steps(&mut shell)
     };
     Layout {
         minimum: at(super::WINDOW_MIN_SIZE),
@@ -254,6 +292,7 @@ pub(crate) struct Shell {
     window: AnyWindowHandle,
     root: Entity<SplatRoot>,
     _home: tempfile::TempDir,
+    profile: profile::Profile,
 }
 
 pub(crate) enum Exit {
@@ -261,11 +300,6 @@ pub(crate) enum Exit {
     Quit,
     /// Drop the window without calling the close handler.
     Crash,
-}
-
-/// Where captures go: `artifacts/screenshots/gpui/` under the checkout (ignored by git).
-pub(crate) fn capture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("artifacts/screenshots/gpui")
 }
 
 /// The character cache of this test process: one folder for every shell
@@ -382,16 +416,22 @@ impl Shell {
 
     /// The app at `window` size over `seed`'s fixture.
     pub(crate) fn with_size(name: &str, seed: Seed, window: Size<Pixels>) -> Self {
+        let started = profile::start();
         crate::hermetic::closed::repeatable_uuids(first_uuid(name));
         crate::hermetic::closed::clear_next_folder();
         let home = tempfile::tempdir().expect("a test folder");
         let world = World::build(&home.path().join(name), &character_cache(), name, seed)
             .unwrap_or_else(|error| panic!("{name}: could not build its world: {error}"));
-        Self::over(world.app(), home, window)
+        let app = world.app();
+        let fixture = profile::micros(started);
+        let mut shell = Self::over(app, home, window);
+        shell.profile.fixture_us = fixture;
+        shell
     }
 
     /// The app over a state the test built itself.
     pub(crate) fn over(app: Splat, home: tempfile::TempDir, window: Size<Pixels>) -> Self {
+        let started = profile::start();
         // The shell owns the frame clock and holds it still: a timer of the frame logic (a
         // page's look at the disk, its folder scan) comes due only when the test moves it
         // (`advance_clock`), never because the machine is slow.
@@ -433,7 +473,9 @@ impl Shell {
             window: handle.into(),
             root: root.expect("the root view"),
             _home: home,
+            profile: profile::Profile::default(),
         };
+        shell.profile.window_us = profile::micros(started);
         shell.after_action();
         shell
     }
@@ -559,6 +601,7 @@ impl Shell {
                     break;
                 }
                 self.draw();
+                self.profile.settle_draws += 1;
                 self.cx.run_until_parked();
             }
             if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
@@ -578,12 +621,14 @@ impl Shell {
 
     /// Exactly one full draw. No tasks or display callbacks run between draws.
     fn draw(&mut self) {
+        let started = profile::start();
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.refresh();
                 window.draw(cx).clear(cx);
             })
             .expect("the window");
+        self.profile.draw_us += profile::micros(started);
     }
 
     /// Let `time` pass on the app's clock and run what is due (the poll timer), with no frame
@@ -766,6 +811,24 @@ impl Shell {
     /// Read the root's state.
     pub(crate) fn read<R>(&mut self, read: impl FnOnce(&SplatRoot) -> R) -> R {
         self.cx.read_entity(&self.root, |root, _| read(root))
+    }
+
+    /// Inspect the window on the current frame, without dispatching or settling.
+    pub(crate) fn read_window<R>(&mut self, read: impl FnOnce(&Window, &App) -> R) -> R {
+        self.cx
+            .update_window(self.window, |_, window, cx| read(window, cx))
+            .expect("the window")
+    }
+
+    pub(crate) fn read_root_window<R>(
+        &mut self,
+        read: impl FnOnce(&SplatRoot, &Window, &App) -> R,
+    ) -> R {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                read(self.root.read(cx), window, cx)
+            })
+            .expect("the window")
     }
 
     /// Change the root's state as an event does, with no settle: GPUI's test mode draws the
@@ -1541,72 +1604,37 @@ impl Shell {
         self.type_and_settle(|shell| shell.dispatch_key(Self::text_key(words.to_owned())));
     }
 
-    /// Render the window and give its pixels (a test reads what a capture shows).
-    pub(crate) fn screenshot(&mut self) -> image::RgbaImage {
-        self.after_action();
-        self.cx
-            .capture_screenshot(self.window)
-            .unwrap_or_else(|error| panic!("no screenshot: {error:#}"))
+    /// Set up identical content at several sizes. Exercise typing at the default size.
+    pub(crate) fn fixture_text(&mut self, words: &str) {
+        let (w, h) = super::WINDOW_SIZE;
+        if self.size() == size(px(w), px(h)) {
+            self.type_text(words);
+        } else {
+            self.insert_text(words);
+        }
     }
 
-    /// Render the window and write it to `artifacts/screenshots/gpui/<name>.png`. Test builds
-    /// save only when told to, so first the saves the autosave timer would make are made now
-    /// (the session note, the template, the Timeline): the capture shows what the DM sees once the
-    /// timer has run, never a held "Saving…". A failed write is not tried again: it waits for the
-    /// DM's retry, as in the app.
-    #[track_caller]
-    pub(crate) fn capture(&mut self, name: &str) -> PathBuf {
-        kit::probe::layout::reserve(name);
-        kit::probe::layout::begin();
-        self.update(|root, _, cx| {
-            root.app.sessions.save_pending();
-            root.app.timeline.save_pending();
-            root.app.world_notes.texts().save_pending();
-            cx.notify();
-        });
-        let image = self
-            .cx
-            .capture_screenshot(self.window)
-            .unwrap_or_else(|error| panic!("{name}: no screenshot: {error:#}"));
-        let dir = capture_dir();
-        std::fs::create_dir_all(&dir).expect("the capture folder");
-        let path = dir.join(format!("{name}.png"));
-        // Adjacent rows of the UI are mostly alike. Subtract the previous row instead
-        // of trying every PNG filter on every row of every capture.
-        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "a test capture outside the campaign"
-        )]
-        let file = std::fs::File::create(&path)
-            .unwrap_or_else(|error| panic!("{name}: could not create {path:?}: {error}"));
-        image
-            .write_with_encoder(PngEncoder::new_with_quality(
-                file,
-                CompressionType::Fast,
-                FilterType::Up,
-            ))
-            .unwrap_or_else(|error| panic!("{name}: could not save {path:?}: {error}"));
-        kit::probe::layout::finish(&path);
-        path
-    }
-
-    pub(crate) fn expect_focus_ring(&mut self, path: &std::path::Path, target: &str) {
-        self.ring_pixel(path, target, super::theme::colors().focus, -1.);
+    pub(crate) fn expect_focus_ring(&mut self, picture: &image::RgbaImage, target: &str) {
+        self.ring_pixel(picture, target, super::theme::colors().focus, -1.);
     }
 
     pub(crate) fn expect_ring_color(
         &mut self,
-        path: &std::path::Path,
+        picture: &image::RgbaImage,
         target: &str,
         color: gpui::Hsla,
     ) {
-        self.ring_pixel(path, target, color, 0.);
+        self.ring_pixel(picture, target, color, 0.);
     }
 
-    fn ring_pixel(&mut self, path: &std::path::Path, target: &str, color: gpui::Hsla, offset: f32) {
+    fn ring_pixel(
+        &mut self,
+        picture: &image::RgbaImage,
+        target: &str,
+        color: gpui::Hsla,
+        offset: f32,
+    ) {
         let bounds = self.expect_bounds(target, target);
-        let picture = image::open(path).expect("the capture").to_rgba8();
         let scale = picture.width() as f32 / f32::from(self.size().width);
         // Edge colors the border just outside the probe. A stroke drawn over
         // the control starts on the first pixel inside the probe instead.
@@ -1685,9 +1713,7 @@ impl Shell {
 
     /// The window's size now.
     pub(crate) fn size(&mut self) -> Size<Pixels> {
-        self.cx
-            .update_window(self.window, |_, window, _| window.viewport_size())
-            .expect("the window")
+        self.read_window(|window, _| window.viewport_size())
     }
 }
 

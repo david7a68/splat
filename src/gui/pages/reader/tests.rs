@@ -1183,7 +1183,7 @@ fn a_figure_opens_full_size() {
     });
     shell.click("The keep");
     shell.press("escape");
-    let opener = shell.update(|_, window, cx| window.focused(cx).unwrap());
+    let opener = shell.read_window(|window, cx| window.focused(cx).unwrap());
     let text = shell
         .text_bounds(|words| words.contains("to lift the gate"))
         .unwrap();

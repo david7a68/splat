@@ -639,6 +639,15 @@ pub(crate) mod probe {
         })
     }
 
+    /// Visit each target in paint order, including repeated names in the same pane.
+    pub(crate) fn for_each_target(mut visit: impl FnMut(&str, Bounds<Pixels>)) {
+        TARGETS.with_borrow(|targets| {
+            for target in targets {
+                visit(&target.name, target.bounds);
+            }
+        });
+    }
+
     /// Every target laid out under `name` in the last frame, in paint order (one name in two
     /// panes: World's reader and Lookup's).
     pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {

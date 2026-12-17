@@ -196,7 +196,7 @@ fn check_draft_advice(shell: &mut Shell) {
         let fault = app.recovery.faults().next().unwrap();
         (app.recovery.advice(), fault.path.display().to_string())
     });
-    let edge = shell.update(|root, window, cx| root.rail_width(window, cx));
+    let edge = shell.read_root_window(super::SplatRoot::rail_width);
     let room = shell.size();
     for words in [path.as_str(), advice] {
         let label = shell
@@ -387,7 +387,7 @@ fn the_rail_switches_pages() {
         assert_eq!(shell.page(), page, "after {word}");
         if page == Page::Library {
             assert!(
-                shell.update(|root, window, cx| root.focus.contains_focused(window, cx)),
+                shell.read_root_window(|root, window, cx| root.focus.contains_focused(window, cx)),
                 "a pointer press puts the keyboard on the Library page"
             );
         }
@@ -616,7 +616,7 @@ fn encounter_lookup_layout() {
             shell.expect_unclipped("Select Shrine of Cinders");
             let list = shell.expect_unclipped("Encounters, groups and fights");
             if shell.size().width == px(1200.) {
-                let needed = shell.in_window(|window, _| {
+                let needed = shell.read_window(|window, _| {
                     super::kit::measure::width(
                         window,
                         super::theme::Type::Strong,
@@ -664,14 +664,23 @@ fn encounter_lookup_layout() {
 
 #[test]
 fn keyboard_help_layout() {
-    let views = super::harness::layout(
+    let check_keys = |shell: &mut Shell| {
+        let window = shell.size();
+        window == size(px(1200.), px(800.)) || window == size(px(960.), px(1080.))
+    };
+    let views = super::harness::layout_pixels(
         "shell-keys",
         Seed::Campaign,
         |shell| {
             shell.click("Library");
+            if check_keys(shell) {
+                shell.update(|_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copied notes".into()));
+                });
+            }
             shell.press("f1");
         },
-        |shell| {
+        |shell, picture| {
             let panel = shell.expect_bounds("Keys panel", "the shortcut table");
             if shell.size().width == px(1200.) {
                 let navigation = shell.text_bounds(|line| line == "Navigation").unwrap();
@@ -681,8 +690,8 @@ fn keyboard_help_layout() {
                 );
             }
             let scroll = shell
-                .update(|_, window, cx| super::kit::menu::layer_scroll(window, cx))
-                .unwrap();
+                .read_window(super::kit::menu::layer_scroll)
+                .expect("the Keys panel is open");
             let page = shell
                 .text_bounds(|line| line == "In the Library list")
                 .expect("the page keys");
@@ -694,7 +703,6 @@ fn keyboard_help_layout() {
                 "the page leads the shortcut table"
             );
             // The panel opens at the top. Look for the thumb inside its right edge.
-            let picture = shell.screenshot();
             let scale = picture.width() as f32 / f32::from(shell.size().width);
             let bounds = scroll.bounds();
             let x = bounds.right()
@@ -711,7 +719,11 @@ fn keyboard_help_layout() {
                 scroll.max_offset().y > px(0.),
                 "thumb at {x:?}, {y:?} painted {ink:?}"
             );
-            (panel.size.width, scroll.max_offset().y)
+            let measured = (panel.size.width, scroll.max_offset().y);
+            if check_keys(shell) {
+                the_keys_panel_scrolls_by_key(shell, &scroll);
+            }
+            measured
         },
     );
     assert!(
@@ -727,6 +739,85 @@ fn keyboard_help_layout() {
     );
     assert_eq!(views.tall.1, px(0.0), "{views:?}");
     assert_eq!(views.full_4k, views.tall, "both columns already fit");
+}
+
+/// The Keys panel's list scrolls by key while the panel has the keyboard.
+/// Down and Up scroll it by a line, Page Down and Page Up by its view, and
+/// Home and End go to its ends. Tab and Shift+Tab bring the button back into view. Down alone
+/// reaches the last row. Check these paths at the default size and in the narrow panel.
+fn the_keys_panel_scrolls_by_key(shell: &mut Shell, scroll: &gpui::ScrollHandle) {
+    let size = shell.size();
+    let (w, h) = (f32::from(size.width), f32::from(size.height));
+    let most = scroll.max_offset().y;
+    assert!(most > px(0.0), "{w}x{h}: the list is taller than the panel");
+    let at = || -scroll.offset().y;
+    // The last row is in view when the panel's content ends inside the layer's view.
+    let end_shown = |shell: &mut Shell| {
+        let panel = shell.bounds("Keys panel").expect("the panel");
+        panel.bottom() <= scroll.bounds().bottom() + px(1.0)
+    };
+    assert_eq!(at(), px(0.0), "{w}x{h}: it opens at its top");
+    assert!(
+        !end_shown(shell),
+        "{w}x{h}: the last row starts out of view"
+    );
+    shell.press("space enter");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+    shell.press("down");
+    let line = at();
+    assert!(line > px(0.0), "{w}x{h}: Down scrolls the list");
+    shell.press("up");
+    assert_eq!(at(), px(0.0), "{w}x{h}: Up scrolls it back");
+    shell.press("pagedown");
+    assert!(
+        at() > line * 2.0 || at() == most,
+        "{w}x{h}: Page Down scrolls by the view: {:?}",
+        at()
+    );
+    shell.press("pageup");
+    assert_eq!(at(), px(0.0), "{w}x{h}: Page Up scrolls back");
+    shell.press("end");
+    assert_eq!(at(), most, "{w}x{h}: End goes to the end");
+    assert!(end_shown(shell), "{w}x{h}: End shows the last row");
+    shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
+    // Reading the list must not press Report, even after Tab once gave it the keyboard.
+    for (tab, name) in [
+        ("tab", "Report a problem"),
+        ("shift-tab", "Copy system details"),
+    ] {
+        shell.press("end space enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+        shell.press(tab);
+        let button = shell.expect_unclipped(name);
+        assert!(
+            button.top() >= scroll.bounds().top() - px(1.0)
+                && button.bottom() <= scroll.bounds().bottom() + px(1.0),
+            "{w}x{h}: {tab} brings {name} into view: {button:?}"
+        );
+    }
+    shell.press("home");
+    assert_eq!(at(), px(0.0), "{w}x{h}: Home goes to the top");
+    let mut presses = 0;
+    while at() < most && presses < 500 {
+        shell.press("down");
+        presses += 1;
+    }
+    assert!(end_shown(shell), "{w}x{h}: Down alone reaches the last row");
+    assert!(
+        shell.read_window(super::kit::menu::keyboard_inside),
+        "{w}x{h}: the keyboard stays in the panel"
+    );
+    shell.press("tab enter");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
+    assert!(shell.read(|root| root.reported == Some("keys-report-problem")));
+    shell.press("tab enter");
+    assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
+    assert_eq!(
+        shell.expect_unclipped("Copy system details"),
+        shell.expect_unclipped("Copied")
+    );
+    shell.press("escape");
+    assert!(!shell.read_window(super::keys::open));
 }
 
 /// Ctrl+K opens Lookup beside the page, and Escape closes it; Ctrl+J opens the notes.
@@ -782,7 +873,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("escape");
     assert!(!shell.read(|root| root.app.lookup.open));
     // F1 opens the Keys panel and closes it; Escape closes it too. It lists the app's keys.
-    let keys_open = |shell: &mut Shell| shell.update(|_, window, cx| super::keys::open(window, cx));
+    let keys_open = |shell: &mut Shell| shell.read_window(super::keys::open);
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
     // Common shortcuts are visible before scrolling past the editor reference.
@@ -846,7 +937,7 @@ fn the_global_keys_open_and_close_panels() {
     assert!(shell.lookup_open(), "the field took Escape before Lookup");
     shell.press("escape");
     assert!(
-        shell.update(|root, window, _| root.focus.is_focused(window)),
+        shell.read_root_window(|root, window, _| root.focus.is_focused(window)),
         "an empty field gives the keyboard to the page"
     );
     shell.press("escape");
@@ -854,7 +945,7 @@ fn the_global_keys_open_and_close_panels() {
     // Ctrl+, leaves the old field and focuses Settings.
     shell.click("id:library-search");
     shell.press("ctrl-,");
-    assert!(shell.update(|root, window, _| root.focus.is_focused(window)));
+    assert!(shell.read_root_window(|root, window, _| root.focus.is_focused(window)));
     assert_eq!(
         shell.read(|root| root.app.page),
         crate::Page::Settings,
@@ -920,99 +1011,6 @@ fn the_global_keys_open_and_close_panels() {
     );
 }
 
-/// The Keys panel's list scrolls by key while the panel has the keyboard.
-/// Down and Up scroll it by a line, Page Down and Page Up by its view, and
-/// Home and End go to its ends. Tab and Shift+Tab bring the button back into view. Down alone
-/// reaches the last row. At the size where the list first ran past the panel, and at the
-/// narrowest window.
-#[test]
-fn the_keys_panel_scrolls_by_key() {
-    for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
-        let mut shell = Shell::sized("gpui-keys-scroll", Seed::Campaign, w, h);
-        shell.click("Library");
-        shell.update(|_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copied notes".into()));
-        });
-        shell.press("f1");
-        let scroll = shell
-            .update(|_, window, cx| super::kit::menu::layer_scroll(window, cx))
-            .expect("the Keys panel is open");
-        let most = scroll.max_offset().y;
-        assert!(most > px(0.0), "{w}x{h}: the list is taller than the panel");
-        let at = || -scroll.offset().y;
-        // The last row is in view when the panel's content ends inside the layer's view.
-        let end_shown = |shell: &mut Shell| {
-            let panel = shell.bounds("Keys panel").expect("the panel");
-            panel.bottom() <= scroll.bounds().bottom() + px(1.0)
-        };
-        assert_eq!(at(), px(0.0), "{w}x{h}: it opens at its top");
-        assert!(
-            !end_shown(&mut shell),
-            "{w}x{h}: the last row starts out of view"
-        );
-        shell.press("space enter");
-        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-        shell.press("down");
-        let line = at();
-        assert!(line > px(0.0), "{w}x{h}: Down scrolls the list");
-        shell.press("up");
-        assert_eq!(at(), px(0.0), "{w}x{h}: Up scrolls it back");
-        shell.press("pagedown");
-        assert!(
-            at() > line * 2.0 || at() == most,
-            "{w}x{h}: Page Down scrolls by the view: {:?}",
-            at()
-        );
-        shell.press("pageup");
-        assert_eq!(at(), px(0.0), "{w}x{h}: Page Up scrolls back");
-        shell.press("end");
-        assert_eq!(at(), most, "{w}x{h}: End goes to the end");
-        assert!(end_shown(&mut shell), "{w}x{h}: End shows the last row");
-        shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
-        // Reading the list must not press Report, even after Tab once gave it the keyboard.
-        for (tab, name) in [
-            ("tab", "Report a problem"),
-            ("shift-tab", "Copy system details"),
-        ] {
-            shell.press("end space enter");
-            assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-            shell.press(tab);
-            let button = shell.expect_unclipped(name);
-            assert!(
-                button.top() >= scroll.bounds().top() - px(1.0)
-                    && button.bottom() <= scroll.bounds().bottom() + px(1.0),
-                "{w}x{h}: {tab} brings {name} into view: {button:?}"
-            );
-        }
-        shell.press("home");
-        assert_eq!(at(), px(0.0), "{w}x{h}: Home goes to the top");
-        let mut presses = 0;
-        while at() < most && presses < 500 {
-            shell.press("down");
-            presses += 1;
-        }
-        assert!(
-            end_shown(&mut shell),
-            "{w}x{h}: Down alone reaches the last row"
-        );
-        assert!(
-            shell.update(|_, window, cx| super::kit::menu::keyboard_inside(window, cx)),
-            "{w}x{h}: the keyboard stays in the panel"
-        );
-        shell.press("tab enter");
-        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
-        assert!(shell.read(|root| root.reported == Some("keys-report-problem")));
-        shell.press("tab enter");
-        assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
-        assert_eq!(
-            shell.expect_unclipped("Copy system details"),
-            shell.expect_unclipped("Copied")
-        );
-        shell.press("escape");
-        assert!(!shell.update(|_, window, cx| super::keys::open(window, cx)));
-    }
-}
-
 /// Escape leaves the active form after its menu and before the panel.
 #[test]
 fn escape_takes_the_menu_then_the_form_then_lookup() {
@@ -1023,8 +1021,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     assert!(form_open(&mut shell), "New session opens the form");
     shell.type_in("Session title", "Bridge night");
     shell.click("id:session-template");
-    let menu_open =
-        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
+    let menu_open = |shell: &mut Shell| shell.read_window(super::kit::menu::any_open);
     assert!(menu_open(&mut shell), "the template list is open");
     shell.press("escape");
     assert!(!menu_open(&mut shell), "Escape closed the list");
@@ -1135,7 +1132,7 @@ fn switcher_menu_layout() {
         |shell| {
             let row = shell.expect_unclipped(name);
             let next = shell.expect_unclipped("Close campaign");
-            let required = shell.in_window(|window, _| {
+            let required = shell.read_window(|window, _| {
                 super::kit::measure::width(window, super::theme::Type::Small, name)
             });
             shell.press("home");
@@ -1186,8 +1183,9 @@ fn the_switcher_changes_the_campaign() {
     let splitter = shell.expect_bounds("Resize navigation column", "the rail's splitter");
     shell.click("id:active-campaign");
     let row = shell.expect_unclipped(LONG);
-    let required = shell
-        .in_window(|window, _| super::kit::measure::width(window, super::theme::Type::Small, LONG));
+    let required = shell.read_window(|window, _| {
+        super::kit::measure::width(window, super::theme::Type::Small, LONG)
+    });
     assert!(row.right() > splitter.right());
     assert!(row.size.width >= required + super::theme::S * 2. + super::theme::ICON_SLOT);
     shell.capture("gpui-switcher__01-menu__960x1080");
@@ -1198,14 +1196,13 @@ fn the_switcher_changes_the_campaign() {
         hovered.center(),
         gpui::Modifiers::default(),
     );
-    let path = shell.capture("gpui-switcher__01b-hovered-row__960x1080");
+    let picture = shell.capture_pixels("gpui-switcher__01b-hovered-row__960x1080");
     assert_eq!(
         shell.expect_unclipped("Campaign 03"),
         hovered,
         "hover keeps the row in place"
     );
     // The row's fill, beside its words, is `raised_hover` (the layer sets the surface).
-    let picture = image::open(&path).expect("the capture").to_rgba8();
     let scale = picture.width() as f32 / f32::from(shell.size().width);
     let fill = picture.get_pixel(
         ((f32::from(hovered.right()) - 6.0) * scale) as u32,
@@ -1555,7 +1552,7 @@ fn the_kit_parts_work() {
     };
     let keep = frame(&mut shell, "id:g-keep");
     let lose = frame(&mut shell, "id:g-lose");
-    let measured = shell.in_window(|window, _| {
+    let measured = shell.read_window(|window, _| {
         super::kit::Button::secondary("g-keep", "Keep running").width(window)
     });
     assert!(
@@ -1697,7 +1694,7 @@ fn the_kit_parts_work() {
         "the press that closed the menu pressed nothing"
     );
     // Nor does it give a splitter the keyboard: Right after it moves no edge.
-    let rail = |shell: &mut Shell| shell.update(|root, window, cx| root.rail_width(window, cx));
+    let rail = |shell: &mut Shell| shell.read_root_window(super::SplatRoot::rail_width);
     let before = rail(&mut shell);
     shell.click_through(&["id:g-menu-button", "Resize navigation column"]);
     shell.expect_no_target("Rename", "the menu closed");
@@ -1835,18 +1832,18 @@ fn the_kit_parts_work() {
     // the page under it. Its three actions come round again after three of either.
     let focused = |shell: &mut Shell| {
         shell
-            .update(|_, window, cx| window.focused(cx))
+            .read_window(gpui::Window::focused)
             .expect("the dialog has the keyboard")
     };
     let start = focused(&mut shell);
     shell.press("tab");
-    let path = shell.capture("gpui-kit__03b-focused-primary__1200x800");
+    let picture = shell.capture_pixels("gpui-kit__03b-focused-primary__1200x800");
     assert_eq!(
         shell.expect_unclipped("id:g-save"),
         commit,
         "focus keeps the control in place"
     );
-    shell.expect_ring_color(&path, "id:g-save", super::theme::colors().on_accent);
+    shell.expect_ring_color(&picture, "id:g-save", super::theme::colors().on_accent);
     shell.press("shift-tab");
     for keys in ["tab", "shift-tab"] {
         let mut seen = vec![start.clone()];
@@ -1896,8 +1893,8 @@ fn blocked_button(shell: &mut Shell, size: &str) {
     shell.click("id:g-key");
     shell.press("tab");
     assert!(shell.shows_text(reason), "Tab shows why Connect is blocked");
-    let path = shell.capture(&format!("gpui-kit__01a-blocked__{size}"));
-    shell.expect_ring_color(&path, "id:g-blocked", super::theme::colors().focus);
+    let picture = shell.capture_pixels(&format!("gpui-kit__01a-blocked__{size}"));
+    shell.expect_ring_color(&picture, "id:g-blocked", super::theme::colors().focus);
     shell.press("enter space tab");
     assert!(
         !shell.shows_text(reason),
@@ -1956,10 +1953,10 @@ fn the_picker_works(shell: &mut Shell) {
         "Tab reaches the new Clear button"
     );
     shell.press("tab");
-    let path = shell.capture("gpui-kit__04-picker-matches__1200x800");
-    shell.expect_focus_ring(&path, "Fight choices");
+    let picture = shell.capture_pixels("gpui-kit__04-picker-matches__1200x800");
+    shell.expect_focus_ring(&picture, "Fight choices");
     shell.press("shift-tab shift-tab");
-    assert!(shell.update(|_, window, _| super::kit::field::typing(window)));
+    assert!(shell.read_window(|window, _| super::kit::field::typing(window)));
     shell.press("down enter");
     assert_eq!(
         picked(shell),
@@ -2158,7 +2155,7 @@ fn columns_keep_the_widths_the_dm_drags() {
         |shell: &mut Shell, key: &str| shell.read(|root| root.app.ui_store.saved_width(key));
     // The rail: dragged wider, then only as far as its range.
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::rail_width),
         px(136.0)
     );
     let edge = shell.expect_bounds("Resize navigation column", "the rail's splitter");
@@ -2167,7 +2164,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     // once, when the drag ends.
     shell.hold_and_move(edge.center(), point(px(200.0), y));
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::rail_width),
         px(200.0)
     );
     assert_eq!(
@@ -2181,7 +2178,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     let edge = shell.expect_bounds("Resize navigation column", "the rail's splitter");
     shell.drag(edge.center(), point(px(600.0), y));
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::rail_width),
         px(320.0)
     );
     // Home on the splitter: the natural width, and nothing saved.
@@ -2189,7 +2186,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     shell.click_at(edge.center());
     shell.press("home");
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::rail_width),
         px(136.0)
     );
     assert_eq!(saved(&mut shell, "navigation"), None);
@@ -2201,7 +2198,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     shell.click_at_count(edge.center(), 1);
     shell.click_at_count(edge.center(), 2);
     assert_eq!(
-        shell.update(|root, window, cx| root.rail_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::rail_width),
         px(136.0),
         "a double-click gives back the rail's natural width"
     );
@@ -2227,14 +2224,14 @@ fn columns_keep_the_widths_the_dm_drags() {
     shell.press("ctrl-k");
     shell.expect_bounds("Lookup (open)", "the toggle's state is open");
     assert_eq!(
-        shell.update(|root, window, cx| root.side_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::side_width),
         Some(px(340.0))
     );
     shell.capture("gpui-columns__02-lookup__1200x800");
     let edge = shell.expect_bounds("Resize Lookup column", "Lookup's splitter");
     shell.drag(edge.center(), point(edge.center().x - px(60.0), y));
     assert_eq!(
-        shell.update(|root, window, cx| root.side_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::side_width),
         Some(px(400.0))
     );
     assert_eq!(saved(&mut shell, "lookup"), Some(400.0));
@@ -2242,22 +2239,19 @@ fn columns_keep_the_widths_the_dm_drags() {
     shell.click_at(edge.center());
     shell.press("left");
     assert_eq!(
-        shell.update(|root, window, cx| root.side_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::side_width),
         Some(px(416.0))
     );
     shell.press("ctrl-j");
     assert!(shell.notes_open());
     assert_eq!(
-        shell.update(|root, window, cx| root.side_width(window, cx)),
+        shell.read_root_window(super::SplatRoot::side_width),
         Some(px(416.0)),
         "Notes uses the same dragged width"
     );
     shell.press("ctrl-j ctrl-k");
     shell.press("escape");
-    assert_eq!(
-        shell.update(|root, window, cx| root.side_width(window, cx)),
-        None
-    );
+    assert_eq!(shell.read_root_window(super::SplatRoot::side_width), None);
     // A page's splitter (the Library's entry list) keeps its width under `library_entries`.
     shell.click("Library");
     let list = shell.bounds("column library_entries").unwrap_or_else(|| {
@@ -2391,7 +2385,7 @@ fn a_menu_keeps_inside_its_pane() {
         assert!(bounds.right() <= right, "{item} keeps inside the pane");
     }
     let row = shell.expect_unclipped(PACKAGE);
-    let width = shell.in_window(|window, _| {
+    let width = shell.read_window(|window, _| {
         super::kit::measure::width(window, super::theme::Type::Body, PACKAGE)
     });
     assert!(width > row.size.width);
@@ -2432,8 +2426,7 @@ fn a_scroll_bar_paints_inside_its_lane() {
         cx.notify();
     });
     let content = shell.expect_bounds("lane-content", "the pane's content");
-    let path = shell.capture("gpui-scroll-lane__01-bar-in-lane__1200x800");
-    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let picture = shell.capture_pixels("gpui-scroll-lane__01-bar-in-lane__1200x800");
     let pixel = |x: Pixels| {
         let rgba = picture.get_pixel(
             f32::from(x) as u32,
@@ -2704,8 +2697,7 @@ fn a_focused_field_shows_its_caret() {
         }));
     });
     let field = shell.expect_bounds("Caret field", "the field");
-    let path = shell.capture("gpui-caret__01-focused-field__1200x800");
-    let picture = image::open(&path).expect("the capture").to_rgba8();
+    let picture = shell.capture_pixels("gpui-caret__01-focused-field__1200x800");
     let caret = gpui::Rgba::from(super::theme::colors().focus);
     let caret = [caret.r, caret.g, caret.b].map(|channel| (channel * 255.0).round() as i32);
     // Inside the field's border, away from its focus ring: the caret's pixels.
@@ -2790,9 +2782,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     // goes into the list, though no choice can take it, and stays there through Tab.
     shell.press("enter");
     assert!(says(&mut shell), "a key opens it with its reason");
-    let inside = |shell: &mut Shell| {
-        shell.update(|_, window, cx| crate::gui::kit::menu::keyboard_inside(window, cx))
-    };
+    let inside = |shell: &mut Shell| shell.read_window(crate::gui::kit::menu::keyboard_inside);
     assert!(inside(&mut shell), "the keyboard is in the open list");
     for key in ["tab", "shift-tab"] {
         shell.press(key);
@@ -3013,7 +3003,7 @@ fn a_menu_closes_when_its_trigger_goes() {
     shown.set(false);
     shell.update(|_, _, cx| cx.notify());
     assert!(
-        !shell.update(|_, window, cx| super::kit::menu::any_open(window, cx)),
+        !shell.read_window(super::kit::menu::any_open),
         "the menu closed with its trigger"
     );
     shell.press("ctrl-k");
@@ -3280,8 +3270,7 @@ fn dialogs() {
     assert_eq!(destination(&mut shell), first);
     // Escape with the drop-down open closes only the drop-down; a second Escape is the
     // dialog's safe action.
-    let menu_open =
-        |shell: &mut Shell| shell.update(|_, window, cx| super::kit::menu::any_open(window, cx));
+    let menu_open = |shell: &mut Shell| shell.read_window(super::kit::menu::any_open);
     let dialog_open = |shell: &mut Shell| shell.read_app(|app| app.copy_dialog.is_some());
     shell.click("Destination");
     assert!(menu_open(&mut shell), "the destination list is open");
@@ -3364,10 +3353,10 @@ fn dialogs() {
     let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the draft keeps the window open");
     assert!(shell.read_app(|app| app.close_state.prompting()));
-    let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
+    let picture = shell.capture_pixels("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
-    shell.expect_ring_color(&path, "Stay here", super::theme::colors().focus);
+    shell.expect_ring_color(&picture, "Stay here", super::theme::colors().focus);
     shell.press("escape");
     assert!(
         !shell.read_app(|app| app.close_state.prompting()),
@@ -3414,12 +3403,11 @@ fn dialogs() {
     // open first, closes, so it never covers the prompt.
     shell.press("f1");
     // F6 moves the keyboard nowhere over an open layer, nor under the close prompt.
-    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let focused = |shell: &mut Shell| shell.read_window(gpui::Window::focused);
     let in_panel = focused(&mut shell);
     shell.press("f6");
     assert!(
-        focused(&mut shell) == in_panel
-            && shell.update(|_, window, cx| super::keys::open(window, cx)),
+        focused(&mut shell) == in_panel && shell.read_window(super::keys::open),
         "F6 keeps the keyboard in the open Keys panel"
     );
     // The open layer is this window's: another window of the app has none, and its Escape and a
@@ -3444,7 +3432,7 @@ fn dialogs() {
         "another window has no open layer, and closes none of this one's"
     );
     assert!(
-        shell.update(|_, window, cx| super::keys::open(window, cx)),
+        shell.read_window(super::keys::open),
         "the Keys panel stays open in its own window"
     );
     // A window that closes takes what the kit kept for it, whatever closed it: here GPUI's own
@@ -3491,7 +3479,7 @@ fn dialogs() {
         "the prompt stays"
     );
     assert!(
-        !shell.update(|_, window, cx| super::keys::open(window, cx)),
+        !shell.read_window(super::keys::open),
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
@@ -3607,11 +3595,10 @@ fn nav_state() {
     super::pages::library::tests::loaded(&mut shell);
     shell.type_in("id:library-search", "dragon");
     shell.click_starting("Adult Black Dragon ·");
-    let path = shell.capture("nav-state__01-library-set-up__1200x800");
+    let picture = shell.capture_pixels("nav-state__01-library-set-up__1200x800");
     // The search field shows its magnifier at its left, before the words: the strip from its edge
     // to where the words start holds the icon's strokes.
     let field = shell.expect_bounds("id:library-search", "the Library's search");
-    let picture = image::open(&path).expect("the capture").to_rgba8();
     let scale = picture.width() as f32 / f32::from(shell.size().width);
     let well = *picture.get_pixel(
         ((f32::from(field.left()) + 3.0) * scale) as u32,

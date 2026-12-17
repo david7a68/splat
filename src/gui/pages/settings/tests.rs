@@ -881,7 +881,6 @@ fn recording_tab() {
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     assert!(shell.has_target("Speech API key"));
     let save = shell.expect_bounds("Save settings", "the recording form's Save");
-    shell.capture("settings-recording__01-tab__1200x800");
     shell.update_app(|app| app.processing.simulate_no_recorder());
     shell.expect_no_target("Recording input", "no input before the rescan");
     shell.update_app(|app| app.processing.simulate_recorder_plugged_in());
