@@ -20,22 +20,16 @@ splat_sources:
 | School | Necromancy |
 | Classes | Bard, Sorcerer, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 129 -->
-
-Level 6 Necromancy (Bard, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V, S\
-Duration: Concentration, up to 1 minute
+## Description
 
 For the duration, your eyes become an inky void. One creature of your choice within 60 feet of you that you can see must succeed on a Wisdom saving throw or be affected by one of the following effects of your choice for the duration.
 
@@ -46,8 +40,6 @@ Asleep. The target has the Unconscious condition. It wakes up if it takes any da
 Panicked. The target has the Frightened condition. On each of its turns, the Frightened target must take the Dash action and move away from you by the safest and shortest route available. If the target moves to a space at least 60 feet away from you where it can’t see you, this effect ends.
 
 Sickened. The target has the Poisoned condition.
-
-Original layout: [[../../srd-5.2.1/pages/129|page 129]].
 
 
 
@@ -126,12 +118,3 @@ panicked:
 sickened:
   condition: poisoned
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

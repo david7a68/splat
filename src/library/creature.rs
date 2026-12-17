@@ -272,19 +272,39 @@ fn block_anchor(text: &str) -> bool {
     })
 }
 
-/// A creature lists its spells directly or inside its spellcasting profile.
-pub fn spell_references(entry: &Entry) -> Vec<Reference> {
-    let spellcasting = ["parameters", "features", "spellcasting"]
+pub(super) fn feature<'a>(entry: &'a Entry, key: &str) -> Option<&'a serde_yaml_ng::Value> {
+    ["parameters", "features", key]
         .into_iter()
         .fold(entry.fields.get("splat_rule"), |value, key| {
             value.and_then(|v| v.get(key))
-        });
-    let Some(casting) = spellcasting else {
+        })
+}
+
+/// A creature lists its spells directly or inside its spellcasting profile.
+pub fn spell_references(entry: &Entry) -> Vec<Reference> {
+    let Some(casting) = feature(entry, "spellcasting") else {
         return Vec::new();
     };
     let profile = casting.get("profile").and_then(|p| p.get("spells"));
-    [casting.get("spells"), casting.get("options"), profile]
-        .into_iter()
+    spell_rows([casting.get("spells"), casting.get("options"), profile])
+}
+
+/// Keep a sequence's spell choices local to the action that names them.
+pub(super) fn sequence_references(entry: &Entry, title: &str) -> Vec<Reference> {
+    let name = title.split(" (").next().unwrap_or(title);
+    let Some(action) = feature(entry, &name.to_lowercase().replace(' ', "_"))
+        .filter(|action| action.get("op").and_then(|op| op.as_str()) == Some("spell_sequence"))
+    else {
+        return Vec::new();
+    };
+    spell_rows([
+        action.get("base"),
+        action.get("replacement").and_then(|r| r.get("choices")),
+    ])
+}
+
+fn spell_rows<const N: usize>(rows: [Option<&serde_yaml_ng::Value>; N]) -> Vec<Reference> {
+    rows.into_iter()
         .flatten()
         .filter_map(|v| v.as_sequence())
         .flatten()

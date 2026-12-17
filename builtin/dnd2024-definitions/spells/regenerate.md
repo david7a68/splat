@@ -20,26 +20,18 @@ splat_sources:
 | School | Transmutation |
 | Classes | Bard, Cleric, Druid |
 | Casting Time | 1 minute |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a prayer wheel) |
 | Duration | 1 hour |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 158 -->
-
-Level 7 Transmutation (Bard, Cleric, Druid)\
-Casting Time: 1 minute\
-Range: Touch\
-Components: V, S, M (a prayer wheel)\
-Duration: 1 hour
+## Description
 
 A creature you touch regains 4d8 + 15 Hit Points. For the duration, the target regains 1 Hit Point at the start of each of its turns, and any severed body parts regrow after 2 minutes.
-
-Original layout: [[../../srd-5.2.1/pages/158|page 158]].
 
 
 
@@ -106,7 +98,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

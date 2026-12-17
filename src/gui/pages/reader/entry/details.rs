@@ -33,6 +33,7 @@ pub(super) enum Part {
     Heading(SharedString),
     /// Rules prose with its run-in titles (`Out::prose`).
     Prose(SharedString),
+    Spell(reader::SpellDisplay),
     /// One Markdown document (a class's equipment words, its table).
     Markdown(&'static str, SharedString),
     /// Plain sections that follow one another, with their headings: one document.
@@ -41,13 +42,27 @@ pub(super) enum Part {
     Rules(Prose),
 }
 
+impl Part {
+    fn prose(&self) -> Option<&str> {
+        match self {
+            Self::Prose(text) | Self::Sections(text) => Some(text),
+            Self::Spell(spell) => Some(&spell.description),
+            _ => None,
+        }
+    }
+}
+
 /// Check the displayed documents only. A short source table may be followed
 /// by a large table of hidden values in the same file.
 pub(super) fn has_wide_table(parts: &[Part]) -> bool {
     use pulldown_cmark::{Event, Options, Tag};
     parts.iter().any(|part| {
-        let (Part::Sections(words) | Part::Prose(words) | Part::Markdown(_, words)) = part else {
-            return false;
+        let words = match part {
+            Part::Markdown(_, words) => &**words,
+            _ => match part.prose() {
+                Some(words) => words,
+                None => return false,
+            },
         };
         words.contains('|')
             && splat_content::markdown_events::offset_events(words, Options::ENABLE_TABLES).any(
@@ -72,10 +87,7 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
         .iter()
         .enumerate()
         .rev()
-        .find_map(|(at, part)| match part {
-            Part::Prose(text) | Part::Sections(text) => Some((at, text)),
-            _ => None,
-        })
+        .find_map(|(at, part)| part.prose().map(|words| (at, words)))
     else {
         return LibraryWidth::Pair;
     };
@@ -125,7 +137,14 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
     } else {
         Part::Prose
     };
-    let column = |text: &str| make(text.trim_end().to_owned().into());
+    // Only the first column carries the spell's casting facts.
+    let first = |text: &str| match &parts[at] {
+        Part::Spell(spell) => Part::Spell(reader::SpellDisplay {
+            description: text.trim_end().into(),
+            ..spell.clone()
+        }),
+        _ => make(text.trim_end().to_owned().into()),
+    };
     if three
         && n >= 720
         && let Some(left) = near(n / 3, n / 6)
@@ -133,9 +152,9 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
         && right >= left + n / 6
     {
         let columns = [
-            column(&words[..left]),
+            first(&words[..left]),
             Part::NextColumn,
-            column(&words[left..right]),
+            make(words[left..right].trim_end().to_owned().into()),
             Part::NextColumn,
             make(words[right..].to_owned().into()),
         ];
@@ -144,7 +163,7 @@ pub(super) fn library_columns(parts: &mut Vec<Part>, three: bool) -> super::Libr
     }
     if let Some(split) = near(n / 2, n / 4) {
         let columns = [
-            column(&words[..split]),
+            first(&words[..split]),
             Part::NextColumn,
             make(words[split..].to_owned().into()),
         ];
@@ -214,16 +233,24 @@ pub(super) fn plan(
                 parts.push(Part::Detail(label, value.into()));
             }
         }
-        let (groups, completion) = reader::preparation_parts(
-            entry,
-            !table_stats && sections.iter().any(|s| s.title == "Source text"),
-        );
+        let (groups, completion) = reader::preparation_parts(entry);
         for group in groups {
             parts.push(Part::Facts(group));
         }
         if let Some(mode) = completion {
             parts.push(Part::Detail("Completion".to_owned(), mode.into()));
         }
+    }
+    let mut spell = entry
+        .and_then(Entry::spell)
+        .map(|spell| reader::SpellDisplay::new(&spell, builtin));
+    // A blank or incomplete note still has its readable casting facts.
+    if !sections
+        .iter()
+        .any(|s| splat::content::spell::is_description(&s.title))
+        && let Some(display) = spell.take()
+    {
+        parts.push(Part::Spell(display));
     }
     // The plain sections read so far, as one document's words: each heading in them.
     let mut run = String::new();
@@ -236,6 +263,14 @@ pub(super) fn plan(
         .iter()
         .filter(|section| presentation::visible_reading_section(section))
     {
+        if splat::content::spell::is_description(&section.title)
+            && let Some(display) = spell.take()
+        {
+            flush(&mut parts, &mut run);
+            settle(&mut parts, false);
+            parts.push(Part::Spell(display));
+            continue;
+        }
         if section.title == "Source text" && has_summary {
             continue;
         }
@@ -362,6 +397,17 @@ pub(super) fn draw(out: &mut Out<'_>, parts: &[Part], has_summary: bool, lead_ga
                 out.items.is_empty() || (lead && out.items.len() == start),
             ),
             Part::Prose(text) => out.prose(text),
+            Part::Spell(spell) => {
+                let id = out.next_id("spell");
+                let (facts, document) =
+                    kit::spell::parts(id, spell, |words| out.fact_mark(|| words.to_owned()));
+                if !spell.facts.is_empty() {
+                    out.push(facts.pb(S));
+                }
+                if !spell.description.is_empty() {
+                    out.push_prose(out.document_of(document));
+                }
+            }
             Part::Markdown(name, text) => {
                 let id = out.next_id(name);
                 let markdown = out.markdown(id, text);

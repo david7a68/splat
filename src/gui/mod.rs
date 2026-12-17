@@ -310,6 +310,7 @@ impl SplatRoot {
         let root = cx.entity().downgrade();
         let this_window = window.window_handle();
         let clock = self.ctx.clone();
+        let cards = self.cards.clone();
         let escape = cx.intercept_keystrokes(move |event, window, cx| {
             // Interceptors run before any binding or key listener: the frame clock moves to the
             // key's time before anything the key starts reads it (a timed result's birth).
@@ -323,6 +324,12 @@ impl SplatRoot {
                 }
             }
             let keystroke = &event.keystroke;
+            if window.window_handle() == this_window
+                && kit::link_card::page_key(&cards, keystroke, window)
+            {
+                cx.stop_propagation();
+                return;
+            }
             if keystroke.key != "escape"
                 || keystroke.modifiers.modified()
                 || window.window_handle() != this_window
@@ -337,9 +344,7 @@ impl SplatRoot {
             }
             // Then a link's card the last frame drew (`kit::link_card`), over the find bar, the
             // note's `/` menu and everything after.
-            if let Some(cards) = root.upgrade().map(|root| root.read(cx).cards.clone())
-                && kit::link_card::escape(&cards, window, cx)
-            {
+            if kit::link_card::escape(&cards, window, cx) {
                 cx.stop_propagation();
                 return;
             }
@@ -1306,7 +1311,7 @@ impl Render for SplatRoot {
                 let ctx = self.ctx.clone();
                 move |event, window, cx| {
                     kit::roll_link::dismiss(&ctx, window);
-                    // A press of any button, anywhere, ends a link's card (`kit::link_card`).
+                    // A press outside the card ends it.
                     kit::link_card::pressed(&cards, window, cx);
                     if kit::menu::press_outside(event.position, event.button, window, cx) {
                         cx.stop_propagation();

@@ -20,26 +20,18 @@ splat_sources:
 | School | Conjuration |
 | Classes | Sorcerer, Warlock, Wizard |
 | Casting Time | Bonus Action |
-| Range |  |
+| Range | Self |
 | Components | V |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 150 -->
-
-Level 2 Conjuration (Sorcerer, Warlock, Wizard)\
-Casting Time: Bonus Action\
-Range: Self\
-Components: V\
-Duration: Instantaneous
+## Description
 
 Briefly surrounded by silvery mist, you teleport up to 30 feet to an unoccupied space you can see.
-
-Original layout: [[../../srd-5.2.1/pages/150|page 150]].
 
 
 
@@ -66,12 +58,3 @@ Original layout: [[../../srd-5.2.1/pages/150|page 150]].
 | ` maximum_feet ` | ` 30 ` |
 | ` destination_unoccupied ` | ` true ` |
 | ` destination_visible ` | ` true ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

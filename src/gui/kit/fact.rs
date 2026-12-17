@@ -35,6 +35,34 @@ pub(super) fn keep_dots(words: &str) -> String {
     words.replace("· ", AFTER_DOT)
 }
 
+/// A compact line of several labelled facts. Keep the first word of
+/// each value beside its label. Accessible names keep ordinary spaces.
+pub fn secondary_summary(words: String) -> Div {
+    super::secondary_text(if words.contains(" · ") {
+        summary_words(&words)
+    } else {
+        words
+    })
+}
+
+fn summary_words(words: &str) -> String {
+    let mut line = String::with_capacity(words.len());
+    let mut previous = "";
+    for word in words.split(' ') {
+        if !line.is_empty() {
+            // The next word after a quantity is its unit, unless a new
+            // fact starts here. Keep "60 feet" and "1 action" together.
+            let joined = previous == "·"
+                || previous.ends_with(':')
+                || (word != "·" && previous.parse::<u64>().is_ok());
+            line.push(if joined { '\u{a0}' } else { ' ' });
+        }
+        line.push_str(word);
+        previous = word;
+    }
+    line
+}
+
 /// The short score column is shared by combat facts, passive values and ability rolls.
 /// A longer label may give up space so the number is always readable.
 pub fn score_line(label: &str, number: impl IntoElement, label_width: gpui::Pixels) -> Div {
@@ -64,5 +92,9 @@ mod tests {
         let shown = words("Coins", ["12 cp", "40 sp"]).replace("· ", AFTER_DOT);
         assert_eq!(shown, "Coins: 12 cp ·\u{a0}40 sp");
         assert_eq!(words("Resistance", [" "]), "Resistance: —");
+        assert_eq!(
+            summary_words("Range: 60 feet · Cast at level: 3 · Save DC: 15"),
+            "Range:\u{a0}60\u{a0}feet ·\u{a0}Cast at level:\u{a0}3 ·\u{a0}Save DC:\u{a0}15"
+        );
     }
 }

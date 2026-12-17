@@ -15,6 +15,8 @@ pub trait Links {
     fn spell_named(&self, name: &str) -> Option<(usize, String)>;
     /// The entry at a place that `find`, `find_spell` or `spell_named` gave.
     fn entry(&self, index: usize) -> Option<&Entry>;
+    /// Whether the linked entry is printed SRD prose. Authored Markdown keeps its layout.
+    fn is_builtin(&self, index: usize) -> bool;
     /// Who owns the file at that place, when the links know it (the Library's catalogue: two
     /// packages can hold one path and one id); a followed link carries it to the press.
     fn owner(&self, _index: usize) -> Option<String> {
@@ -57,6 +59,9 @@ impl Links for NoLinks {
     }
     fn entry(&self, _: usize) -> Option<&Entry> {
         None
+    }
+    fn is_builtin(&self, _: usize) -> bool {
+        false
     }
     fn revision(&self) -> crate::design::memo::Revision {
         // Nothing to find, and that never changes.

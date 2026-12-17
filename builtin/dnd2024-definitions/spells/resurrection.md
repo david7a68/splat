@@ -20,24 +20,16 @@ splat_sources:
 | School | Necromancy |
 | Classes | Bard, Cleric |
 | Casting Time | 1 hour |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a diamond worth 1,000+ GP, which the spell consumes) |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 158 -->
-
-Level 7 Necromancy (Bard, Cleric)\
-Casting Time: 1 hour\
-Range: Touch\
-Components: V, S, M (a diamond worth 1,000+ GP, which the spell consumes)\
-Duration: Instantaneous
-
-<!-- SRD page 159 -->
+## Description
 
 With a touch, you revive a dead creature that has been dead for no more than a century, didn’t die of old age, and wasn’t Undead when it died.
 
@@ -46,8 +38,6 @@ The creature returns to life with all its Hit Points. This spell also neutralize
 Coming back from the dead is an ordeal. The target takes a −4 penalty to D20 Tests. Every time the target finishes a Long Rest, the penalty is reduced by 1 until it becomes 0.
 
 Casting this spell to revive a creature that has been dead for 365 days or longer taxes you. Until you finish a Long Rest, you can’t cast spells again, and you have Disadvantage on D20 Tests.
-
-Original layout: [[../../srd-5.2.1/pages/158|page 158]], [[../../srd-5.2.1/pages/159|page 159]].
 
 
 
@@ -119,7 +109,5 @@ recovery:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

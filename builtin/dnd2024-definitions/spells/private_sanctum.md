@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 156 -->
-
-Level 4 Abjuration (Wizard)\
-Casting Time: 10 minutes\
-Range: 120 feet\
-Components: V, S, M (a thin sheet of lead)\
-Duration: 24 hours
+## Description
 
 You make an area within range magically secure. The area is a Cube that can be as small as 5 feet to as large as 100 feet on each side. The spell lasts for the duration.
 
@@ -56,8 +48,6 @@ When you cast the spell, you decide what sort of security the spell provides, ch
 Casting this spell on the same spot every day for 365 days makes the spell last until dispelled.
 
 Using a Higher-Level Spell Slot. You can increase the size of the Cube by 100 feet for each spell slot level above 4.
-
-Original layout: [[../../srd-5.2.1/pages/156|page 156]].
 
 
 

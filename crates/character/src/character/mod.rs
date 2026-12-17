@@ -13,7 +13,7 @@ mod rules;
 use crate::content::Entry;
 pub use cache::Cache;
 pub use campaign::CampaignCopyError;
-pub use content::ContentNote;
+pub use content::{ContentNote, spell_casting, spell_description};
 pub use presentation::description_text;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

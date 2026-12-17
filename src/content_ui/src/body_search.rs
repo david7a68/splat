@@ -37,7 +37,7 @@ pub(crate) fn prose(entry: &Entry) -> String {
     } else {
         content::stat_blocks::reading_body(entry, &visible)
     };
-    let mut out = String::new();
+    let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
         let source = if content::has_data_marker(section.body) {
             section.body.to_owned()
@@ -73,7 +73,9 @@ pub(crate) fn prose(entry: &Entry) -> String {
             }
         }
         if out.len() > start {
-            if section.title != "Overview" {
+            if section.title != "Overview"
+                && !(entry.kind == "spell" && content::spell::is_description(&section.title))
+            {
                 out.insert_str(start, &format!("{}\n", section.title));
             }
             out.push('\n');
@@ -86,6 +88,9 @@ pub(crate) fn prose(entry: &Entry) -> String {
 fn digest(entry: &Entry) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(entry.kind.as_bytes());
+    if entry.kind == "spell" {
+        hash.update(b"spell display and partial casting facts");
+    }
     hash.update([0, creature::has_stats(entry) as u8]);
     if entry.kind == "world" {
         for alias in crate::world::aliases(entry) {

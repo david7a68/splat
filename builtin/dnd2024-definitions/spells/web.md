@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 174 -->
-
-Level 2 Conjuration (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 60 feet\
-Components: V, S, M (a bit of spiderweb)\
-Duration: Concentration, up to 1 hour
+## Description
 
 You conjure a mass of sticky webbing at a point within range. The webs fill a 20-foot Cube there for the duration. The webs are Difficult Terrain, and the area within them is Lightly Obscured.
 
@@ -46,8 +38,6 @@ The first time a creature enters the webs on a turn or starts its turn there, it
 A creature Restrained by the webs can take an action to make a Strength (Athletics) check against your spell save DC. If it succeeds, it is no longer Restrained.
 
 The webs are flammable. Any 5-foot Cube of webs exposed to fire burns away in 1 round, dealing 2d4 Fire damage to any creature that starts its turn in the fire.
-
-Original layout: [[../../srd-5.2.1/pages/174|page 174]].
 
 
 

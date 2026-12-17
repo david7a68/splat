@@ -20,26 +20,18 @@ splat_sources:
 | School | Divination |
 | Classes | Bard, Cleric, Sorcerer, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (mushroom powder worth 25+ GP, which the spell consumes) |
 | Duration | 1 hour |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 171 -->
-
-Level 6 Divination (Bard, Cleric, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (mushroom powder worth 25+ GP, which the spell consumes)\
-Duration: 1 hour
+## Description
 
 For the duration, the willing creature you touch has Truesight with a range of 120 feet.
-
-Original layout: [[../../srd-5.2.1/pages/171|page 171]].
 
 
 
@@ -96,7 +88,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

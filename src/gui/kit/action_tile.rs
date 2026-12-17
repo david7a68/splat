@@ -76,8 +76,126 @@ pub fn compact(
     ctx: &StateContext,
     entry: &RollSource,
 ) -> AnyElement {
-    let element = tile(id.clone(), view, press, Some(ctx), entry, Layout::Compact);
-    kit::focus::stop(element, id, None, kit::focus::Ring::Edge).into_any_element()
+    tile(id, view, press, Some(ctx), entry, Layout::Compact).into_any_element()
+}
+
+/// One focus handle drives both the tile's keyboard actions and its spell card.
+/// A reader supplies the handle and its reveal behaviour. Other tiles own a Tab stop.
+#[derive(IntoElement)]
+pub struct Tile {
+    id: ElementId,
+    element: gpui::Stateful<gpui::Div>,
+    focus: Focus,
+    card: Option<kit::link_card::Subject>,
+}
+
+enum Focus {
+    Own(kit::focus::Ring),
+    Tracked(gpui::FocusHandle),
+}
+
+impl Tile {
+    fn with_rules(
+        id: ElementId,
+        element: gpui::Stateful<gpui::Div>,
+        name: String,
+        rules: plain::Rules,
+        mut tip: Vec<String>,
+        press: Option<&Press>,
+    ) -> Self {
+        match rules {
+            plain::Rules::Text(text) => tip.insert(0, text),
+            plain::Rules::Instructions => {}
+            plain::Rules::Spell { display, numbers } => {
+                let preview = match press {
+                    Some(Press::Roll { link, .. }) => kit::spell::Preview {
+                        action: kit::spell::Action::PreviewRoll,
+                        roll: numbers,
+                        hint: match link {
+                            RollLink::SaveDc { .. } => "Rolls damage only.".into(),
+                            _ => tip.join("\n"),
+                        },
+                    },
+                    _ => kit::spell::Preview::read(numbers),
+                };
+                return Self::spell(id, element, name, display, preview);
+            }
+        }
+        Self {
+            id,
+            element: element.with_tooltip(tip.join("\n\n")),
+            focus: Focus::Own(kit::focus::Ring::Edge),
+            card: None,
+        }
+    }
+
+    fn on_click(
+        mut self,
+        click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.element = self.element.on_click(move |event, window, cx| {
+            kit::link_card::followed(window, cx);
+            click(event, window, cx);
+        });
+        self
+    }
+
+    pub fn tracked(
+        mut self,
+        focus: gpui::FocusHandle,
+        track: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+    ) -> Self {
+        self.focus = Focus::Tracked(focus);
+        self.element = track(self.element);
+        self
+    }
+
+    /// A live spell uses a short label with its own controls next to it.
+    pub fn spell(
+        id: ElementId,
+        element: gpui::Stateful<gpui::Div>,
+        name: String,
+        display: std::sync::Arc<crate::library::reader::SpellDisplay>,
+        preview: kit::spell::Preview,
+    ) -> Self {
+        Self {
+            id,
+            element,
+            focus: Focus::Own(kit::focus::Ring::Edge),
+            card: Some(kit::link_card::Subject::Spell {
+                name,
+                display,
+                preview,
+            }),
+        }
+    }
+}
+
+impl gpui::RenderOnce for Tile {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self {
+            id,
+            mut element,
+            focus,
+            card,
+        } = self;
+        let focus = match focus {
+            Focus::Tracked(focus) => focus,
+            Focus::Own(ring) => {
+                let focus = kit::focus::own_stop(&id, window, cx);
+                element = kit::focus::tab_stop(element, &focus, ring, window, cx);
+                focus
+            }
+        };
+        if let Some(to) = card {
+            let keyboard = kit::link_card::keyboard_on(&focus, window);
+            let drawn = kit::link_card::prepare(&id, &to, keyboard, window, cx);
+            element = kit::link_card::hook(element, id.clone(), id, to, &drawn)
+                .relative()
+                .children(kit::link_card::layer(&drawn, None, false));
+        }
+        element
+    }
 }
 
 pub fn tile(
@@ -87,7 +205,7 @@ pub fn tile(
     ctx: Option<&StateContext>,
     entry: &RollSource,
     layout: Layout<'_>,
-) -> gpui::Stateful<gpui::Div> {
+) -> Tile {
     let compact = matches!(layout, Layout::Compact);
     let find = match layout {
         Layout::Row(find) => find,
@@ -99,7 +217,13 @@ pub fn tile(
         Press::Roll { .. } => style.icon,
         Press::Open(_) => c.muted,
     };
-    let click = press.click(ctx, entry);
+    let summary = |words: String| {
+        if compact {
+            kit::fact::secondary_summary(words)
+        } else {
+            kit::secondary_text(words)
+        }
+    };
     let element = div()
         .id(id.clone())
         .role(gpui::Role::Button)
@@ -156,12 +280,12 @@ pub fn tile(
                 ),
         )
         .when(!compact || !view.detail.is_empty(), |tile| {
-            tile.child(kit::secondary_text(view.detail))
+            tile.child(summary(view.detail))
         })
-        .children(view.facts.map(kit::secondary_text))
-        .with_tooltip(view.tip.join("\n\n"))
-        .on_click(click);
-    kit::target(element, view.name)
+        .children(view.facts.map(summary));
+    let element = kit::target(element, view.name.clone());
+    Tile::with_rules(id, element, view.name, view.rules, view.tip, Some(&press))
+        .on_click(press.click(ctx, entry))
 }
 
 impl Press {
@@ -218,7 +342,13 @@ pub fn spell(
 ) -> gpui::Div {
     let c = colors();
     let mut highlighted = false;
+    if open {
+        view = view.without_spell_card();
+    }
     let roll = roll.map(|roll| {
+        if let plain::Rules::Spell { numbers, .. } = &mut view.rules {
+            numbers.get_or_insert_with(|| roll.view.plain_detail());
+        }
         let press = Press::Roll {
             link: roll.link,
             occurrence: roll.occurrence,
@@ -250,19 +380,23 @@ pub fn spell(
             )))
             .children(
                 damage.map(|words| kit::text(Type::Small, c.accent, words.replace('\u{a0}', " "))),
-            )
-            .with_tooltip(roll.view.tip.join("\n\n"))
-            .on_click(press.click(Some(roll.ctx), &roll.source));
-        kit::focus::stop(
-            kit::target(line, format!("Roll {}", view.name)),
+            );
+        let mut tile = Tile::with_rules(
             roll_id,
-            None,
-            kit::focus::Ring::Border,
+            kit::target(line, format!("Roll {}", view.name)),
+            view.name.clone(),
+            view.rules.clone(),
+            roll.view.tip,
+            Some(&press),
         )
+        .on_click(press.click(Some(roll.ctx), &roll.source));
+        tile.focus = Focus::Own(kit::focus::Ring::Border);
+        tile
     });
-    let action = if open { "Hide" } else { "Read" };
-    view.tip
-        .push(format!("{action} the description of {}.", view.name));
+    if open {
+        view.tip
+            .push(format!("Hide the description of {}.", view.name));
+    }
     let fill = if open || highlighted {
         c.selected
     } else {
@@ -285,12 +419,13 @@ pub fn spell(
             format!("Spell name {}", view.name),
         ))
         .when(!view.detail.is_empty(), |read| {
-            read.child(kit::secondary_text(kit::fact::keep_dots(&view.detail)))
-        })
-        .with_tooltip(view.tip.join("\n\n"))
-        .on_click(toggle);
+            read.child(kit::fact::secondary_summary(view.detail))
+        });
     let read = kit::named_target(read, gpui::Role::Button, view.label.clone())
-        .when(view.label != view.name, |read| kit::target(read, view.name));
+        .when(view.label != view.name, |read| {
+            kit::target(read, view.name.clone())
+        });
+    let read = Tile::with_rules(id, read, view.name, view.rules, view.tip, None).on_click(toggle);
     kit::v_flex()
         .w((READER_MEASURE - XS * 2.) / 3.)
         .max_w_full()
@@ -299,7 +434,7 @@ pub fn spell(
         .bg(fill)
         .relative()
         .when(open, |tile| tile.child(kit::selected_mark()))
-        .child(kit::focus::stop(read, id, None, kit::focus::Ring::Edge))
+        .child(read)
         .children(roll)
 }
 

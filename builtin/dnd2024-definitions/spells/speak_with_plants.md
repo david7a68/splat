@@ -20,22 +20,16 @@ splat_sources:
 | School | Transmutation |
 | Classes | Bard, Druid, Ranger |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | 10 minutes |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 164 -->
-
-Level 3 Transmutation (Bard, Druid, Ranger)\
-Casting Time: Action\
-Range: Self\
-Components: V, S\
-Duration: 10 minutes
+## Description
 
 You imbue plants in an immobile 30-foot Emanation with limited sentience and animation, giving them the ability to communicate with you and follow your simple commands. You can question plants about events in the spell’s area within the past day, gaining information about creatures that have passed, weather, and other circumstances.
 
@@ -44,8 +38,6 @@ You can also turn Difficult Terrain caused by plant growth (such as thickets and
 The spell doesn’t enable plants to uproot themselves and move about, but they can move their branches, tendrils, and stalks for you.
 
 If a Plant creature is in the area, you can communicate with it as if you shared a common language.
-
-Original layout: [[../../srd-5.2.1/pages/164|page 164]].
 
 
 
@@ -145,12 +137,3 @@ maximum:
   value: 10
   unit: minute
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

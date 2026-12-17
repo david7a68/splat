@@ -20,22 +20,16 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric |
 | Casting Time | 24 hours |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (incense worth 1,000+ GP, which the spell consumes) |
 | Duration | Until dispelled |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 138 -->
-
-Level 5 Abjuration (Cleric)\
-Casting Time: 24 hours\
-Range: Touch\
-Components: V, S, M (incense worth 1,000+ GP, which the spell consumes)\
-Duration: Until dispelled
+## Description
 
 You touch a point and infuse an area around it with holy or unholy power. The area can have a radius up to 60 feet, and the spell fails if the radius includes an area already under the effect of Hallow. The affected area has the following effects.
 
@@ -46,8 +40,6 @@ Extra Effect. You bind an extra effect to the area from the list below:
 Courage. Creatures of any types you choose can’t gain the Frightened condition while in the area.
 
 Darkness. Darkness fills the area. Normal light, as well as magical light created by spells of a level lower than this spell, can’t illuminate the area.
-
-<!-- SRD page 139 -->
 
 Daylight. Bright light fills the area. Magical Darkness created by spells of a level lower than this spell can’t extinguish the light.
 
@@ -64,8 +56,6 @@ Silence. No sound can emanate from within the area, and no sound can reach into 
 Tongues. Creatures of any types you choose can communicate with any other creature in the area even if they don’t share a common language.
 
 Vulnerability. Creatures of any types you choose have Vulnerability to one damage type of your choice while in the area.
-
-Original layout: [[../../srd-5.2.1/pages/138|page 138]], [[../../srd-5.2.1/pages/139|page 139]].
 
 
 
@@ -207,7 +197,5 @@ vulnerability:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

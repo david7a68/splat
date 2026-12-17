@@ -20,28 +20,20 @@ splat_sources:
 | School | Divination |
 | Classes | Cleric, Paladin |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | Concentration, up to 10 minutes |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 123 -->
-
-Level 1 Divination (Cleric, Paladin)\
-Casting Time: Action\
-Range: Self\
-Components: V, S\
-Duration: Concentration, up to 10 minutes
+## Description
 
 For the duration, you sense the location of any Aberration, Celestial, Elemental, Fey, Fiend, or Undead within 30 feet of yourself. You also sense whether the Hallow spell is active there and, if so, where.
 
 The spell is blocked by 1 foot of stone, dirt, or wood; 1 inch of metal; or a thin sheet of lead.
-
-Original layout: [[../../srd-5.2.1/pages/123|page 123]].
 
 
 
@@ -103,12 +95,3 @@ columns:
 | ` row_1 ` | ` ["stone", "dirt", "wood"] ` | ` 1 ` |  |  |
 | ` row_2 ` | ` ["metal"] ` |  | ` 1 ` |  |
 | ` row_3 ` | ` ["lead"] ` |  |  | ` Thin sheet ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

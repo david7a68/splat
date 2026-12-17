@@ -43,12 +43,12 @@ pub fn tile_row(
                 let id = super::parts::child(id, format!("tile-{at}"));
                 let name = view.name.clone();
                 let find = keys.as_ref().and_then(|keys| keys.find.as_ref());
-                let element =
-                    action_tile::tile(id.clone(), view, press, ctx, entry, Layout::Row(find));
+                let tile = action_tile::tile(id, view, press, ctx, entry, Layout::Row(find));
                 match keys {
-                    Some(keys) => keys.on(element, &name).into_any_element(),
-                    None => kit::focus::stop(element, id, None, kit::focus::Ring::Edge)
-                        .into_any_element(),
+                    Some(keys) => {
+                        tile.tracked(keys.focus.clone(), |element| keys.on(element, &name))
+                    }
+                    None => tile,
                 }
             }),
     );

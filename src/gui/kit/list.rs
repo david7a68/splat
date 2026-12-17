@@ -233,10 +233,21 @@ impl ParentElement for Row {
 }
 
 impl Row {
-    /// A row that opens an object (`to`): resting the pointer on it, or an arrow key making it
-    /// the `active` row, shows the object's card (`kit::link_card`), as a link to it does.
-    pub fn object(mut self, to: Option<super::link_card::Destination>, active: bool) -> Self {
-        self.object = to.map(|to| (to, active));
+    /// A pointer can preview any object. Pass the row number for keyboard
+    /// previews, or None until the first arrow key in a search.
+    pub fn object(
+        mut self,
+        to: Option<super::link_card::Destination>,
+        list: &super::KeyList,
+        row: Option<usize>,
+        window: &Window,
+    ) -> Self {
+        self.object = to.map(|to| {
+            (
+                to,
+                row.is_some_and(|at| list.keyboard_row(window) == Some(at)),
+            )
+        });
         self
     }
 }
@@ -258,8 +269,8 @@ impl RenderOnce for Row {
             .and_then(|listed| listed.menu.as_ref())
             .and_then(|slot| slot.0.take());
         let hover = super::surface::row_hover(super::surface::current(cx));
-        let card = self.object.map(|(to, active)| {
-            let keyboard = active && window.last_input_was_keyboard();
+        let card = self.object.map(|(to, keyboard)| {
+            let to = super::link_card::Subject::Link(to);
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
             (to, drawn)
         });

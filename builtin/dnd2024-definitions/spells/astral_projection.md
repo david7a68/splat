@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 111 -->
-
-Level 9 Necromancy (Cleric, Warlock, Wizard)\
-Casting Time: 1 hour\
-Range: 10 feet\
-Components: V, S, M (for each of the spell’s targets, one jacinth worth 1,000+ GP and one silver bar worth 100+ GP, all of which the spell consumes)\
-Duration: Until dispelled
+## Description
 
 You and up to eight willing creatures within range project your astral bodies into the Astral Plane (the spell ends instantly if you are already on that plane). Each target’s body is left behind in a state of suspended animation; it has the Unconscious condition, doesn’t need food or air, and doesn’t age.
 
@@ -46,8 +38,6 @@ A target’s astral form can travel through the Astral Plane. The moment an astr
 Any damage or other effects that apply to an astral form have no effect on the target’s body and vice versa. If a target’s body or astral form drops to 0 Hit Points, the spell ends for that target. The spell ends for all the targets if you take a Magic action to dismiss it.
 
 When the spell ends for a target who isn’t dead, the target reappears in its body and exits the state of suspended animation.
-
-Original layout: [[../../srd-5.2.1/pages/111|page 111]].
 
 
 

@@ -88,9 +88,12 @@ What Splat shows:
   D&D 2024 SRD 5.2.1 or the 2024 Player's Handbook.
 - Each spell: `name` (without words in brackets), `opens` (the spell entry it opens),
   `facts` (level cast or `Cantrip`, casting time, range, `Concentration`, and
-  `half on a success`), and `rolls` (its tile, or null). `spell_record` is the spell
-  entry's own level, casting time, range and concentration: check `facts` against it, not
-  against what you remember of the spell.
+  `half on a success`), and `rolls` (the first roll, or null). Compare `facts` and
+  `casting_facts` with the spell entry in `spell_record`. Apply any changes to range,
+  components, duration or concentration that the creature's stat block specifies.
+- `hit_or_miss` gives the separate save when a spell attack has a second effect on
+  a hit or miss. Check its own damage at the cast level. Only the first roll has
+  a place in `run_order`.
 - `rolls` must exist exactly when the spell's text has a spell attack, or a saving throw
   made by the creatures it targets. A cantrip whose damage grows with the caster's level
   must not roll. When it rolls: the save ability, DC = `save_dc`, or the attack bonus =
@@ -106,9 +109,9 @@ What Splat shows:
 - `run_order`: all the action labels, then the labels of the spells that roll (from the
   lists and from such paragraphs), in printed order.
 
-Accepted limits, do not report: Ice Knife rolls only its hit; Spirit Guardians rolls only
-its first damage choice; a spell whose save is made by someone other than its targets
-(Sanctuary) still rolls a save; a spell of several rays or bolts rolls one of them.
+Accepted limits, do not report the following. Spirit Guardians rolls only its first
+damage choice. A spell whose save is made by someone other than its targets
+(Sanctuary) still rolls a save. A spell of several rays or bolts rolls one of them.
 
 Use `doubtful`, not `wrong`, when the rules leave room for Splat's reading. Before you
 report a problem, read the stat block or the spell's text again and quote what it says in

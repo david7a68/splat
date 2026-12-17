@@ -20,26 +20,18 @@ splat_sources:
 | School | Divination |
 | Classes | Cleric, Druid |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 138 -->
-
-Divination Cantrip (Cleric, Druid)\
-Casting Time: Action\
-Range: Touch\
-Component: V, S\
-Duration: Concentration, up to 1 minute
+## Description
 
 You touch a willing creature and choose a skill. Until the spell ends, the creature adds 1d4 to any ability check using the chosen skill.
-
-Original layout: [[../../srd-5.2.1/pages/138|page 138]].
 
 
 
@@ -91,12 +83,3 @@ amount:
     add: 0
 all_matching_checks: true
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

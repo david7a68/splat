@@ -34,6 +34,46 @@ fn duration(value: &Value) -> String {
         _ => string(&value["durationType"]).to_lowercase(),
     }
 }
+
+/// Custom spells can have a snippet and a blank full description.
+pub fn spell_description(def: &Value) -> Option<&str> {
+    ["description", "snippet"]
+        .into_iter()
+        .filter_map(|key| def[key].as_str())
+        .find(|words| !words.trim().is_empty())
+}
+
+/// One conversion for an imported spell note and the same spell on a linked sheet.
+/// The sheet keeps the provider's own definition even if another spell shares its name.
+pub fn spell_casting(d: &Value) -> Value {
+    let components = list(&d["components"])
+        .iter()
+        .map(|v| match v.as_u64() {
+            Some(1) => "verbal",
+            Some(2) => "somatic",
+            Some(3) => "material",
+            _ => "unknown",
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "level": d["level"],
+        "school": key(string(&d["school"])),
+        "components": components,
+        "material": string(&d["componentsDescription"]),
+        "concentration": d["concentration"] == true,
+        "ritual": d["ritual"] == true,
+        "duration": duration(&d["duration"]),
+        "casting_time": {
+            "amount": d["activation"]["activationTime"].as_u64(),
+            "unit": activation(&d["activation"]),
+        },
+        "range": {
+            "feet": d["range"]["rangeValue"],
+            "origin": string(&d["range"]["origin"]),
+        },
+    })
+}
+
 pub(super) fn reference_id(record: &EntitySnapshot, kind: &str, source: &str) -> Uuid {
     stable_id(&format!(
         "dndbeyond:character:{}:{kind}:{source}",
@@ -510,19 +550,13 @@ impl EntitySnapshot {
             if shared.is_some() {
                 continue;
             }
-            let components = list(&d["components"])
-                .iter()
-                .map(|v| match v.as_u64() {
-                    Some(1) => "verbal",
-                    Some(2) => "somatic",
-                    Some(3) => "material",
-                    _ => "unknown",
-                })
-                .collect::<Vec<_>>();
-            let spell_fields = json!({"splat_id":def_id,"splat_kind":"spell","splat_name":name,"splat_spell":{"level":d["level"],"school":key(string(&d["school"])),"components":components,"material":string(&d["componentsDescription"]),"concentration":d["concentration"]==true,"ritual":d["ritual"]==true,"duration":duration(&d["duration"]),"casting_time":{"amount":d["activation"]["activationTime"].as_u64(),"unit":activation(&d["activation"])},"range":{"feet":d["range"]["rangeValue"],"origin":string(&d["range"]["origin"])}},"splat_import":import(vec![Gap{path:"splat_spell".into(),reason:format!("{name}: casting facts and description imported; spell resolution requires conversion.")}])});
+            let spell_fields = json!({"splat_id":def_id,"splat_kind":"spell","splat_name":name,"splat_spell": spell_casting(d),"splat_import":import(vec![Gap{path:"splat_spell".into(),reason:format!("{name}: casting facts and description imported; spell resolution requires conversion.")}])});
             let markdown = note(
                 spell_fields,
-                &format!("# {name}\n\n{}", prose(&d["description"])),
+                &format!(
+                    "# {name}\n\n{}",
+                    super::description_text(spell_description(d).unwrap_or_default())
+                ),
             )?;
             if let Some(previous) = definitions.insert(def_id, markdown.clone())
                 && previous != markdown

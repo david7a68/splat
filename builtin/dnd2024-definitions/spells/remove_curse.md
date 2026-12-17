@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric, Paladin, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 158 -->
-
-Level 3 Abjuration (Cleric, Paladin, Warlock, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 At your touch, all curses affecting one creature or object end. If the object is a cursed magic item, its curse remains, but the spell breaks its owner’s Attunement to the object so it can be removed or discarded.
-
-Original layout: [[../../srd-5.2.1/pages/158|page 158]].
 
 
 
@@ -101,12 +93,3 @@ Original layout: [[../../srd-5.2.1/pages/158|page 158]].
 | --- | --- |
 | ` exactly_one ` | ` ["target_creature", "target_object"] ` |
 | ` must_match_selected_mode ` | ` true ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

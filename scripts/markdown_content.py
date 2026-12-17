@@ -119,7 +119,9 @@ def render_note(front, body, names=None, current=""):
     implementation = fields.get('splat_rule', {}).get('implementation')
     if implementation and fields.get('splat_requires_mechanics') == [implementation]:
         del fields['splat_requires_mechanics']
-    parts = [body.strip().split('\n',1)[0], '\n\n## Source text\n\n', body.strip().split('\n',1)[1].lstrip() if '\n' in body.strip() else '', '\n\n']
+    heading = 'Description' if front['splat_kind'] == 'spell' else 'Source text'
+    title, _, prose = body.strip().partition('\n')
+    parts = [title, f'\n\n## {heading}\n\n', prose.lstrip(), '\n\n']
     for key,value in fields.items(): parts.append(render_value(key,value,names=names,current=current))
     text = write(meta, '\n'+''.join(parts).rstrip()+'\n', current)
     # The pinned SRD prints Archmage at XP 8,000 for CR 12. Keep that supplied award.

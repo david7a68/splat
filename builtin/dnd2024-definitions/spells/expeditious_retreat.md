@@ -20,26 +20,18 @@ splat_sources:
 | School | Transmutation |
 | Classes | Sorcerer, Warlock, Wizard |
 | Casting Time | Bonus Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | Concentration, up to 10 minutes |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 129 -->
-
-Level 1 Transmutation (Sorcerer, Warlock, Wizard)\
-Casting Time: Bonus Action\
-Range: Self\
-Components: V, S\
-Duration: Concentration, up to 10 minutes
+## Description
 
 You take the Dash action, and until the spell ends, you can take that action again as a Bonus Action.
-
-Original layout: [[../../srd-5.2.1/pages/129|page 129]].
 
 
 
@@ -93,12 +85,3 @@ maximum:
   value: 10
   unit: minute
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

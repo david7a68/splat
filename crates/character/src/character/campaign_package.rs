@@ -315,7 +315,11 @@ fn indexed(root: &Path) -> Option<Arc<PackageIndex>> {
         .filter(|entry| ["item", "spell", "rule", "reference"].contains(&entry.kind.as_str()))
         .map(|entry| SharedEntry {
             id: entry.id,
-            words: normalized(source_section(&entry.body)),
+            words: normalized(
+                entry
+                    .spell()
+                    .map_or_else(|| source_section(&entry.body), |spell| spell.description),
+            ),
             dndbeyond_ids: listed_ids(entry),
             key: entry.key.clone(),
             kind: entry.kind.clone(),
@@ -596,7 +600,13 @@ fn source_key(entry: &Entry, local: &[String]) -> Result<String, String> {
     let mut text = format!(
         "{}\n{}",
         serde_json::to_string(&super::sorted(fields)).map_err(|e| e.to_string())?,
-        entry.body
+        // This key identifies the provider's definition. The generated
+        // section heading must not give an existing spell a second identity.
+        if entry.kind == "spell" {
+            entry.body.replacen("\n## Description\n\n", "\n", 1)
+        } else {
+            entry.body.to_string()
+        }
     );
     for id in local {
         text = text.replace(id.as_str(), "");
@@ -6098,6 +6108,16 @@ mod tests {
             .find(|note| note.sources.iter().any(|s| s.starts_with("spell:")))
             .unwrap();
         assert_eq!(spell.sources, ["spell:spell-key"]);
+        let entry = Entry::parse(&spell.relative_path, &spell.markdown).unwrap();
+        let words = "A spark leaps from your finger to the target.";
+        assert_eq!(entry.spell().unwrap().description, words);
+        let before = spell.markdown.replacen("## Description\n\n", "", 1);
+        assert_ne!(before, spell.markdown);
+        let before = Entry::parse(&spell.relative_path, &before).unwrap();
+        assert_eq!(
+            source_key(&entry, &[]).unwrap(),
+            source_key(&before, &[]).unwrap()
+        );
         assert!(source_words(&[record]).contains_key("spell:spell-key"));
     }
 

@@ -136,6 +136,9 @@ impl Links for IndexLinks {
     fn entry(&self, index: usize) -> Option<&Entry> {
         self.0.entry(index)
     }
+    fn is_builtin(&self, index: usize) -> bool {
+        self.0.is_builtin(index)
+    }
     fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
         self.0.spell_cache()
     }
@@ -556,6 +559,20 @@ impl Keyboard {
     ) -> kit::Button {
         let button = kit::Button::quiet(id, label.to_owned())
             .when(label != name, |button| button.name(name.to_owned()));
+        self.button(button, name)
+    }
+
+    pub fn secondary_named(
+        self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        name: &str,
+    ) -> kit::Button {
+        let button = kit::Button::secondary(id, label.to_owned()).name(name.to_owned());
+        self.button(button, name)
+    }
+
+    fn button(self, button: kit::Button, name: &str) -> kit::Button {
         let over = div()
             .absolute()
             .top_0()
@@ -574,12 +591,8 @@ impl Keyboard {
 impl Out<'_> {
     /// The keyboard of the control `name` (see [`Keyboard`]).
     pub fn keyboard(&self, name: &str) -> Keyboard {
+        let focus = self.control_focus(name);
         let mut keys = self.keys.borrow_mut();
-        let focus = keys
-            .handles
-            .entry(name.to_owned())
-            .or_insert_with(|| self.app.focus_handle().tab_stop(true))
-            .clone();
         let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
         let was = keys.shown.insert(name.to_owned(), ring).unwrap_or(false);
         let reveal = (ring && !was)
@@ -592,6 +605,16 @@ impl Out<'_> {
             ring,
             reveal,
         }
+    }
+
+    /// A disclosure can hand focus to its first control before the panel is drawn.
+    fn control_focus(&self, name: &str) -> gpui::FocusHandle {
+        self.keys
+            .borrow_mut()
+            .handles
+            .entry(name.to_owned())
+            .or_insert_with(|| self.app.focus_handle().tab_stop(true))
+            .clone()
     }
 
     /// One scroll area and Tab order, including when a splitter forces a wrap.
@@ -817,11 +840,7 @@ impl RenderOnce for EntryView {
 
 /// Rules text with its run-in titles, as `Out::prose` draws it: made once with the entry's text.
 pub(super) fn prose_text(text: &str) -> SharedString {
-    text.split("\n\n")
-        .map(crate::design::reader::run_in_markdown)
-        .collect::<Vec<_>>()
-        .join("\n\n")
-        .into()
+    crate::library::presentation::printed_prose(text).into()
 }
 
 impl EntryView {
@@ -1178,8 +1197,8 @@ pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> 
         .into_any_element()
 }
 
-/// An entry's title and subtitle, with its picture beside them when it has one: the rarity is left out of an item's subtitle (its identity line says
-/// it), and so is a flagged entry's warning mark.
+/// Leave the warning mark to the notice, rarity to the item's identity line and
+/// a spell's level and school to its casting facts. Keep the source with the title.
 pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
     let subtitle = if let Some(entry) = entry {
         let rarity = entry
@@ -1187,11 +1206,15 @@ pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &A
             .get("splat_item")
             .and_then(|item| item.get("rarity"))
             .and_then(|value| value.as_str());
+        let spell_fact = presentation::spell_subtitle_fact(entry);
         let mut parts_of = subtitle.split(" · ");
         if !entry.flags.is_empty() && subtitle.starts_with(crate::design::icons::WARN) {
             parts_of.next();
         }
         parts_of
+            .enumerate()
+            .filter(|(at, part)| *at != 1 || Some(*part) != spell_fact.as_deref())
+            .map(|(_, part)| part)
             .filter(|part| rarity.is_none_or(|rarity| *part != presentation::book_case(rarity)))
             .collect::<Vec<_>>()
             .join(" · ")

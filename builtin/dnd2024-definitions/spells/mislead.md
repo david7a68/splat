@@ -20,30 +20,22 @@ splat_sources:
 | School | Illusion |
 | Classes | Bard, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | S |
 | Duration | Concentration, up to 1 hour |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 150 -->
-
-Level 5 Illusion (Bard, Warlock, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: S\
-Duration: Concentration, up to 1 hour
+## Description
 
 You gain the Invisible condition at the same time that an illusory double of you appears where you are standing. The double lasts for the duration, but the invisibility ends immediately after you make an attack roll, deal damage, or cast a spell.
 
 As a Magic action, you can move the illusory double up to twice your Speed and make it gesture, speak, and behave in whatever way you choose. It is intangible and invulnerable.
 
 You can see through its eyes and hear through its ears as if you were located where it is.
-
-Original layout: [[../../srd-5.2.1/pages/150|page 150]].
 
 
 
@@ -116,12 +108,3 @@ maximum:
   value: 1
   unit: hour
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

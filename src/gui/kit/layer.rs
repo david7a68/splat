@@ -218,8 +218,8 @@ pub fn attach(
 }
 
 /// A layer that only shows words (a link's card, `kit::link_card`), placed as `attach` places
-/// one, from its parent's box: add it as a child of the trigger. It is no menu, takes no press,
-/// and is not where Ctrl+F finds.
+/// one, from its parent's box: add it as a child of the trigger. It can scroll, keeps focus on
+/// its trigger and does not take part in Ctrl+F.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
     let over = gpui::div().absolute().top_0().left_0().size_full();
     placed(over, id, false, true, layer)

@@ -20,22 +20,16 @@ splat_sources:
 | School | Conjuration |
 | Classes | Bard, Cleric, Sorcerer, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | Up to 8 hours |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 128 -->
-
-Level 7 Conjuration (Bard, Cleric, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V, S\
-Duration: Up to 8 hours
+## Description
 
 You step into the border regions of the Ethereal Plane, where it overlaps with your current plane. You remain in the Border Ethereal for the duration. During this time, you can move in any direction. If you move up or down, every foot of movement costs an extra foot. You can perceive the plane you left, which looks gray, and you can’t see anything there more than 60 feet away.
 
@@ -46,8 +40,6 @@ When the spell ends, you return to the plane you left in the spot that correspon
 This spell ends instantly if you cast it while you are on the Ethereal Plane or a plane that doesn’t border it, such as one of the Outer Planes.
 
 Using a Higher-Level Spell Slot. You can target up to three willing creatures (including yourself) for each spell slot level above 7. The creatures must be within 10 feet of you when you cast the spell.
-
-Original layout: [[../../srd-5.2.1/pages/128|page 128]].
 
 
 
@@ -133,12 +125,3 @@ Original layout: [[../../srd-5.2.1/pages/128|page 128]].
 | ` includes_caster ` | ` true ` |
 | ` willing ` | ` true ` |
 | ` within_caster_feet ` | ` 10 ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

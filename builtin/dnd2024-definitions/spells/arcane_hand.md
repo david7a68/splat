@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 110 -->
-
-Level 5 Evocation (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 120 feet\
-Components: V, S, M (an eggshell and a glove)\
-Duration: Concentration, up to 1 minute
+## Description
 
 You create a Large hand of shimmering magical energy in an unoccupied space that you can see within range. The hand lasts for the duration, and it moves at your command, mimicking the movements of your own hand.
 
@@ -52,8 +44,6 @@ Grasping Hand. The hand attempts to grapple a Huge or smaller creature within 5 
 Interposing Hand. The hand grants you Half Cover against attacks and other effects that originate from its space or that pass through it. In addition, its space counts as Difficult Terrain for your enemies.
 
 Using a Higher-Level Spell Slot. The damage of the Clenched Fist increases by 2d8 and the damage of the Grasping Hand increases by 2d6 for each spell slot level above 5.
-
-Original layout: [[../../srd-5.2.1/pages/110|page 110]].
 
 
 

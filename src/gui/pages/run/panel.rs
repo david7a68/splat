@@ -756,10 +756,13 @@ fn sheet(
         .child(kit::rule());
     let reader = Reader {
         key: "run",
-        entries: crate::party::sheet_entries(record, page),
+        entries: crate::gui::pages::party::sheet::entries(root, record, page),
         search: String::new(),
         roller: Some(index),
-        actions: (page == 1).then(|| tile_list(run, index, cx)),
+        actions: (page == 1).then(|| {
+            let spells = crate::gui::pages::party::sheet::entries(root, record, 2);
+            tile_list(run, index, &spells, cx)
+        }),
     };
     column
         .child(page_body(root, record, page, Some(&live), reader, cx))
@@ -770,7 +773,12 @@ fn sheet(
 /// attack, a save or damage, or rolls a check at once; Ctrl+1 to 9 arm them too. Under the armed
 /// tile: what to do next and its actions (`rolls::tiles`, `armed_view`). A stat block's tiles are
 /// the entry view's (`stat_block`).
-fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, AnyElement) {
+fn tile_list(
+    run: &Run,
+    index: usize,
+    spells: &[splat_party::party::SheetEntry],
+    cx: &mut Context<SplatRoot>,
+) -> (usize, AnyElement) {
     let c = colors();
     let chips = run.chips(index);
     let count = chips.len();
@@ -780,6 +788,14 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
     let armed = run.armed_view().filter(|_| run.panel_row() == index);
     let name = run.state().participants[index].name.clone();
     let mut column = kit::v_flex().gap(theme::XS);
+    let mut spell_for = vec![None; count];
+    for entry in spells {
+        if let splat_party::party::SheetBody::Spell(display) = &entry.body
+            && let Some(slot) = entry.attack.and_then(|at| spell_for.get_mut(at))
+        {
+            *slot = Some(display);
+        }
+    }
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = rolls::tile_words(&chip);
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
@@ -815,12 +831,27 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, An
                         line.child(kit::text(Type::Small, c.faint, format!("Ctrl+{}", at + 1)))
                     }),
             )
-            .child(kit::secondary_text(detail))
-            .children(facts.map(kit::secondary_text))
+            .child(kit::secondary_text(detail.clone()))
+            .children(facts.clone().map(kit::secondary_text))
             .on_click(chip_click(cx, &chip, index, &name));
-        let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
-        let tile = kit::target(tile, chip.label.clone());
-        column = column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge));
+        let tile = kit::target(tile, chip.label);
+        let name = rolls::link_label(&chip.link);
+        column = if let Some(display) = spell_for[at] {
+            column.child(kit::action_tile::Tile::spell(
+                id,
+                tile,
+                name.to_owned(),
+                display.clone(),
+                kit::spell::Preview {
+                    action: kit::spell::Action::Target,
+                    roll: Some(detail),
+                    hint: String::new(),
+                },
+            ))
+        } else {
+            let tile = kit::WithTooltip::with_tooltip(tile, chip.text);
+            column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
+        };
     }
     (count, column.into_any_element())
 }
@@ -848,7 +879,8 @@ fn chip_click(
     let link = chip.link.clone();
     let occurrence = chip.spell_occurrence;
     let entry = entry.to_owned();
-    cx.listener(move |root, event: &ClickEvent, _, cx| {
+    cx.listener(move |root, event: &ClickEvent, window, cx| {
+        kit::link_card::followed(window, cx);
         let keys = event.modifiers();
         if let Some(run) = root.app.encounters.run_mut() {
             run.roll_link(Ask {

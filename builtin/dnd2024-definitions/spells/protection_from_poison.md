@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric, Druid, Paladin, Ranger |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | 1 hour |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 157 -->
-
-Level 2 Abjuration (Cleric, Druid, Paladin, Ranger)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: 1 hour
+## Description
 
 You touch a creature and end the Poisoned condition on it. For the duration, the target has Advantage on saving throws to avoid or end the Poisoned condition, and it has Resistance to Poison damage.
-
-Original layout: [[../../srd-5.2.1/pages/157|page 157]].
 
 
 
@@ -94,12 +86,3 @@ save_advantage:
   - end
 damage_resistance: poison
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

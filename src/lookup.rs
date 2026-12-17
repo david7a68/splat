@@ -406,8 +406,8 @@ pub struct Item {
     /// The entry's `splat_reading`, read from its fields on the first ask (`Item::reading`),
     /// so the title and the reader read one value and a frame reads none.
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
-    /// The first line a link's card shows (`card::first_line`), made on the first ask.
-    first_line: std::sync::OnceLock<String>,
+    /// The note's card, made on the first ask and replaced with the item.
+    card: std::sync::OnceLock<Box<card::Facts>>,
     properties: Option<Arc<world::properties::Cached>>,
 }
 
@@ -915,6 +915,11 @@ impl Item {
         if let Some(line) = reading.and_then(|reading| line_in(&reading.summary)) {
             return Some(line);
         }
+        if entry.kind == "spell"
+            && let Some(line) = matching::match_line(reader::spell_search(entry).lines(), terms)
+        {
+            return Some(line);
+        }
         // A %% comment can span headings. Keep HTML markers until the reader
         // has used them to exclude generated tables and source data.
         let visible = crate::note_editor::comments::without_comments(&entry.body);
@@ -939,6 +944,7 @@ impl Item {
                 return None;
             }
             if !source
+                && !(entry.kind == "spell" && splat::content::spell::is_description(&section.title))
                 && section.title != "Overview"
                 && !section.title.eq_ignore_ascii_case(&entry.name)
                 && let Some(line) = matching::match_line([&section.title], terms)
@@ -1459,7 +1465,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
     Item {
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
-        first_line: std::sync::OnceLock::new(),
+        card: std::sync::OnceLock::new(),
         properties: None,
         headings: Vec::new(),
         duplicate_identity: from.duplicate_identity,
@@ -1552,7 +1558,7 @@ fn note_items(
         reminders: Vec::new(),
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
-        first_line: std::sync::OnceLock::new(),
+        card: std::sync::OnceLock::new(),
         properties: None,
         headings: Vec::new(),
         entry,
@@ -4382,6 +4388,9 @@ impl view::Links for ContentIndex {
     }
     fn entry(&self, index: usize) -> Option<&splat::content::Entry> {
         self.items.get(index).map(|item| &item.entry)
+    }
+    fn is_builtin(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|item| item.is_builtin())
     }
     fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
         Some(&self.spell_cache)
@@ -8702,6 +8711,55 @@ mod tests {
                 .0
                 .contains(&octopus)
         );
+        let arrow = index.search("powdered rhubarb leaf")[0];
+        assert_eq!(index.items[arrow].entry.name, "Acid Arrow");
+        assert!(
+            index
+                .match_line(arrow, &["rhubarb".into()])
+                .unwrap()
+                .contains("powdered rhubarb leaf")
+        );
+        assert!(index.match_line(arrow, &["description".into()]).is_none());
+        let mut spells = 0;
+        for (at, item) in index.items.iter().enumerate() {
+            let Some(spell) = item.entry.spell() else {
+                continue;
+            };
+            let Some(card::Card::Object(card)) = index.card(&index.result_destination(at)) else {
+                panic!("missing card for {}", item.entry.name);
+            };
+            let display = card.spell.as_ref().expect("a spell has a description");
+            let words = &*display.description;
+            assert!(
+                !words.is_empty() && !card.line.is_empty(),
+                "{}",
+                item.entry.name
+            );
+            assert_eq!(words, presentation::spell_markdown(spell.description, true));
+            assert!(
+                card.facts().iter().any(|(name, _)| name == "Range"),
+                "{}",
+                item.entry.name
+            );
+            assert!(!words.contains("Original layout:") && !words.contains("<!-- splat:"));
+            if item.entry.name == "Prestidigitation" {
+                assert!(card.line.starts_with("You create a magical effect"));
+                assert!(card.facts().contains(&("Components".into(), "V, S".into())));
+                for effect in [
+                    "Sensory Effect",
+                    "Fire Play",
+                    "Clean or Soil",
+                    "Minor Sensation",
+                    "Magic Mark",
+                    "Minor Creation",
+                ] {
+                    assert!(words.contains(effect), "{effect}");
+                }
+                assert!(words.ends_with("has no monetary worth."));
+            }
+            spells += 1;
+        }
+        assert_eq!(spells, 339);
         let results = index.search("fireball");
         assert_eq!(index.items[results[0]].entry.name, "Fireball");
         let fireball = index.match_line(results[0], &["fireball".into()]);
@@ -9026,7 +9084,7 @@ mod tests {
             reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
-            first_line: std::sync::OnceLock::new(),
+            card: std::sync::OnceLock::new(),
             properties: None,
             headings: Vec::new(),
         }

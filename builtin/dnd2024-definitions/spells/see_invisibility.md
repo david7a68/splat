@@ -20,26 +20,18 @@ splat_sources:
 | School | Divination |
 | Classes | Bard, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (a pinch of talc) |
 | Duration | 1 hour |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 160 -->
-
-Level 2 Divination (Bard, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V, S, M (a pinch of talc)\
-Duration: 1 hour
+## Description
 
 For the duration, you see creatures and objects that have the Invisible condition as if they were visible, and you can see into the Ethereal Plane. Creatures and objects there appear ghostly.
-
-Original layout: [[../../srd-5.2.1/pages/160|page 160]].
 
 
 
@@ -84,7 +76,5 @@ Original layout: [[../../srd-5.2.1/pages/160|page 160]].
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: self
 > ```
 

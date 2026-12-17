@@ -20,22 +20,16 @@ splat_sources:
 | School | Abjuration |
 | Classes | Bard, Cleric, Druid, Paladin, Ranger |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (diamond dust worth 100+ GP, which the spell consumes) |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 137 -->
-
-Level 5 Abjuration (Bard, Cleric, Druid, Paladin, Ranger)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (diamond dust worth 100+ GP, which the spell consumes)\
-Duration: Instantaneous
+## Description
 
 You touch a creature and magically remove one of the following effects from it:
 
@@ -48,8 +42,6 @@ You touch a creature and magically remove one of the following effects from it:
 •  Any reduction to one of the target’s ability scores
 
 •  Any reduction to the target’s Hit Point maximum
-
-Original layout: [[../../srd-5.2.1/pages/137|page 137]].
 
 
 
@@ -147,7 +139,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 173 -->
-
-Level 5 Evocation (Druid, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 120 feet\
-Components: V, S, M (a cube of granite)\
-Duration: Concentration, up to 10 minutes
+## Description
 
 A nonmagical wall of solid stone springs into existence at a point you choose within range. The wall is 6 inches thick and is composed of ten 10-foot-by-10-foot panels. Each panel must be contiguous with another panel. Alternatively, you can create 10-foot-by-20-foot panels that are only 3 inches thick.
 
@@ -48,8 +40,6 @@ If you create a span greater than 20 feet in length, you must halve the size of 
 The wall is an object made of stone that can be damaged and thus breached. Each panel has AC 15 and 30 Hit Points per inch of thickness, and it has Immunity to Poison and Psychic damage. Reducing a panel to 0 Hit Points destroys it and might cause connected panels to collapse at the GM’s discretion.
 
 If you maintain your Concentration on this spell for its full duration, the wall becomes permanent and can’t be dispelled. Otherwise, the wall disappears when the spell ends.
-
-Original layout: [[../../srd-5.2.1/pages/173|page 173]].
 
 
 

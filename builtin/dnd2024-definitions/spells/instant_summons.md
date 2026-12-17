@@ -20,30 +20,22 @@ splat_sources:
 | School | Conjuration |
 | Classes | Wizard |
 | Casting Time | 1 minute or Ritual |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a sapphire worth 1,000+ GP) |
 | Duration | Until dispelled |
 | Ritual | Yes |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 143 -->
-
-Level 6 Conjuration (Wizard)\
-Casting Time: 1 minute or Ritual\
-Range: Touch\
-Components: V, S, M (a sapphire worth 1,000+ GP)\
-Duration: Until dispelled
+## Description
 
 You touch the sapphire used in the casting and an object weighing 10 pounds or less whose longest dimension is 6 feet or less. The spell leaves an Invisible mark on that object and invisibly inscribes the object’s name on the sapphire. Each time you cast this spell, you must use a different sapphire.
 
 Thereafter, you can take a Magic action to speak the object’s name and crush the sapphire. The object instantly appears in your hand regardless of physical or planar distances, and the spell ends.
 
 If another creature is holding or carrying the object, crushing the sapphire doesn’t transport it, but instead you learn who that creature is and where that creature is currently located.
-
-Original layout: [[../../srd-5.2.1/pages/143|page 143]].
 
 
 
@@ -120,7 +112,5 @@ held_or_carried_by_other_creature:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

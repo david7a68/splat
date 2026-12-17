@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 108 -->
-
-Level 3 Necromancy (Cleric, Wizard)\
-Casting Time: 1 minute\
-Range: 10 feet\
-Components: V, S, M (a drop of blood, a piece of flesh, and a pinch of bone dust)\
-Duration: Instantaneous
+## Description
 
 Choose a pile of bones or a corpse of a Medium or Small Humanoid within range. The target becomes an Undead creature: a Skeleton if you chose bones or a Zombie if you chose a corpse (see “Monsters” for the stat blocks).
 
@@ -44,8 +36,6 @@ On each of your turns, you can take a Bonus Action to mentally command any creat
 The creature is under your control for 24 hours, after which it stops obeying any command you’ve given it. To maintain control of the creature for another 24 hours, you must cast this spell on the creature again before the current 24-hour period ends. This use of the spell reasserts your control over up to four creatures you have animated with this spell rather than animating a new creature.
 
 Using a Higher-Level Spell Slot. You animate or reassert control over two additional Undead creatures for each spell slot level above 3. Each of the creatures must come from a different corpse or pile of bones.
-
-Original layout: [[../../srd-5.2.1/pages/108|page 108]].
 
 
 

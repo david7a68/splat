@@ -1,11 +1,12 @@
 """Source and failure-boundary tests for the full catalogue pass."""
 import collections
 import json
+import re
 import unittest
 from pathlib import Path
 import yaml
 from convert_srd import load_note
-from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, CONTRACTS, spell_fields,
+from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, CONTRACTS, spell_definition,
                                     creature_fields, equipment_tables, progression_tables)
 
 
@@ -46,11 +47,30 @@ class DefinitionTests(unittest.TestCase):
         for path in spells:
             with self.subTest(path=path):
                 _,body=load_note(path)
-                spell=spell_fields(body)['splat_spell']
+                fields, _ = spell_definition(body)
+                spell=fields['splat_spell']
                 self.assertIn(spell['level'],range(10))
                 self.assertTrue(spell['components'])
+                note = (OUTPUT/'spells'/path.name).read_text()
+                self.assertEqual(note.count('\n## Description\n'), 1)
+                self.assertNotIn('## Source text', note)
+                facts, description = note.split('\n## Description\n')
+                description = description.split('\n## ', 1)[0].strip()
+                # Everything after the casting facts survives, including tables,
+                # page continuations, scaling and nested creature headings.
+                expected = body.split('\nDuration: ', 1)[1].split('\n', 1)[1]
+                expected = expected.split('\nOriginal layout: ', 1)[0]
+                expected = re.sub(r'^<!-- SRD page \d+ -->\n\n', '', expected, flags=re.M)
+                self.assertTrue(description)
+                self.assertEqual(description, expected.strip())
+                for label in ('Casting Time', 'Range', 'Components', 'Duration'):
+                    source_label = 'Components?' if label == 'Components' else label
+                    printed = re.search(rf'^{source_label}: (.+)$', body, re.M)
+                    value = printed[1].removesuffix('\\')
+                    self.assertIn(f'| {label} | {value} |', facts)
         _,body=load_note(SOURCE/'spell/searing_smite.md')
-        spell=spell_fields(body)['splat_spell']
+        fields, _ = spell_definition(body)
+        spell=fields['splat_spell']
         self.assertFalse(spell['concentration'])
         self.assertIn('immediately after hitting',spell['casting_time'])
         self.assertEqual(spell['duration'],'1 minute')
@@ -216,7 +236,7 @@ class MarkdownLayoutTests(unittest.TestCase):
             meta = yaml.safe_load(front)
             self.assertLessEqual(meta.keys(), IDENTITY)
             self.assertFalse(meta.keys() & REPORT_FIELDS)
-            self.assertIn('## Source text', body)
+            self.assertIn('## Description' if meta['splat_kind'] == 'spell' else '## Source text', body)
             self.assertNotIn('splat_clauses', body)
         registry = json.loads((OUTPUT/'contracts.json').read_text())
         self.assertEqual(registry['format'], 2)

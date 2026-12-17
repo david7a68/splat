@@ -224,6 +224,20 @@ fn list_fact(entry: &Entry) -> Option<String> {
     Some(book_case(rarity))
 }
 
+/// The casting facts repeat the reader's level and school, or just the list's
+/// level when a campaign spell has no school.
+pub fn spell_subtitle_fact(entry: &Entry) -> Option<String> {
+    if entry.kind != "spell" {
+        return None;
+    }
+    entry
+        .fields
+        .get("splat_spell")
+        .and_then(super::spell_kind)
+        .map(|(_, reader)| reader)
+        .or_else(|| list_fact(entry))
+}
+
 /// Class scope already owns the feature's class and required level.
 pub fn class_level(entry: &Entry) -> Option<String> {
     let scope = entry
@@ -241,6 +255,23 @@ pub fn class_level(entry: &Entry) -> Option<String> {
 pub struct ReadingSection<'a> {
     pub title: String,
     pub body: &'a str,
+}
+
+/// Bold the named parts of a printed rule, such as each effect of a spell.
+pub fn printed_prose(text: &str) -> String {
+    text.split("\n\n")
+        .map(crate::design::reader::run_in_markdown)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Preserve authored Markdown. Only the printed SRD needs reflow.
+pub fn spell_markdown(description: &str, builtin: bool) -> String {
+    if builtin {
+        printed_prose(&overview_markdown(description))
+    } else {
+        description.to_owned()
+    }
 }
 
 /// The embedded SRD preserves printed column wraps for provenance. Reflow only
@@ -763,7 +794,21 @@ mod reading_tests {
     use super::*;
     use crate::design;
 
-    /// The `## Source text` of every built-in note that the reader shows.
+    /// The printed prose of every built-in note that the reader shows.
+    fn printed_body(text: &str) -> Option<&str> {
+        if text
+            .lines()
+            .take_while(|line| !line.starts_with("# "))
+            .any(|line| line == "splat_kind: spell")
+        {
+            return Some(
+                splat::content::spell::description(text).expect("a spell has a description"),
+            );
+        }
+        let (_, body) = text.split_once("## Source text\n")?;
+        Some(body.split("\n## ").next().unwrap())
+    }
+
     fn corpus() -> Vec<(String, String)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
@@ -785,11 +830,9 @@ mod reading_tests {
             .into_iter()
             .filter_map(|path| {
                 let text = std::fs::read_to_string(&path).ok()?;
-                let start = text.find("## Source text\n")? + "## Source text\n".len();
-                let body = &text[start..];
-                let end = body.find("\n## ").unwrap_or(body.len());
+                let body = printed_body(&text)?;
                 let name = path.strip_prefix(crate::workspace()).ok()?;
-                Some((name.display().to_string(), body[..end].to_owned()))
+                Some((name.display().to_string(), body.to_owned()))
             })
             .collect();
         assert!(
@@ -946,9 +989,7 @@ mod reading_tests {
 
     fn real_note(path: &str) -> String {
         let text = std::fs::read_to_string(crate::workspace().join(path)).unwrap();
-        let start = text.find("## Source text\n").map_or(0, |at| at + 15);
-        let body = &text[start..];
-        body[..body.find("\n## ").unwrap_or(body.len())].to_owned()
+        printed_body(&text).unwrap_or(&text).to_owned()
     }
 
     #[test]

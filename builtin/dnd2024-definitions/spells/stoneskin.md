@@ -20,26 +20,18 @@ splat_sources:
 | School | Transmutation |
 | Classes | Druid, Ranger, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (diamond dust worth 100+ GP, which the spell consumes) |
 | Duration | Concentration, up to 1 hour |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 165 -->
-
-Level 4 Transmutation (Druid, Ranger, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (diamond dust worth 100+ GP, which the spell consumes)\
-Duration: Concentration, up to 1 hour
+## Description
 
 Until the spell ends, one willing creature you touch has Resistance to Bludgeoning, Piercing, and Slashing damage.
-
-Original layout: [[../../srd-5.2.1/pages/165|page 165]].
 
 
 
@@ -96,7 +88,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

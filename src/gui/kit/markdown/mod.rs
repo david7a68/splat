@@ -526,6 +526,12 @@ impl Markdown {
         self
     }
 
+    /// A link card shows the complete text. Keep focus and all actions on the original link.
+    pub(super) fn in_card(mut self) -> Self {
+        self.mode = Mode::Card;
+        self
+    }
+
     /// Compact field rows in `Stat` type: a `Field`/`Value` table becomes
     /// field rows, headings are `StatLabel`, and code is not set apart.
     pub fn fields(mut self) -> Self {
@@ -1464,7 +1470,7 @@ impl Markdown {
         let on_press_source = self.on_press_source.clone().filter(|_| prose);
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
-        let selectable = self.view.is_reader() && !matches!(mode, Mode::Row { .. });
+        let selectable = self.view.is_reader() && !matches!(mode, Mode::Row { .. } | Mode::Card);
         let track_source = selectable || on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
@@ -2129,7 +2135,7 @@ impl RenderOnce for Markdown {
             spacing: match mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } | Mode::Tile => px(0.0),
-                Mode::Reader | Mode::Compact => LINE_GAP,
+                Mode::Reader | Mode::Compact | Mode::Card => LINE_GAP,
             },
             prose_measure: if self.wide_tables { self.measure } else { None },
             heading_rules: self.heading_rules,
@@ -3876,6 +3882,7 @@ impl Draw {
         // The link as one, over all its boxes: its card's key.
         let link_id = part_id(&view, Part::Card(id));
         let card = to.clone().map(|to| {
+            let to = super::link_card::Subject::Link(to);
             let keyboard = super::link_card::keyboard_on(&focus, window);
             let drawn = super::link_card::prepare(&link_id, &to, keyboard, window, cx);
             (to, drawn)

@@ -38,9 +38,12 @@ Keeping the source prose alone no longer qualifies a note as specified.
 The converter reads [reviewed specifications](../scripts/srd_inputs/specifications/)
 stored as Markdown with YAML front matter.
 The converter merges these specifications with the original stat/header/table
-extraction to produce the built-in Markdown library. Full original prose remains
-with each definition for reading and comparison. The input documents cite the
-bundled official CC-BY SRD; no third-party mechanical database is shipped.
+extraction to produce the built-in Markdown library. Each spell stores its casting
+facts once in the `## Spell` table. `## Description` holds the complete rules text,
+including choices, tables, creature stat blocks, cantrip upgrades and higher-level
+effects. The spell's `splat_origin` points to the reference note with the printed
+header and page links. `splat_sources` gives the page numbers. The input documents
+cite the bundled official CC-BY SRD. Splat ships no third-party mechanical database.
 
 All 240 class progression rows retain their numeric columns and now have typed
 feature grants. Warlock Pact Magic remains distinct from ordinary spell slots.

@@ -36,9 +36,35 @@ pub(crate) struct Reading {
 struct Position {
     prose: RefCell<std::collections::HashMap<String, gpui::SharedString>>,
     anchors: RefCell<Vec<(&'static str, Pixels)>>,
-    expanded: RefCell<Option<String>>,
-    reveal: Cell<bool>,
+    spell: RefCell<SpellPanel>,
     requested: Cell<Option<(&'static str, Pixels)>>,
+}
+
+#[derive(Default)]
+enum SpellPanel {
+    #[default]
+    Closed,
+    Opening(String),
+    Open(String),
+    Closing(String),
+}
+
+impl SpellPanel {
+    /// Only the selected occurrence consumes the scroll request, once.
+    fn layout(&mut self, id: &str) -> (bool, bool) {
+        match self {
+            Self::Opening(key) if key == id => {
+                *self = Self::Open(std::mem::take(key));
+                (true, true)
+            }
+            Self::Closing(key) if key == id => {
+                *self = Self::Closed;
+                (false, true)
+            }
+            Self::Open(key) if key == id => (true, false),
+            _ => (false, false),
+        }
+    }
 }
 
 pub(crate) struct Change {
@@ -210,24 +236,16 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
 }
 
 fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> impl IntoElement + use<> {
-    let ctx = out.ctx.clone();
-    let entry = out.text.rolls.clone();
     let keyboard = out.keyboard(id);
-    let focus = keyboard.focus.clone();
-    let result = kit::roll_link::result(ctx.as_ref(), &focus);
-    let button = keyboard
-        .quiet(parts::child(&out.id, id.to_owned()), label)
-        .density(Density::Read)
-        .hint(rolls::hint(&link))
-        .on_click(move |_, window, _| {
-            if let Some(ctx) = &ctx {
-                kit::roll_link::pressed(ctx, &focus);
-                let m = window.modifiers();
-                rolls::ask_pressed(ctx, &entry, &link, m.shift, m.control || m.platform);
-                window.refresh();
-            }
-        });
-    div().relative().child(button).children(result)
+    let number = kit::RollNumber::new(
+        parts::child(&out.id, id.to_owned()),
+        label.to_owned(),
+        Type::Body,
+        link,
+        out.text.rolls.clone(),
+    )
+    .in_reader(&keyboard.focus, keyboard.ring, out.ctx.as_ref());
+    keyboard.on(number, label)
 }
 
 pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
@@ -431,7 +449,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &gpui::SharedString) -> bool {
                 .and_then(dice_text::ability);
             let facts = [
                 ability.map(str::to_owned),
-                caster.dc.map(|dc| format!("Save DC {dc}")),
+                caster.rolls.dc.map(|dc| format!("Save DC {dc}")),
             ]
             .into_iter()
             .flatten()
@@ -502,7 +520,7 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
             .child(kit::icon(view.icon, Type::Body, style.icon))
             .child(kit::text(style.title, c.text, name.clone()))
             .children(view.keys.map(kit::secondary_text))
-            .with_tooltip(view.tip.join("\n"))
+            .with_tooltip(format!("{}\n{}", chip.text, view.tip.join("\n")))
             .on_click(move |_, window, _| {
                 let keys = window.modifiers();
                 plain::ask_pressed_at(
@@ -561,6 +579,17 @@ fn action_text(
         prose.push_str(&chip.text[end..span.range.start]);
         let shown = &chip.text[span.range.clone()];
         end = span.range.end;
+        // A DC is a threshold, never a roll. The title already targets the
+        // main save. Give a different save its own explicit targeting link.
+        if matches!(span.link, RollLink::SaveDc { .. }) {
+            prose.push_str(shown);
+            if span.link != chip.link {
+                prose.push_str(" (");
+                prose.push_str(&span.link.markdown("Choose a target"));
+                prose.push(')');
+            }
+            continue;
+        }
         let adjusted = plain::adjusted(ctx, &span.link);
         let (link, words) = match adjusted {
             RollLink::D20 { bonus, .. } => (
@@ -591,30 +620,39 @@ fn action_text(
         .into()
 }
 
+#[test]
+fn combat_saves_distinguish_targets_from_independent_rolls() {
+    let ctx = crate::state_context::StateContext::new();
+    let text = |source: &str| {
+        let chips = plain::actions_of(source);
+        let chip = &chips[0].1;
+        action_text(&ctx, chip, rolls::link_label(&chip.link))
+    };
+    let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
+    assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
+    assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");
+    let claw = text(
+        "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.",
+    );
+    assert!(claw.contains("[+4]"), "{claw}");
+    assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
+}
+
 /// A spell is identified by its place in the printed list. The same spell
 /// can have two different allowances or cast levels in a single stat block.
 pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
     let state = out.combat.as_ref().unwrap().state.clone();
     let group = out.next_id("spell-line").to_string();
-    let mut title = kit::h_flex().gap(S).pt(XS).child(kit::text(
-        Type::Group,
-        colors().text,
-        line.label.clone(),
-    ));
-    if let Some(place) = line.tiles.first().and_then(|t| t.occurrence) {
-        title = title.children(counter(
-            out,
-            &format!("spells {}.{}", place.paragraph, place.line),
-        ));
-    }
-    if !line.label.is_empty() {
-        out.push(title);
-    }
+    let shared = line
+        .tiles
+        .first()
+        .and_then(|t| t.occurrence)
+        .and_then(|place| counter(out, &format!("spells {}.{}", place.paragraph, place.line)));
     let mut grid = kit::flex_row().w_full().flex_wrap();
     let mut open = None;
     for (i, spell) in line.tiles.iter().enumerate() {
         let id = format!("{group}-{i}-{}", spell.printed);
-        let expanded = state.expanded.borrow().as_ref() == Some(&id);
+        let (expanded, reveal) = state.spell.borrow_mut().layout(&id);
         let key = id.clone();
         let position = state.clone();
         let mut name = spell.name.clone();
@@ -624,12 +662,12 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
         {
             name.push_str(&format!(" L{level}"));
         }
+        let trigger = parts::child(&out.id, id.clone());
+        let close_focus = out.control_focus(&format!("{id}-close"));
         let label = kit::h_flex()
             .gap(XS)
             .min_h(Density::Read.control())
-            .id(parts::child(&out.id, id.clone()))
-            .role(gpui::Role::Button)
-            .aria_label(name.clone())
+            .id(trigger.clone())
             .aria_expanded(expanded)
             .rounded(theme::RADIUS_CONTROL)
             .cursor_pointer()
@@ -642,7 +680,7 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
                     } else {
                         colors().text
                     },
-                    name,
+                    name.clone(),
                 )
                 .border_b(theme::HAIRLINE_WIDTH)
                 .border_color(colors().accent),
@@ -654,13 +692,37 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
                     colors().participant.concentrating,
                 ))
             })
-            .with_tooltip(format!("{} · {}", spell.printed, spell.facts))
-            .on_click(move |_, window, _| {
-                position.expanded.replace((!expanded).then(|| key.clone()));
-                position.reveal.set(!expanded);
+            .on_click(move |_, window, cx| {
+                kit::link_card::followed(window, cx);
+                position.spell.replace(if expanded {
+                    SpellPanel::Closed
+                } else {
+                    if window.last_input_was_keyboard() {
+                        window.focus(&close_focus, cx);
+                    }
+                    SpellPanel::Opening(key.clone())
+                });
                 window.refresh();
             });
-        let label = kit::target(out.keyboard(&id).on(label, &spell.name), spell.name.clone());
+        let keys = out.keyboard(&id);
+        let label = kit::named_target(label, gpui::Role::Button, name.clone())
+            .when(name != spell.name, |label| {
+                kit::target(label, spell.name.clone())
+            });
+        // When expanded the same rules are already directly under the control.
+        let label = if expanded {
+            keys.on(label, &spell.name).into_any_element()
+        } else {
+            kit::action_tile::Tile::spell(
+                trigger,
+                label,
+                spell.name.clone(),
+                spell.display.clone(),
+                kit::spell::Preview::read(plain::spell_numbers(out.ctx.as_ref(), spell)),
+            )
+            .tracked(keys.focus.clone(), |element| keys.on(element, &spell.name))
+            .into_any_element()
+        };
         let mut choice = kit::h_flex()
             .items_center()
             .flex_wrap()
@@ -690,25 +752,46 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
                     }),
             );
         }
-        grid = grid.child(choice);
         if expanded {
-            open = Some((id, spell));
+            open = Some((id, spell, reveal));
+        } else if reveal {
+            choice = choice
+                .relative()
+                .child(kit::reveal::reveal(kit::reveal::Align::Least));
         }
+        grid = grid.child(choice);
     }
-    let reveal = open.is_some() && state.reveal.take();
+    // Keep a short group's use counters in view. A long list would push the
+    // rules out of a short window, so scroll straight to the opened panel.
+    let one_row = line.tiles.len() <= 2;
+    let show_row = one_row && open.as_ref().is_some_and(|(_, _, reveal)| *reveal);
+    let show_title = show_row && shared.is_some() && !line.label.is_empty();
+    if !line.label.is_empty() {
+        let title = kit::h_flex()
+            .gap(S)
+            .pt(XS)
+            .child(kit::text(Type::Group, colors().text, line.label.clone()))
+            .children(shared);
+        out.push(kit::reveal::revealed(
+            title,
+            show_title.then_some(kit::reveal::Align::Top),
+        ));
+    }
     out.push(kit::reveal::revealed(
         grid,
-        reveal.then_some(kit::reveal::Align::Top),
+        (show_row && !show_title).then_some(kit::reveal::Align::Top),
     ));
-    if let Some((id, spell)) = open {
-        expanded_spell(out, &id, spell);
+    if let Some((id, spell, reveal)) = open {
+        expanded_spell(out, &id, spell, reveal && !one_row);
     }
 }
 
-fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
+fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile, reveal: bool) {
+    let key = id.to_owned();
     let name = &spell.name;
     let state = out.combat.as_ref().unwrap().state.clone();
     let close = format!("{id}-close");
+    let opener = out.control_focus(id);
     let mut panel = kit::v_flex()
         .gap(XS)
         .p(S)
@@ -718,11 +801,7 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
         .child(
             kit::h_flex()
                 .justify_between()
-                .child(kit::text(
-                    Type::Heading,
-                    colors().text,
-                    spell.printed.clone(),
-                ))
+                .child(kit::text(Type::Heading, colors().text, spell.name.clone()))
                 .child(
                     out.keyboard(&close)
                         .quiet_named(
@@ -731,31 +810,71 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
                             &format!("Close {name}"),
                         )
                         .density(Density::Read)
-                        .on_click(move |_, window, _| {
-                            state.expanded.replace(None);
+                        .on_click(move |_, window, cx| {
+                            state.spell.replace(SpellPanel::Closing(key.clone()));
+                            window.focus(&opener, cx);
                             window.refresh();
                         }),
                 ),
-        )
-        .child(kit::secondary_text(spell.facts.clone()));
+        );
+    let actions = (spell.chip.is_some() || !spell.extra_dice.is_empty()).then(|| {
+        let mut controls = kit::v_flex()
+            .gap(XS)
+            .child(spell_rolls(out, id, spell, false));
+        if spell.hit_or_miss.is_some() {
+            controls = controls
+                .child(kit::text(Type::Group, colors().text, "Hit or miss"))
+                .child(spell_rolls(out, &format!("{id}-save"), spell, true));
+        }
+        controls.into_any_element()
+    });
+    panel = panel
+        .child(kit::spell::compact(
+            parts::child(&out.id, format!("{id}-description")),
+            &spell.display,
+            kit::spell::Mode::Combat(actions),
+        ))
+        .child(out.link(
+            format!("{id}-lookup"),
+            format!("Open {name} in Lookup"),
+            spell.open,
+        ));
+    out.push(kit::reveal::revealed(
+        panel,
+        reveal.then_some(kit::reveal::Align::Least),
+    ));
+}
+
+fn spell_rolls(out: &mut Out<'_>, id: &str, spell: &SpellTile, secondary: bool) -> gpui::Div {
+    let name = &spell.name;
+    let effect = if secondary {
+        spell.hit_or_miss.as_ref().map(|chip| &chip.link)
+    } else {
+        spell.chip.as_ref().map(|chip| &chip.link)
+    };
     let mut rolls = kit::h_flex().gap(XS).flex_wrap();
     let mut dice = Vec::new();
-    if let Some(chip) = &spell.chip
+    if let Some(effect) = effect
         && let Some(ctx) = out.ctx.clone()
     {
-        let adjusted = plain::adjusted(&ctx, &chip.link);
-        let label = match &adjusted {
-            RollLink::D20 { bonus, .. } => format!("{name} {}", crate::design::signed(*bonus)),
-            _ => chip.label.clone(),
-        };
-        let link = chip.link.clone();
-        let occurrence = chip.spell_occurrence;
+        let adjusted = plain::adjusted(&ctx, effect);
+        let link = effect.clone();
+        let occurrence = spell.occurrence;
         let entry = out.text.rolls.clone();
         let key = format!("{id}-arm");
 
+        let (action, label) = if secondary {
+            (
+                "Choose targets",
+                format!("Choose targets for {name} on hit or miss"),
+            )
+        } else {
+            ("Choose a target", format!("Choose a target for {name}"))
+        };
         rolls = kit::button::toolbar(
             out.keyboard(&key)
-                .quiet(parts::child(&out.id, key), &label)
+                .secondary_named(parts::child(&out.id, key), action, &label)
+                .icon(icons::ARMED)
                 .density(Density::Read)
                 .hint(rolls::hint(&adjusted))
                 .on_click(move |_, window, _| {
@@ -775,9 +894,16 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
         .flex_wrap();
         match &adjusted {
             RollLink::SaveDc {
-                ability, damage, ..
+                ability,
+                dc,
+                damage,
+                ..
             } => {
-                rolls = rolls.child(kit::secondary_text(format!("{ability} save")));
+                rolls = rolls.child(kit::text(
+                    Type::Strong,
+                    colors().text,
+                    format!("DC {dc} {ability}"),
+                ));
                 dice.extend(
                     damage
                         .iter()
@@ -800,42 +926,22 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
             _ => {}
         }
     }
-    if dice.is_empty()
-        && spell.base_level == spell.cast_level
-        && spell.base_level.is_some_and(|level| level > 0)
-    {
-        let base = spell
-            .text
-            .split("Using a Higher-Level Spell Slot.")
-            .next()
-            .unwrap_or_default();
-        for span in dice_text::find(base, name) {
-            if let RollLink::Dice {
-                dice: expression, ..
-            } = &span.link
-            {
-                dice.push((expression.clone(), span.link));
-            }
-        }
+    if !secondary && dice.is_empty() {
+        dice.extend(spell.extra_dice.iter().cloned());
     }
     for (at, (expression, link)) in dice.into_iter().enumerate() {
-        rolls = rolls.child(roll(out, &format!("{id}-roll-{at}"), &expression, link));
+        let kind = match &link {
+            RollLink::Damage { parts, .. } => parts
+                .first()
+                .and_then(|part| part.kind.as_ref())
+                .map(|kind| kind.to_lowercase()),
+            _ => None,
+        };
+        rolls = rolls.child(
+            kit::h_flex()
+                .child(roll(out, &format!("{id}-roll-{at}"), &expression, link))
+                .children(kind.map(|kind| kit::text(Type::Body, colors().text, kind))),
+        );
     }
-    panel = panel.child(rolls);
-    if spell.cast_level != spell.base_level
-        && let Some(level) = spell.base_level
-    {
-        panel = panel.child(kit::secondary_text(format!(
-            "Printed rules · Level {level}"
-        )));
-    }
-    panel = panel
-        .child(kit::body_text(spell.text.clone()))
-        .child(kit::secondary_text(spell.details.clone()))
-        .child(out.link(
-            format!("{id}-lookup"),
-            format!("Open {name} in Lookup"),
-            spell.open,
-        ));
-    out.push(panel);
+    rolls
 }

@@ -162,7 +162,6 @@ impl RenderOnce for Link {
             .rounded(RADIUS_CONTROL)
             .ty(self.ty)
             .text_color(c.accent)
-            .underline()
             .cursor_pointer()
             .hover(|s| s.text_color(c.focus))
             .role(gpui::Role::Link)
@@ -171,10 +170,11 @@ impl RenderOnce for Link {
         let mut ring = None;
         let mut card = None;
         let beside = self.opens.clone();
+        let subject = self.opens.take().map(super::link_card::Subject::Link);
         link = match self.keyboard {
             Some((focus, reveal, named)) => {
                 ring = named;
-                if let Some(subject) = self.opens.take() {
+                if let Some(subject) = subject {
                     let keyboard = super::link_card::keyboard_on(&focus, window);
                     let drawn = super::link_card::prepare(&self.id, &subject, keyboard, window, cx);
                     card = Some((subject, drawn));
@@ -182,7 +182,7 @@ impl RenderOnce for Link {
                 super::focus::tab_stop(link, &focus, super::focus::Ring::Border, window, cx)
                     .children(reveal)
             }
-            None => match self.opens.take() {
+            None => match subject {
                 // A card needs to know when the link has the keyboard: the link keeps its handle.
                 Some(subject) => {
                     let focus = window
@@ -201,25 +201,21 @@ impl RenderOnce for Link {
                 }
             },
         };
+        // The card is another child of the link. Only the label inherits the underline
+        // and the choice of how to wrap the words.
+        let label = div()
+            .underline()
+            .child(super::markdown::select::label(self.words.clone()));
         link = match self.fit {
             // GPUI measures a text's smallest width as its whole line, so in a row a wrapped
             // link's words would never give way: the link and its words may shrink to the room
             // left beside the row's other parts, and the words wrap there.
-            Fit::Wrap => link.min_w_0().flex_shrink_1().child(
-                div()
-                    .min_w_0()
-                    .child(super::markdown::select::label(self.words.clone())),
-            ),
-            Fit::Cut => link.min_w_0().flex_shrink_1().child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(super::markdown::select::label(self.words.clone())),
-            ),
-            Fit::Whole => link
-                .flex_none()
-                .whitespace_nowrap()
-                .child(super::markdown::select::label(self.words.clone())),
+            Fit::Wrap => link.min_w_0().flex_shrink_1().child(label.min_w_0()),
+            Fit::Cut => link
+                .min_w_0()
+                .flex_shrink_1()
+                .child(label.min_w_0().truncate()),
+            Fit::Whole => link.flex_none().child(label.whitespace_nowrap()),
         };
         let mut link = {
             let shown = link;

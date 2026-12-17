@@ -20,28 +20,20 @@ splat_sources:
 | School | Evocation |
 | Classes | Paladin |
 | Casting Time | Bonus Action, which you take immediately after hitting a target with a Melee weapon or an Unarmed Strike |
-| Range |  |
+| Range | Self |
 | Components | V |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 125 -->
-
-Level 1 Evocation (Paladin)\
-Casting Time: Bonus Action, which you take immediately after hitting a target with a Melee weapon or an Unarmed Strike\
-Range: Self\
-Component: V\
-Duration: Instantaneous
+## Description
 
 The target takes an extra 2d8 Radiant damage from the attack. The damage increases by 1d8 if the target is a Fiend or an Undead.
 
 Using a Higher-Level Spell Slot. The damage increases by 1d8 for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/125|page 125]].
 
 
 
@@ -107,12 +99,3 @@ type_bonus:
 | ` per_slot_above ` | ` 1 ` |
 | ` damage_dice ` | ` 1 ` |
 | ` sides ` | ` 8 ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

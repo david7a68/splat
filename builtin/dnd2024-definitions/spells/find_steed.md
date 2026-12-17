@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 130 -->
-
-Level 2 Conjuration (Paladin)\
-Casting Time: Action\
-Range: 30 feet\
-Component: V, S\
-Duration: Instantaneous
+## Description
 
 You summon an otherworldly being that appears as a loyal steed in an unoccupied space of your choice within range. This creature uses the Otherworldly Steed stat block. If you already have a steed from this spell, the steed is replaced by the new one.
 
@@ -46,8 +38,6 @@ Combat. The steed is an ally to you and your allies. In combat, it shares your I
 Disappearance of the Steed. The steed disappears if it drops to 0 Hit Points or if you die. When it disappears, it leaves behind anything it was wearing or carrying. If you cast this spell again, you decide whether you summon the steed that disappeared or a different one.
 
 Using a Higher-Level Spell Slot. Use the spell slot’s level for the spell’s level in the stat block.
-
-<!-- SRD page 131 -->
 
 ### Otherworldly Steed
 
@@ -77,8 +67,6 @@ Fell Glare (Fiend Only; Recharges after a Long Rest). Wisdom Saving Throw: DC eq
 Fey Step (Fey Only; Recharges after a Long Rest). The steed teleports, along with its rider, to an unoccupied space of your choice up to 60 feet away from itself.
 
 Healing Touch (Celestial Only; Recharges after a Long Rest). One creature within 5 feet of the steed regains a number of Hit Points equal to 2d8 plus the spell’s level.
-
-Original layout: [[../../srd-5.2.1/pages/130|page 130]], [[../../srd-5.2.1/pages/131|page 131]].
 
 
 

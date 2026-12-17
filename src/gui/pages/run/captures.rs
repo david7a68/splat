@@ -3421,10 +3421,41 @@ fn a_prep_link_comes_into_view_on_tab() {
     panic!("Tab never reached the Prep link");
 }
 
+/// The Spells tab uses the linked character’s own description, even without a Library match.
+#[test]
+fn linked_spell_layout() {
+    use crate::gui::pages::party::tests::{add_cantrip, cantrip_layout};
+    let views = crate::gui::harness::layout(
+        "run-sheet-spell",
+        Seed::Campaign,
+        |shell| {
+            open_saved(shell, RUN);
+            select(shell, PLAYER);
+            on_run(shell, |run| {
+                let sheet = run.sheet.as_mut().expect("the selected player’s sheet");
+                add_cantrip(std::sync::Arc::make_mut(sheet));
+            });
+            let log = shell.read_run(Run::log_len);
+            shell.click_through(&["id:run-sheet-pages-Spells", "Ash Veil"]);
+            assert_eq!(shell.read_run(Run::log_len), log, "reading does not roll");
+        },
+        cantrip_layout,
+    );
+    assert!(
+        views.narrow.height > views.desktop.height,
+        "the wider side panel needs fewer lines for the cantrips: {views:?}"
+    );
+    assert!(
+        !views.minimum.fireball && views.narrow.fireball,
+        "{views:?}"
+    );
+}
+
 /// Use the real add-to-fight and spell resolution paths, including two copies
 /// of one definition. A direct roll never spends a use or applies damage.
 #[test]
 fn live_spellbook() {
+    let mut visible_effects = Vec::new();
     for (w, h) in [
         (960, 640),
         (960, 1080),
@@ -3438,21 +3469,21 @@ fn live_spellbook() {
         let capture = |shell: &mut Shell, step: &str| {
             shell.capture(&format!("run-spells__{step}__{w}x{h}"));
         };
+        let add = |run: &mut Run, file: &str| {
+            let path = format!("definitions/creatures/{file}.md");
+            let source = splat::content::definitions::source_file(&path).unwrap();
+            let entry = splat::content::Entry::parse(&path, source).unwrap();
+            let at = run.state().participants.len();
+            run.add_entry_to_fight(std::sync::Arc::new(entry), None)
+                .unwrap();
+            at
+        };
         let (mage, twin, lich, dragon) = on_run(&mut shell, |run| {
-            let mut add = |file: &str| {
-                let path = format!("definitions/creatures/{file}.md");
-                let source = splat::content::definitions::source_file(&path).unwrap();
-                let entry = splat::content::Entry::parse(&path, source).unwrap();
-                let at = run.state().participants.len();
-                run.add_entry_to_fight(std::sync::Arc::new(entry), None)
-                    .unwrap();
-                at
-            };
             let rows = (
-                add("archmage"),
-                add("archmage"),
-                add("lich"),
-                add("adult_red_dragon"),
+                add(run, "archmage"),
+                add(run, "archmage"),
+                add(run, "lich"),
+                add(run, "adult_red_dragon"),
             );
             run.select(rows.0);
             rows
@@ -3495,14 +3526,109 @@ fn live_spellbook() {
         shell.click("Close Prep");
         shell.click("Spells");
         capture(&mut shell, "05-spells");
+        if w == 1200 {
+            let tile = shell.expect_unclipped(Query::under("run-reader", "Prestidigitation"));
+            crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
+            shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+            shell.expect_unclipped("Link card");
+            assert!(shell.shows_text("Components: V, S"));
+        }
+        shell.click(Query::under("run-reader", "Prestidigitation"));
+        shell.expect_no_target("Link card", "the expanded action takes over");
+        capture(&mut shell, "05-prestidigitation");
+        let effects = [
+            "Sensory Effect.",
+            "Fire Play.",
+            "Clean or Soil.",
+            "Minor Sensation.",
+            "Magic Mark.",
+            "Minor Creation.",
+        ];
+        let shown = effects
+            .iter()
+            .filter(|name| {
+                shell
+                    .text_bounds(|s| s.starts_with(**name))
+                    .is_some_and(|bounds| {
+                        bounds.size.height >= crate::gui::theme::Type::Body.line_px()
+                    })
+            })
+            .count();
+        assert!(
+            shown >= if w >= 1200 { 2 } else { 1 },
+            "{w}×{h} opens on {shown} effects"
+        );
+        visible_effects.push(shown);
+        if w >= 1200 {
+            assert!(
+                shell.shows_text("Components: V, S"),
+                "the spell shows its casting facts"
+            );
+        }
+        let close = shell.expect_unclipped("Close Prestidigitation");
+        let roster_offset = shell.read(|root| root.pages.run.roster_scroll.offset());
+        let lookup = shell.scroll_into_view("Open Prestidigitation in Lookup");
+        assert!(
+            shell.has_text(|s| s.starts_with("Minor Creation.") && s.contains("no monetary worth"))
+        );
+        // Scroll back over the visible end of the spell, even when its start is above the window.
+        let now = shell.expect_bounds("Close Prestidigitation", "the open spell");
+        let by = close.top() - now.top();
+        if by > px(0.0) {
+            let factor = shell.read(|root| root.app.touchpad_speed.factor());
+            shell.scroll(
+                lookup,
+                gpui::ScrollDelta::Pixels(point(px(0.0), by / factor)),
+                gpui::Modifiers::default(),
+            );
+        }
+        shell.expect_unclipped("Close Prestidigitation");
+        assert_eq!(
+            shell.read(|root| root.pages.run.roster_scroll.offset()),
+            roster_offset
+        );
+        shell.click("Close Prestidigitation");
+        shell.expect_no_target("Close Prestidigitation", "the spell closed");
+        shell.expect_unclipped(Query::under("run-reader", "Prestidigitation"));
+        if w == 1200 {
+            // Closing returns focus to the trigger. Keyboard activation moves into the panel.
+            shell.press("enter");
+            shell.expect_unclipped(&format!("{}Close Prestidigitation", kit::markdown::FOCUSED));
+            shell.press("enter");
+            shell.expect_unclipped(&format!("{}Prestidigitation", kit::markdown::FOCUSED));
+            shell.expect_no_target("Close Prestidigitation", "Enter closed the panel");
+        }
+        shell.click("Spells");
         let fly = shell.expect_bounds("Fly", "the concentration spell");
         let cast = shell.expect_bounds("Cast Fly", "the Cast for that spell");
         assert!(
             (cast.top() - fly.top()).abs() <= crate::gui::theme::Density::Read.control(),
             "Cast stays in the same spell’s cell: {cast:?} and {fly:?}"
         );
+        if w == 1200 {
+            let tile = shell.expect_unclipped(Query::under("run-reader", "Lightning Bolt"));
+            crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
+            shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+            let card = shell.expect_unclipped("Link card");
+            let summary = shell
+                .text_bounds(|s| s.contains("12d6") && s.contains("DC 17"))
+                .expect("the current cast");
+            assert!(card.contains(&summary.center()));
+            assert!(shell.shows_text("Read spell"));
+            assert!(shell.shows_text("Printed rules · Level 3"));
+            capture(&mut shell, "05-bolt-card");
+        }
         shell.click(Query::under("run-reader", "Lightning Bolt"));
         capture(&mut shell, "06-lightning");
+        let dice = shell.expect_unclipped("12d6");
+        let time = shell
+            .text_bounds(|s| s == "Casting time: Action")
+            .expect("the casting time");
+        assert!(
+            dice.bottom() <= time.top(),
+            "the cast comes before the reference facts"
+        );
+        shell.expect_unclipped("Choose a target for Lightning Bolt");
         let left = |shell: &mut Shell, row: usize, name: &str| {
             shell.read_run(|run| {
                 run.state().participants[row]
@@ -3595,6 +3721,17 @@ fn live_spellbook() {
         shell.click(Query::under("run-reader", "Lightning Bolt"));
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
+        shell.scroll_into_view("Choose a target for Lightning Bolt");
+        shell.click("Choose a target for Lightning Bolt");
+        let armed = shell.read_run(|run| {
+            run.armed_view()
+                .expect("the lich targets a spell")
+                .link
+                .clone()
+        });
+        assert!(crate::rolls::tile_detail(&armed).contains("10d6"));
+        shell.press("escape");
+        assert!(shell.read_run(|run| run.armed_view().is_none()));
         shell.click("Legendary");
         shell.expect_unclipped("Active section: Legendary");
         let spend = shell.expect_unclipped("Spend Legendary actions · 3 of 3 left");
@@ -3627,9 +3764,98 @@ fn live_spellbook() {
             "a legendary action reuses its listed spell"
         );
         capture(&mut shell, "11-dragon-legendary");
+        shell.click("Spells");
+        assert_eq!(
+            kit::probe::find_all("Fireball").len(),
+            1,
+            "the explicit spell wins over a campaign namesake"
+        );
+        shell.click(Query::under("run-reader", "Fireball").role(gpui::Role::Button));
+        shell.expect_unclipped("Spend Fireball · 1 of 1 left");
+        shell.expect_unclipped("Choose a target for Fireball");
+        capture(&mut shell, "11-fireball");
+        if w == 1200 {
+            // The claw’s secondary save can be targeted without rolling the attack.
+            let ghoul = on_run(&mut shell, |run| {
+                let row = add(run, "ghoul");
+                run.select(row);
+                row
+            });
+            let log = shell.read_run(Run::log_len);
+            let save = shell.target_starting(Query::link("Choose a target"));
+            shell.click(Query::link(&save));
+            assert!(shell.read_run(|run| {
+                run.armed().is_some_and(|armed| {
+                    armed.actor == ghoul
+                        && crate::rolls::tile_detail(&armed.link) == "DC 10 Constitution"
+                })
+            }));
+            assert_eq!(shell.read_run(Run::log_len), log);
+            shell.press("escape");
+        }
+        let silver = on_run(&mut shell, |run| {
+            let row = add(run, "ancient_silver_dragon");
+            run.select(row);
+            row
+        });
+        shell.click("Spells");
+        let knife = shell.scroll_into_view(Query::under("run-reader", "Ice Knife"));
+        if w == 1200 {
+            crate::gui::pages::reader::tests::rest_pointer(&mut shell, knife);
+            shell.wait(kit::link_card::WAIT + std::time::Duration::from_millis(50));
+            shell.expect_unclipped("Link card");
+            assert!(shell.has_text(|s| s.contains("+15 · 1d10 piercing")));
+            assert!(shell.has_text(|s| s.contains("Hit or miss · DC 23 Dexterity · 3d6 cold")));
+            assert!(shell.shows_text("Components: S"));
+            capture(&mut shell, "12-knife-card");
+        }
+        shell.click(Query::under("run-reader", "Ice Knife"));
+        let attack = "Choose a target for Ice Knife";
+        let save = "Choose targets for Ice Knife on hit or miss";
+        for name in [attack, "1d10", save, "3d6"] {
+            shell.expect_unclipped(name);
+        }
+        capture(&mut shell, "12-ice-knife");
+        if w == 1200 {
+            let mut cast = None;
+            for (action, expected) in [
+                (attack, "+15 · 1d10 piercing"),
+                (save, "DC 23 Dexterity · 3d6 cold"),
+            ] {
+                let log = shell.read_run(Run::log_len);
+                shell.click(action);
+                let occurrence = shell.read_run(|run| {
+                    let armed = run.armed().expect("the selected effect");
+                    assert_eq!(armed.actor, silver);
+                    assert_eq!(crate::rolls::tile_detail(&armed.link), expected);
+                    run.armed_view().unwrap().occurrence.unwrap()
+                });
+                assert_eq!(*cast.get_or_insert(occurrence), occurrence);
+                assert_eq!(shell.read_run(Run::log_len), log);
+                if action == save {
+                    assert!(
+                        shell.read_run(|run| run.amount().is_empty() && run.targets().is_empty())
+                    );
+                }
+                shell.click(TARGET);
+                assert!(shell.read_run(Run::log_len) > log);
+            }
+            shell.click("Roll damage");
+            assert!(shell.read_run(|run| run.armed().unwrap().damage.is_some()));
+            shell.press("escape");
+        }
         open_saved(&mut shell, RUN);
         assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
         assert_eq!(left(&mut shell, twin, "Lightning Bolt"), 2);
         assert_eq!(left(&mut shell, dragon, "Legendary Resistance"), 2);
     }
+    assert!(
+        visible_effects[0] < visible_effects[3],
+        "{visible_effects:?}"
+    );
+    assert!(
+        visible_effects[2] < visible_effects[3],
+        "{visible_effects:?}"
+    );
+    assert_eq!(visible_effects[4..], [6, 6]);
 }

@@ -2,17 +2,14 @@
 use super::EntitySnapshot;
 use super::campaign_package::{self, Destinations};
 use super::disk;
+pub(super) use crate::content::generated::{PERSONAL_NOTES, parts, stamped};
 use crate::content::{Entry, Reference, file_id};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
     fmt, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-const MARKER: &str = "\n<!-- splat-generated-sha256:";
-pub(super) const PERSONAL_NOTES: &str =
-    "\n## Personal notes\n\nThis section is kept when the sheet refreshes.\n";
 /// A file that changes during a save sends the save back to read it again. Another Splat writer
 /// is the usual cause, and it finishes in moments.
 const ATTEMPTS: usize = 8;
@@ -671,29 +668,6 @@ fn retire_plan(
 fn conflict(path: &Path) -> CampaignCopyError {
     CampaignCopyError::Conflict(path.to_path_buf())
 }
-/// A note's generated words and personal notes, and whether its checksum holds. A note with no
-/// readable checksum is all generated words, with the first personal notes.
-pub(super) struct Parts<'a> {
-    pub generated: &'a str,
-    pub notes: &'a str,
-    pub intact: bool,
-}
-pub(super) fn parts(text: &str) -> Parts<'_> {
-    if let Some((generated, tail)) = text.rsplit_once(MARKER)
-        && let Some((hash, notes)) = tail.split_once(" -->\n")
-    {
-        return Parts {
-            generated,
-            notes,
-            intact: hash == checksum(generated),
-        };
-    }
-    Parts {
-        generated: text,
-        notes: PERSONAL_NOTES,
-        intact: false,
-    }
-}
 /// Whether two copies hold the same sheet and notes, whenever each was read.
 fn same_but_read_time(previous: &str, next: &str) -> bool {
     let facts = |text: &'_ str| {
@@ -710,12 +684,6 @@ fn same_but_read_time(previous: &str, next: &str) -> bool {
         (copy.intact, lines, copy.notes.to_owned())
     };
     previous == next || facts(previous) == facts(next)
-}
-fn checksum(generated: &str) -> String {
-    format!("{:x}", Sha256::digest(generated.as_bytes()))
-}
-pub(super) fn stamped(generated: &str, notes: &str) -> String {
-    format!("{generated}{MARKER}{} -->\n{notes}", checksum(generated))
 }
 /// Puts `after` at `path` only while the file holds `expected`, through the one conditional
 /// write (`disk::write`). `Ok(false)`: the file changed since it was read, and the save reads it
@@ -814,6 +782,8 @@ mod tests {
     )]
     use super::super::content::reference_id;
     use super::*;
+    use crate::content::generated::{MARKER, checksum};
+    use sha2::{Digest, Sha256};
     fn old_copy(
         record: &EntitySnapshot,
         campaign: &Path,

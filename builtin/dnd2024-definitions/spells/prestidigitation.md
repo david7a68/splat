@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 154 -->
-
-Transmutation Cantrip (Bard, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: 10 feet\
-Components: V, S\
-Duration: Up to 1 hour
+## Description
 
 You create a magical effect within range. Choose the effect from the options below. If you cast this spell multiple times, you can have up to three of its non-instantaneous effects active at a time.
 
@@ -50,8 +42,6 @@ Minor Sensation. You chill, warm, or flavor up to 1 cubic foot of nonliving mate
 Magic Mark. You make a color, a small mark, or a symbol appear on an object or a surface for 1 hour.
 
 Minor Creation. You create a nonmagical trinket or an illusory image that can fit in your hand. It lasts until the end of your next turn. A trinket can deal no damage and has no monetary worth.
-
-Original layout: [[../../srd-5.2.1/pages/154|page 154]].
 
 
 

@@ -20,26 +20,18 @@ splat_sources:
 | School | Illusion |
 | Classes | Bard, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 137 -->
-
-Level 4 Illusion (Bard, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Concentration, up to 1 minute
+## Description
 
 A creature you touch has the Invisible condition until the spell ends.
-
-Original layout: [[../../srd-5.2.1/pages/137|page 137]].
 
 
 
@@ -75,12 +67,3 @@ Original layout: [[../../srd-5.2.1/pages/137|page 137]].
 | --- | --- |
 | ` name ` | ` invisible ` |
 | ` duration ` | ` spell ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-
