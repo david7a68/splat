@@ -963,6 +963,17 @@ fn older_campaign_drafts_keep_their_neighbours_without_an_open_campaign() {
         Some("Salt Road\nSea cliffs"),
         "the restored import can still be reviewed after a restart"
     );
+    shell.click_through(&[
+        "Close",
+        "id:rail-saved-drafts-trigger",
+        "Review Import #42",
+        "Copy draft",
+    ]);
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("\nPrivate path"),
+        "the other import keeps its empty name and original folder"
+    );
 }
 
 #[test]

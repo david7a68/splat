@@ -193,7 +193,7 @@ impl Stored {
         Ok(bytes.get_or_init(|| encoded))
     }
 
-    fn restore<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
+    fn restore<'a, T: Deserialize<'a>>(&'a self) -> serde_json::Result<T> {
         match self {
             Self::Ready(value) => T::deserialize(value),
             Self::Deferred { .. } => serde_json::from_str(self.raw()?.get()),
@@ -473,9 +473,10 @@ impl Drafts {
     pub fn multiple_owners(&self, key: &str) -> bool {
         self.entries
             .get(key)
-            .is_some_and(|entry| match &entry.value {
-                Value::Array(rows) => rows.len() > 1,
-                Value::Object(rows) => rows.len() > 1,
+            .is_some_and(|entry| match &*entry.value {
+                Stored::Ready(Value::Array(rows)) => rows.len() > 1,
+                Stored::Ready(Value::Object(rows)) => rows.len() > 1,
+                // Deferred package choices belong to one form.
                 _ => false,
             })
     }
@@ -539,7 +540,7 @@ impl Drafts {
         if !self.is_pending(&key.0) {
             return None;
         }
-        T::deserialize(&self.entries.get(key.0.as_ref())?.value).ok()
+        self.entries.get(key.0.as_ref())?.value.restore().ok()
     }
 
     /// Undo puts the exact edit back in the waiting list. Never displace an
@@ -552,7 +553,7 @@ impl Drafts {
         self.entries.insert(
             Kind::source(slot).0.into_owned(),
             Entry {
-                value,
+                value: Arc::new(Stored::Ready(value)),
                 state: State::Pending,
                 revision: Arc::default(),
             },
