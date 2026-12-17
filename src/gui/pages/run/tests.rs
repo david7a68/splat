@@ -2814,6 +2814,11 @@ fn run_correct_sync_editor() {
         crate::gui::pages::party::tests::add_cantrip(std::sync::Arc::make_mut(sheet));
     });
     shell.click("id:run-sheet-pages-Spells");
+    shell.click_through(&["Filter spells", "Concentration"]);
+    shell.type_in("Filter this page", "ash");
+    shell.expect_unclipped("Ash Veil");
+    shell.expect_no_target("Fire Bolt", "Run applies both spell filters");
+    shell.click_through(&["Clear sheet filter", "Clear sheet filter"]);
     crate::gui::pages::party::tests::read_cantrip(&mut shell);
     shell.capture("party-from-run__04-cantrip__1200x1600");
     shell.click("Fire Bolt");

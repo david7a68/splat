@@ -1,7 +1,8 @@
 //! The party at a glance, below the Session page while a session is played. Each member is a portrait, a first name, HP with its
 //! bar and a few numbers; a press opens the sheet. When the line is short of room, the optional
-//! numbers go first, then the portraits, then the names shorten to an initial; no item is cut,
+//! numbers go first, then the portraits, then the names shorten to distinct prefixes; no item is cut,
 //! and `N more` names the rest.
+use crate::design::memo::{Memo, Revision};
 use crate::gui::kit::{self, IconButton, WithTooltip as _};
 use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, theme};
@@ -13,19 +14,8 @@ use splat_party::party_bar::{self, Glance, Measured, Names, Step, known};
 
 const PORTRAIT: Pixels = px(24.0);
 
-/// A first name, or its initial (`B.`) when even first names do not fit.
-fn name_words(glance: &Glance, initial: bool) -> String {
-    if initial {
-        glance.short_name.clone()
-    } else {
-        glance
-            .name
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    }
-}
+pub(super) type Glances =
+    Memo<(Revision, Revision, Revision, Revision), std::sync::Arc<Vec<Glance>>>;
 
 /// The maximum's slot in the HP readout: three digits at least, or the `/max` words when they are
 /// wider.
@@ -57,12 +47,12 @@ fn stat_words(label: &str, value: Option<i64>) -> String {
 /// One member's parts, measured in the bar's type (`party_bar::Item::measure`).
 pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
     let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
-    let first = glance.name.split_whitespace().next().unwrap_or_default();
+    let first = glance.first_name.as_str();
     let state = kit::hp::word(glance.hp, glance.max_hp);
     let icon = |glyph: &str| f32::from(kit::measure::icon_width(window, Type::Small, glyph));
     Measured {
         first: (!first.is_empty()).then(|| small(first)),
-        initial: (!first.is_empty()).then(|| small(&name_words(glance, true))),
+        initial: (!first.is_empty()).then(|| small(&glance.short_name)),
         hp: f32::from(hp_width(window, glance)),
         temp: (glance.temp > 0)
             .then(|| icon(icons::TEMP_HP) + f32::from(XS) + small(&format!("+{}", glance.temp))),
@@ -85,12 +75,14 @@ pub(super) fn render(
 ) -> AnyElement {
     let c = colors();
     let app = &root.app;
-    let run = app
-        .encounters
-        .run()
-        .map(crate::encounter_run::Run::party_now)
-        .unwrap_or_default();
-    let glances = app.party.glances(&run);
+    let state = &mut root.pages.party;
+    state.fight.set(super::open_fight(app));
+    let (sheets, tonight, by_hand) = app.party.glance_revisions();
+    let key = (sheets, tonight, by_hand, state.fight.revision());
+    let glances = state
+        .bar
+        .get_or(key, || app.party.glances(&state.fight).into())
+        .clone();
     let source = app.party.glance_source(&glances);
     // While a fight is open, the bar holds its level until the fight ends.
     let fight = app
@@ -160,7 +152,7 @@ pub(super) fn render(
             glance,
             step,
             px(*width),
-            &source.word,
+            &app.party,
             hovered,
             window,
             cx,
@@ -284,14 +276,30 @@ pub(crate) struct Parts {
 }
 
 /// One member's parts as `step` draws them.
-pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) -> Parts {
+pub(crate) fn parts(
+    glance: &Glance,
+    step: Step,
+    party: &splat_party::party::Party,
+    window: &Window,
+) -> Parts {
     let c = colors();
-    let name = name_words(glance, step.names == Names::Initial);
+    let name = match step.names {
+        Names::Initial => glance.short_name.clone(),
+        Names::First => glance.first_name.clone(),
+    };
     let mut facts = glance.facts();
     if glance.by_hand {
         facts.push("Made by hand".to_owned());
-    } else if !source.eq_ignore_ascii_case(glance.hp_from.words()) {
-        facts.push(source.to_owned());
+    } else {
+        let age = splat_party_page::most_recent_sheet(party, &glance.id).map_or_else(
+            || "No successful read yet".to_owned(),
+            |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
+        );
+        if party.sheet_read_failed(&glance.id) {
+            facts.push(format!("Read failed · {age}"));
+        } else {
+            facts.push(age);
+        }
     }
     let label = format!("{} · {}", glance.name, facts.join(" · "));
     let hover = format!("{}\n{}", glance.name, facts.join("\n"));
@@ -427,13 +435,13 @@ fn item(
     glance: &Glance,
     step: Step,
     width: Pixels,
-    source: &str,
+    party: &splat_party::party::Party,
     hovered: Option<&ElementId>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let parts = parts(glance, step, source, window);
+    let parts = parts(glance, step, party, window);
     let (label, hover) = (parts.label.clone(), parts.hover.clone());
     let id = ElementId::Name(format!("party-bar-{}", glance.id).into());
     let row = div()

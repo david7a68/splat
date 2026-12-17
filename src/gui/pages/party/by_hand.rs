@@ -92,7 +92,15 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 .flex_1()
                 .min_w_0()
                 .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
-                .child(kit::secondary_text(kind)),
+                .child(kit::secondary_text(kind))
+                .children(
+                    draft
+                        .of
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|(id, ..)| super::conditions(root, *id, None))
+                        .map(kit::secondary_text),
+                ),
         )
         .when_some(draft.of.as_ref().map(|(id, ..)| *id), |line, id| {
             line.child(

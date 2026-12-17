@@ -220,6 +220,7 @@ fn list_and_sheet() {
                 .clone()
             });
             shell.expect_unclipped("Attacks 2");
+            assert!(shell.shows_text("1 under Spellcasting"));
             assert_eq!(
                 crate::gui::kit::probe::find_all("Fire Bolt").len(),
                 1,
@@ -830,6 +831,11 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     });
     shell.click_through(&["Filter spells", "Ritual"]);
     shell.expect_unclipped("Light · Ritual");
+    shell.type_in("Filter this page", "missile");
+    shell.expect_no_target("Magic Missile", "the name must also satisfy Ritual");
+    shell.click_through(&["Filter spells", "Prepared"]);
+    shell.expect_unclipped("Magic Missile");
+    shell.click_through(&["Filter spells", "Ritual", "Clear sheet filter"]);
     shell.expect_no_target(
         "Spiritual Weapon",
         "a mention in the spell name is not a tag",
@@ -1264,6 +1270,12 @@ fn a_party_made_by_hand() {
         }
         shell.capture(&format!("party__14-character-saved__{w}x{h}"));
         if w == 1200. {
+            shell.click("Connect D&D Beyond");
+            shell.press("alt-left");
+            shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
+            shell.click("Open Link and folder");
+            shell.press("alt-left");
+            shell.expect_unclipped("Delete Ana Brightwater");
             shell.update_app(|app| {
                 let member = app.party.by_hand.members()[0].id;
                 let mut tonight = splat_party::party::Tonight::new(0, false);
@@ -1988,7 +2000,7 @@ fn party_sync_editor() {
         read_sheet(&mut shell);
         shell.expect_unclipped("Read now");
         assert!(shell.shows_text("Matched at last read"));
-        assert!(shell.shows_text("Connected · Combat sync on"));
+        assert!(shell.shows_text("Connected · Combat sync on · Last read 3 h ago"));
         assert!(
             shell.has_text(|text| text.starts_with("Last read ") && text.ends_with("Can edit"))
         );
@@ -2013,6 +2025,10 @@ fn party_sync_editor() {
             controls(&mut shell),
             before,
             "the read moved a control at {size}"
+        );
+        assert!(
+            !shell.shows_text("Sync pending"),
+            "a clean read has no pending edit"
         );
         shell.capture(&format!("signed-in__08-party-sync-checking__{size}"));
         shell.update_app(|app| finish(app.party.editor_mut(owner).unwrap()));
@@ -2243,7 +2259,7 @@ fn party_sync_editor() {
             Some(linked.clone())
         );
         read_sheet(&mut shell);
-        assert!(shell.shows_text("Connected · Combat sync on"));
+        assert!(shell.shows_text("Connected · Combat sync on · Last read 3 h ago"));
         let check_manual =
             |shell: &mut Shell, member: &str| {
                 assert!(shell.shows_text(member));
@@ -2266,7 +2282,7 @@ fn party_sync_editor() {
             && app.party.by_hand.selected == Some(app.party.by_hand.members()[0].id)));
         focus_ribbon(&mut shell);
         shell.press("home enter");
-        assert!(shell.shows_text("Connected · Combat sync on"));
+        assert!(shell.shows_text("Connected · Combat sync on · Last read 3 h ago"));
         focus_ribbon(&mut shell);
         shell.press("end enter");
         assert!(
@@ -2518,6 +2534,7 @@ fn party_sync_editor_edits() {
     }
     shell.replace_in("Current HP", "62");
     shell.press("tab");
+    assert!(shell.shows_text("Sending changes…"));
     shell.screen_reader();
     assert_eq!(
         shell.accessible("Button", "Increase Current HP")["description"],
@@ -2630,7 +2647,14 @@ fn party_sync_editor_edits() {
             .get("11")
             .is_some()
     }));
-    shell.click_through(&["Coins", "Decrease Gold"]);
+    shell.click_through(&["Equipment", "Sheet coins"]);
+    let coins = shell.expect_unclipped("Coins");
+    assert_eq!(
+        crate::gui::kit::probe::focused().map(|(r, _)| r),
+        Some(coins),
+        "Equipment focuses the personal Coins controls"
+    );
+    shell.click("Decrease Gold");
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
     let [first, second] = shell.read_app(|app| {
         [0, 1].map(|at| format!("id:party-member-{}", app.party.reader.members[at].id))
@@ -2643,7 +2667,11 @@ fn party_sync_editor_edits() {
     shell.click(&first);
     shell.expect_unclipped("Decrease Gold");
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
-    shell.click_through(&["Inventory · 2 items", "Increase Wand of Web charges spent"]);
+    shell.click_through(&[
+        "Equipment",
+        "Sheet items",
+        "Increase Wand of Web charges spent",
+    ]);
     assert_eq!(
         shell.read_app(|app| app.party.combat().unwrap().values()["item/4"]["charges"].clone()),
         2
@@ -2896,7 +2924,7 @@ fn party_sheet_review() {
         assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
         assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
         assert!(shell.shows_text("HP conflict"));
-        assert!(shell.shows_text("Connected · Conflict"));
+        assert!(shell.shows_text("Connected · Conflict · Last read 3 h ago"));
         assert!(shell.shows_text("Conflict · HP from the last full sheet"));
         let roster = crate::gui::kit::probe::unique_name(|name| {
             name.starts_with(&first) && name.contains("HP from the last full sheet")
@@ -2951,8 +2979,8 @@ fn party_sheet_review() {
             .text_bounds(|s| s.starts_with("This sheet is unavailable."))
             .unwrap();
         assert!(
-            refresh.top() >= advice.bottom(),
-            "the action follows this sheet’s advice"
+            refresh.bottom() <= advice.top(),
+            "Refresh applies to the whole party, above unavailable sheets"
         );
         assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
         shell.click("Refresh party");
@@ -3241,7 +3269,25 @@ fn party_bar_holds_through_a_fight() {
         before, after,
         "the bar holds its level and widths in the fight"
     );
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let at = run
+            .state()
+            .participants
+            .iter()
+            .position(|p| p.name == "Iselle Marrowind")
+            .unwrap();
+        run.run_command(crate::encounter_run::Command::Condition(at, "Prone".into()));
+        let mut sheet = app.party.sheet("9100002").unwrap().clone();
+        sheet.initial.conditions = vec![serde_json::json!({"name": "Frightened"})];
+        app.party.take_read(sheet);
+    });
     shell.click_starting("Iselle Marrowind · HP ");
+    let card = shell.target_starting("Iselle Marrowind · ");
+    assert!(
+        card.contains("Fight: Prone") && card.contains("Sheet: Frightened"),
+        "{card}"
+    );
     shell.click("Filter stat block");
     shell.type_in("Filter this page", "light");
     shell.click("Session");
@@ -3257,6 +3303,17 @@ fn party_bar_holds_through_a_fight() {
         shell.shows_text("Fire Bolt"),
         "a member change cleared the filter"
     );
+    shell.update_app(|app| {
+        app.encounters
+            .run_mut()
+            .unwrap()
+            .run_command(crate::encounter_run::Command::End("Victory".into()));
+    });
+    let card = shell.target_starting("Iselle Marrowind · ");
+    assert!(
+        !card.contains("Fight:") && card.contains("Sheet: Frightened"),
+        "{card}"
+    );
     shell.click("New character…");
     shell.type_in("Name", "Mira");
     shell.click("Session");
@@ -3266,6 +3323,82 @@ fn party_bar_holds_through_a_fight() {
         "Mira"
     );
     assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
+}
+
+#[test]
+fn find_a_guest_by_their_fight_condition() {
+    let mut shell = party("party-fight-guest");
+    shell.click("New character…");
+    for (field, words) in [
+        ("Name", "Brenna"),
+        ("Armor class", "14"),
+        ("Maximum HP", "26"),
+    ] {
+        shell.replace_in(Query::under("party-hand-scroll:new", field), words);
+    }
+    shell.click("Guest");
+    shell.press("ctrl-s");
+    shell.settle();
+    crowded_fight(&mut shell);
+    shell.update_app(|app| {
+        let id = app.party.by_hand.members()[0].id;
+        app.encounters.run_reads(Default::default());
+        let run = app.encounters.run_mut().unwrap();
+        run.member_totals.insert(id, "12".into());
+        run.member_joins(id, None);
+        let at = run
+            .state()
+            .participants
+            .iter()
+            .position(|p| p.definition.id == id)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Guest missing from arrivals: {:?}, offered: {:?}",
+                    run.error,
+                    run.members_to_join()
+                        .iter()
+                        .map(|m| &m.member.entry.name)
+                        .collect::<Vec<_>>()
+                )
+            });
+        run.run_command(crate::encounter_run::Command::Condition(at, "Prone".into()));
+    });
+    shell.update_app(|app| {
+        let first = app.party.reader.members[0].id.clone();
+        let mut sheet = app.party.sheet(&first).unwrap().clone();
+        sheet.source.fetched_at = crate::hermetic::now() - 3600;
+        app.party.take_read(sheet);
+        let reader = &mut app.party.reader;
+        reader.errors.insert(
+            reader.members[1].id.clone(),
+            "Read failed for Iselle".into(),
+        );
+    });
+    let fresh = shell.target_starting("Brannoch Vale · HP ");
+    let failed = shell.target_starting("Iselle Marrowind · HP ");
+    assert!(
+        fresh.ends_with("Sheet last read 1 h ago")
+            && failed.ends_with("Read failed · Sheet last read 3 h ago"),
+        "{fresh} / {failed}"
+    );
+    shell.click_starting("Iselle Marrowind · HP ");
+    shell.click("Find a party member");
+    shell.type_in("Find a character, class or condition", "prone");
+    shell.press("down enter");
+    shell.expect_unclipped("Delete Brenna");
+    shell.capture("party-guest__fight__1200x800");
+    shell.update_app(|app| {
+        let members = &mut app.party.reader.members;
+        members[1].name = "Brannoch Cliff".into();
+        let party = app.party.glances(&Default::default());
+        let first = &party[0];
+        let other = &party[1];
+        let guest = party.last().unwrap();
+        assert_eq!(
+            (&*first.first_name, &*other.short_name, &*guest.short_name),
+            ("Brannoch V.", "Brannoch C.", "Bre.")
+        );
+    });
 }
 
 /// The fixture's saved run open with three of five players Bloodied and two with temporary HP,
@@ -3453,7 +3586,7 @@ fn shared_inventory_layout() {
                     );
                     "id:inventory-row-definition-2-1"
                 } else {
-                    assert!(shell.shows_text("88 items · 4 containers"));
+                    assert!(shell.shows_text("88 stacks · 4 containers"));
                     shell.expect_unclipped("Add item");
                     shell.expect_unclipped("Filter party inventory");
                     let bag = shell.expect_unclipped("id:inventory-row-201");
@@ -4004,6 +4137,10 @@ fn shared_inventory_container_actions() {
     shell.expect_unclipped("Increase Lantern count in Backpack #201");
     shell.capture("party-inventory__hover__960x640");
     shell.click("Increase Lantern count in Backpack #201");
+    assert!(
+        shell.shows_text(super::inventory::WARNING),
+        "name the remote write before setting a positive total"
+    );
     shell.capture("party-inventory__adjust__960x640");
     assert!(
         shell.read_app(|app| app

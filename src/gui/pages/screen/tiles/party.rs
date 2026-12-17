@@ -327,11 +327,7 @@ fn project(
 ) -> Arc<Projection> {
     let SplatRoot { app, pages, .. } = root;
     let inputs = Inputs {
-        run: app
-            .encounters
-            .run()
-            .map(crate::encounter_run::Run::party_now)
-            .unwrap_or_default(),
+        run: crate::gui::pages::party::open_fight(app),
         connected: app.party.connected(),
         minute: crate::hermetic::now() / 60,
         room: f32::from(room.content_width()) as u32,
@@ -409,7 +405,7 @@ fn project(
                 S_F + f32::from(kit::measure::width(
                     window,
                     Type::Small,
-                    &format!("+{count}"),
+                    &condition_count(count),
                 ))
             } else {
                 0.0
@@ -572,7 +568,7 @@ fn item(
             }),
         };
     };
-    let parts = bar::parts(glance, projection.step, &projection.source.word, window);
+    let parts = bar::parts(glance, projection.step, &root.app.party, window);
     let conditions = conditions(glance, projection.conditions_fit);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let content = if matches!(projection.layout, Layout::Table) {
@@ -702,6 +698,10 @@ fn table_row(
     line.into_any_element()
 }
 
+fn condition_count(count: usize) -> String {
+    format!("{count} cond.")
+}
+
 fn condition_words(glance: &Glance) -> String {
     glance
         .conditions
@@ -722,7 +722,7 @@ fn conditions(glance: &Glance, names: bool) -> Option<AnyElement> {
         let color = theme::colors().participant.condition;
         return Some(
             kit::target(
-                kit::text(Type::Small, color, format!("+{}", glance.conditions.len())),
+                kit::text(Type::Small, color, condition_count(glance.conditions.len())),
                 format!("conditions {words}"),
             )
             .into_any_element(),

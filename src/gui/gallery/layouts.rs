@@ -44,6 +44,7 @@ pub(super) struct Samples {
     selected: usize,
     saved: Settings,
     draft: Settings,
+    focus_about: std::cell::Cell<bool>,
 }
 
 impl Default for Samples {
@@ -73,6 +74,7 @@ impl Default for Samples {
             list: kit::KeyList::default(),
             selected: 0,
             draft: saved.clone(),
+            focus_about: Default::default(),
             saved,
         }
     }
@@ -337,6 +339,7 @@ pub(super) fn settings<V: Host>(
             kit::TextEditor::new("g-instruction", draft.instruction.clone()).name("Opening reminder")
                 .on_change(kit::on_edit(cx, |root, words: &str| root.gallery_mut().layouts.draft.instruction = words.to_owned()))))
         .child(kit::Section::new("g-about", "About this example", false)
+            .focus(sample.focus_about.take())
             .child(kit::help("Resize the window to see the groups move. Save and Discard affect only this sample.")));
     kit::Pane::form("g-settings", &kit::UndoScope::new("g-settings"))
         .header(
@@ -347,10 +350,17 @@ pub(super) fn settings<V: Host>(
                 .child(kit::gap(L)),
         )
         .child(kit::FormLayout::new(width).groups(party, reminders))
-        .footer(kit::Message::new(
-            kit::Tone::Info,
-            "These settings last until you close the gallery.",
-        ))
+        .footer(
+            kit::Message::new(
+                kit::Tone::Info,
+                "These settings last until you close the gallery.",
+            )
+            .action(kit::Link::new("g-find-about", "Go to About").on_click(
+                kit::clicked(cx, |root| {
+                    root.gallery().layouts.focus_about.set(true);
+                }),
+            )),
+        )
         .into_any_element()
 }
 

@@ -374,7 +374,8 @@ window to clear the samples. You can leave Splat running.
   chip to clear the filter. The filter button uses the open session’s place.
   At desktop width a live preview appears.
 - **Sample settings** lets you edit, save with Ctrl+S and discard. Resize the
-  window to see the groups stack while the save row stays in view.
+  window to see the groups stack while the save row stays in view. Choose **Go to About**
+  to focus the section heading, then press Space to open or close it.
 
 Ctrl+Tab and Ctrl+Shift+Tab step through the tabs in the current group. The
 gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the_kit_parts_work`.

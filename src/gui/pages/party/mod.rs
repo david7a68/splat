@@ -31,12 +31,17 @@ struct SpellReader {
 #[derive(Default)]
 pub struct State {
     review: Review,
+    fight: crate::design::memo::Revised<FightParty>,
+    bar: bar::Glances,
     /// One request from either Add control, consumed by the new character form.
     focus_name: bool,
     /// The sheet's page (`SHEET_PAGES`).
     pub(crate) page: usize,
     /// `Filter this page`.
-    pub(crate) search: String,
+    pub(crate) search: sheet::Search,
+    run_search: sheet::Search,
+    run_reader: Option<(uuid::Uuid, uuid::Uuid)>,
+    reveal_sync: std::cell::Cell<Option<&'static str>>,
     /// The linked member whose filter and editor are on screen.
     reading: Option<splat_party::party::SheetOwner>,
     /// A DM screen request follows only this sheet, through a pending read
@@ -100,7 +105,18 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     {
         state.review = Review::Open;
     }
+    let run_reader = root
+        .app
+        .encounters
+        .run()
+        .filter(|run| run.page.sheet_page() == 2 && run.sheet_for == Some(run.panel_row()))
+        .and_then(|run| Some((run.id(), run.sheet.as_ref()?.definition.splat_id)));
+    if state.run_reader != run_reader {
+        state.run_reader = run_reader;
+        state.run_search.clear();
+    }
     if state.reading != selected {
+        state.reveal_sync.set(None);
         state.reading = selected;
         state.search.clear();
         state.filter = sheet::Filter::Closed;
@@ -183,6 +199,14 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
         }))
 }
 
+fn link_campaign(cx: &Context<SplatRoot>) -> Link {
+    Link::new("party-link", "Open Link and folder")
+        .hint("Open Campaign to link this party. Press Alt+Left to return.")
+        .on_click(kit::clicked(cx, |root| {
+            root.app.party_page.wants_link_page = true
+        }))
+}
+
 /// The same read, lock and reason in the header, in an empty party and in review.
 fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> Button {
     Button::quiet("party-refresh", "Refresh party")
@@ -195,6 +219,51 @@ fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> Button {
         }))
 }
 
+type FightParty = std::collections::BTreeMap<uuid::Uuid, splat_campaign::encounter_run::FightRow>;
+
+pub(crate) fn open_fight(app: &crate::Splat) -> FightParty {
+    app.encounters
+        .run()
+        .filter(|run| !run.ended())
+        .map(crate::encounter_run::Run::party_now)
+        .unwrap_or_default()
+}
+
+/// The card, picker and sheet show the same source even when sync is off.
+fn conditions(
+    root: &SplatRoot,
+    id: uuid::Uuid,
+    sheet: Option<&splat_character::character::EntitySnapshot>,
+) -> Vec<String> {
+    condition_lines(
+        root.pages
+            .party
+            .fight
+            .get(&id)
+            .map(|row| row.conditions.as_slice()),
+        sheet,
+    )
+}
+
+fn condition_lines(
+    fight: Option<&[splat_campaign::encounter_run::effect::Condition]>,
+    sheet: Option<&splat_character::character::EntitySnapshot>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let saved = sheet.map_or_else(Vec::new, splat_party::party::sheet_conditions);
+    if let Some(fight) = fight {
+        if !fight.is_empty() {
+            lines.push(kit::fact::words("Fight", fight.iter().map(|c| c.words())));
+        } else if !saved.is_empty() {
+            lines.push(kit::fact::words("Fight", ["No conditions"]));
+        }
+    }
+    if !saved.is_empty() {
+        lines.push(kit::fact::words("Sheet", saved));
+    }
+    lines
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -202,6 +271,7 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    root.pages.party.fight.set(open_fight(&root.app));
     let reviewing = root.pages.party.review != Review::Closed;
     let (_, session) = root.app.settings.campaign_session();
     let connected = session.is_some();
@@ -258,15 +328,13 @@ pub(crate) fn render(
     if !reviewing && !empty {
         if header.connect {
             actions.push(connect("party-connect-to-refresh", cx).into());
+        } else if connected && !linked {
+            actions.push(link_campaign(cx).into());
         } else if header.refresh {
             actions.push(refresh_party(&header, cx).into());
         }
         if root.app.party.has_members() {
-            actions.push(
-                new_character("party-add", false, cx)
-                    .icon(icons::ADD)
-                    .into(),
-            );
+            actions.push(new_character("party-add", false, cx).into());
         }
     }
     actions.push(context.into());
@@ -448,14 +516,9 @@ fn body(
                 kit::empty::steps([add]).child(connect("party-connect", cx)),
             )
         } else if !linked {
-            let link = Link::new("party-link", "Open Link and folder")
-                .hint("Open Campaign to link this party. Press Alt+Left to return.")
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.party_page.wants_link_page = true
-                }));
             (
                 "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets.",
-                kit::empty::steps([add]).child(link),
+                kit::empty::steps([add]).child(link_campaign(cx)),
             )
         } else {
             let header = PartyHeader::of(&root.app.party, connected, linked, false);

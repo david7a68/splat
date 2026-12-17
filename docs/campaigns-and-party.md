@@ -42,14 +42,14 @@ If keyring removal fails, retry from the error.
 ## Change the party inventory
 
 Connect to D&D Beyond and open a linked campaign. In **Party**, choose **Party inventory**
-below the characters. The list follows changes while it is open. **Refresh party** checks
-again. Splat keeps this list in memory until you disconnect or change campaigns.
+at the right end of the character ribbon. The list follows changes while it is open.
+**Refresh party** checks again. Splat keeps this list in memory until you disconnect or change campaigns.
 
 To change the shared items, you need permission to edit at least one character in the
 campaign. You can leave combat sync off.
 
-Loose items come first. Each container has its own heading and an item count. Containers
-with the same name have a number from D&D Beyond. Use that number to tell them apart.
+Loose items come first. Each container shows its stack count. One stack can hold several
+copies of an item. Containers with the same name have a number from D&D Beyond. Use that number to tell them apart.
 Use the arrow beside a container to hide or show its contents. You can also select the
 row and press Shift+F10 for the same choices. Searches include hidden items.
 In a wide pane, large groups fill the left column first and then the right. With enough
@@ -89,7 +89,7 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 
 ## Add a character by hand
 
-1. In **Party**, select **Add a character…** and type the name.
+1. In **Party**, select **New character…** and type the name.
 2. Check the level and enter **Armor class** and **Maximum HP**. You can also enter the
    initiative modifier and passive scores. Select **Guest** for a player who joins for the day.
 3. Select **Save character** or press Ctrl+S. Splat saves the note in `Characters`.
@@ -97,13 +97,18 @@ Manage coins, move existing items and create custom items on D&D Beyond.
 Select **Delete** beside the character’s name to remove their note. Use **Undo delete**
 in the Party footer to put it back.
 
+To bring in other players later, choose **Connect D&D Beyond**. If you are signed in,
+choose **Open Link and folder** to link this campaign.
+
 Splat remembers the last character you opened in each campaign. A recovered draft opens
 first. In the Session party bar, select a name to open that character. If the bar shows
 **N more**, press Enter or click the count to choose one of the other characters.
 
 ## Read or refresh character sheets
 
-1. Open **Party** and select a character.
+1. Open **Party** and select a character. Use the picker beside the magnifier to
+   find a name, class or condition.
+   **Fight** shows conditions in the open fight. **Sheet** shows the last read from D&D Beyond.
 2. Choose **Sync** to see when Splat last read the sheet, whether you can
    edit it, and which changes need review. Select **Read now** to read
    this sheet. The tab and its open sections stay open when you select another character.
@@ -119,6 +124,10 @@ which changes can go back to the sheet, see
 If a read fails, the character's row shows the age of the last successful read.
 Select the character for details. If **Refresh party** is unavailable, focus it
 or point to it to see when you can retry.
+
+On the **Stat block**, choose **Filters** to narrow spells by preparation, ritual or concentration.
+You can type a name as well. The same filters work in a fight on the linked sheet’s **Spells** tab.
+On **Equipment**, choose **Sheet coins** or **Sheet items** to see the character’s controls on **Sync**.
 
 Open **Unsent sheet changes** to review edits. Follow the action for the affected
 sheet to compare the values. Discarding those edits cannot undo a change that

@@ -1,6 +1,7 @@
 //! This review does not need a live sheet, a roster entry or even a campaign link.
 use super::{SplatRoot, kit};
 use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled};
 use splat_party::party::{SheetOwner, SheetStep};
 
@@ -18,8 +19,8 @@ pub(super) fn pane(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
-    let mut refresh = header.refresh;
-    let mut start = true;
+    let mut start = None;
+    let mut link = false;
     for sheet in root.app.party.pending_sheets() {
         let owner = sheet.owner;
         let id = |part| {
@@ -32,31 +33,13 @@ pub(super) fn pane(
             .gap(XS)
             .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
             .children(sheet.values.into_iter().map(kit::body_text))
-            .child(kit::help(sheet.advice));
+            .when(!matches!(sheet.step, SheetStep::Start), |row| {
+                row.child(kit::help(sheet.advice))
+            });
         let mut actions = Vec::new();
-        // Refresh and Start apply to the whole party, so offer each only once.
         match sheet.step {
-            SheetStep::Link => {
-                actions.push(
-                    kit::Button::secondary(id("link"), "Open Link and folder").on_click(
-                        kit::clicked(cx, |root| root.app.party_page.wants_link_page = true),
-                    ),
-                );
-            }
-            SheetStep::Start if std::mem::take(&mut start) => {
-                actions.push(
-                    kit::Button::secondary(id("start"), "Turn on Combat sync").on_click(
-                        kit::clicked(cx, move |root| {
-                            if root.app.party.can_open(owner) {
-                                root.app.party.request_combat_sync(true);
-                            }
-                        }),
-                    ),
-                );
-            }
-            SheetStep::Refresh if std::mem::take(&mut refresh) => {
-                actions.push(super::refresh_party(header, cx));
-            }
+            SheetStep::Link => link = true,
+            SheetStep::Start => start = Some(owner),
             _ => {}
         }
         if can_open {
@@ -96,7 +79,6 @@ pub(super) fn pane(
                 );
             }
         }
-        // The scroll area starts at the text edge. Keep the Refresh icon inside it.
         changes = changes.child(row.child(kit::button::flush_line(actions)));
     }
     kit::v_flex()
@@ -111,7 +93,17 @@ pub(super) fn pane(
                     })),
             )
             .flex_wrap()
-            .children(refresh.then(|| super::refresh_party(header, cx)))
+            .children(header.refresh.then(|| super::refresh_party(header, cx)))
+            .children(link.then(|| super::link_campaign(cx)))
+            .children(start.map(|owner| {
+                kit::Button::secondary("party-review-start", "Turn on Combat sync").on_click(
+                    kit::clicked(cx, move |root| {
+                        if root.app.party.can_open(owner) {
+                            root.app.party.request_combat_sync(true);
+                        }
+                    }),
+                )
+            }))
             .children(
                 header
                     .connect
