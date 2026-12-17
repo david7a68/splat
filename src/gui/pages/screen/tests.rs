@@ -8970,8 +8970,10 @@ fn a_tile_kind_makes_no_handler_of_its_own() {
         ".entity()",
         ".weak_entity()",
         "on_mouse_event(",
-        "settings::act",
-        "trackers::act",
+        "kit::on_window_act",
+        "kit::on_act",
+        "kit::clicked",
+        "kit::on_edit",
         "world::act",
     ];
     /// (file, way, count, why).
