@@ -1252,6 +1252,49 @@ fn fmt_f3_campaign_name_only_package_gets_id_on_save() {
     )
     .unwrap();
     assert_eq!(off, external.replace("[x]", "[ ]"));
+
+    // Adding Core or resolving Beta must leave Beta's hand-written selection alone.
+    for (link, closed) in [("[[Goblin]]", true), ("[[Goblin", false)] {
+        let source = note(
+            "campaign",
+            "splat_namespace: rook",
+            &format!("## Packages\n\n- [x] Alpha\n- [x] Beta\n\t* Only: {link}\n"),
+        )
+        .text();
+        for expected in [
+            format!("{source}- [x] Core ^{id}\n"),
+            source.replace("Beta", &format!("Beta ^{id}")),
+        ] {
+            let packages = model(&expected)["splat_packages"].clone();
+            let patched = formats::patch_model(&source, &[("splat_packages", Some(packages))]);
+            assert_eq!(patched.as_ref(), Ok(&expected));
+            let saved = patched.and_then(|text| super::list_formats::write_references(&text, []));
+            assert_eq!(
+                saved,
+                if closed {
+                    Ok(expected)
+                } else {
+                    Err("Only: link not closed".into())
+                }
+            );
+        }
+    }
+    let source = note(
+        "campaign",
+        "splat_namespace: rook",
+        "## Packages\n\n- [ ] Beta\n  - Only: [[Draft]]\n- [x] Beta\n  - Only: [[Orc]]\n- [x] Beta\n\t* Only: [[Goblin]]\n",
+    )
+    .text();
+    for expected in [
+        format!("{source}- [x] Core ^{id}\n"),
+        source.replace("\t* Only: [[Goblin]]\n", ""),
+    ] {
+        let packages = model(&expected)["splat_packages"].clone();
+        assert_eq!(
+            formats::patch_model(&source, &[("splat_packages", Some(packages))]),
+            Ok(expected)
+        );
+    }
 }
 
 #[test]

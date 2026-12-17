@@ -1323,24 +1323,45 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             continue;
         }
         if *key == "splat_packages" {
-            let wanted = value
+            let mut wanted: Vec<_> = value
                 .as_ref()
                 .and_then(Value::as_sequence)
-                .cloned()
-                .unwrap_or_default();
-            let mut seen = std::collections::BTreeSet::new();
-            let mut patches = Vec::new();
+                .into_iter()
+                .flatten()
+                .collect();
+            // read_packages emits one choice per enabled, readable task in file order.
+            // Keep that pairing even when a name gains an id or occurs twice.
+            let mut choices = original
+                .fields
+                .get("splat_packages")
+                .and_then(Value::as_sequence)
+                .into_iter()
+                .flatten();
             // All ranges refer to the same reading. A prose line ending in a task's id
             // cannot supply its name or own its Only lines.
             let mut listed = std::collections::BTreeSet::new();
-            for task in task_lines(&after, |item| listed_task(item, &mut listed)) {
-                let selected = wanted.iter().find(|p| {
-                    if task.id.is_empty() {
-                        words(p, "name") == task.name || words(&p["package"], "link") == task.name
-                    } else {
-                        words(&p["package"], "id") == task.id
-                    }
-                });
+            let mut tasks: Vec<_> = task_lines(&after, |item| listed_task(item, &mut listed))
+                .into_iter()
+                .map(|task| {
+                    let old = if task.enabled { choices.next() } else { None };
+                    (task, old)
+                })
+                .collect();
+            // An unchecked namesake must not take a choice from an existing task.
+            tasks.sort_by_key(|(task, _)| (task.id.is_empty(), !task.enabled));
+            let mut patches = Vec::new();
+            for (task, old) in tasks {
+                let selected = wanted
+                    .iter()
+                    .position(|p| {
+                        if task.id.is_empty() {
+                            words(p, "name") == task.name
+                                || words(&p["package"], "link") == task.name
+                        } else {
+                            words(&p["package"], "id") == task.id
+                        }
+                    })
+                    .map(|at| wanted.remove(at));
                 if task.enabled != selected.is_some() {
                     let tick = if task.enabled { " " } else { "x" };
                     patches.push((task.tick..task.tick + 1, tick.to_owned()));
@@ -1349,16 +1370,10 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                     continue;
                 };
                 let id = words(&package["package"], "id");
-                seen.insert(id.to_owned());
                 if task.id.is_empty() && !id.is_empty() {
                     let at = task.label.end;
                     patches.push((at..at, format!(" ^{id}")));
                 }
-                let old = original
-                    .fields
-                    .get("splat_packages")
-                    .and_then(Value::as_sequence)
-                    .and_then(|a| a.iter().find(|p| words(&p["package"], "id") == id));
                 if let Some(name) = package.get("name").and_then(Value::as_str)
                     && let Some(old) = old
                     && old.get("name").and_then(Value::as_str) != Some(name)
@@ -1376,10 +1391,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             for (range, value) in patches.into_iter().rev() {
                 after.replace_range(range, &value);
             }
-            for package in wanted
-                .iter()
-                .filter(|p| !seen.contains(words(&p["package"], "id")))
-            {
+            for package in wanted {
                 let task = package_markdown(package)?;
                 let at = package_list_end(&after);
                 after.insert_str(at, &task);
