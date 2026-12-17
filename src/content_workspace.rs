@@ -1829,7 +1829,7 @@ impl Catalogue {
 
     /// The Library already has a reading of each folder. Resolve its selections
     /// against those same notes, including any errors from that read.
-    pub(crate) fn from_folders(
+    pub fn from_folders(
         modules: &[Module],
         campaign: Option<&Campaign>,
         folders: Vec<Result<Arc<content::Folder>, String>>,
@@ -2207,6 +2207,25 @@ impl Catalogue {
     pub fn links(&self) -> &content::formats::Readable {
         &self.links
     }
+    /// A whole-package task names the package, without any individual
+    /// entries for the note use index to find.
+    pub fn package_selection_path(&self, package: Uuid) -> Option<&str> {
+        let manifest = self
+            .campaign_files
+            .as_ref()?
+            .entries
+            .iter()
+            .find(|e| e.kind == "campaign")?;
+        selections_of(manifest)
+            .ok()?
+            .iter()
+            .any(|selection| {
+                selection.package.id == Some(package)
+                    || self.resolve_ref(&selection.package).ok() == Some(package)
+            })
+            .then_some(&manifest.path)
+    }
+
     pub fn selectable(&self, id: Uuid) -> bool {
         self.entries
             .get(&id)
@@ -3083,7 +3102,10 @@ pub fn save_lock_words(path: &str) -> String {
 
 /// The package choices a campaign manifest's text holds.
 fn selections_in(path: &str, text: &str) -> Result<Vec<PackageSelection>, String> {
-    let entry = Entry::parse(path, text)?;
+    selections_of(&Entry::parse(path, text)?)
+}
+
+fn selections_of(entry: &Entry) -> Result<Vec<PackageSelection>, String> {
     match entry.fields.get("splat_packages") {
         Some(value) => serde_yaml_ng::from_value(value.clone())
             .map_err(|e| format!("Invalid package selection: {e}")),
@@ -3120,28 +3142,39 @@ fn narrows(old: &[PackageSelection], new: &[PackageSelection]) -> bool {
 
 /// Recheck destination ownership before a reviewed copy is written.
 pub fn check_destination(root: &Path, id: Uuid, private: bool) -> Result<(), String> {
-    let (entries, errors) = content::read_directory(root)?;
-    if !errors.is_empty() {
+    let folder = content::read_folder(root)?;
+    let (kind, file) = if private {
+        ("campaign", "Campaign.md")
+    } else {
+        ("package", "Package.md")
+    };
+    // A broken neighbour cannot prevent creating a new file. A broken owner
+    // or a second claim to the owner's identity cannot authorize that write.
+    let owner = |entry: &Entry| {
+        entry.id == id
+            || (matches!(entry.kind.as_str(), "campaign" | "package")
+                && !campaign_package::is_manifest(entry))
+    };
+    for error in &folder.errors {
+        if error.path == file
+            || (!private && error.path == "Module.md")
+            || folder.known(&error.path).is_some_and(owner)
+            || folder.text(&error.path).and_then(note_id) == Some(id)
+        {
+            return Err(format!("{}: {}", error.path, error.message));
+        }
+    }
+    let mut claims = folder.entries.iter().filter(|entry| owner(entry));
+    let Some(manifest) = claims.next() else {
         return Err(format!(
-            "Repair invalid destination notes first: {}",
-            errors[0].message
+            "Cannot find {file}. Check the destination folder and try again."
         ));
-    }
-    let manifests: Vec<_> = entries
-        .iter()
-        .filter(|e| ["package", "campaign"].contains(&e.kind.as_str()))
-        .filter(|e| !campaign_package::is_manifest(e))
-        .collect();
-    if private && manifests.is_empty() {
-        return Ok(());
-    }
-    if manifests.len() != 1
-        || manifests[0].id != id
-        || manifests[0].kind != if private { "campaign" } else { "package" }
-    {
-        return Err(
-            "The destination owner changed. Reload its registration before copying.".into(),
-        );
+    };
+    if manifest.id != id || manifest.kind != kind || claims.next().is_some() {
+        return Err(format!(
+            "Check {}. The destination owner changed. Reload its registration before copying.",
+            manifest.path
+        ));
     }
     Ok(())
 }

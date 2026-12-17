@@ -21,8 +21,7 @@ pub(super) fn render(
         return div().into_any_element();
     };
     dialog.draft = draft;
-    dialog.poll();
-    let blocked = dialog.prepare(&destinations);
+    let blocked = dialog.prepare(&destinations, &root.ctx);
     // The Folder combo keeps its suggestions in the page's state, so it is built before the
     // dialog is borrowed for the rest.
     let folder = folder_combo(root, &destinations, window, cx);
@@ -315,7 +314,22 @@ pub(super) fn render(
             frame = frame.child(kit::body_text(name.clone()));
         }
     }
-    if !plan.dependencies.is_empty()
+    let mut files = kit::Section::new("copy-files", "Review files and fields", dialog.review_files)
+        .on_toggle(kit::on_edit(cx, |root, show: &bool| {
+            if let Some(dialog) = &mut root.app.copy_dialog {
+                dialog.review_files = *show;
+            }
+        }));
+    if dialog.review_files {
+        for (path, text) in review.files() {
+            files = files
+                .child(kit::group_heading(path, 0, false))
+                .child(kit::text(Type::Mono, c.text, text.clone()));
+        }
+    }
+    frame = frame.child(files);
+    if !dialog.review_files
+        && !plan.dependencies.is_empty()
         && let Some((_, body)) = crate::sessions::split_note(&plan.text)
         && !body.trim().is_empty()
     {

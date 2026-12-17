@@ -2398,7 +2398,8 @@ it. A reserved name asks for another name. Put Unregister on each package row. C
 registered campaigns and the original package folder when the DM presses it. Ask first if a
 campaign needs the entries, a check is incomplete or Undo cannot restore the registration.
 Name the affected campaigns or the failed check, the number of entries and the folder that
-keeps the files. Offer `Keep the package` first. Otherwise unregister at once. Keep Undo in both cases.
+keeps the files. Name Campaign.md directly. Include folder or file paths when names repeat,
+including in the result and Undo. Offer `Keep the package` first. Otherwise unregister at once. Keep Undo in both cases.
 
 New entry, Create package and Copy to a package default Choose for this campaign to on. Help states which
 selection will be saved. A package entry distinguishes chosen, required and unchosen.
@@ -2407,7 +2408,9 @@ campaign` saves the missing choice. It is a toolbar action (folded into More wit
 narrow), so it never sends the file line's path to a second row and the title keeps one place. Empty campaign entries offer one primary New entry… action and link to the campaign’s available entries with
 `entry you can use`. An open draft or file conflict keeps its reader beside an empty list.
 Both Add package in Campaign and Manage packages in Library wait for that draft.
-Use Library draft in the rail to return to it.
+Use Library draft in the rail to return to it. If that editor cannot open, the saved drafts
+menu offers Review with the package and file. Copy draft takes the exact words. Discard removes
+only the reviewed version and offers Undo while that source is free.
 
 Missing dependencies take the shared fault form (`fault_words`, M0044): one owner heads them, with the line of the
 row that links the missing member in its notes when the reader finds one, then what it needs and why:
@@ -2726,11 +2729,15 @@ prefers a campaign copy over its original. Other matches can ask the DM to choos
 target. A renamed copy changes its first H1 only when it matches the source name.
 
 Escape or Keep draft saves the fields locally for the source file. Discard draft resets the
-fields and offers Undo discard. Reopening checks dependencies again and never submits a copy.
+fields and offers Undo discard. The saved drafts menu lists each paused copy by its source
+and destination, even if the source moved. Reopening checks dependencies again and never submits a copy.
+Inspect a destination once while editing. Check its registered identity again before writing.
+A missing or changed manifest blocks Copy. A broken note unrelated to the copy does not.
 For a failed dependency check, keep the failure through edits and offer Try again. Identify the
 campaign and its folder if Campaign.md belongs to another campaign. The preview names each file.
 It explains one dependency with “Also copies <entry>, because <source> links to it.” For several copies,
-say “because a copied entry links to it.” Show the Markdown below its properties. `Copy <count> entries`
+say “because a copied entry links to it.” Show the Markdown below its properties.
+Expand Review files and fields to read each output, including its properties and changed links. `Copy <count> entries`
 includes all the files, reconnects their references, and stays beside Cancel below the scrolling review.
 
 Completion and the Library’s Undo identify the destination and folder. Edit the copy opens it in the editor.

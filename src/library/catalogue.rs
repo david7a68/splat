@@ -1828,6 +1828,14 @@ impl Loaded {
         cache.insert(known, names.clone());
         names
     }
+    /// The exact files claimed by one identity, including sync copies.
+    pub fn entries_with_id(&self, id: Uuid) -> &[usize] {
+        self.duplicate_index()
+            .ids
+            .get(&id)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// How many loaded files have the entry `id` at `path` (one for each owner that has the path,
     /// by the path index: a lookup, not a scan of the notes). Two or more are files a link by id
     /// and path cannot choose between.
@@ -1873,7 +1881,7 @@ impl Loaded {
 
     /// A moved file can only be followed by ID while one note has that ID.
     pub fn only_entry(&self, id: Uuid) -> Option<usize> {
-        match self.duplicate_index().ids.get(&id)?.as_slice() {
+        match self.entries_with_id(id) {
             [at] => Some(*at),
             _ => None,
         }
@@ -3359,7 +3367,7 @@ pub fn local_module(path: &Path) -> Result<Module, String> {
     module_from_entries(path, &entries)
 }
 
-fn module_from_entries(path: PathBuf, entries: &[Entry]) -> Result<Module, String> {
+pub fn module_from_entries(path: PathBuf, entries: &[Entry]) -> Result<Module, String> {
     let manifests: Vec<_> = entries.iter().filter(|e| e.kind == "package").collect();
     if manifests.len() != 1 || entries.iter().any(|e| e.kind == "campaign") {
         return Err(

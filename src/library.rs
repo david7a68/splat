@@ -22,6 +22,7 @@ use crate::{
 };
 use kept::{KeptKind, LibraryKept};
 use presentation::Section;
+pub use recovery::WaitingSource;
 use splat::content::{self, Entry, creature_filter::Filter};
 pub use splat_content_ui::library::*;
 use std::{
@@ -426,7 +427,7 @@ pub struct Library {
     pub copy_to_package: Option<Uuid>,
     /// An entry to read beside the open draft, in Lookup.
     peek: Option<Peek>,
-    link_choices: Vec<Uuid>,
+    link_choices: Option<std::sync::Arc<model::LinkChoices>>,
     /// Test only: how often the registration results were checked (`reconcile_registrations`).
     #[cfg(any(test, feature = "test-support"))]
     reconciles: usize,
@@ -622,14 +623,14 @@ impl Library {
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
         Some(match kind {
             KeptKind::Unregistered => {
-                let module = self.kept.unregistered()?;
+                let (module, label) = self.kept.removal()?;
                 // A finished change: the package left this campaign's lists.
                 Said::new(crate::sentence!(
                     "Unregistered “{}”. Its files stay in {}.",
-                    module.name,
+                    label,
                     module.path.display()
                 ))
-                .undo(undo(UndoStep::of(Verb::Unregister, module.name.as_str())))
+                .undo(undo(UndoStep::of(Verb::Unregister, label.as_str())))
                 .into()
             }
             KeptKind::PackageUse => Said::new(PACKAGE_USE_RESULT)
@@ -2444,9 +2445,10 @@ impl Library {
     /// Unregister `module` from Settings: its files stay. Its result, with Undo, is the newest
     /// kept result.
     fn unregister(&mut self, module: Module, campaigns: &mut Campaigns) {
+        let label = model::registered_label(&module, campaigns);
         match campaigns.unregister_module(&module) {
             Ok(()) => {
-                self.kept.set_unregistered(module);
+                self.kept.set_removal((module, label));
                 self.scope = Scope::default();
                 self.stale = true;
             }
@@ -3756,6 +3758,7 @@ mod tests {
         let copy_path = path(&copy);
         let mut loaded = library.loaded.take().unwrap();
         loaded.notes.fixture_mut().insert(0, copy);
+        loaded.fixture_changed();
         library.loaded = Some(loaded);
         library.set_open(None);
         library.open_link_to(gamma, &gamma_path, None);
@@ -8224,6 +8227,34 @@ mod tests {
         };
         library.recover(&mut drafts, &campaigns);
         assert_eq!(library.draft_text(), "A second unfinished draft");
+        let waiting = Library::waiting_sources(&drafts)
+            .next()
+            .expect("the unavailable source");
+        let saved = waiting.read(&drafts).unwrap();
+        assert_eq!(
+            saved.words(),
+            expected,
+            "review has the complete first draft"
+        );
+        assert!(
+            waiting.discard(&mut drafts, &saved),
+            "discard the reviewed version"
+        );
+        assert!(
+            !waiting.discard(&mut drafts, &saved),
+            "a stale review cannot discard twice"
+        );
+        assert_eq!(
+            library.draft_text(),
+            "A second unfinished draft",
+            "retiring A keeps B open"
+        );
+        assert!(
+            waiting.vacant(&drafts, &library),
+            "the first edit can be restored"
+        );
+        assert!(drafts.restore_source(&saved), "restore as pending");
+        assert!(!waiting.vacant(&drafts, &library), "no duplicate Undo");
         library.discard();
         library.recover(&mut drafts, &campaigns);
         campaigns.register_module(m.clone()).unwrap();

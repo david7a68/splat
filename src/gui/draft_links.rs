@@ -4,6 +4,8 @@
     clippy::match_wildcard_for_single_variants
 )]
 
+#[path = "library_drafts.rs"]
+mod library_drafts;
 use super::{SplatRoot, pages};
 use crate::gui::{kit, rail::rail_status, theme};
 use crate::{Page, Splat, design::icons, unsaved::*};
@@ -79,6 +81,7 @@ impl Splat {
                 crate::unsaved::recording_settings(),
             ));
         }
+        rows.extend(self.library_draft_rows(failed_only));
         let Some(campaign) = self.campaigns.active_id() else {
             return rows;
         };

@@ -15,6 +15,7 @@ pub mod key {
     pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
     pub const JOURNEY_LENGTHS: &str = "journey-lengths";
+    pub const LIBRARY_COPY: &str = "library-copy";
     pub const LIBRARY_FORMS: &str = "library-forms";
     pub const LIBRARY_SOURCE: &str = "library-source/";
     pub const LOOKUP_NPC: &str = "lookup-npc";
@@ -71,7 +72,7 @@ impl Kind {
     pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
     pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
     pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed(key::JOURNEY_LENGTHS));
-    pub const LIBRARY_COPY: Self = Self(Cow::Borrowed("library-copy"));
+    pub const LIBRARY_COPY: Self = Self(Cow::Borrowed(key::LIBRARY_COPY));
     pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed(key::LIBRARY_FORMS));
     pub const LOOT: Self = Self(Cow::Borrowed("loot"));
     pub const PACKAGE_REVIEW: Self = Self(Cow::Borrowed("package-review"));
@@ -530,6 +531,34 @@ impl Drafts {
             .keys()
             .filter_map(|name| name.strip_prefix(key::LIBRARY_SOURCE)?.parse().ok())
             .collect()
+    }
+
+    /// Reading a waiting edit for the rail never claims it for an editor.
+    pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
+        let key = Kind::source(slot);
+        if !self.is_pending(&key.0) {
+            return None;
+        }
+        T::deserialize(&self.entries.get(key.0.as_ref())?.value).ok()
+    }
+
+    /// Undo puts the exact edit back in the waiting list. Never displace an
+    /// open editor or reuse its claim, even if the old slot has been filled.
+    pub fn restore_source(&mut self, source: impl Serialize) -> bool {
+        let Ok(value) = serde_json::to_value(source) else {
+            return false;
+        };
+        let slot = self.free_source();
+        self.entries.insert(
+            Kind::source(slot).0.into_owned(),
+            Entry {
+                value,
+                state: State::Pending,
+                revision: Arc::default(),
+            },
+        );
+        self.changed = true;
+        true
     }
 
     pub fn free_source(&self) -> usize {

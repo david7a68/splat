@@ -856,20 +856,12 @@ fn entry(
         .disk
         .as_ref()
         .is_some_and(|disk| disk.disk_text().is_some());
-    let choices = (!view.link_choices.is_empty()).then(|| {
+    let choices = view.link_choices.as_ref().map(|choices| {
         let mut line = kit::flex_row().flex_wrap().gap(S);
-        for (at, words) in &view.link_choices {
+        for (at, words, target) in &choices.rows {
+            let shown = choices.clone();
             let at = *at;
-            // The choice's entry by its id and file, found at the press.
-            let chosen = root
-                .app
-                .library
-                .links()
-                .and_then(|links| links.entry(at))
-                .map(|entry| (entry.id, entry.path.clone()));
-            let owner = root.app.library.links().and_then(|links| links.owner(at));
-            // Its card shows the file, when the link index can name it (`Links::has_card`).
-            let to = chosen
+            let to = index
                 .as_ref()
                 .filter(|_| {
                     root.app
@@ -877,7 +869,7 @@ fn entry(
                         .links()
                         .is_some_and(|links| links.has_card(at))
                 })
-                .and_then(|(id, path)| Some(index.as_ref()?.entry_link(*id, path)));
+                .map(|index| index.entry_link(target.id(), &target.file().1));
             line = line.child(
                 kit::Link::object(
                     ElementId::Name(format!("library-link-choice-{at}").into()),
@@ -885,8 +877,8 @@ fn entry(
                     to,
                 )
                 .on_click(kit::clicked(cx, move |root| {
-                    if let Some((id, path)) = &chosen {
-                        root.app.library.open_link_to(*id, path, owner.as_deref());
+                    if let Some((id, heading)) = root.app.library.choose_link(&shown, at) {
+                        land_link(root, id, heading);
                     }
                 })),
             );
@@ -1072,13 +1064,16 @@ fn follow_note(
 ) -> impl Fn(&str, &mut Window, &mut gpui::App) + 'static {
     let link_index = index.clone();
     cx.listener(move |root, note: &str, _, cx| {
-        let to = link_index
-            .as_ref()
-            .map(|index| root.app.library.note_destination(note, index));
+        use crate::lookup::card::Destination;
+        let Some(index) = link_index.as_deref() else {
+            return;
+        };
+        root.app.library.dismiss_links();
+        let to = root.app.library.note_destination(note, index);
         // A link to the file on screen (a heading of this note) jumps in it: the link resolver
         // finds it in the file the link is in, not in a sync copy with its id.
-        if let Some(to @ crate::lookup::card::Destination::Object { id, heading, .. }) = &to
-            && root.app.library.in_open_file(to)
+        if let Destination::Object { id, heading, .. } = &to
+            && root.app.library.in_open_file(&to)
             && let Some(reading) = root.app.library.reading()
         {
             let column = root.pages.library.reader_scroll.clone();
@@ -1089,34 +1084,42 @@ fn follow_note(
             cx.notify();
             return;
         }
-        let target = match to {
-            Some(crate::lookup::card::Destination::Object { id, heading, .. }) => {
-                Some((id, heading))
+        match to {
+            Destination::Object { id, path, heading } => {
+                if root.app.library.open_link_to(id, &path, None) {
+                    land_link(root, id, heading);
+                }
             }
-            _ => None,
-        };
-        // The heading is the destination's: only a link that opened its entry jumps to it, and
-        // the reader that shows the entry (here, or Lookup beside a draft) keeps the request.
-        if root.app.library.follow_link(note, link_index.as_deref())
-            && let Some((id, heading)) = target
-        {
-            if root.app.library.peek_id() == Some(id) {
-                // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
-                let column = root.pages.lookup.jump.scroll(id);
-                root.pages.lookup.jump.asked.ask(id, id, heading, &column);
-            } else if let Some(reading) = root.app.library.reading()
-                && reading.id() == id
-            {
-                // A heading belongs to the destination's column, even before its first frame.
-                root.pages
-                    .library
-                    .show_file(root.app.campaigns.active_id(), reading.file());
-                let column = root.pages.library.reader_scroll.clone();
-                root.pages.library.asked.ask(reading, id, heading, &column);
+            Destination::Several { .. } => root.app.library.offer_links(note, index),
+            Destination::Timeline(ref id) => {
+                if root.app.timeline.position(id).is_some() {
+                    root.app.lookup.open_destination(&to);
+                } else {
+                    root.app.library.missing_event();
+                }
             }
+            Destination::Nothing { .. } | Destination::Pending(_) => {}
         }
         cx.notify();
     })
+}
+
+/// The reader that opened the file owns the jump, including Lookup beside an edit.
+fn land_link(root: &mut SplatRoot, id: uuid::Uuid, heading: Option<String>) {
+    if root.app.library.peek_id() == Some(id) {
+        // Lookup beside a draft shows the entry: Lookup's reader takes the jump.
+        let column = root.pages.lookup.jump.scroll(id);
+        root.pages.lookup.jump.asked.ask(id, id, heading, &column);
+    } else if let Some(reading) = root.app.library.reading()
+        && reading.id() == id
+    {
+        // A heading belongs to the destination's column, even before its first frame.
+        root.pages
+            .library
+            .show_file(root.app.campaigns.active_id(), reading.file());
+        let column = root.pages.library.reader_scroll.clone();
+        root.pages.library.asked.ask(reading, id, heading, &column);
+    }
 }
 
 /// A changed file: its warning with the two choices, then the comparison (or the draft alone

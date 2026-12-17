@@ -179,7 +179,7 @@ pub(super) struct LibraryKept {
     pub(super) names: splat_content_ui::file_act::SeparationIndex<ResultScope>,
     pub(super) link_edits: design::Results<super::LinkOwner, super::LinkResult>,
     scope_notice: Option<ScopeWidened>,
-    unregistered: Option<Module>,
+    unregistered: Option<(Module, String)>,
     package_use: Option<SelectionUndo>,
     manifest: Option<ManifestWrite>,
     identities: Vec<FolderRepair>,
@@ -269,7 +269,7 @@ impl LibraryKept {
 
     slot! {
         ScopeNotice: scope_notice: ScopeWidened => scope_notice, set_scope_notice, take_scope_notice;
-        Unregistered: unregistered: Module => unregistered, set_unregistered, take_unregistered;
+        Unregistered: unregistered: (Module, String) => removal, set_removal, take_unregistered;
         PackageUse: package_use: SelectionUndo => package_use, set_package_use, take_package_use;
         Manifest: manifest: ManifestWrite, v => v.act() => manifest, set_manifest, take_manifest;
         NewDraft: new_draft: (Option<Uuid>, super::NewEntry) => new_draft, set_new_draft, take_new_draft;
@@ -277,6 +277,16 @@ impl LibraryKept {
         Removed: removed: LetGo => removed, set_removed, take_removed;
         Heading: heading: HeadingFix => heading, set_heading, take_heading;
         Vital: vital: StatFix => vital, set_vital, take_vital;
+    }
+
+    pub(super) fn unregistered(&self) -> Option<&Module> {
+        self.removal().map(|(module, _)| module)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_unregistered(&mut self, module: Module) {
+        let label = module.name.clone();
+        self.set_removal((module, label));
     }
 
     pub(super) fn set_discarded(&mut self, note: &Note, words: String) {
