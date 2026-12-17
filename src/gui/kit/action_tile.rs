@@ -347,7 +347,7 @@ pub fn spell(
     }
     let roll = roll.map(|roll| {
         if let plain::Rules::Spell { numbers, .. } = &mut view.rules {
-            numbers.get_or_insert_with(|| roll.view.detail.replace('\u{a0}', " "));
+            numbers.get_or_insert_with(|| roll.view.plain_detail());
         }
         let press = Press::Roll {
             link: roll.link,

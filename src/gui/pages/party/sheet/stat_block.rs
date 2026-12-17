@@ -434,7 +434,7 @@ impl Sheet<'_> {
         let mut view = plain::spell_tile(&name, &facts, display);
         let roll = attack.and_then(|attack| {
             if !attack.chip.can_preview() {
-                let numbers = &attack.view.detail;
+                let numbers = attack.view.plain_detail();
                 if let plain::Rules::Spell { numbers: roll, .. } = &mut view.rules {
                     *roll = Some(numbers.clone());
                 }

@@ -1805,6 +1805,11 @@ pub mod plain {
     }
 
     impl TileView {
+        /// Line wrapping belongs to the tile. Cards and accessible names use normal spaces.
+        pub fn plain_detail(&self) -> String {
+            self.detail.replace('\u{a0}', " ")
+        }
+
         pub fn without_spell_card(mut self) -> Self {
             self.rules = Rules::Instructions;
             self
@@ -1813,7 +1818,7 @@ pub mod plain {
         pub fn set_spell(&mut self, display: Arc<crate::library::reader::SpellDisplay>) {
             self.rules = Rules::Spell {
                 display,
-                numbers: Some(self.detail.replace('\u{a0}', " ")),
+                numbers: Some(self.plain_detail()),
             };
         }
     }
