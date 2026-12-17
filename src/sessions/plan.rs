@@ -7192,6 +7192,41 @@ mod tests {
         // A Run press is a press on one saved fight in one session, even if the
         // editor moves to another note before it arrives.
         let other = plan_note(&sessions, 3, "Market", "2026-11-02", "Next week.\n");
+        // Market has no award. Read the preceding session, skipping an event
+        // mentioned in the story after the real award.
+        let previous = before_probe.replace(
+            "## Open threads\n",
+            &format!("{block_b}\n## Open threads\n\n- [[Timeline#^{a}|Bridge]]\n  - the captain escaped\n"),
+        );
+        fs::write(&note.path, &previous).unwrap();
+        page.folder_read
+            .scan(&sessions, std::time::SystemTime::now());
+        assert_eq!(
+            page.folder_read.prior_xp(other.id, &book),
+            Some(true),
+            "a later story is not a loot-only award"
+        );
+        let no_xp = previous.replace(
+            &block_b,
+            &format!("- [[Timeline#^{b}|Shrine]]\n  - Iron key\n"),
+        );
+        fs::write(&note.path, no_xp).unwrap();
+        page.folder_read
+            .scan(&sessions, std::time::SystemTime::now());
+        let offer = page.offer(
+            RewardsOwner {
+                note: other.id,
+                event: a.clone(),
+            },
+            bridge.id,
+            &book,
+            None,
+        );
+        assert!(
+            !offer.include_xp,
+            "an edited earlier award changes the next XP choice"
+        );
+        fs::write(&note.path, &before_probe).unwrap();
         page.refresh();
         let show = |page: &mut Sessions, book: &mut Book| {
             let Some(RewardRow::Ready(row, _)) = page.gv_run_rewards(book, bridge.id).unwrap()
