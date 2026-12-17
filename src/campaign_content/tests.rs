@@ -610,6 +610,44 @@ fn a_broken_note_blocks_only_what_it_requires() {
     );
     fs::remove_file(&bad).unwrap();
 
+    // A saved, unavailable package lets Remove reach the writer on a clean page.
+    let mut saved = CampaignDocument::load(&active).unwrap();
+    let gone = PackageSelection::all(Some("Gone".into()), Uuid::new_v4());
+    saved.selections.push(gone.clone());
+    saved.save().unwrap();
+    let manifest = temp.path().join("Campaign.md");
+    let before = fs::read(&manifest).unwrap();
+    let pending_page = || {
+        let mut content = loaded_page(&active);
+        let snapshot = content.snapshot.as_mut().unwrap();
+        snapshot
+            .document
+            .replace(&snapshot.catalogue, vec![gone.clone()]);
+        content
+    };
+    let remove = |content: &mut CampaignContent, reason: &str| {
+        let snapshot = content.snapshot.as_ref().unwrap();
+        let choices = snapshot.document.ordered();
+        let index = choices.iter().position(|s| s == &gone).unwrap();
+        content.package_press(
+            &StateContext::new(),
+            &campaigns,
+            ContentPress::Remove(index),
+        );
+        assert_eq!(
+            content.failure_words(),
+            Some(reason),
+            "Remove says why it waits"
+        );
+        let document = &content.snapshot.as_ref().unwrap().document;
+        assert_eq!(
+            document.selections, saved.selections,
+            "a refused removal restores the saved selection"
+        );
+        assert_eq!(document.ordered(), choices, "Remove keeps the draft");
+    };
+    let wait = "Save or discard package selections first.";
+
     fs::write(
         temp.path().join("Notes/Broken.md"),
         "---\nsplat_schema: 2\nsplat_id: [\n---\n",
@@ -618,22 +656,11 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let (repairs, bar, _) = load();
     assert_eq!(repairs, 3);
     assert_eq!(bar.repair.as_deref(), Some("Fix Notes/Broken.md first."));
-    // Neither write of the choices drops one: Save (as Ctrl+S) and the removal of a package
-    // that is not available while another package has pending choices.
-    let manifest = temp.path().join("Campaign.md");
-    let before = fs::read(&manifest).unwrap();
-    let mut content = page();
-    let snapshot = content.snapshot.as_mut().unwrap();
-    snapshot.document.replace(
-        &snapshot.catalogue,
-        vec![crate::content_workspace::PackageSelection::all(
-            Some("Gone".into()),
-            Uuid::new_v4(),
-        )],
-    );
+    // Save (as Ctrl+S) and Remove both leave pending choices alone.
+    let mut content = pending_page();
     content.save_now();
-    content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
-    assert!(content.answer.is_some(), "the removal says why it waits");
+    remove(&mut content, wait);
+    remove(&mut loaded_page(&active), "Fix Notes/Broken.md first.");
     assert_eq!(
         fs::read(&manifest).unwrap(),
         before,
@@ -692,17 +719,9 @@ fn a_broken_note_blocks_only_what_it_requires() {
     // It changes outside Splat after the page loaded: Save and Remove ask the files at the
     // write, and neither drops a choice.
     fs::remove_file(temp.path().join("Notes/Broken.md")).unwrap();
-    let mut content = page();
+    let mut content = pending_page();
     assert!(content.save_bar().unwrap().repair.is_none(), "Save is open");
-    let snapshot = content.snapshot.as_mut().unwrap();
-    snapshot.document.replace(
-        &snapshot.catalogue,
-        vec![crate::content_workspace::PackageSelection {
-            name: Some("Gone".into()),
-            package: crate::content_workspace::EntryRef::id(Uuid::new_v4()),
-            selection: crate::content_workspace::Selection::All,
-        }],
-    );
+    let mut clean = loaded_page(&active);
     // A note that parses: only its `splat_requires` is unread (`Requirements::Unknown`).
     fs::write(
         temp.path().join("Notes/Ledger.md"),
@@ -719,8 +738,9 @@ fn a_broken_note_blocks_only_what_it_requires() {
         "Ledger parses, and its requirements are unknown"
     );
     content.save_now();
-    content.package_press(&StateContext::new(), &campaigns, ContentPress::Remove(0));
-    assert!(content.answer.is_some(), "the removal says why it waits");
+    assert_eq!(content.failure_words(), Some("Fix Notes/Ledger.md first."));
+    remove(&mut content, wait);
+    remove(&mut clean, "Fix Notes/Ledger.md first.");
     assert_eq!(
         fs::read(&manifest).unwrap(),
         before,
