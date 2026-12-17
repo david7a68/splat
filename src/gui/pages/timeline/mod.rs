@@ -194,7 +194,7 @@ fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
     cx.notify();
 }
 
-fn copy_label(kind: Kind) -> &'static str {
+pub(super) fn copy_label(kind: Kind) -> &'static str {
     if kind == Kind::Day {
         "Copy link · Splat only"
     } else {
@@ -202,11 +202,27 @@ fn copy_label(kind: Kind) -> &'static str {
     }
 }
 
-fn copy_done(kind: Kind) -> &'static str {
+pub(super) fn copy_done(kind: Kind) -> &'static str {
     if kind == Kind::Day {
         "Copied · Splat only"
     } else {
         "Copied"
+    }
+}
+
+/// A Lookup result can outlive a Timeline edit. Resolve its link and day at the press.
+pub(super) fn copy_event(
+    root: &mut SplatRoot,
+    owner: &timeline::OfEvent,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let book = &root.app.timeline;
+    if owner.file == book.file()
+        && let Some(at) = book.position(&owner.id)
+    {
+        let link = timeline::reference(&book.events()[at], book.shape().days()[at]);
+        copy_link(root, owner, &link, window, cx);
     }
 }
 
@@ -226,7 +242,7 @@ fn copy_link(
     cx.notify();
 }
 
-fn copied(root: &SplatRoot, id: &str) -> bool {
+pub(super) fn copied(root: &SplatRoot, id: &str) -> bool {
     root.pages
         .timeline
         .copied

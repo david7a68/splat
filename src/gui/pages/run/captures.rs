@@ -2202,6 +2202,10 @@ fn run_lookup_layout() {
             shell.expect_unclipped("Blinded");
             if hidden {
                 open_lookup(shell);
+                assert!(
+                    !shell.read_app(|app| app.lookup.results_shown()),
+                    "the reference stays folded after Conditions"
+                );
             } else {
                 shell.click("Correct");
                 assert!(shell.lookup_open());
@@ -3614,7 +3618,7 @@ fn live_spellbook() {
                 .text_bounds(|s| s.contains("12d6") && s.contains("DC 17"))
                 .expect("the current cast");
             assert!(card.contains(&summary.center()));
-            assert!(shell.shows_text("Read spell"));
+            assert!(shell.shows_text("Press the name to read the spell."));
             assert!(shell.shows_text("Printed rules · Level 3"));
             capture(&mut shell, "05-bolt-card");
         }

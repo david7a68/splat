@@ -315,6 +315,47 @@ impl Sessions {
         }
     }
 
+    /// Find already knows the selected byte, including hidden Markdown.
+    /// The session reader only removes lines and trailing plan marks.
+    pub fn gv_show_excerpt(&mut self, id: Uuid, excerpt: &crate::lookup::panel_view::Excerpt) {
+        if self.selected != Some(id) || self.gv_locked() {
+            return;
+        }
+        let (Some(note), Some(draft)) = (self.gv_selected_note(), &self.draft) else {
+            return;
+        };
+        let text = draft.body.as_str();
+        let body = super::without_own_heading(text, note, self.campaign_name());
+        let mut source = text.len() - body.len();
+        let mut lines = body.split_inclusive('\n');
+        let mut start = 0;
+        for shown in excerpt.text.split_inclusive('\n') {
+            let words = shown.trim_end();
+            if !words.is_empty() {
+                let Some(line) = lines.by_ref().find(|line| {
+                    if line.trim_end() == words {
+                        return true;
+                    }
+                    if line.starts_with(words)
+                        && crate::timeline::checks::without_marks(line).trim_end() == words
+                    {
+                        return true;
+                    }
+                    source += line.len();
+                    false
+                }) else {
+                    return;
+                };
+                if (start..start + words.len()).contains(&excerpt.at) {
+                    self.gv_show_in_note(source + (excerpt.at - start));
+                    return;
+                }
+                source += line.len();
+            }
+            start += shown.len();
+        }
+    }
+
     /// The session of the list's row `row`.
     pub fn gv_list_id(&self, model: &ListModel, row: usize) -> Option<Uuid> {
         Some(self.notes.get(*model.rows.get(row)?)?.id)

@@ -23,8 +23,6 @@ pub struct ResultRow {
     pub selected: bool,
     /// Where the row goes (its card, `kit::link_card`): an entry's, not a found note's.
     pub to: Option<super::card::Destination>,
-    /// An arrow key made it the highlighted row: the keyboard is on it.
-    pub active: bool,
 }
 
 /// A row number has meaning only in the list the DM saw.
@@ -37,20 +35,22 @@ pub struct Results {
 impl Results {
     /// Click or Enter moves focus only if the row still belongs to this list.
     pub fn open(self, lookup: &mut Lookup, row: usize) -> bool {
-        if !self.preview(lookup, row) {
+        if row >= self.count || !self.preview(lookup, row) {
             return false;
         }
-        lookup.arrowed = false;
         lookup.close_results();
         true
     }
 
     /// Arrow keys preview a result without closing the list.
     pub fn preview(self, lookup: &mut Lookup, row: usize) -> bool {
-        if self != lookup.results() || row >= self.count || !lookup.preview_row(row) {
+        if self != lookup.results() || !lookup.preview_row(row) {
             return false;
         }
-        lookup.arrowed = true;
+        if row >= self.count {
+            lookup.show_all_results();
+            lookup.query.requested = true;
+        }
         lookup.remember_result(row);
         true
     }
@@ -59,6 +59,12 @@ impl Results {
 /// The reader's Open button belongs to the campaign and file or note it showed.
 #[derive(PartialEq)]
 pub struct ReaderTarget(Option<Uuid>, ResultAddress);
+
+#[derive(Debug, PartialEq)]
+pub struct Excerpt {
+    pub text: std::sync::Arc<str>,
+    pub at: usize,
+}
 
 /// What the reader part of the panel shows now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +233,6 @@ impl Lookup {
                 .highlight
                 .is_some_and(|row| row >= rows_shown(hits.len(), false));
         self.query.state = SearchState::Ready(found);
-        self.arrowed = false;
         self.open_requested_match();
     }
 
@@ -245,6 +250,9 @@ impl Lookup {
         }) else {
             return;
         };
+        if let ResultAddress::Entry(file) = &result {
+            self.passage.heading.clone_from(&file.heading);
+        }
         self.highlight = Some(row);
         self.selected = Some(Selection {
             query: self.query.as_str().to_owned(),
@@ -273,11 +281,10 @@ impl Lookup {
         self.results_open && !self.query.trim().is_empty() && !self.search_pending()
     }
 
-    /// Even a sole entry can be dragged or copied from its row. A written result
-    /// already on screen has no further action on its row.
+    /// Even a sole entry or event can supply a link. Session prose has no row action.
     pub fn offers_results(&self) -> bool {
-        let only_open =
-            matches!(self.hits(), [Hit::Written(only)] if self.reading_written == Some(*only));
+        let only_open = matches!(self.hits(), [Hit::Written(only)] if self.reading_written == Some(*only)
+                && matches!(self.written[*only].place, super::WrittenIn::Session(_)));
         self.index.is_some()
             && !self.query.trim().is_empty()
             && !self.hits().is_empty()
@@ -298,6 +305,28 @@ impl Lookup {
         if let Some(row) = &mut self.selected {
             row.open = true;
         }
+    }
+
+    /// Accept only the query that owns the pending navigation. Until it has a
+    /// match, Enter must leave the keyboard in the field.
+    pub fn accept_search(&mut self) -> bool {
+        if matches!(self.waiting_for, Some(super::WaitingFor::Search)) {
+            self.waiting_for = Some(super::WaitingFor::AcceptSearch);
+        }
+        if self.search_pending() || self.waiting_for.is_some() {
+            return false;
+        }
+        self.close_results();
+        !self.results_shown()
+    }
+
+    /// A tile stays open on Escape. Cancel the request to take focus there too.
+    pub fn cancel_accept(&mut self) -> bool {
+        if matches!(self.waiting_for, Some(super::WaitingFor::AcceptSearch)) {
+            self.waiting_for = Some(super::WaitingFor::Search);
+            return true;
+        }
+        false
     }
 
     /// Enter in the field: the reader keeps the view.
@@ -374,7 +403,6 @@ impl Lookup {
                     terms,
                     selected,
                     to: Some(index.result_destination(position)),
-                    active: selected && self.arrowed,
                 }
             }
             Hit::Heading(at, n) => {
@@ -388,7 +416,6 @@ impl Lookup {
                     line,
                     terms,
                     selected,
-                    active: selected && self.arrowed,
                 }
             }
             Hit::Written(at) => ResultRow {
@@ -398,7 +425,6 @@ impl Lookup {
                 terms,
                 selected: self.reading_written == Some(at) && Some(row) == self.highlight,
                 to: None,
-                active: false,
             },
         })
     }
@@ -443,6 +469,17 @@ impl Lookup {
     pub fn result_id(&self, row: usize) -> Option<String> {
         let hit = self.hits().get(row)?;
         (row < self.result_count()).then(|| format!("{hit:?}"))
+    }
+
+    /// A Timeline result keeps its event id across changes of order.
+    pub fn result_event(&self, row: usize) -> Option<&str> {
+        let Hit::Written(at) = self.hits().get(row)? else {
+            return None;
+        };
+        match &self.written.get(*at)?.place {
+            super::WrittenIn::Event(id) => Some(id),
+            super::WrittenIn::Session(_) => None,
+        }
     }
 
     /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
@@ -503,25 +540,31 @@ impl Lookup {
     pub fn reader_target(&self) -> Option<ReaderTarget> {
         let result = match self.showing() {
             Showing::Written(at) => ResultAddress::Written(self.written.get(at)?.place.clone()),
-            Showing::Entry(_) => ResultAddress::Entry(self.current_file()?),
+            Showing::Entry(_) => ResultAddress::Entry(self.reading_file()?),
             _ => return None,
         };
         Some(ReaderTarget(self.campaign.as_ref().map(|c| c.id), result))
     }
 
     /// A delayed press can follow a reordered note but never another card.
-    pub fn press_open(&mut self, shown: &ReaderTarget) {
+    pub fn press_open(&mut self, shown: &ReaderTarget, source: Option<usize>) {
         if self.reader_target().as_ref() != Some(shown) {
             return;
         }
         match &shown.1 {
-            ResultAddress::Written(place) => self.open_written = Some(place.clone()),
-            ResultAddress::Entry(_) => {
+            ResultAddress::Written(place) => {
+                let excerpt = source.and_then(|at| {
+                    let text = self.written.get(self.reading_written?)?.text.clone();
+                    Some(Excerpt { text, at })
+                });
+                self.open_written = Some((place.clone(), excerpt));
+            }
+            ResultAddress::Entry(file) => {
                 self.open_in_library = self
                     .index
                     .as_ref()
                     .and_then(|index| self.open_target(index))
-                    .map(|current| current.entry.clone());
+                    .map(|current| (current.entry.clone(), file.clone()));
             }
         }
     }
@@ -535,12 +578,12 @@ impl Lookup {
             .then(|| typed_name(&self.query))
     }
 
-    /// `Generate NPC` is offered: nothing typed, open or held.
+    /// Emptying the field keeps the last result readable. It can go on Back's trail.
     pub fn offers_generate(&self) -> bool {
         self.campaign.is_some()
             && self.index.is_some()
             && self.query.trim().is_empty()
-            && self.showing() == Showing::Nothing
+            && self.showing() != Showing::Choice
             && !self.held.is_held()
     }
 

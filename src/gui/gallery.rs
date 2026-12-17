@@ -701,7 +701,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .on_click(kit::clicked(cx, show("Prestidigitation"))),
         )
         .child(kit::secondary_text(
-            "Tab to the link. Try Page Down, then scroll over the link. Escape closes the card.",
+            "Tab to preview the spell. Press the name to read. Page Down scrolls the card. Escape closes it.",
         ));
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",

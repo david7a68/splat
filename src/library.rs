@@ -5859,6 +5859,22 @@ mod tests {
         loaded.fixture_changed();
         library.open_entry(0);
         library.peek = None;
+        // This dragon also names spells absent from the fixture.
+        let loaded = library.loaded.as_ref().unwrap();
+        let broken = spells::resolve(&dragon, loaded);
+        assert_eq!(
+            broken
+                .references
+                .iter()
+                .filter_map(|r| r.as_ref().err().map(String::as_str))
+                .collect::<Vec<_>>(),
+            [
+                "dnd2024:spells/command · No matching entry",
+                "dnd2024:spells/detect_magic · More than one matching entry",
+                "dnd2024:spells/scorching_ray · No matching entry",
+                "dnd2024:spells/fireball · No matching entry",
+            ],
+        );
         let pressed = press_tile(&mut library, "Detect Magic");
         assert_eq!(
             library.selected(),

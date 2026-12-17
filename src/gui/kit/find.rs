@@ -1206,6 +1206,11 @@ impl FindHandle {
         self.open_state().is_some_and(|open| open.take_keyboard)
     }
 
+    /// Source byte of the match in a single-document reader.
+    pub(crate) fn current_source(&self) -> Option<usize> {
+        Some(self.held()?.at.start())
+    }
+
     #[cfg(test)]
     pub(crate) fn current(&self) -> Option<usize> {
         self.open_state().and_then(|open| open.current.index())

@@ -420,7 +420,7 @@ fn creature_spell_card_layout() {
             assert!(!card.intersects(&tile));
             assert!(shell.shows_text("Components: V, S"));
             let hint = shell
-                .text_bounds(|s| s == "Read spell")
+                .text_bounds(|s| s == "Press the name to read the spell.")
                 .expect("what a press does");
             assert!(card.contains(&hint.center()));
             let last = shell.has_text(|s| s.starts_with("Minor Creation."));
@@ -467,8 +467,15 @@ fn creature_spell_card_layout() {
                 "Creature",
                 Rc::new(Cell::new(None)),
             );
-            scroll_to(shell, &scroll, "Ice Knife · Hit or miss");
-            let save = shell.expect_unclipped("Ice Knife · Hit or miss");
+            scroll_to(shell, &scroll, "Preview roll Ice Knife · Hit or miss");
+            let save = shell.expect_unclipped("Preview roll Ice Knife · Hit or miss");
+            let label = shell
+                .text_bounds(|s| s.starts_with("Hit or miss · Preview roll"))
+                .expect("the second effect");
+            assert!(
+                label.left() >= save.left() && label.right() <= save.right(),
+                "the whole label fits its roll: {label:?} in {save:?}"
+            );
             rest_pointer(shell, save.center());
             shell.wait(WAIT + std::time::Duration::from_millis(50));
             let preview = shell.expect_unclipped("Link card");
@@ -533,7 +540,7 @@ fn rollable_spells_can_be_read_without_rolling() {
     crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     shell.expect_unclipped("Link card");
-    assert!(shell.shows_text("Read spell"));
+    assert!(shell.shows_text("Press the name to read the spell."));
     assert!(shell.shows_text("DC 17 Wisdom"));
     shell.click("Detect Thoughts");
     assert_eq!(
@@ -556,10 +563,10 @@ fn rollable_spells_can_be_read_without_rolling() {
     );
     scroll.set_offset(point(px(0.0), px(0.0)));
     shell.settle();
-    let read = "Read Fireball";
+    let read = "Fireball";
     assert!(
         shell.has_target(read),
-        "the cast has a description link: {:?}",
+        "the name reads the spell: {:?}",
         crate::gui::kit::probe::names()
     );
     scroll_to(&mut shell, &scroll, "Fireball");
@@ -568,7 +575,13 @@ fn rollable_spells_can_be_read_without_rolling() {
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     shell.expect_unclipped("Link card");
     assert!(shell.shows_text("Range: 150 feet"));
-    assert!(shell.shows_text("Preview roll"));
+    assert!(shell.shows_text("Press the name to read the spell."));
+    shell.press("escape");
+    let roll = shell.scroll_into_view("Preview roll Fireball");
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, roll);
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    assert!(shell.shows_text("Press to preview this roll."));
     assert_eq!(opened.get(), None);
     shell.press("escape");
     scroll_to(&mut shell, &scroll, read);

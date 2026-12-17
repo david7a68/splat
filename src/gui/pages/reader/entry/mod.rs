@@ -124,7 +124,7 @@ impl Links for IndexLinks {
     fn find(&self, reference: &Reference) -> Option<(usize, String)> {
         self.0.find(reference)
     }
-    fn find_spell(&self, reference: &Reference) -> Option<(usize, String)> {
+    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
         self.0.find_spell(reference)
     }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {

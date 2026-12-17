@@ -3113,7 +3113,12 @@ fn the_lookup_tile_is_the_windows_lookup() {
         });
         shell.update_app(|app| app.lookup.open_id(other));
         shell.capture(&format!("screen-lookup__02-back__{suffix}"));
+        let arrows = |shell: &mut Shell| {
+            ["id:lookup-tile-back", "id:lookup-tile-forward"].map(|id| shell.expect_unclipped(id))
+        };
+        let slots = arrows(&mut shell);
         shell.click("id:lookup-tile-back");
+        assert_eq!(slots, arrows(&mut shell));
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some(goblin.as_str()),
@@ -3366,7 +3371,18 @@ fn lookup_follows_the_grid_and_the_page() {
     let long: String = (1..=80)
         .map(|at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n"))
         .collect();
-    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    let long = long.replacen(
+        "Line 1:",
+        &format!(
+            "{}Line 1:",
+            "The brdge over the river is still closed. ".repeat(12)
+        ),
+        1,
+    );
+    load_session(
+        &mut shell,
+        &format!("# Session\n\n[[Quillback|Quay]]\n\n{long}"),
+    );
     // The tile reads the found notes again when it comes into view.
     shell.press("ctrl-2 ctrl-1");
     assert_eq!(lookup_place(&mut shell), Place::Tile);
@@ -3426,14 +3442,90 @@ fn lookup_follows_the_grid_and_the_page() {
         (found, compared),
         "a frame where nothing changed builds no found lines and compares no words"
     );
+    let underlines = |shell: &mut Shell| {
+        shell.in_window(|window, _| {
+            window
+                .painted_underlines()
+                .iter()
+                .filter(|line| line.wavy.as_bool())
+                .count()
+        })
+    };
+    let reader_marks = underlines(&mut shell);
+    assert_eq!(reader_marks, 0, "read-only matches have no spelling marks");
+    shell.update_and_notify(|root| {
+        root.pages
+            .lookup
+            .written
+            .as_ref()
+            .unwrap()
+            .scroll
+            .set_offset(gpui::point(px(0.), px(0.)))
+    });
     let third = "Line 3: the ferry waits at the Quillback ford.";
     shell.scroll_into_view(third);
+    let excerpt = shell.target_starting("…");
+    assert!(
+        excerpt.contains("Quillback")
+            && excerpt.chars().count() <= crate::matching::MATCH_LINE_WIDTH + 2,
+        "{excerpt}"
+    );
     shell.click(third);
     assert_eq!(
         shell.read(|root| root.pages.lookup.jump.find.current()),
         Some(2)
     );
     shell.expect_unclipped("Find");
+    shell.click("Open this session");
+    assert_eq!(shell.page(), Page::Sessions);
+    let editor = shell
+        .read(crate::gui::pages::sessions::note::visible_editor)
+        .expect("session editor");
+    let caret = shell.inspect(|cx| editor.read(cx).selection.end);
+    let body = session_words(&mut shell);
+    assert!(
+        underlines(&mut shell) > reader_marks,
+        "the editor marks words for correction"
+    );
+    assert_eq!(
+        body.match_indices("Quillback ford").nth(2).unwrap().0,
+        caret,
+        "Open keeps the repeated match"
+    );
+
+    let gate = shell.campaign().path.join("Gate.md");
+    fs::write(
+        gate,
+        format!(
+            "# Gate\n\n{}## Floodgate\n\nRust on the hinges.\n",
+            "A long road.\n\n".repeat(80)
+        ),
+    )
+    .unwrap();
+    shell.reload_index(None);
+    shell.update_and_notify(|root| root.app.lookup.set_query("Floodgate"));
+    shell.expect_unclipped("Pin section…");
+    shell.expect_unclipped("id:lookup-world-pin");
+    shell.click("Pin section…");
+    assert!(
+        shell.shows_text("Pin “Floodgate” to"),
+        "Pin keeps the chosen heading"
+    );
+    shell.click("id:pin-cancel");
+    shell.click("Open in World");
+    assert_eq!(shell.page(), Page::World);
+    let down = shell.update(|root, _, _| {
+        root.pages
+            .world
+            .jump
+            .scroll(crate::world::note_id("Gate.md"))
+            .offset()
+            .y
+    });
+    assert!(
+        down < px(0.),
+        "World shows the passage at the end of the note"
+    );
 }
 
 /// The Setting note links to Verori under the label “The home country”.
@@ -3460,8 +3552,8 @@ fn lookup_filter_hosts_layout() {
                 );
                 shell.click("id:lookup-search-clear");
             }
-            shell.click("Filter Lookup");
-            for action in ["In place", "Type", "Mentions"] {
+            shell.click("Filter World notes");
+            for action in ["In place", "Note type", "Mentions"] {
                 shell.expect_unclipped(Query::menu(action));
             }
             shell.capture(&format!("lookup-filters__menu__{suffix}"));
@@ -3482,7 +3574,7 @@ fn lookup_filter_hosts_layout() {
             );
         },
         |shell| {
-            shell.expect_unclipped("Filter Lookup");
+            shell.expect_unclipped("Filter World notes");
             shell.expect_unclipped(chip);
             let height = shell.update(|root, _, _| {
                 let id = root.app.lookup.current_id().unwrap();
@@ -3492,7 +3584,7 @@ fn lookup_filter_hosts_layout() {
             let window = shell.size();
             let suffix = dims((f32::from(window.width), f32::from(window.height)));
             shell.capture(&format!("lookup-filters__tile__{suffix}"));
-            shell.expect_unclipped("Filter Lookup");
+            shell.expect_unclipped("Filter World notes");
             let width = shell
                 .expect_unclipped(crate::lookup::SEARCH_NAME)
                 .size
@@ -3502,7 +3594,7 @@ fn lookup_filter_hosts_layout() {
                     && shell.lookup_entry_name().as_deref() == Some("Setting"),
                 "the tile keeps the panel’s filtered note"
             );
-            shell.click("Filter Lookup");
+            shell.click("Filter World notes");
             shell.expect_unclipped(Query::menu(chip));
             shell.capture(&format!("lookup-filters__tile-menu__{suffix}"));
             shell.click(Query::menu(chip));
@@ -3574,6 +3666,14 @@ fn lookup_tile_spans_and_a_second_one() {
         shell.press("down");
         assert_eq!(shell.read_app(|app| app.lookup.highlighted()), Some(1));
         shell.expect_unclipped("id:lookup-result-1");
+        if window == crate::gui::WINDOW_MIN_SIZE {
+            shell.replace_in(crate::lookup::SEARCH_NAME, "fire");
+            shell.press("down down down down pagedown");
+            assert_eq!(shell.read_app(|app| app.lookup.highlighted()), Some(5));
+            shell.expect_unclipped("id:lookup-result-5");
+            shell.replace_in(crate::lookup::SEARCH_NAME, "goblin");
+            shell.press("down");
+        }
         shell.click("id:lookup-show-all");
         assert!(
             reader(&mut shell).height < short.height,

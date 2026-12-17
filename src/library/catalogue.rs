@@ -2113,26 +2113,30 @@ impl Loaded {
         }
     }
 
-    fn resolve_reference(&self, reference: &content::Reference) -> Option<usize> {
-        let mut matches = self.notes.iter().enumerate().filter_map(|(i, note)| {
+    fn matching_entries<'a>(
+        &'a self,
+        reference: &'a content::Reference,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.notes.iter().enumerate().filter_map(move |(i, note)| {
             let entry = note.entry.as_ref()?;
             let matches = match reference {
                 content::Reference::Id(id) => entry.id == *id,
                 content::Reference::Key(key) => entry.key.as_ref() == Some(key),
             };
             matches.then_some(i)
-        });
+        })
+    }
+
+    fn resolve_reference(&self, reference: &content::Reference) -> Option<usize> {
+        let mut matches = self.matching_entries(reference);
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     }
 
     pub fn resolve_spell(&self, reference: &content::Reference) -> Option<usize> {
-        self.resolve_reference(reference).filter(|&index| {
-            self.notes[index]
-                .entry
-                .as_ref()
-                .is_some_and(|entry| entry.kind == "spell")
-        })
+        view::unique_spell(self, self.matching_entries(reference))
+            .ok()
+            .map(|(at, _)| at)
     }
 
     pub fn subtitles(&self) -> &Vec<String> {
@@ -2692,11 +2696,10 @@ impl view::Links for Loaded {
         let index = self.resolve_reference(reference)?;
         Some((index, self.notes[index].name().to_owned()))
     }
-    fn find_spell(&self, reference: &content::Reference) -> Option<(usize, String)> {
+    fn find_spell(&self, reference: &content::Reference) -> Result<(usize, String), &'static str> {
         #[cfg(any(test, feature = "test-support"))]
         SPELL_LOOKUPS.with(|count| count.set(count.get() + 1));
-        let index = self.resolve_spell(reference)?;
-        Some((index, self.notes[index].name().to_owned()))
+        view::unique_spell(self, self.matching_entries(reference))
     }
     fn spell_cache(&self) -> Option<&spells::SpellCache> {
         Some(&self.spells)

@@ -901,6 +901,10 @@ impl SplatRoot {
             }
             app.lookup.reader.takes_escape()
         };
+        if app.lookup.place() == crate::lookup::Place::Tile && app.lookup.cancel_accept() {
+            cx.notify();
+            return true;
+        }
         // Lookup in its tile is not closed by Escape: a tile stays.
         if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape

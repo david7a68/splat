@@ -191,7 +191,7 @@ impl Sheet<'_> {
         action_tile::compact(
             id,
             attack.view,
-            action_tile::Press::Roll {
+            action_tile::Press {
                 link: attack.chip.link,
                 occurrence: attack.chip.spell_occurrence,
             },

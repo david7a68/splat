@@ -408,7 +408,11 @@ pub(crate) fn link_choices(
         return None;
     }
     let c = theme::colors();
-    let mut column = kit::v_flex();
+    let mut column = kit::v_flex().children(
+        reader
+            .link_words()
+            .map(|words| kit::text(theme::Type::Strong, c.text, words.to_owned())),
+    );
     column = column.child(kit::text(
         theme::Type::Small,
         c.muted,
@@ -951,7 +955,11 @@ fn title_line(
 ) -> AnyElement {
     let id = item.entry.id;
     let unsaved = root.app.world_note_unsaved(id) || root.app.world_page.has_name_draft(id);
-    let pin = crate::gui::pages::screen::placement::pin_button(root, id, host.id("world-pin"), cx);
+    let pin = if host == Host::Lookup && root.app.lookup.reading_section().is_some() {
+        None // Both buttons stay with the fixed Lookup controls.
+    } else {
+        crate::gui::pages::screen::placement::pin_button(root, id, host.id("world-pin"), cx)
+    };
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
     let mut actions = Vec::new();

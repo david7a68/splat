@@ -91,7 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Vec<_>>(),
             "references": references
                 .iter()
-                .map(|found| found.as_ref().map(|(_, name)| name.clone()))
+                .map(|found| found.as_ref().ok().map(|(_, name)| name.clone()))
                 .collect::<Vec<_>>(),
             "body": entry.body,
         });

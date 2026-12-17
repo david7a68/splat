@@ -2767,7 +2767,7 @@ fn run_correct_sync_editor() {
     shell.expect_unclipped("Link card");
     assert!(shell.shows_text("Hurl a mote of fire at a creature or object."));
     assert!(shell.shows_text("Range: 120 ft"));
-    assert!(shell.shows_text("Choose a target"));
+    assert!(shell.shows_text("Press to choose a target."));
     shell.capture("party-from-run__05-fire-bolt__1200x1600");
     assert!(shell.read_run(|run| run.armed().is_none()));
     shell.press("escape");

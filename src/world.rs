@@ -3871,7 +3871,7 @@ pub struct Reader {
     group_error_unread_file: bool,
     /// A link that matches several files, waiting for the DM to choose.
     many: Vec<usize>,
-    many_heading: Option<String>,
+    many_target: Option<String>,
     /// The note whose place chooser is open.
     place_choices_open: Option<Uuid>,
     heading_document: Option<Uuid>,
@@ -4366,7 +4366,7 @@ impl Reader {
             group_error: false,
             group_error_unread_file: false,
             many: Default::default(),
-            many_heading: None,
+            many_target: None,
             place_choices_open: None,
             heading_document: None,
             heading: None,
@@ -4635,24 +4635,17 @@ impl Reader {
     /// Offer the same short chooser to links opened outside the World page.
     pub fn choose_link(&mut self, positions: Vec<usize>, target: &str) {
         self.many = positions;
-        self.many_heading = target
-            .split('|')
-            .next()
-            .and_then(|target| target.split_once('#'))
-            .map(|(_, heading)| {
-                heading
-                    .rsplit('#')
-                    .next()
-                    .unwrap_or(heading)
-                    .trim()
-                    .to_owned()
-            });
+        self.many_target = Some(target.to_owned());
+    }
+
+    pub fn link_words(&self) -> Option<&str> {
+        self.many_target.as_deref()
     }
 
     /// The choice of a link to several notes ends: the reader shows something else.
     pub fn drop_choice(&mut self) {
         self.many.clear();
-        self.many_heading = None;
+        self.many_target = None;
     }
 
     /// Show this heading the next time the item is drawn.
@@ -4661,14 +4654,14 @@ impl Reader {
         self.heading = heading;
     }
 
-    pub(crate) fn heading_requested(&self) -> bool {
-        self.heading.is_some()
+    pub(crate) fn requested_heading(&self) -> Option<&str> {
+        self.heading.as_deref()
     }
 
     fn settle(&mut self, go: Go) -> Option<Nav> {
         match go {
             Go::Item(position, heading) => {
-                self.many.clear();
+                self.drop_choice();
                 self.heading = heading;
                 return Some(Nav::Item(position));
             }

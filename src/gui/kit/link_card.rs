@@ -788,7 +788,7 @@ fn card_box(
                     .gap_x(S)
                     .child(super::text(Type::Strong, c.text, facts.name.clone()))
                     .child(super::secondary_text(facts.kind.clone()))
-                    .child(super::text(Type::Small, c.accent, action.label())),
+                    .child(super::secondary_text(action.label())),
             )
             .child(super::spell::compact(
                 "spell-card-text",

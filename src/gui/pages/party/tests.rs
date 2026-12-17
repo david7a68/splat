@@ -1088,7 +1088,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     tab_to_entry(&mut shell, &aegis);
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     let card = shell.expect_unclipped("Link card");
-    assert!(shell.shows_text("Read spell"));
+    assert!(shell.shows_text("Press the name to read the spell."));
     assert!(
         shell
             .unique_text(|words, at| words == "DC 15 Wisdom" && card.contains(&at.center()))

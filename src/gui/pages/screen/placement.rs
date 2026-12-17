@@ -383,6 +383,37 @@ pub(crate) fn pin_button(
     Some(pin_controls(root, id, element, cx)?.0)
 }
 
+/// Keep both choices reachable when Lookup jumps past the note's title.
+/// A section uses the same target as dragging that result.
+pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+    let file = root.app.lookup.reading_section()?;
+    let heading = file.heading.as_ref()?;
+    let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
+    let section = kit::Button::quiet("lookup-pin-section", "Pin section…")
+        .density(Density::Read)
+        .hint(format!("Pin “{heading}” to the DM screen"))
+        .blocked(
+            root.app
+                .screen
+                .screen()
+                .is_err()
+                .then_some("Fix DM screen.json before pinning."),
+        )
+        .on_click(cx.listener(move |root, _, window, cx| {
+            if root.app.lookup.reading_section().as_ref() == Some(&file)
+                && let Some(kind) = dragged(root, &file)
+            {
+                open(root, kind, window, cx);
+            }
+        }));
+    Some(
+        kit::wrapping_row()
+            .gap(XS)
+            .child(kit::button::flush_line([section]))
+            .child(whole),
+    )
+}
+
 /// The compact menu and the drag source apply the same checks to the same file.
 pub(crate) fn pin_controls(
     root: &SplatRoot,
