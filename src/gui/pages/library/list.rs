@@ -37,7 +37,7 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
     }))
 }
 
-/// The header already shows the total for a group with only one row. All entries keeps
+/// The header already shows the total for a group with only one row. All kinds keeps
 /// the page total in its accessible name.
 fn section_row(id: ElementId, row: &SectionRow, show_count: bool) -> kit::Row {
     let c = colors();
@@ -113,7 +113,6 @@ fn browse_controls(
 ) -> impl IntoElement {
     let sections = list.section_choices.iter().map(|(section, label)| {
         let words = match section {
-            Section::All => "All",
             Section::Characters => "Characters",
             _ => label,
         };
@@ -136,7 +135,7 @@ fn browse_controls(
                         sections,
                         list.chosen_section,
                     )
-                    .placeholder(if list.searching { "Browse" } else { "Section" })
+                    .placeholder("Section")
                     .on_select(kit::on_edit(cx, |root, section: &Section| {
                         root.app.library.choose_section(*section, None);
                     })),
@@ -156,11 +155,7 @@ pub(super) fn sections_column(
     kit::v_flex()
         .size_full()
         .gap(XS)
-        .child(
-            div()
-                .pr(SCROLL_BAR_WIDTH)
-                .child(browse_controls(root, list, cx)),
-        )
+        .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
         .child(
             div()
                 .flex_1()
@@ -374,6 +369,9 @@ pub(super) fn entries_column(
                     window,
                     cx,
                 )
+                .search_actions(kit::secondary_text(
+                    "Counts include all entries in the selected sources.",
+                ))
                 .facts(facts)
                 .entries(entries)
                 .on_change(kit::on_edit(
@@ -390,6 +388,11 @@ pub(super) fn entries_column(
             ListHeading::Searching => kit::searching(),
             ListHeading::Count(title) => kit::text::group_label(title, list.rows).flex_none(),
         });
+    }
+    if let Some(name) = &list.outside {
+        column = column.child(kit::secondary_text(format!(
+            "“{name}” is outside these results."
+        )));
     }
     column = column.child(heading);
     if list.close_names {
@@ -425,10 +428,24 @@ pub(super) fn entries_column(
                 }
                 .into_any_element()
             }
-            EmptyList::Words { words, wider } => kit::v_flex()
+            EmptyList::Words {
+                words,
+                wider,
+                incompatible,
+            } => kit::v_flex()
                 .items_start()
                 .pl(S)
                 .child(kit::text(Type::Body, c.muted, words.clone()))
+                .children(incompatible.iter().copied().map(|kind| {
+                    kit::button::line([kit::Button::quiet(
+                        SharedString::from(format!("library-only-{}", kind.kind())),
+                        format!("Keep only {} filters", kind.kind()),
+                    )
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.library.keep_kind(kind);
+                    }))])
+                }))
                 .when(*wider, |block| {
                     block.child(kit::button::line([kit::Button::quiet(
                         "library-search-everything",

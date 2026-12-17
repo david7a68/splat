@@ -2863,7 +2863,7 @@ fn ctrl_s_saves_only_the_page_shown() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Source",
+        "Edit Markdown",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
@@ -3470,7 +3470,7 @@ fn dialogs() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Source",
+        "Edit Markdown",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");
@@ -3646,7 +3646,7 @@ fn discard_and_close_leaves_the_file() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Source",
+        "Edit Markdown",
         "Markdown editor",
     ]);
     shell.press("ctrl-end");

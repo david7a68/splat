@@ -211,7 +211,12 @@ impl<A> PlainLine<A> {
             help: body.help.iter().map(ToString::to_string).collect(),
             undo: body.undo.as_ref().map(|step| PlainUndo {
                 label: step.label(),
-                visible: format!("Undo{}", step.tail()),
+                visible: match step.step {
+                    super::Step::Verb(super::Verb::Copy, _) if step.tell_apart.is_some() => {
+                        step.short()
+                    }
+                    _ => format!("Undo{}", step.tail()),
+                },
                 lock: body.undo_lock,
             }),
             choices: plain_choices,

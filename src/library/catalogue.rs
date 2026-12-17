@@ -853,7 +853,7 @@ pub fn reader_kind_line(owner: &Owner, listed: &str) -> String {
 pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
     match scope {
         Scope::Uses => "Available here".to_owned(),
-        Scope::All => "Everything".to_owned(),
+        Scope::All => "All sources".to_owned(),
         Scope::Builtin => BUILTIN_NAME.to_owned(),
         Scope::Package(id) => campaigns
             .module_positions()
@@ -865,7 +865,7 @@ pub fn scope_name(campaigns: &Campaigns, scope: Scope) -> String {
 }
 
 /// The action after an empty search or filter that keeps the words in the widest scope.
-pub const SEARCH_EVERYTHING: &str = "Search Everything";
+pub const SEARCH_EVERYTHING: &str = "Search all sources";
 
 /// What the catalogue shows. The default is what the active campaign can use.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -1392,6 +1392,11 @@ pub struct Diagnostic {
 
 /// Marks a checked entry whose path another owner shares, so its problems go back to its own note.
 const SHARED_PATH_TAG: &str = "\u{0}note:";
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static CHOICE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The Library's notes, which every reader reads as a slice (`Deref`) and no reader can change:
 /// after a load, [`Loaded::apply`] is the one way they change, so every part kept with them (the
@@ -2084,6 +2089,8 @@ impl Loaded {
     /// Whether the DM chose this entry for the active campaign, not only needed it. With no
     /// campaign open, nothing is chosen.
     pub fn chose(&self, note: &Note) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        CHOICE_READS.set(CHOICE_READS.get() + 1);
         self.chosen
             .as_ref()
             .zip(note.entry.as_ref())
@@ -3257,7 +3264,7 @@ impl ReaderResults {
 
 /// Why the scope widened to show the entry `name`: the scope notice's one form of words.
 pub fn scope_notice_words(name: &str) -> Sentence {
-    crate::sentence!("Scope is now Everything, to show {}.", name)
+    crate::sentence!("Scope is now All sources, to show {}.", name)
 }
 
 /// The result of `Choose all` on a package About page.
@@ -3283,9 +3290,6 @@ pub fn changed_on_disk(name: &str) -> Sentence {
     )
 }
 
-/// The warning for a draft whose file moved on disk. Its two choices name what each one does.
-pub const MOVED_ON_DISK: Sentence =
-    crate::sentence!("This entry moved on disk. Your draft is safe until you choose.");
 /// The warning for a draft whose file was deleted on disk.
 pub const DELETED_ON_DISK: Sentence =
     crate::sentence!("This entry’s file was deleted on disk. Your draft is safe until you choose.");

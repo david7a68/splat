@@ -11,7 +11,6 @@ mod settings;
 use crate::gui::{SplatRoot, pages};
 use crate::{
     CampaignTab, Page, PageTab, SettingsTab, Splat, StateContext,
-    copy_dialog::CopyDialog,
     design::{Status, colors, icons},
     encounters, party, sessions, timeline, world,
 };
@@ -367,7 +366,8 @@ fn register(editor: Editor) -> Registration {
             switch: None,
             reader: None,
             recover: checkpoint!(ActiveOrGlobal(|app, d, ctx| {
-                CopyDialog::recover(&mut app.copy_dialog, d, &app.campaigns, ctx)
+                app.copy_drafts
+                    .recover(&mut app.copy_dialog, d, &app.campaigns, ctx)
             })),
             flush: None,
             lock: |_, _| None,

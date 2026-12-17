@@ -1989,7 +1989,11 @@ impl Catalogue {
                     return Err("A campaign cannot contain a shared package manifest.".into());
                 }
                 if entry.kind == "campaign" && entry.id != campaign.id {
-                    return Err("Campaign manifest identity differs from settings.".into());
+                    return Err(format!(
+                        "Campaign.md in {} has a different ID from “{}” in Settings. Check that this is the right folder and restore the campaign’s own Campaign.md before trying again.",
+                        campaign.path.display(),
+                        campaign.name
+                    ));
                 }
                 if entry.kind == "campaign" {
                     let ns = entry

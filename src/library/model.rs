@@ -65,7 +65,7 @@ pub fn row_subtitle(
     }
 }
 
-/// The empty list's sentence, and whether `Search Everything` follows it (a wider scope can find
+/// The empty list's sentence, and whether `Search all sources` follows it (a wider scope can find
 /// more).
 /// `filtered`: the entries a filter in force finds (`creatures`, `entries`), or None.
 pub fn list_empty_words(
@@ -74,7 +74,7 @@ pub fn list_empty_words(
     (filtered, kinds): (Option<&str>, &[Filtered]),
     searching: bool,
 ) -> (String, bool) {
-    let wider = (filtered.is_some() || searching) && scope != Scope::All;
+    let wider = kinds.len() <= 1 && (filtered.is_some() || searching) && scope != Scope::All;
     let text = if filtered.is_some() && kinds.len() > 1 {
         // A search applies every kind's chosen facts, and an entry is of one kind: the words
         // name the kinds, so the DM knows which filter to remove.
@@ -93,7 +93,7 @@ pub fn list_empty_words(
         && wider
     {
         format!(
-            "No {entries} match these filters in {}. Remove a filter, or search Everything.",
+            "No {entries} match these filters in {}. Remove a filter, or search all sources.",
             scope_name(campaigns, scope)
         )
     } else if let Some(entries) = filtered {
@@ -167,7 +167,7 @@ pub struct SectionRow {
     pub kind: Option<Section>,
 }
 
-/// A group of the sections column: its heading (none for All entries), its count and its rows.
+/// A group of the sections column: its heading (none for All kinds), its count and its rows.
 pub struct SectionGroup {
     pub title: &'static str,
     pub count: usize,
@@ -186,16 +186,20 @@ pub enum EmptyList {
     /// A package with no entries yet (`No entries in <name> yet`), and whether the New entry
     /// form is open (it shows only the title then).
     Package { name: String, form: bool },
-    /// Why nothing matches, and whether `Search Everything` follows.
-    Words { words: String, wider: bool },
+    /// Why nothing matches, and whether `Search all sources` follows.
+    Words {
+        words: String,
+        wider: bool,
+        incompatible: Vec<Filtered>,
+    },
 }
 
 /// The list column's state this frame.
 pub struct ListView {
     pub about: Option<(NoteAt, String, bool)>,
     pub groups: Vec<SectionGroup>,
-    /// Choosing a section ends the search.
-    pub searching: bool,
+    /// Explicitly opened entry outside the current shortlist, excluded from its count.
+    pub outside: Option<String>,
     /// Sections with entries, shared by the full and compact index pickers.
     pub section_choices: Vec<(Section, &'static str)>,
     pub chosen_section: Option<Section>,
@@ -232,21 +236,28 @@ pub struct EntryRow {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct OpenNote {
     note: NoteAt,
-    /// The list opened it by itself (its first match), not the DM.
-    by_list: bool,
+    from: OpenedBy,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OpenedBy {
+    Preview,
+    Selection,
+    /// A link or creation may show one entry outside the current filters.
+    Link,
 }
 
 impl OpenNote {
     /// Whether the DM opened it (not the list, by itself).
     pub(crate) fn by_dm(self) -> bool {
-        !self.by_list
+        self.from != OpenedBy::Preview
     }
 
     /// `note`, opened by the DM.
     pub(crate) fn new(note: NoteAt) -> Self {
         Self {
             note,
-            by_list: false,
+            from: OpenedBy::Selection,
         }
     }
 }
@@ -564,20 +575,45 @@ impl Library {
             .map(|(at, l)| OpenNote::new(l.note_at(at)));
     }
 
+    pub(crate) fn followed_entry(&mut self) {
+        if let Some(open) = self.open_note.as_mut() {
+            open.from = OpenedBy::Link;
+        }
+    }
+
+    fn end_exception(&mut self) {
+        if let Some(open) = self.open_note.as_mut()
+            && open.from == OpenedBy::Link
+        {
+            open.from = OpenedBy::Selection;
+        }
+    }
+
     /// A press, scroll or keyboard action on the preview makes it a history stop.
     pub fn use_reader(&mut self) {
-        if let Some(open) = &mut self.open_note {
-            open.by_list = false;
+        if let Some(open) = self.open_note.as_mut()
+            && open.from == OpenedBy::Preview
+        {
+            open.from = OpenedBy::Selection;
         }
+    }
+
+    /// Carry the file and its selection through the gap between catalogues.
+    pub(super) fn remember_selection(&mut self) {
+        self.reselect = match self.open_after_load.take() {
+            Some(file) => Some((file, OpenedBy::Link)),
+            None => self
+                .open_file_id()
+                .zip(self.open_note.map(|open| open.from)),
+        };
     }
 
     /// A load: the open note is note `at` of the new notes (None: its file is gone). Who opened
     /// it stays.
     pub(crate) fn reopen(&mut self, at: Option<usize>) {
-        let by_list = self.open_note.is_some_and(|open| open.by_list);
         self.set_open(at);
-        if let Some(open) = &mut self.open_note {
-            open.by_list = by_list;
+        if let (Some(open), Some((_, from))) = (&mut self.open_note, self.reselect.take()) {
+            open.from = from;
         }
     }
 
@@ -633,14 +669,23 @@ impl Library {
         }
     }
 
-    /// Search and All entries have their own choices. A section keeps just its own facts.
+    /// Search and All kinds have their own choices. A section keeps just its own facts.
     pub fn set_filter(&mut self, part: Filter) {
+        self.end_exception();
         if !self.search.trim().is_empty() {
             self.search_filter = part;
         } else if self.section == Section::All {
             self.all_filter = part;
         } else if let Some((facts, _)) = self.filter_facts() {
             self.filter.set_part(facts, part);
+        }
+    }
+
+    /// Keep just the chosen kind’s facts and the typed words.
+    pub fn keep_kind(&mut self, kind: Filtered) {
+        self.set_filter(self.filter().part(kind.facets()));
+        if self.section != Section::All && self.section.filtered() != Some(kind) {
+            self.choose_section(Section::All, None);
         }
     }
 
@@ -838,10 +883,7 @@ impl Library {
                 .map_or(0, |(_, n)| *n)
         };
         let searching = !self.search.trim().is_empty();
-        let about_open = self.selected().is_some_and(|at| {
-            loaded.notes[at].is_manifest()
-                && matches!(scope, Scope::Package(id) if loaded.notes[at].owner.is_package(id))
-        });
+        let about_open = self.about_open();
         let about = match scope {
             Scope::Package(package) => notes.about(package).map(|at| {
                 let note = &loaded.notes[at];
@@ -931,8 +973,7 @@ impl Library {
                             count,
                             selected: !about_open
                                 && self.section == section
-                                && self.unreadable_kind == Some(kind)
-                                && !searching,
+                                && self.unreadable_kind == Some(kind),
                             section,
                             kind: Some(kind),
                         });
@@ -942,7 +983,7 @@ impl Library {
                 rows.push(SectionRow {
                     label: section.label(),
                     count,
-                    selected: self.section == section && !searching && !about_open,
+                    selected: self.section == section && !about_open,
                     section,
                     kind: None,
                 });
@@ -963,12 +1004,22 @@ impl Library {
         let pending = self.body_search.busy();
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty() && !filtering;
+        let outside = self
+            .selected()
+            .filter(|&i| {
+                self.open_note
+                    .is_some_and(|open| open.from == OpenedBy::Link)
+                    && !loaded.notes[i].is_manifest()
+                    && matches.row_of(i).is_none()
+            })
+            .map(|i| loaded.notes[i].name().to_owned());
         let mut select = None;
         if !dirty
+            && self.disk_change.is_none()
             && !pending
-            && self
-                .selected()
-                .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
+            && !about_open
+            && outside.is_none()
+            && self.selected().is_none_or(|i| matches.row_of(i).is_none())
         {
             // A name found only with a typo is a guess. It does not open by itself.
             select = matches
@@ -1009,7 +1060,11 @@ impl Library {
                 let kinds = self.filter().kinds();
                 let (words, wider) =
                     list_empty_words(campaigns, scope, (filtered, &kinds), searching);
-                EmptyList::Words { words, wider }
+                EmptyList::Words {
+                    words,
+                    wider,
+                    incompatible: if kinds.len() > 1 { kinds } else { Vec::new() },
+                }
             }
         });
         let rows = matches.len();
@@ -1019,7 +1074,7 @@ impl Library {
             self.select_match(i);
             // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
             if let Some(open) = &mut self.open_note {
-                open.by_list = true;
+                open.from = OpenedBy::Preview;
             }
         }
         let selected = self.selected();
@@ -1050,9 +1105,9 @@ impl Library {
         Some(ListView {
             about,
             groups,
-            searching,
+            outside,
             section_choices,
-            chosen_section: (!about_open && !searching).then_some(self.section),
+            chosen_section: (!about_open).then_some(self.section),
             heading,
             close_names,
             empty,
@@ -1062,6 +1117,12 @@ impl Library {
             filter_bar,
             list_hidden,
         })
+    }
+
+    pub fn list_is_empty(&self) -> bool {
+        self.matches
+            .as_ref()
+            .is_some_and(|(_, found)| found.is_empty())
     }
 
     /// The list's rows by their notes, as the entry list's keys read them (`ListRows`): one
@@ -1215,7 +1276,7 @@ impl Library {
         if campaign {
             choices.push((Scope::Uses, scope_name(campaigns, Scope::Uses)));
         }
-        choices.push((Scope::All, "Everything".to_owned()));
+        choices.push((Scope::All, scope_name(campaigns, Scope::All)));
         let group = choices.len();
         choices.push((Scope::Builtin, BUILTIN_NAME.to_owned()));
         for (module, label) in campaigns.labeled_packages() {
@@ -1236,28 +1297,22 @@ impl Library {
     /// selected entry stays if it is in the scope, and a draft always stays.
     pub fn choose_scope(&mut self, scope: Scope) {
         if scope != self.scope {
+            self.end_exception();
             self.section = Section::All;
+            self.unreadable_kind = None;
         }
         self.scope = scope;
     }
 
     /// A section row (or the compact drop-down): with an unreadable `kind` under Cannot be read.
     pub fn choose_section(&mut self, section: Section, kind: Option<Section>) {
-        if kind.is_some() {
-            self.section = section;
-            self.unreadable_kind = kind;
-            self.matches = None;
-            self.search.clear();
-            return;
-        }
-        let about_open = self.about_open();
-        if about_open && !self.dirty() {
+        self.end_exception();
+        if self.about_open() && !self.dirty() && self.disk_change.is_none() {
             self.set_open(None);
             self.draft.clear();
         }
         self.section = section;
-        self.unreadable_kind = None;
-        self.search.clear();
+        self.unreadable_kind = kind;
     }
 
     /// Whether the package's About is open in its own scope.
@@ -1293,13 +1348,14 @@ impl Library {
 
     /// The search field's words. Clear empties them; nothing else resets.
     pub fn set_search(&mut self, words: &str) {
+        self.end_exception();
         if self.search.trim().is_empty() && !words.trim().is_empty() {
             self.search_filter = self.filter();
         }
         self.search = words.to_owned();
     }
 
-    /// `Search Everything`: the same words and filters, in the widest scope.
+    /// `Search all sources`: the same words and filters, in the widest scope.
     pub fn search_everything(&mut self) {
         self.scope = Scope::All;
     }
@@ -1450,14 +1506,60 @@ impl Library {
         }
     }
 
-    /// A press in any Library footer, as `show` and `editor_pane` act on it: the empty reader's
-    /// Undo remove, the editor's own presses, and the page's.
-    pub fn press_footer(
+    /// Inspect only the batch this Undo would remove. A choice alone removes no file.
+    fn roster_blocks_undo(&self, press: &Press<LibraryPress>, uses: impl Fn(Uuid) -> bool) -> bool {
+        if press.id != LibraryPress::Undo {
+            return false;
+        }
+        let Some(at) = press
+            .ticket
+            .as_ref()
+            .and_then(|ticket| self.kept.made_at(ticket))
+        else {
+            return false;
+        };
+        self.kept.made()[at].made.act().files().iter().any(|file| {
+            file.before.is_none()
+                && crate::content_workspace::note_id(&file.after).is_some_and(&uses)
+        })
+    }
+
+    pub fn roster_changed(&mut self) {
+        if self.error == Some(Self::roster_warning()) {
+            self.error = None;
+        }
+    }
+
+    fn roster_warning() -> PageError {
+        PageError::Own(crate::sentence!(
+            "The open roster uses this creature. Undo the addition or remove the creature from the roster first."
+        ))
+    }
+
+    /// Unit fixtures without a roster exercise the same footer route.
+    #[cfg(test)]
+    pub(super) fn press_footer(
         &mut self,
         press: Press<LibraryPress>,
         ctx: &StateContext,
         campaigns: &mut Campaigns,
     ) {
+        self.press_with_roster(press, ctx, campaigns, |_| false);
+    }
+
+    /// A press in any Library footer, as `show` and `editor_pane` act on it: the empty reader's
+    /// Undo remove, the editor's own presses, and the page's.
+    pub fn press_with_roster(
+        &mut self,
+        press: Press<LibraryPress>,
+        ctx: &StateContext,
+        campaigns: &mut Campaigns,
+        uses: impl Fn(Uuid) -> bool,
+    ) {
+        if self.roster_blocks_undo(&press, uses) {
+            self.error = Some(Self::roster_warning());
+            return;
+        }
         let kind = press
             .ticket
             .as_ref()
@@ -1755,6 +1857,17 @@ impl Library {
         Some(lock)
     }
 
+    /// Recheck the exact saved note behind an action on the reader.
+    pub fn reader_matches_disk(&self) -> bool {
+        self.open_note().is_some_and(|note| {
+            note.owner.root().is_some_and(|root| {
+                read_disk(root, &note.path).is_ok_and(|on_disk| {
+                    on_disk.is_some_and(|text| text.replace("\r\n", "\n") == self.draft.as_str())
+                })
+            })
+        })
+    }
+
     /// The open entry's file, whole (its owner's folder and its path), or its path for a
     /// built-in entry: as a test names the entry it expects open.
     pub fn open_file(&self) -> Option<std::path::PathBuf> {
@@ -1852,29 +1965,15 @@ impl Library {
         };
         let package_word = match &note.owner {
             Owner::Package(module) if let Some(fault) = owner_fault => fault.words(&module.name),
+            Owner::Package(module) if about && dirty => format!("{} · Package draft", module.name),
             Owner::Package(_) if about && campaigns.active_campaign().is_none() => {
                 "No campaign open".into()
             }
             Owner::Package(_) if about && !choices_known => "Campaign choices unknown".into(),
             Owner::Package(module) if about => {
-                let entries: Vec<_> = loaded
-                    .notes
-                    .iter()
-                    .filter(|n| {
-                        n.owner.is_package(module.id)
-                            && n.entry.as_ref().is_some_and(|e| {
-                                !["package", "reference"].contains(&e.kind.as_str())
-                            })
-                    })
-                    .collect();
-                // Required entries stay available without counting as explicit choices.
-                let chosen = entries.iter().filter(|n| loaded.chose(n)).count();
-                let needed = entries
-                    .iter()
-                    .filter(|n| !loaded.chose(n) && loaded.in_scope(n, Scope::Uses))
-                    .count();
+                let count = loaded.index().package_count(module.id);
                 every_chosen = loaded.whole.contains(&module.id);
-                chosen_count(chosen, needed, entries.len(), every_chosen)
+                chosen_count(count.chosen, count.needed, count.total, every_chosen)
             }
             Owner::Package(module) => format!(
                 "{} · {}",
@@ -1997,8 +2096,13 @@ impl Library {
             });
         // Round 25 FF3: the campaign choice is a toolbar action, so it never sends the file line's
         // path to a second row: the title keeps one place for chosen and not-chosen entries.
+        let about_open_for_choices = self.about_open() && !dirty;
         let choose = match &note.owner {
-            Owner::Package(_) if about && choices_known && !every_chosen => Some("Choose all"),
+            Owner::Package(_)
+                if about && about_open_for_choices && choices_known && !every_chosen =>
+            {
+                Some("Choose all")
+            }
             Owner::Package(_)
                 if !about
                     && choices_known
@@ -2091,7 +2195,7 @@ impl Library {
         let toolbar = Toolbar {
             usable_creature,
             source: self.source,
-            source_label: "Source",
+            source_label: if editable { "Edit Markdown" } else { "Source" },
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
             actions,
         };
@@ -2222,7 +2326,13 @@ impl Library {
             let sentence;
             let fault = match change {
                 DiskChange::Unreadable(error) => LibraryFault::Unread(error, true),
-                DiskChange::Moved { .. } => LibraryFault::Warning(&MOVED_ON_DISK),
+                DiskChange::Moved { path, .. } => {
+                    sentence = crate::sentence!(
+                        "This entry moved on disk. Saving your draft replaces the text in {}.",
+                        path
+                    );
+                    LibraryFault::Warning(&sentence)
+                }
                 DiskChange::Changed(_) => {
                     sentence = changed_on_disk(note.entry.as_ref().map_or("", |entry| &entry.name));
                     LibraryFault::Warning(&sentence)
@@ -3247,9 +3357,7 @@ impl Library {
         if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
             self.scope = Scope::All;
         }
-        if let Some(index) = opened {
-            self.reveal_through_filters(index);
-        }
+        self.followed_entry();
         self.finish_new_entry();
     }
 
