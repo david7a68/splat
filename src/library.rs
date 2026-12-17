@@ -263,18 +263,24 @@ impl NewEntry {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Packages {
     path: String,
-    name: String,
-    folder: Option<PathBuf>,
-    folder_changed: bool,
-    not_used: bool,
+    #[serde(flatten)]
+    creation: NewPackage,
     copy: Option<Module>,
     copy_name: String,
     naming: bool,
     copy_not_used: bool,
 }
 
-impl Packages {
-    fn new_package_changed(&self) -> bool {
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NewPackage {
+    name: String,
+    folder: Option<PathBuf>,
+    folder_changed: bool,
+    not_used: bool,
+}
+
+impl NewPackage {
+    fn changed(&self) -> bool {
         !self.name.is_empty() || self.folder_changed || self.not_used
     }
 }
@@ -391,7 +397,7 @@ pub struct Library {
     /// The New entry form's last create error. It shows in the pane's message footer and ends
     /// when the form closes, the proposed path changes, or an entry is created.
     new_error: Option<PageError>,
-    focus_package_name: bool,
+    package_focus: Option<model::PackageFocus>,
     source: bool,
     reselect: Option<FileId>,
     /// The file the next load opens in place of the open one: an entry an Undo put back.
@@ -631,9 +637,12 @@ impl Library {
                 .undo(results.draft_lock(step, LibraryPress::Undo))
                 .into()
             }
-            KeptKind::NewDraft => {
-                let (_, draft) = self.kept.new_draft()?;
-                let name = draft.label();
+            KeptKind::NewDraft | KeptKind::PackageDraft => {
+                let name = if kind == KeptKind::NewDraft {
+                    self.kept.new_draft()?.1.label()
+                } else {
+                    "New package"
+                };
                 KeptOutcome::Notice(
                     Notice::new(crate::design::outcome::discarded_draft(name)),
                     undo(UndoStep::of(Verb::Discard, name)),
@@ -865,6 +874,7 @@ impl Library {
                     .is_some_and(|(campaign, _)| *campaign == campaigns.active_id())
                     && !self.entry_draft(),
             ),
+            (KeptKind::PackageDraft, self.can_restore_package(campaigns)),
             (KeptKind::Unregistered, true),
             (KeptKind::PackageUse, results.package_use),
             (KeptKind::Manifest, results.manifest),
@@ -1251,7 +1261,7 @@ impl Library {
         }
     }
 
-    /// `Choose all` on a package About page: every entry of `module` is chosen for the open
+    /// `Use whole package now` on a package About page: every entry of `module` is chosen for the open
     /// campaign. Its result, with Undo, is the newest kept result.
     fn choose_all(&mut self, module: &Module, campaigns: &Campaigns) {
         let Some(campaign) = campaigns.active_campaign() else {
@@ -1610,7 +1620,7 @@ impl Library {
     }
 
     pub fn package_draft(&self) -> bool {
-        !self.package.path.is_empty() || self.package.new_package_changed()
+        !self.package.path.is_empty() || self.package.creation.changed()
     }
 
     fn form_dirty(&self) -> bool {
@@ -1633,6 +1643,13 @@ impl Library {
             .is_some_and(|(owner, _)| *owner != campaign)
         {
             let _ = self.kept.take_new_draft();
+        }
+        if self
+            .kept
+            .package_draft()
+            .is_some_and(|(owner, _)| *owner != campaign)
+        {
+            let _ = self.kept.take_package_draft();
         }
         if matches!(self.pending_entry, Some(PendingEntry::Read { campaign: asked, .. }) if asked != campaign)
         {
@@ -1671,6 +1688,10 @@ impl Library {
             )));
             return;
         };
+        self.read_file(file, campaign);
+    }
+
+    pub fn read_file(&mut self, file: crate::lookup::EntryFile, campaign: Option<Uuid>) {
         // A repair that was still loading must not displace this later request.
         if self.pending_repair.take().is_some() {
             self.repair_link = None;
@@ -6384,7 +6405,7 @@ mod tests {
         assert!(library.forms().0 && view.path.is_empty());
         assert_eq!(view.name, "Atlas");
         assert_eq!(view.folder, folder.to_string_lossy());
-        assert!(library.package.not_used);
+        assert!(library.package.creation.not_used);
         library.set_package_path("Another folder");
         let campaign = sd1_campaign(temp.path());
         campaigns.open_for_test(&campaign);
@@ -6440,7 +6461,7 @@ mod tests {
         library = Library::default();
         library.recover(&mut drafts, &campaigns);
         let view = library.package_form_view(&campaigns);
-        assert!(library.forms().0 && !view.clear);
+        assert!(library.forms().0 && !view.discard);
         assert_eq!(view.path, "Another folder");
 
         // Both the direct writer and its Undo respect the pending selection draft.
@@ -7473,7 +7494,7 @@ mod tests {
             batch(&library, &copied).is_none(),
             "The same package ID at another path cannot show the repair"
         );
-        // PackageUse, by `Choose all` (`choose_all`) for the open campaign.
+        // PackageUse, by `Use whole package now` (`choose_all`) for the open campaign.
         splat_campaign::file_batch::fail_folder_sync(true);
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::PackageUse);
@@ -7488,7 +7509,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|e| e.words().contains("the system did not confirm it")))
                 && library.kept.package_use().is_none(),
-            "Choose all and Undo keep the campaign manifest warnings"
+            "Use whole package now and Undo keep the campaign manifest warnings"
         );
         library.choose_all(&m, &campaigns);
         // Copy, by `copy_dependency`: one result per copy, the newest first, the first kept.
@@ -8063,7 +8084,7 @@ mod tests {
         library.close_package_form();
         library.toggle_package_form();
         assert_eq!(library.package_form_view(&campaigns).name, "Next book");
-        library.clear_package();
+        library.discard_package(&campaigns);
         library.open_new_entry();
         let view = library.new_entry_view(&campaigns).unwrap();
         assert_eq!(view.name, "Watch");

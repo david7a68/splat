@@ -341,7 +341,7 @@ pub(super) fn settings<V: Host>(
     kit::Pane::form("g-settings", &kit::UndoScope::new("g-settings"))
         .header(
             kit::v_flex()
-                .max_w(FORM_WIDTH * 2.0 + theme::XXL)
+                .w(kit::FormLayout::new(width).groups_width())
                 .child(save)
                 .child(kit::rule())
                 .child(kit::gap(L)),

@@ -282,7 +282,7 @@ fn library_form_layout() {
                 let visible = shell.visible_words().count();
                 if packages {
                     let clear = shell
-                        .expect_bounds("id:library-package-clear", "the new package has a name");
+                        .expect_bounds("id:library-package-discard", "the new package has a name");
                     let create = shell.expect_bounds("Create package", "commit the same form");
                     let folder = shell.expect_bounds("Parent folder", "the last field");
                     assert!(
@@ -780,7 +780,29 @@ fn library_author() {
     shell.replace_in("id:library-package-name", "Dnd2024");
     assert!(shell.has_text(|text| text.contains("Choose another package name.")));
     shell.expect_unclipped("Parent folder");
-    shell.click("id:library-package-clear");
+    shell.replace_in("Parent folder", "/home/dm/Hill");
+    shell.click("id:library-package-used");
+    shell.click("Discard new package");
+    shell.replace_in("Package folder", "pending-folder");
+    shell.press("escape");
+    shell.click("Manage packages…");
+    shell.click("Undo discard of New package");
+    shell.settle();
+    shell.update_app(|app| {
+        let form = app.library.package_form_view(&app.campaigns);
+        assert_eq!(
+            (
+                form.name.as_str(),
+                form.folder.as_str(),
+                form.chosen,
+                form.path.as_str()
+            ),
+            ("Dnd2024", "/home/dm/Hill", Some(false), "pending-folder"),
+            "Undo restores only New package"
+        );
+        app.library.set_package_path("");
+    });
+    shell.click("Discard new package");
     assert!(
         shell
             .texts()
@@ -931,7 +953,8 @@ fn library_author() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     };
-    shell.click("1 older result");
+    shell.click("2 older results");
+    shell.expect_unclipped("Undo discard of New package");
     mode(0o555);
     shell.click("Undo create Cinder Hound");
     loaded(&mut shell);
@@ -2849,7 +2872,7 @@ fn names_starting(start: &str) -> Vec<String> {
         .collect()
 }
 
-/// Scenario `package-about`: the package's About page with its choice, Choose all and its Undo.
+/// Scenario `package-about`: the package's About page with its choice, Use whole package now and its Undo.
 #[test]
 fn package_about() {
     let mut shell = Shell::new("package-about", Seed::Campaign);
@@ -2860,15 +2883,19 @@ fn package_about() {
     shell.capture("package-about__01-package-about__1200x800");
     let campaign_file = shell.campaign().path.join("Campaign.md");
     let partial = std::fs::read(&campaign_file).unwrap();
-    shell.click("Choose all");
+    assert!(shell.has_text(|line| line.contains("includes future additions.")));
+    shell.click("Use whole package now");
     loaded(&mut shell);
     assert!(
         shell.has_target("Undo package choice"),
-        "Choose all offers its Undo: {:?}",
+        "Use whole package now offers its Undo: {:?}",
         names_starting("Undo")
     );
     assert!(shell.has_text(|text| text.contains("Whole package, including future additions")));
-    shell.expect_no_target("Choose all", "the whole package is already chosen");
+    shell.expect_no_target(
+        "Use whole package now",
+        "the whole package is already chosen",
+    );
     shell.capture("package-about__02-package-every-entry-used__1200x800");
     shell.update_app(move |app| {
         let id = app.campaigns.modules()[0].id;
@@ -5700,7 +5727,10 @@ fn package_to_table() {
     library(&mut shell);
     shell.click_through(&["Manage packages…"]);
     assert!(shell.read_app(|app| app.library.forms().0));
-    shell.type_text("Copper Coast");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copper Coast".into()));
+    });
+    shell.press("ctrl-v");
     shell.capture("package-to-table__01-create-package-location__1200x800");
     shell.expect_unclipped("Create package");
     shell.press("enter");

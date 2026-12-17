@@ -244,7 +244,7 @@ pub struct Campaigns {
 
 /// Distinguish equal names by the shortest unique folder suffix. Put the
 /// suffix first so it stays visible in the rail and narrow menus.
-fn folder_labels<'a>(
+pub fn folder_labels<'a>(
     folders: impl Iterator<Item = (&'a str, &'a std::path::Path)> + Clone + 'a,
 ) -> impl Iterator<Item = String> + 'a {
     let candidates = folders.clone().map(|(name, path)| {

@@ -220,7 +220,8 @@ pub(super) fn render(
             switches,
         ));
     }
-    let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(initiative, rules);
+    let layout = kit::FormLayout::new(root.page_width(window, cx));
+    let groups = layout.groups(initiative, rules);
     let mut pane = Pane::form("run-settings", &scope)
         .children(crate::gui::pages::settings::campaign_list::blocked_reason(
             closed,
@@ -245,7 +246,12 @@ pub(super) fn render(
             root.app.encounters.discard_run_settings();
             cx.notify();
         }));
-        pane = pane.header(kit::v_flex().child(save).child(kit::rule()));
+        pane = pane.header(
+            kit::v_flex()
+                .w(layout.groups_width())
+                .child(save)
+                .child(kit::rule()),
+        );
     }
     pane.messages(footer).into_any_element()
 }

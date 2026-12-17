@@ -2181,7 +2181,7 @@ impl Catalogue {
                 continue;
             };
             for (dep, _) in references.iter().filter_map(|r| self.resolved_entry(r)) {
-                result.require(dep, &mut queue, || {
+                result.require(dep, None, &mut queue, || {
                     format!("{} ({})", entry.name, entry.path)
                 });
             }
@@ -2221,7 +2221,9 @@ impl Catalogue {
                                     ));
                                     continue;
                                 }
-                                result.require(dep, &mut queue, || entry.entry.name.clone());
+                                result.require(dep, Some(id), &mut queue, || {
+                                    entry.entry.name.clone()
+                                });
                             }
                             None => match self.missing_package(&reference) {
                                 Some(package) => {
@@ -2344,13 +2346,23 @@ pub struct Closure {
     pub missing_dependencies: Vec<MissingDependency>,
     pub direct: BTreeSet<Uuid>,
     pub required: BTreeMap<Uuid, BTreeSet<String>>,
+    /// Sources by identity, even when a direct choice also includes the target.
+    /// A broken file can require an entry without being openable in Lookup.
+    pub users: BTreeMap<Uuid, BTreeSet<Uuid>>,
     pub errors: Vec<String>,
 }
 
 impl Closure {
     // The direct entries start the queue. Add each other dependency at its first
     // mention, but keep every reason it was needed.
-    fn require(&mut self, id: Uuid, queue: &mut VecDeque<Uuid>, reason: impl FnOnce() -> String) {
+    fn require(
+        &mut self,
+        id: Uuid,
+        owner: Option<Uuid>,
+        queue: &mut VecDeque<Uuid>,
+        reason: impl FnOnce() -> String,
+    ) {
+        self.users.entry(id).or_default().extend(owner);
         if !self.direct.contains(&id) {
             self.required
                 .entry(id)
