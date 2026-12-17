@@ -975,6 +975,14 @@ fn recording_tab() {
     shell.update_app(|app| app.processing.simulate_recorder_plugged_in());
     shell.click("id:recording-refresh");
     shell.expect_unclipped("Recording input");
+    shell.update_app(|app| app.processing.set_input(Some("missing.mic".into())));
+    shell.click("Check input");
+    assert!(
+        shell
+            .read_app(|app| app.processing.sound_lock().is_some()
+                && app.processing.sound_status().is_none()),
+        "a missing choice never checks the default microphone"
+    );
     shell.click_through(&["Recording input", "Table microphone", "Check input"]);
     assert!(
         shell.poll_until(200, |shell| shell.shows_text("Heard sound."))

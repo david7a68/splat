@@ -188,6 +188,14 @@ pub(crate) fn footer(
         scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
+            if matches!(
+                press.id,
+                CampaignAct::RegisterAsNew(_) | CampaignAct::UndoRegister | CampaignAct::UndoRemove
+            ) && (campaign_list::list_lock(root).is_some() || !root.can_leave_campaign())
+            {
+                cx.notify();
+                return;
+            }
             if let CampaignAct::Session(owner) = press.id {
                 if root.app.campaigns.active_id() == Some(owner) {
                     root.app.sessions.gv_show_notes();

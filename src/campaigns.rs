@@ -1526,8 +1526,7 @@ impl Campaigns {
             Choice, FaultMessage, KeptOutcome, MessageChoice, Notice, Said, Sentence, UndoStep,
             Verb,
         };
-        let locked =
-            blocked.or((!self.writable).then_some("Reload valid campaign settings first."));
+        let locked = self.list_lock(blocked);
         let rows = self.form_rows();
         let form_shown = list || self.editing_active();
         if form_shown
@@ -1900,9 +1899,9 @@ mod tests {
         std::fs::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
         campaigns.register_copy_now(current);
         assert!(
-            campaigns.error().is_some_and(|words| {
-                words.contains("Broken.md") && words.contains("campaign")
-            }),
+            campaigns
+                .error()
+                .is_some_and(|words| { words.contains("Broken.md") && words.contains("campaign") }),
             "copy repair names the note and the campaign"
         );
         std::fs::remove_file(broken).unwrap();
