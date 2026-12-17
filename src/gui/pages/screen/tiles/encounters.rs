@@ -273,8 +273,8 @@ fn run_act(root: &mut SplatRoot, key: &TabKey, act: impl FnOnce(&mut SplatRoot) 
 
 fn open(root: &mut SplatRoot, target: Option<uuid::Uuid>) -> Outcome {
     if let Some(id) = target {
-        root.app.notes_give_way();
         root.app.lookup.open_id(id);
+        super::super::show_link(root);
         Outcome::Here
     } else {
         open_plan(root);

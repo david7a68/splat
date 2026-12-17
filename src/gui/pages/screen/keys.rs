@@ -41,7 +41,7 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::WriteNotes,
         &[Chord::CtrlShift("j")],
-        "Write at the end of the visible What happened tile",
+        "Write at the end of What happened",
     ),
     KeyRow::new(Act::Tile, &[Chord::AltDigit], "Go to tile N"),
     KeyRow::new(Act::NextGrid, &[Chord::Ctrl("pagedown")], "Next grid"),
@@ -54,13 +54,13 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     ),
     KeyRow::new(
         Act::Pan,
-        &[
-            Chord::Shift("pageup"),
-            Chord::Shift("pagedown"),
-            Chord::Alt("pageup"),
-            Chord::Alt("pagedown"),
-        ],
+        &[Chord::Alt("pageup"), Chord::Alt("pagedown")],
         "Pan the grid left or right, also with Alt+Shift+wheel",
+    ),
+    KeyRow::new(
+        Act::Pan,
+        &[Chord::Shift("pageup"), Chord::Shift("pagedown")],
+        "Pan left or right outside text fields",
     ),
 ];
 

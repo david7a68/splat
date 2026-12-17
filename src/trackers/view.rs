@@ -20,6 +20,8 @@ pub(crate) struct ViewState {
     /// The one number field open in any view: an action's amount or a line's value.
     asking: Option<Asking>,
     rolls: std::collections::HashMap<RollTarget, String>,
+    /// An interrupted tile command has no focus and accepts no field events.
+    parked: Vec<Asking>,
     focus_asking: bool,
     /// The quick action of the newest act, by the entries that act made: it reads as
     /// nothing once the newest act is another (`Trackers::newest_on`).
@@ -422,9 +424,28 @@ impl Trackers {
         self.view.pressed = Some((act, asking.asker));
     }
 
+    pub fn can_resume(&self, asker: &Asker, action: &super::ActionRef) -> bool {
+        self.parked_amount(asker, action).is_some()
+    }
+
+    fn parked_amount(&self, asker: &Asker, action: &super::ActionRef) -> Option<usize> {
+        self.view
+            .parked
+            .iter()
+            .position(|ask| &ask.asker == asker && ask.asked.amount() == Some(action))
+    }
+
+    /// Removed tabs must not pass a command to a future tab with the same id.
+    pub fn forget_tiles(&mut self, gone: &dyn Fn(&str, &str) -> bool) {
+        self.view.parked.retain(
+            |ask| !matches!(&ask.asker.from, AskedIn::Tile { grid, tile } if gone(grid, tile)),
+        );
+    }
+
     /// DM screen tiles are hidden (another grid shows, Arrange begins, another page shows, the
     /// file no longer holds a tile): an amount field open in one of them (`left`, by its grid and
-    /// tile ids) ends there, and presses nothing; why its act recorded nothing ends too, so it
+    /// tile ids) closes without a press. An edited amount can resume only on the same action.
+    /// The reason its act recorded nothing ends too, so it
     /// does not show again when the tile does. Both are this object's, so they end here, at the
     /// event that hides the tiles, and no later key of the same batch types into the field or
     /// presses its action.
@@ -437,7 +458,11 @@ impl Trackers {
             .as_ref()
             .is_some_and(|asking| gone(&asking.asker.from))
         {
-            self.view.asking = None;
+            if let Some(ask) = self.view.asking.take()
+                && ask.typed != ask.original
+            {
+                self.view.parked.push(ask);
+            }
             self.view.focus_asking = false;
         }
         if self.reason.as_ref().is_some_and(|(from, _)| gone(from)) {
@@ -1018,7 +1043,12 @@ impl Trackers {
             // Read on the press only: a dice amount is parsed to tell it from `ask`.
             .is_some_and(super::Quick::asks);
         if asks {
-            self.ask(action.clone(), from);
+            if let Some(at) = self.parked_amount(&from, action) {
+                self.view.asking = Some(self.view.parked.swap_remove(at));
+                self.view.focus_asking = true;
+            } else {
+                self.ask(action.clone(), from);
+            }
         } else {
             self.press_in_view(
                 Act::Press {

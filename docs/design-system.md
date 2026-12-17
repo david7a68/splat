@@ -7010,8 +7010,8 @@ separate tiles.
 - In Play, a fresh scroll moves the innermost column with room in that direction. A scroll
   over a title, an empty tile or the end of its content moves the grid. A swipe already
   in progress stays in its starting view. Alt+wheel pans over any tile. Alt+Shift+wheel
-  pans sideways. Alt+Up and Alt+Down pan vertically. Shift+PageUp and Shift+PageDown
-  pan left and right outside text fields. Alt+PageUp and Alt+PageDown also work. Show
+  pans sideways. Alt+Up and Alt+Down pan vertically. Alt+PageUp and Alt+PageDown
+  pan left and right. Outside text fields Shift+PageUp and Shift+PageDown also work. Show
   the exact sideways gesture, key pair and direction even when the panel leaves a narrow
   grid. When a side panel opens, keep the focused tile visible. Keep the start of adjacent
   Quick actions and Due rows visible if the tile’s minimum width remains. In Arrange
@@ -7058,7 +7058,9 @@ a change it did not see.
   before Arrange began, before another grid showed or before another page showed does nothing, whoever
   made its handler (a view the tile hosts, such as Lookup's Trackers, too). A field's typed words and its
   blur do not pass a gate: a kind's handler comes from the tile contract (`tile::on`), which checks the
-  same rule. A tile's amount field ends when its tile is hidden (another grid, Arrange, another page).
+  same rule. Hiding a tile closes its amount field. Keep a changed amount inactive
+  for that action, tab, session and campaign. Resume reopens it without submitting it.
+  Escape in the field cancels the command. Removing the tab drops the command.
 - **Arrange.** `Arrange` in the band (or in the empty state, with no session played) turns it on, and `Done` (primary, Enter, Escape) ends it; Enter is
   `Done` while the keyboard is on a tile itself or on no control (a focused `Remove` or the row height's
   field takes its own Enter). Show the active tab's content in place. The DM can see the party,
@@ -7234,7 +7236,9 @@ a change it did not see.
   they arm an action, and a run tile takes no Ctrl+digit, so one press never does both.
   With the tile itself focused, use Up and Down to scroll by line, Page Up and Page Down
   by page, and Home and End to reach either end. Lists and Lookup keep their own navigation.
-  Inside the tile, fields and controls take their own keys.
+  Inside the tile, fields and controls take their own keys. If the focused tile is
+  entirely outside the grid viewport, the first action key brings it back into view.
+  A digit can still choose any action inside a visible Quick actions tile.
 - **Cost.** A frame where nothing changed costs nothing in the count of notes, entries or events. A tile
   reads its data through the page's per-change cache and builds only the rows in view.
 - **Rows.** A tile's list is the contract's rows (`tile::rows`), its only row helper. A kind declares its
@@ -7390,7 +7394,7 @@ identified, ask the DM to choose a section in the play bar.
   Choosing a heading updates that tab with Undo. **Add tab → Section** opens the same list for this
   session's note. The tile gets a tab when the DM chooses a heading. **Choose another note…** opens
   the full form for choosing the note or typing a heading. Keep **Change section…**
-  in the tab menu. Also show an outline icon beside the title when space permits.
+  in the tab menu. Give tab names priority over a second outline icon beside the title.
   For a missing note, open the full form directly. For a missing heading on an editable note,
   offer **Choose heading…** beside **Add the heading** to use an existing section.
   In a populated section, **Open note** goes to the session or the note in Lookup.
@@ -7466,7 +7470,9 @@ identified, ask the DM to choose a section in the play bar.
   local draft until the keyboard leaves it. If a session note cannot open, show its title, file
   name and `Show file`. Apply the same rule when the tile names the file by path. Session owns
   the draft in both cases.
-- Ctrl+Shift+J writes at the end of a visible What happened tab for the session in play.
+- Ctrl+Shift+J writes at the end of What happened for the session in play. Prefer a
+  selected tab. If the only matching tab is hidden, select it first. During text
+  composition leave the active editor in place.
   Ctrl+J and the Notes button toggle the Notes panel. Enter on a focused Section tile edits its selected
   heading with that tab's caret.
 - A roll table in the section keeps the Reader's roll control and its result line in this tile. Each tile is
@@ -7478,10 +7484,13 @@ identified, ask the DM to choose a section in the play bar.
   (`Add tile` blocks it with `This grid has the Lookup tile.`).
 - In Play, Ctrl+K and the rail’s `Lookup` select the grid’s Lookup tab and focus the search
   with its words selected, including from Trackers.
-- While the Lookup tab is visible, links open there. Ctrl+T switches to Trackers and back.
+- Links open in the selected Lookup tab and bring it into view. For a link from a
+  sibling tab, Back retraces later passages before returning to the source tab.
+  Ctrl+T switches to Trackers and back.
   Alt+Left goes back while the tile has the keyboard. When another tab hides Lookup or the
   grid has no Lookup tile, the side panel is available. During Arrange on a grid with a Lookup
   tile, Ctrl+K offers `Done and open Lookup` and Ctrl+T offers `Done and open Trackers`.
+  The due count offers the same choice and keeps the requested notice.
   Keep Arrange open until the DM chooses an action.
 - Use the same Back and Forward arrows and hints as the panel. Align search and the reader with
   the tile title.
@@ -7497,7 +7506,9 @@ identified, ask the DM to choose a section in the play bar.
 ### Placing a reference
 
 Pin from Lookup, World, Library or the Session outline to choose a destination without leaving
-the page. The map starts on the current grid. Select a matching pin if one exists,
+the page. A pin to a section in a named file needs a unique heading. Check it again
+on drop or confirmation. Keep the whole note available when a heading repeats.
+The map starts on the current grid. Select a matching pin if one exists,
 otherwise free space. Name the entry before the grid chooser. Keep the hint to arrows,
 Page Up and Page Down. A change of destination clears a failed write. Offer `Try again`
 after a failed write or `Refresh map` if the grid changed. The grid menu previews any
@@ -7610,9 +7621,11 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   that tells players apart. A condition count or long HP readout never shortens
   another player’s name in a wrapped row.
 - Up and Down move between players. Enter or a press opens the sheet on Party. Items that do not fit scroll.
-- The source status stands at the title line's end as muted `Small` words with no icon (so it does not read
-  as a button). Keep a short sheet age such as “Sheets · 3h” when the full line does
-  not fit. Give up the age last. Hover gives the full status.
+- Put the HP source in `Small` at the end of the title. Keep a short sheet age such
+  as “Sheets · 3h”, then a sheet icon and the age. In the narrowest tile give the
+  source its own line if a whole row still fits. Hover gives the full status.
+  Keyboard focus on a player shows the same details as hover, including a failed
+  read and the last successful read. Opening a menu clears the preview.
 - **Rests.** When the full table and conditions fit, show the player's short and long rest
   icons beside their stats while the pointer or keyboard is on the row. A blocked rest
   keeps a visible control with its reason. Mark menu choices that ask with `…`.
@@ -7746,7 +7759,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   nine ticked, the settings block every other box (`A tile holds nine quick actions.`). A file that names
   more (an edit by hand, a sync) keeps them as it has them: the tile shows the first nine and one muted
   `Small` line (`This tile shows nine. 3 more are chosen.`), the settings say the same and that the rest stay in the
-  file, and Save writes them back after the nine. The saved format does not change.
+  file, and Save writes them back after the nine. Scroll the choices and key order
+  separately. Keep Save and Cancel in view. The saved format does not change.
 - **Due.** Measure each notice at its available width. Reserve the controls and, when
   space permits, a separate line for checked changes. Give the notice as many lines as
   it needs up to the remaining height of the tile. Hover shows the full text. Keep these

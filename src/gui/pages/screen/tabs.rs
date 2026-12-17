@@ -512,6 +512,16 @@ pub(super) fn minimum_width() -> Pixels {
     kit::IconButton::SIZE * 3.0 + MIN_TARGET + S + XS
 }
 
+/// Leave space for the unread count even before the first roll arrives.
+pub(super) fn marks_width(list: &Tabs) -> Pixels {
+    let marks = list
+        .as_slice()
+        .iter()
+        .filter(|tab| matches!(tab.kind(), Kind::Rolls))
+        .count();
+    (crate::gui::theme::ICON_SLOT + XS) * marks as f32
+}
+
 /// The tabs, in their sideways scroll, with `‹` `›` at the ends while there is more that way.
 pub(super) fn strip(
     root: &mut SplatRoot,
@@ -533,16 +543,13 @@ pub(super) fn strip(
     let control = kit::IconButton::SIZE;
     let room = if measured > px(0.0) { measured } else { width };
     let count = tabs.len();
-    let marks = tabs
-        .iter()
-        .filter(|tab| !arrange && matches!(tab.kind(), Kind::Rolls))
-        .count();
+    let marks = if arrange { px(0.) } else { marks_width(list) };
     let mark = crate::gui::theme::ICON_SLOT + XS;
-    let share = (room - mark * marks as f32) / count.max(1) as f32;
+    let share = (room - marks) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
     // Even the Rolls tab needs room for both its name and its unread count.
     // Where arrows would cut that tab, use the menu or the keyboard.
-    let widest_mark = if marks > 0 { mark } else { px(0.) };
+    let widest_mark = if marks > px(0.) { mark } else { px(0.) };
     let arrows = !fits && room >= control * 2. + MIN_TARGET + S * 2. + XS + widest_mark;
     // The shown tab comes whole into view each time it changes, and when the strip's width
     // does (an arrow that comes or goes changes it).

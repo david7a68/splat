@@ -377,10 +377,10 @@ pub(crate) fn view(
     if open_line && let Some(open) = open_action(&root.app.lookup, true, cx) {
         column = column.child(open);
     }
-    let lookup = &root.app.lookup;
     if let Some(pins) = super::super::screen::placement::section_pins(root, cx) {
         column = column.child(pins);
     }
+    let lookup = &root.app.lookup;
     if let Some(npc) = lookup.generated() {
         column = column.child(kit::npc_card::held_row(
             &npc.name,

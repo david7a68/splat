@@ -98,6 +98,19 @@ impl GridState {
         Some(kit::on_prepaint(move |_, _, _| placed.set(handle.offset())).into_any_element())
     }
 
+    /// Test the tile itself. A visible tile can have a scroll of its own.
+    pub(super) fn outside(&self, rect: Rect) -> bool {
+        let offset = self.scroll.offset();
+        let size = self.scroll.bounds().size;
+        // The plane leaves XS around the grid for Arrange's frames.
+        let x = px(rect.x) + crate::gui::theme::XS + offset.x;
+        let y = px(rect.y) + crate::gui::theme::XS + offset.y;
+        x >= size.width
+            || x + px(rect.width) <= px(0.)
+            || y >= size.height
+            || y + px(rect.height) <= px(0.)
+    }
+
     pub(super) fn pan(&mut self, key: &str, window: &mut Window) {
         let view = self.scroll.bounds().size;
         let step = |size: Pixels| size * 0.75;

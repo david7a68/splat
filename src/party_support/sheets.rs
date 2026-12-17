@@ -485,7 +485,7 @@ impl Party {
                 } else {
                     "After the long rest".to_owned()
                 },
-                compact: None,
+                sheet_age: None,
                 short: if mixed { "Mixed HP" } else { "Long rest" },
                 color: c.muted,
             };
@@ -498,7 +498,7 @@ impl Party {
                 } else {
                     "From the open fight".to_owned()
                 },
-                compact: None,
+                sheet_age: None,
                 short: if mixed {
                     "Fight and sheets"
                 } else {
@@ -517,7 +517,7 @@ impl Party {
                 } else {
                     format!("After {name}")
                 },
-                compact: None,
+                sheet_age: None,
                 short: if mixed {
                     "Fights and sheets"
                 } else {
@@ -537,11 +537,8 @@ impl Party {
                 crate::party_bar::Source {
                     icon: fresh.icon,
                     word: format!("Oldest sheet read {}", record_age(oldest)),
-                    compact: Some(format!(
-                        "Sheets · {}",
-                        compact_age(
-                            crate::hermetic::now().saturating_sub(oldest.source.fetched_at)
-                        )
+                    sheet_age: Some(compact_age(
+                        crate::hermetic::now().saturating_sub(oldest.source.fetched_at),
                     )),
                     short: "Sheets",
                     color: fresh.color,
@@ -550,14 +547,14 @@ impl Party {
             None if !self.by_hand.members().is_empty() => crate::party_bar::Source {
                 icon: icons::PARTY,
                 word: "From the Party page".to_owned(),
-                compact: None,
+                sheet_age: None,
                 short: "Party page",
                 color: c.muted,
             },
             None => crate::party_bar::Source {
                 icon: icons::WARN,
                 word: "No sheets yet".to_owned(),
-                compact: None,
+                sheet_age: None,
                 short: "No sheets",
                 color: c.muted,
             },

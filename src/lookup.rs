@@ -4937,11 +4937,18 @@ enum View {
 /// Back from a sibling Lookup tab belongs to the entry this press opened.
 /// When the press precedes the first read, the same visit gets its id later.
 #[derive(Clone, Default)]
-pub struct LinkVisit(Arc<std::sync::OnceLock<Uuid>>);
+pub struct LinkVisit(Arc<std::sync::OnceLock<(Uuid, u64)>>);
 
 impl LinkVisit {
-    pub fn id(&self) -> Option<Uuid> {
-        self.0.get().copied()
+    pub fn is_current(&self, lookup: &Lookup) -> bool {
+        self.0.get().is_some_and(|&(id, passage)| {
+            lookup.current_id() == Some(id) && lookup.passage() == passage
+        })
+    }
+
+    #[cfg(test)]
+    fn id(&self) -> Option<Uuid> {
+        self.0.get().map(|&(id, _)| id)
     }
 }
 
@@ -5475,7 +5482,7 @@ impl Lookup {
         }
         let visit = LinkVisit::default();
         if let Some(id) = self.current_id() {
-            let _ = visit.0.set(id);
+            let _ = visit.0.set((id, self.passage));
         }
         visit
     }
@@ -5832,7 +5839,7 @@ impl Lookup {
             } else if self.open_destination(&to)
                 && let Some(id) = to.object()
             {
-                let _ = visit.0.set(id);
+                let _ = visit.0.set((id, self.passage));
             }
         } else {
             self.show();

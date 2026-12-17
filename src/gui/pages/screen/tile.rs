@@ -37,7 +37,7 @@
 //!   Arrange and at another page: a kind's own (`tiles::Kept::hidden`), the `/` menu opened in a
 //!   section tile, and a tile's amount field and answer in the trackers.
 use super::{tabs, tiles};
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{GridId, Kind, Rect, TabKey, Tile, TileKey};
 use gpui::{
@@ -512,6 +512,8 @@ enum Follow {
 /// above it never move the keyboard to another item. A control the row did not declare
 /// ([`RowParts`]) is not given.
 pub(super) struct RowControls {
+    /// The row itself has focus. Its buttons and links have their own hints.
+    pub focused: bool,
     /// `<tile>-<row id>`: the part of every element id of the row.
     name: String,
     /// The tile's grid: the row's link acts only while the page plays it ([`gated`]).
@@ -855,7 +857,11 @@ pub(super) fn render(
             !arranging
                 && !root.app.screen.temporary()
                 && matches!(kind, Kind::Section(_))
-                && (!has_strip || title_room >= tabs::minimum_width() + kit::IconButton::SIZE * 4.)
+                && (!has_strip
+                    || title_room
+                        >= tabs::minimum_width()
+                            + kit::IconButton::SIZE * 4.
+                            + tabs::marks_width(tile.tabs()))
         })
         .map_or((None, px(0.0)), |(tab, _)| {
             (
@@ -892,7 +898,25 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
-    let body_room = height - Density::Read.row() - theme::UNDERLINE_WIDTH;
+    let actions_room =
+        (title_room - title_width - (kit::IconButton::SIZE + S) * 2. - settings_room - S)
+            .max(px(0.));
+    // A two-column Party tile can have just enough title space for its two controls.
+    let second_line = !arranging
+        && !searching
+        && matches!(active, Some((_, Kind::Party)))
+        && actions_room < theme::MIN_TARGET + S * 2.
+        && height
+            >= Density::Read.row()
+                + theme::UNDERLINE_WIDTH
+                + Type::Small.line_px()
+                + body_min(false);
+    let extra = if second_line {
+        Type::Small.line_px()
+    } else {
+        px(0.)
+    };
+    let body_room = height - Density::Read.row() - theme::UNDERLINE_WIDTH - extra;
     let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
     let mut controls = Vec::new();
     let mut view = if let Some((tab, kind)) = &active {
@@ -907,12 +931,11 @@ pub(super) fn render(
             } else {
                 height
             },
-            actions: (title_room
-                - title_width
-                - (kit::IconButton::SIZE + S) * 2.
-                - settings_room
-                - S)
-                .max(px(0.0)),
+            actions: if second_line {
+                title_room
+            } else {
+                actions_room
+            },
         };
         let view = tiles::view(root, kind, &room, window, cx);
         if !arranging
@@ -1132,6 +1155,8 @@ pub(super) fn render(
     } else {
         S
     };
+    let mut actions = actions;
+    let below = if second_line { actions.take() } else { None };
     let title_line = kit::h_flex()
         .gap(title_gap)
         .h(Density::Read.row())
@@ -1172,6 +1197,7 @@ pub(super) fn render(
         );
     let header = kit::v_flex()
         .child(title_line)
+        .children(below)
         .child(rule)
         .child(kit::gap(gap));
     let mut pane = kit::Pane::new(pane_id(&key.grid().0, &key.tile().0))
@@ -1313,7 +1339,26 @@ pub(super) fn render(
         )
     } else {
         // The children scroll first. Stop the event before it also moves the grid.
+        let target = key.clone();
         tile_box
+            .capture_key_down(
+                cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    if stroke.modifiers.modified()
+                        || kit::field::typing(window)
+                        || !(matches!(stroke.key.as_str(), "delete" | "enter" | "space")
+                            || matches!(stroke.key.as_bytes(), [b'1'..=b'9']))
+                    {
+                        return;
+                    }
+                    let grid = root.pages.screen.grid(target.grid());
+                    if grid.outside(rect) {
+                        grid.reveal = Some(target.tile().clone());
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(gate(InputOwner::Tile(key.clone()), true, pane, cx))
     };
@@ -1659,6 +1704,7 @@ pub(super) fn rows(
         let mut rows = kit::v_flex().w_full();
         for (at, &parts) in list.parts.iter().take(visible).enumerate() {
             let controls = RowControls {
+                focused: false,
                 name: String::new(),
                 presentation: None,
                 parts,
@@ -1730,6 +1776,7 @@ pub(super) fn rows(
                 .clone();
             // Every element id of the row is named by its item.
             let controls = RowControls {
+                focused: handles.row.is_focused(window),
                 name: format!("{name}-{}", list.ids.get(at)?.words()),
                 presentation: Some(presentation.clone()),
                 parts: *list.parts.get(at)?,
@@ -1748,8 +1795,7 @@ pub(super) fn rows(
                 choice.act = InputOwner::Tab(presentation.clone()).row(choice.act.clone());
             }
             Some(row_element(
-                &controls.name,
-                (controls.parts, controls.linked.get()),
+                &controls,
                 given,
                 &handles,
                 (list.height_at(at, height), list.height_at(at, slot)),
@@ -1851,13 +1897,8 @@ pub(super) fn picker(
 /// parts the row declared are drawn, and each declared part has its focus target in the row:
 /// its control, or an empty target when the kind did not give it (`linked`: the kind made the
 /// link). Every control's press is its own from mouse down (`own_press`).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the parts of one row, from `rows` alone"
-)]
 fn row_element(
-    item: &str,
-    (parts, linked): (RowParts, bool),
+    controls: &RowControls,
     given: RowContent,
     handles: &RowHandles,
     (height, slot): (Pixels, Pixels),
@@ -1865,6 +1906,9 @@ fn row_element(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let item = controls.name.as_str();
+    let parts = controls.parts;
+    let linked = controls.linked.get();
     debug_assert_eq!(parts.act, given.button.is_some(), "button as declared");
     debug_assert!(
         given.asides.len() <= usize::from(parts.asides),
@@ -1889,7 +1933,7 @@ fn row_element(
     )
     .steady()
     .focus_handle(&handles.row)
-    .selected(handles.row.is_focused(window))
+    .selected(controls.focused)
     .height(height)
     .on_click(cx.listener(move |root, _, window, cx| act(root, window, cx)));
     if parts.link && !linked {

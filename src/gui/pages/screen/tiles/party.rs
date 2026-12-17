@@ -189,7 +189,6 @@ pub(super) fn view(
     let name = room.key.tile().0.clone();
     let height = projection.layout.height();
     let list = projection.rows.clone();
-    let room_key = room.key.clone();
     let asked_in = asked_in(&room.key);
     let foot = projection
         .foot
@@ -199,15 +198,9 @@ pub(super) fn view(
         room,
         list,
         height,
-        move |root, at, _, window, cx| {
-            let focused = window.last_input_was_keyboard()
-                && root
-                    .pages
-                    .screen
-                    .tab(&room_key, cx)
-                    .row_focus
-                    .held(window, cx)
-                    == Some(at)
+        move |root, at, controls, window, cx| {
+            let focused = controls.focused
+                && window.last_input_was_keyboard()
                 && !kit::menu::any_open(window, cx);
             item(root, &projection, &name, &asked_in, focused, at, window)
         },
@@ -621,7 +614,7 @@ fn item(
             format!("{tile} row {at} HP"),
         )
     };
-    let content = if focused && !glance.conditions.is_empty() {
+    let content = if focused {
         let id = ElementId::Name(format!("party-conditions-{tile}-{at}").into());
         let words = hover.clone();
         div()
@@ -871,27 +864,47 @@ fn wrapped(
 /// The source status in the room the title line leaves: its full words, else its short form,
 /// else nothing. Hover keeps the full words.
 fn source_status(source: &party_bar::Source, room: Pixels, window: &mut Window) -> Vec<AnyElement> {
-    // Muted `Small` words with no icon, so the status does not read as a button.
     let width = |words: &str| kit::measure::width(window, Type::Small, words);
-    let Some(words) = [
-        Some(source.word.as_str()),
-        source.compact.as_deref(),
-        Some(source.short),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|words| width(words) <= room)
-    .map(str::to_owned) else {
+    let compact = source
+        .sheet_age
+        .as_ref()
+        .map(|age| format!("Sheets · {age}"));
+    let color = theme::colors().muted;
+    let (words, label) = if let Some(words) = [Some(&source.word), compact.as_ref()]
+        .into_iter()
+        .flatten()
+        .find(|words| width(words) <= room)
+    {
+        (
+            words.clone(),
+            kit::text::one_line(Type::Small, color, words.clone()),
+        )
+    } else if let Some(age) = &source.sheet_age
+        && kit::measure::icon_width(window, Type::Small, crate::gui::icons::DOCUMENT)
+            + XS
+            + width(age)
+            <= room
+    {
+        (
+            source.word.clone(),
+            kit::status(&kit::Status::new(
+                crate::gui::icons::DOCUMENT,
+                age.clone(),
+                color,
+            )),
+        )
+    } else if width(source.short) <= room {
+        (
+            source.short.to_owned(),
+            kit::text::one_line(Type::Small, color, source.short),
+        )
+    } else {
         return Vec::new();
     };
     let status = div()
         .id("screen-party-source")
         .ml(S)
-        .child(kit::text::one_line(
-            Type::Small,
-            theme::color(source.color),
-            words.clone(),
-        ))
+        .child(label)
         .with_tooltip(source.word.clone());
     vec![kit::target(status, words).into_any_element()]
 }

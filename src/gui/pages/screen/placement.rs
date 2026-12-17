@@ -394,8 +394,12 @@ pub(crate) fn pin_button(
 
 /// Keep both choices reachable when Lookup jumps past the note's title.
 /// A section uses the same target as dragging that result.
-pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
+pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let file = root.app.lookup.reading_section()?;
+    let Kind::Section(target) = dragged(root, &file)? else {
+        return None;
+    };
+    let issue = super::tiles::section::pin_issue(root, &target);
     let heading = file.heading.as_ref()?;
     let whole = pin_button(root, root.app.lookup.current_id()?, "lookup-world-pin", cx)?;
     let section = kit::Button::quiet("lookup-pin-section", "Pin section…")
@@ -406,7 +410,8 @@ pub(crate) fn section_pins(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 .screen
                 .screen()
                 .is_err()
-                .then_some("Fix DM screen.json before pinning."),
+                .then_some("Fix DM screen.json before pinning.")
+                .or(issue),
         )
         .on_click(cx.listener(move |root, _, window, cx| {
             if root.app.lookup.reading_section().as_ref() == Some(&file)
@@ -486,9 +491,23 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
 fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let arranging =
         root.app.page == crate::Page::Screen && super::mode(root, window, cx).arranging();
-    let Some(p) = root.pages.screen.placement.as_ref() else {
+    let Some(kind) = root
+        .pages
+        .screen
+        .placement
+        .as_ref()
+        .map(|picker| picker.kind.clone())
+    else {
         return;
     };
+    if let Kind::Section(section) = &kind
+        && let Err(reason) = super::tiles::section::check_pin(root, section)
+    {
+        root.pages.screen.placement.as_mut().unwrap().error = Some(reason);
+        cx.notify();
+        return;
+    }
+    let p = root.pages.screen.placement.as_ref().unwrap();
     let Ok(z) = p.selection(&root.app.screen) else {
         return;
     };
@@ -503,7 +522,6 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
     let centre = tile.clone().filter(|_| z.side == Side::Tab);
-    let kind = p.kind.clone();
     let new_id = TileId(crate::hermetic::new_uuid().to_string());
     let new = || Tile::new(new_id.clone(), z.place, kind.clone());
     let result = if let Some(key) = tile {

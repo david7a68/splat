@@ -56,11 +56,13 @@ crate::view_state! {
 /// file as it was. Each kind draws its own fields from the kit.
 pub(super) fn settings_form(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<gpui::AnyElement> {
     match super::settings::draft(root)? {
-        super::settings::DraftRef::QuickActions(draft) => Some(quick::form(root, draft, cx)),
+        super::settings::DraftRef::QuickActions(draft) => {
+            Some(quick::form(root, draft, window, cx))
+        }
         super::settings::DraftRef::Section(settings) => {
             let settings = settings.clone();
             section::settings_form(root, &settings, cx)

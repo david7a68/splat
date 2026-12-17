@@ -565,10 +565,6 @@ fn lower_group(
                             "{} due. Show the first notice.",
                             crate::design::count(due, "notice is", "notices are")
                         ))
-                        .blocked(
-                            (app.lookup.place() == crate::lookup::Place::Arranged)
-                                .then_some("Finish arranging to open Trackers."),
-                        )
                         .on_click(kit::clicked(cx, |root| {
                             if let Some(first) = root.app.trackers.state.due.first() {
                                 let notice = first.id.clone();
