@@ -136,7 +136,8 @@ pub(super) fn list(
         (room, step),
         |root, at, window, cx| {
             let data = member(root, at);
-            let focused = keys.active(root) == Some(at)
+            let focused = !data.selected
+                && keys.active(root) == Some(at)
                 && root.pages.party.members.keys.focused(window)
                 && window.last_input_was_keyboard();
             card(data, (step, height), (&keys, at), focused, window, cx)
@@ -269,7 +270,8 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
                 ))),
             }
         };
-        let from_fights = record.and_then(|record| party.tonight_values(record));
+        let current = record.map(|record| party.sheet_hp(&root.pages.party.fight, record));
+        let carried = current.and_then(|v| v.source);
         // A full sheet can predate the two HP values in the sync comparison.
         // Keep the fight or rest source when it supplies the roster instead.
         let hp_conflict = record.is_some() && sync.is_some_and(|s| s.hp_conflict());
@@ -280,7 +282,7 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
         };
         if hp_conflict
             && !sources
-            && from_fights.is_none()
+            && carried.is_none()
             && let Some(status) = &mut attention
         {
             status.word = format!("{} · HP from {sheet_hp}", status.word).into();
@@ -306,23 +308,21 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
                 splat_party_page::classes_and_level(&classes, level)
             },
             compare: splat_party_page::compare_values(record),
-            source: sources.then(|| {
-                record.map_or_else(
-                    || "HP unavailable".to_owned(),
-                    |record| {
-                        let source = party
-                            .hp_source(record.definition.splat_id, record.stat("max_hp"))
-                            .unwrap_or(sheet_hp);
-                        format!("HP from {source}")
-                    },
-                )
-            }),
-            hp: from_fights
-                .map(|(hp, _)| hp)
-                .or_else(|| record.map(|r| r.initial.hp)),
-            max_hp: record.and_then(|r| r.stat("max_hp")),
+            source: if let Some(source) = carried {
+                Some(format!("HP from {source}"))
+            } else {
+                sources.then(|| {
+                    if record.is_some() {
+                        format!("HP from {sheet_hp}")
+                    } else {
+                        "HP unavailable".to_owned()
+                    }
+                })
+            },
+            hp: current.and_then(|v| v.hp),
+            max_hp: current.and_then(|v| v.max),
             ac: record.and_then(|r| r.stat("armor_class")),
-            temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
+            temp: current.map_or(0, |v| v.temp),
             conditions: record.map_or_else(Vec::new, |r| {
                 super::conditions(root, r.definition.splat_id, Some(r))
             }),
@@ -335,16 +335,20 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
     } else {
         let member = &party.by_hand.members()[at - reader.members.len()];
         let facts = &member.facts;
-        let from_fights = party.manual_fight_hp(member.id);
+        let current = party.current_hp(
+            &root.pages.party.fight,
+            member.id,
+            facts.max_hp,
+            facts.max_hp,
+            0,
+        );
         RowData {
             id: member.id.to_string(),
             name: facts.name.clone(),
             portrait: member.portrait.clone(),
             summary: splat_party_page::classes_and_level(&facts.class, facts.level),
-            source: sources.then(|| {
-                let source = party
-                    .hp_source(member.id, facts.max_hp)
-                    .unwrap_or("the character note");
+            source: (sources || current.source.is_some()).then(|| {
+                let source = current.source.unwrap_or("the character note");
                 format!("HP from {source}")
             }),
             compare: [
@@ -352,10 +356,10 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
                 known(facts.insight),
                 "—".to_owned(),
             ],
-            hp: from_fights.map(|(hp, _)| hp).or(facts.max_hp),
-            max_hp: facts.max_hp,
+            hp: current.hp,
+            max_hp: current.max,
             ac: facts.armor_class,
-            temp: from_fights.map_or(0, |(_, temp)| temp),
+            temp: current.temp,
             conditions: super::conditions(root, member.id, None),
             attention: None,
             guest: member.guest,

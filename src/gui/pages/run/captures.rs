@@ -973,6 +973,41 @@ fn party_sync_layout() {
     check_growth("run-sync-correct", play.map(|pair| pair.0));
     check_growth("run-sync-ended", play.map(|pair| pair.1));
 
+    let _ = layout(
+        "run-correct-lost-rest",
+        Seed::Campaign,
+        |shell| {
+            every_sync_state(shell);
+            shell.click_through(&[PLAYER, "Correct"]);
+            on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                let sync = run.sync_editor(who).unwrap();
+                sync.open_rest(true);
+                sync.take_rest().unwrap();
+                sync.simulate_lost_action();
+            });
+            shell.scroll_into_view("Read now");
+        },
+        |shell| {
+            crate::gui::pages::party::tests::check_dismiss(
+                shell,
+                "No reply about the rest",
+                crate::design::outcome::DISMISS_NAME,
+            );
+            assert!(
+                shell.has_text(|text| text.starts_with("Next read in ")),
+                "Correct names the next read"
+            );
+            let follow_up = on_run(shell, |run| {
+                let who = index_in(run, PLAYER);
+                run.sync_editor(who)
+                    .unwrap()
+                    .simulate_failure("Read failed.")
+            });
+            assert!(follow_up.is_none(), "Correct never replays the lost rest");
+        },
+    );
+
     let no_reply = layout(
         "run-sync-no-reply",
         Seed::Campaign,
@@ -1001,12 +1036,23 @@ fn party_sync_layout() {
             shell.expect_no_target("Stop sync", "the request has finished");
             assert_eq!(shell.read_run(|run| run.close_block()), None);
             let size = shell.expect_unclipped("run-ended-panel-body").size;
+            crate::gui::pages::party::tests::check_dismiss(
+                shell,
+                rest,
+                crate::design::outcome::DISMISS_NAME,
+            );
             let read = "The next sheet read failed.";
             on_run(shell, |run| {
                 let who = index_in(run, PLAYER);
                 run.sync_editor(who).unwrap().simulate_read_error(read);
             });
             assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
+            shell.click(crate::design::outcome::DISMISS_NAME);
+            assert_eq!(
+                shell.read_run(|run| run.page.panel()),
+                Panel::Log,
+                "Dismiss leaves Log open"
+            );
             size
         },
     );

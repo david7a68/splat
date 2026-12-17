@@ -385,7 +385,8 @@ fn facts(
     if let Some(source) = root
         .app
         .party
-        .hp_source(record.definition.splat_id, record.stat("max_hp"))
+        .sheet_hp(&root.pages.party.fight, record)
+        .source
     {
         col = col.child(kit::secondary_text(format!(
             "HP from {source}. Sync shows the D&D Beyond sheet."

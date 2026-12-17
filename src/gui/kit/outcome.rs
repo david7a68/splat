@@ -214,7 +214,7 @@ impl Message {
     }
 
     /// The message's Dismiss (a `kit::IconButton` `×`), at the right end of its first line: the
-    /// message then takes its parent's width, its words still at most `LIST_MEASURE` wide.
+    /// message stays within one list measure unless it also has an action band.
     pub fn dismiss(mut self, control: impl IntoElement) -> Self {
         self.dismiss = Some(control.into_any_element());
         self
@@ -246,7 +246,8 @@ impl RenderOnce for Message {
             None => super::target(words, self.words).into_any_element(),
         };
         let band = self.choices.band(self.layout);
-        let words: Div = v_flex().flex_1().min_w_0();
+        let simple = self.dismiss.is_some() && band.is_none();
+        let words: Div = v_flex().when(!simple, |body| body.flex_1()).min_w_0();
         let words = if self.details.is_empty() && self.layout == ActionLayout::Inline {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
             // line, else on a line under the words, at their edge. A column gap lies only between
@@ -274,8 +275,8 @@ impl RenderOnce for Message {
         } else {
             words.gap(XS).children(self.after)
         };
-        let dismissed = self.dismiss.is_some();
-        let words = if dismissed {
+        let full_width = self.dismiss.is_some() && !simple;
+        let words = if full_width {
             words.max_w(LIST_MEASURE)
         } else {
             words
@@ -284,8 +285,8 @@ impl RenderOnce for Message {
             .items_start()
             // In a row it gives way to the row's other parts, and its words wrap there.
             .min_w_0()
-            .when(!dismissed, |message| message.max_w(LIST_MEASURE))
-            .when(dismissed, |message| message.w_full())
+            .when(!full_width, |message| message.max_w(LIST_MEASURE))
+            .when(full_width, |message| message.w_full())
             .border_l(MARK_WIDTH)
             .border_color(color)
             .pl(S - MARK_WIDTH + gpui::px(1.0))
@@ -305,7 +306,7 @@ impl RenderOnce for Message {
                     div()
                         .flex()
                         .flex_none()
-                        .ml_auto()
+                        .when(full_width, |close| close.ml_auto())
                         .items_center()
                         .h(ty.line_px())
                         .child(dismiss),

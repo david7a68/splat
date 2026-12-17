@@ -18,9 +18,16 @@ impl PartyPage {
         connected: bool,
         linked: bool,
     ) -> Vec<design::outcome::plain::PlainLine<PartyPress>> {
-        Party { view: self, party }
+        let mut lines = Party { view: self, party }
             .page_footer(frame, connected, linked)
-            .into_plain()
+            .into_plain();
+        for line in &mut lines {
+            line.key_by_choice(|choice| match choice {
+                PartyPress::Replace(_, revision) => Some(format!("conflict-{revision:?}")),
+                _ => None,
+            });
+        }
+        lines
     }
 
     /// Do a press of the page's footer; a file to show comes back as its path.
@@ -191,10 +198,8 @@ impl Party<'_> {
                 });
                 messages.kept(line);
             }
-            let several = reader.conflicts.len() > 1;
             let waiting = reader.force_waiting();
-            // `at` is the warning's place among the conflicts: its id is looked up at the press.
-            for (at, (id, path)) in reader.conflicts.iter().enumerate() {
+            for (id, path) in &reader.conflicts {
                 let name = reader.member_name(id);
                 let fault = FaultMessage::new(&PartyFault::LocalEdits { name, connected });
                 let fault = if connected {
@@ -204,7 +209,7 @@ impl Party<'_> {
                     fault.choice(show_file(path)).choice(
                         Choice::new(
                             MessageChoice::Lose("Replace with D&D Beyond sheet"),
-                            PartyPress::Replace(several.then_some(at)),
+                            PartyPress::Replace(id.clone(), path.revision()),
                         )
                         .locked_when(waiting, crate::sentence!("Waiting for D&D Beyond.")),
                     )
@@ -296,12 +301,7 @@ impl Party<'_> {
                 }
             }
             PartyPress::Connect => self.view.wants_settings = true,
-            PartyPress::Replace(None) => self.party.reader.force_read(),
-            PartyPress::Replace(Some(at)) => {
-                if let Some(id) = self.party.reader.conflicts.keys().nth(at).cloned() {
-                    self.party.reader.force_read_character(&id);
-                }
-            }
+            PartyPress::Replace(id, revision) => self.party.reader.replace_conflict(&id, revision),
             PartyPress::ShowFile(path) => return Some(path),
         }
         None
@@ -318,9 +318,7 @@ pub enum PartyPress {
     /// Undo of a Delete of a member made by hand (the press's ticket names which).
     UndoDelete,
     Connect,
-    /// The local-edit warning whose Replace the DM pressed: `None` when there is one, which
-    /// replaces every one. The warning's place among the conflicts, looked up at the press.
-    Replace(Option<usize>),
+    Replace(String, design::memo::Revision),
     ShowFile(std::path::PathBuf),
 }
 
@@ -596,15 +594,15 @@ mod tests {
     #[test]
     fn iter_3_b_storage_actions_stay_with_their_message() {
         use crate::design::outcome::plain::{ChoiceForm, PlainLine};
-        // Two characters with local edits, A and B, in the page's footer as the GPUI page
-        // builds it: B's Replace forces a read of B alone, and A stays as it was (the press
-        // keeps its notice's place among the conflicts, not a copy of its id).
+        // A single warning can gain a neighbour before dispatch.
         let mut party = PartyState::default();
         for (id, path) in [("a", "/campaign/a.md"), ("b", "/campaign/b.md")] {
             party
                 .reader
                 .conflicts
-                .insert(id.into(), std::path::Path::new(path).into());
+                .entry(id.into())
+                .or_default()
+                .set(path.into());
         }
         let mut page = PartyPage::default();
         const REPLACE: &str = "Replace with D&D Beyond sheet";
@@ -647,6 +645,56 @@ mod tests {
             replaces(&lines)
                 .iter()
                 .all(|line| line.choices[1].lock.reason().is_none())
+        );
+        let press = replaces(&lines)[1].press_choice(1).unwrap();
+        let first = party.reader.conflicts.remove("a").unwrap();
+        page.footer_press(&mut party, press);
+        assert_eq!(
+            party.reader.forced(),
+            ["b"],
+            "removing an earlier warning keeps the target"
+        );
+        party.reader.end_forced_read();
+        let single = page.footer_lines(&mut party, &design::outcome::PaneFrame::new(), true, true);
+        assert_eq!(
+            single[0]
+                .focus_key
+                .as_ref()
+                .expect("the conflict has an owner"),
+            lines[1].focus_key.as_ref().unwrap(),
+            "the focus key follows B"
+        );
+        let replace = || single[0].press_choice(1).unwrap();
+        party.reader.conflicts.insert("a".into(), first);
+        page.footer_press(&mut party, replace());
+        assert_eq!(
+            party.reader.forced(),
+            ["b"],
+            "a new conflict is never included"
+        );
+        party.reader.end_forced_read();
+        party
+            .reader
+            .conflicts
+            .get_mut("b")
+            .unwrap()
+            .set("/campaign/moved.md".into());
+        page.footer_press(&mut party, replace());
+        assert!(
+            party.reader.forced().is_empty(),
+            "a moved sheet needs a new decision"
+        );
+        let mut other = PartyState::default();
+        other
+            .reader
+            .conflicts
+            .entry("b".into())
+            .or_default()
+            .set("/campaign/b.md".into());
+        page.footer_press(&mut other, replace());
+        assert!(
+            other.reader.forced().is_empty(),
+            "another reader needs its own decision"
         );
         // Wave 2 d (C): two moved-aside sheets, A then B, each a kept result with its own close
         // icon. They are the page's, not the selected sheet's: they stay when the DM selects

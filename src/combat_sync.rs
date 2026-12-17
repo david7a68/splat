@@ -1805,13 +1805,16 @@ impl CombatSync {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn simulate_failure(&mut self, error: &str) {
-        self.dispatch(|_| {
+    pub fn simulate_failure(&mut self, error: &str) -> Option<SheetAction> {
+        let mut sent = None;
+        self.dispatch(|request| {
+            sent = request.action;
             let (sender, receiver) = mpsc::channel();
             let _ = sender.send(Err(error.into()));
             receiver
         });
         self.poll_exchange();
+        sent
     }
 
     /// Freeze the values once per exchange. The same owner keeps the receiver

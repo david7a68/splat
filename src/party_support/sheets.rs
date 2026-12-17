@@ -113,6 +113,17 @@ pub struct Party {
     /// the rest replaced (`long_rest_taken`).
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
+
+/// The HP a member carries into every summary, with the source that supplied it.
+#[derive(Clone, Copy)]
+pub struct CurrentHp<'a> {
+    pub hp: Option<i64>,
+    pub max: Option<i64>,
+    pub temp: i64,
+    pub from: HpFrom,
+    pub source: Option<&'a str>,
+}
+
 impl Party {
     pub fn sheet_read_failed(&self, id: &str) -> bool {
         self.reader.errors.contains_key(id)
@@ -252,13 +263,8 @@ impl Party {
     }
 
     /// A sheet may have missed the latest fight, or taken a rest since it.
-    pub fn hp_source(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<&str> {
-        let carry = self.tonight.as_ref()?;
-        match self.session_hp(id, max_hp)?.2 {
-            HpFrom::Tonight => Some(&carry.fights.get(&id)?.name),
-            HpFrom::LongRest => Some("the long rest"),
-            _ => None,
-        }
+    pub fn hp_source(&self, id: Uuid, max_hp: Option<i64>) -> Option<&str> {
+        self.session_hp(id, max_hp)?.source
     }
 
     pub fn connected(&self) -> bool {
@@ -270,25 +276,68 @@ impl Party {
         self.reader.sheet(id)
     }
 
-    /// A fight after the long rest supplies HP only for the members who took part.
-    fn session_hp(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<(i64, i64, HpFrom)> {
-        let carry = self.tonight.as_ref()?;
-        if let Some(fight) = carry.fights.get(&id) {
-            let (hp, temp) = fight.values;
-            return Some((hp, temp, HpFrom::Tonight));
+    fn session_hp(&self, id: Uuid, max: Option<i64>) -> Option<CurrentHp<'_>> {
+        let carry = self.tonight()?;
+        let (hp, temp, from, source) = if let Some(fight) = carry.fights.get(&id) {
+            (
+                fight.values.0,
+                fight.values.1,
+                HpFrom::Tonight,
+                fight.name.as_str(),
+            )
+        } else if carry.full {
+            (max?, 0, HpFrom::LongRest, "the long rest")
+        } else {
+            return None;
+        };
+        Some(CurrentHp {
+            hp: Some(hp),
+            max,
+            temp,
+            from,
+            source: Some(source),
+        })
+    }
+
+    /// The open fight takes precedence over this session, then the sheet.
+    pub fn current_hp(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        id: Uuid,
+        max: Option<i64>,
+        hp: Option<i64>,
+        temp: i64,
+    ) -> CurrentHp<'_> {
+        if let Some(row) = run.get(&id) {
+            return CurrentHp {
+                hp: row.hp,
+                max: row.max_hp.or(max),
+                temp: row.temporary_hp,
+                from: HpFrom::Fight,
+                source: Some("the open fight"),
+            };
         }
-        carry.full.then_some((max_hp?, 0, HpFrom::LongRest))
+        self.session_hp(id, max).unwrap_or(CurrentHp {
+            hp,
+            max,
+            temp,
+            from: HpFrom::Sheet,
+            source: None,
+        })
     }
 
-    /// Where the current session left this character, if known.
-    pub fn tonight_values(&self, record: &EntitySnapshot) -> Option<(i64, i64)> {
-        self.session_hp(record.definition.splat_id, record.stat("max_hp"))
-            .map(|(hp, temp, _)| (hp, temp))
-    }
-
-    /// The last fight's HP for a manual member, in both the roster and the form heading.
-    pub fn manual_fight_hp(&self, id: uuid::Uuid) -> Option<(i64, i64)> {
-        Some(self.tonight()?.fights.get(&id)?.values)
+    pub fn sheet_hp(
+        &self,
+        run: &BTreeMap<Uuid, FightRow>,
+        record: &EntitySnapshot,
+    ) -> CurrentHp<'_> {
+        self.current_hp(
+            run,
+            record.definition.splat_id,
+            record.stat("max_hp"),
+            Some(record.initial.hp),
+            record.initial.temporary_hp,
+        )
     }
 
     /// The members' identities in a run, in the party bar's order: the linked members, then
@@ -336,21 +385,8 @@ impl Party {
             .map(|member| {
                 let record = self.reader.sheet(&member.id);
                 let in_run = record.and_then(|r| run.get(&r.definition.splat_id));
-                let (hp, temp, hp_from) = in_run
-                    .map(|row| (row.hp, row.temporary_hp, HpFrom::Fight))
-                    .or_else(|| {
-                        let record = record?;
-                        let (hp, temp, source) =
-                            self.session_hp(record.definition.splat_id, record.stat("max_hp"))?;
-                        Some((Some(hp), temp, source))
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            record.map(|r| r.initial.hp),
-                            record.map_or(0, |r| r.initial.temporary_hp),
-                            HpFrom::Sheet,
-                        )
-                    });
+                let current = record.map(|record| self.sheet_hp(run, record));
+                let hp_from = current.map_or(HpFrom::Sheet, |v| v.from);
                 let stat = |key| record.and_then(|r| r.stat(key));
                 crate::party_bar::Glance {
                     id: member.id.clone(),
@@ -361,9 +397,9 @@ impl Party {
                     portrait: record.and_then(|record| {
                         crate::party_sync::portrait_path(self.reader.local_scope()?, record)
                     }),
-                    hp,
-                    max_hp: in_run.and_then(|row| row.max_hp).or(stat("max_hp")),
-                    temp,
+                    hp: current.and_then(|v| v.hp),
+                    max_hp: current.and_then(|v| v.max),
+                    temp: current.map_or(0, |v| v.temp),
                     ac: stat("armor_class"),
                     perception: stat("passive_perception"),
                     insight: stat("passive_insight"),
@@ -374,24 +410,16 @@ impl Party {
                         |row| row.conditions.clone(),
                     ),
                     hp_from,
-                    fight_name: record
-                        .filter(|_| hp_from == HpFrom::Tonight)
-                        .and_then(|r| self.hp_source(r.definition.splat_id, r.stat("max_hp")))
+                    fight_name: current
+                        .filter(|v| v.from == HpFrom::Tonight)
+                        .and_then(|v| v.source)
                         .map(str::to_owned),
                 }
             })
             .chain(self.by_hand.members().iter().map(|member| {
                 let facts = &member.facts;
                 let in_run = run.get(&member.id);
-                let (hp, temp, hp_from) = in_run.map_or_else(
-                    || {
-                        self.session_hp(member.id, facts.max_hp)
-                            .map_or((facts.max_hp, 0, HpFrom::Sheet), |(hp, temp, source)| {
-                                (Some(hp), temp, source)
-                            })
-                    },
-                    |row| (row.hp, row.temporary_hp, HpFrom::Fight),
-                );
+                let current = self.current_hp(run, member.id, facts.max_hp, facts.max_hp, 0);
                 crate::party_bar::Glance {
                     id: member.id.to_string(),
                     by_hand: true,
@@ -399,18 +427,18 @@ impl Party {
                     first_name: String::new(),
                     short_name: String::new(),
                     portrait: member.portrait.clone(),
-                    hp,
-                    max_hp: in_run.and_then(|row| row.max_hp).or(facts.max_hp),
-                    temp,
+                    hp: current.hp,
+                    max_hp: current.max,
+                    temp: current.temp,
                     ac: facts.armor_class,
                     perception: facts.perception,
                     insight: facts.insight,
                     investigation: facts.investigation,
                     spell_dc: None,
                     conditions: in_run.map_or_else(Vec::new, |row| row.conditions.clone()),
-                    hp_from,
-                    fight_name: (hp_from == HpFrom::Tonight)
-                        .then(|| self.hp_source(member.id, facts.max_hp))
+                    hp_from: current.from,
+                    fight_name: (current.from == HpFrom::Tonight)
+                        .then_some(current.source)
                         .flatten()
                         .map(str::to_owned),
                 }

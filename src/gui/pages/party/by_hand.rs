@@ -75,14 +75,20 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             .justify_center()
             .child(kit::icon(icons::PARTY, Type::Title, c.muted)),
     };
-    let current = draft
-        .of
-        .as_ref()
-        .and_then(|(id, ..)| root.app.party.manual_fight_hp(*id));
-    let kind = current.map_or_else(
-        || "Made by hand".to_owned(),
-        |(hp, _)| format!("Made by hand · Current HP {hp}"),
-    );
+    let current = draft.of.as_ref().and_then(|(id, ..)| {
+        let max = root.app.party.by_hand.member(*id)?.facts.max_hp;
+        let values = root
+            .app
+            .party
+            .current_hp(&root.pages.party.fight, *id, max, max, 0);
+        let source = values.source?;
+        let mut heading = format!("Made by hand · Current HP {}", values.hp?);
+        if values.from == splat_party::party_bar::HpFrom::Fight {
+            heading.push_str(&format!(" from {source}"));
+        }
+        Some(heading)
+    });
+    let kind = current.unwrap_or_else(|| "Made by hand".to_owned());
     let heading = kit::h_flex()
         .gap(M)
         .min_h(Density::Read.control())

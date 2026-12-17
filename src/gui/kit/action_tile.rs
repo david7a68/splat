@@ -479,7 +479,6 @@ pub fn spell_heading(
         .gap(S)
         .child(kit::text::one_line(Type::Section, c.text, name).min_w_0())
         .child(kit::secondary_text(level).flex_none())
-        .child(div().flex_1())
 }
 
 /// Keep the heading and its controls visible while the text scrolls.

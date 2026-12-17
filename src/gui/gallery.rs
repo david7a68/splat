@@ -313,6 +313,7 @@ fn undo_pane<V: Host>(
         }),
     );
     let pane = kit::Pane::form(gpui::ElementId::Name(format!("g-pane-{id}").into()), &scope)
+        .fit()
         .child(kit::button::flush_line([kit::Button::quiet(
             gpui::ElementId::Name(format!("g-in-{id}").into()),
             format!("Edit {name}"),
@@ -728,7 +729,18 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::Tone::Error,
             "The timeline could not be read.",
         ))
-        .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        .child(
+            kit::Message::new(kit::Tone::Info, "Sync is off.")
+                .small()
+                .dismiss(
+                    kit::IconButton::new(
+                        "g-dismiss",
+                        icons::CLOSE,
+                        crate::design::outcome::DISMISS_NAME,
+                    )
+                    .on_click(kit::clicked(cx, show(crate::design::outcome::DISMISS_NAME))),
+                ),
+        )
         .child(kit::button::line([compare.button("g-compare").on_click(
             kit::clicked(cx, move |root| {
                 root.gallery_mut().comparison =
@@ -893,7 +905,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             column.child(
                 kit::action_tile::spell_reader(
                     "g-spell-reader",
-                    kit::action_tile::spell_heading(spell_name, "Level 6"),
+                    kit::action_tile::spell_heading(spell_name, "Level 6").child(
+                        kit::Link::new("g-close-spell", "Close").small()
+                            .on_click(kit::clicked(cx, |root| root.gallery_mut().spell_open = false)),
+                    ),
                     kit::spell::compact(
                         "g-spell-description",
                         &display,

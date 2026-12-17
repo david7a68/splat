@@ -166,7 +166,11 @@ pub(crate) fn panel(
     } else if let Some(seconds) = sync.retry_in() {
         kit::Status::new(
             icons::REFRESH,
-            format!("Retry in {seconds} s"),
+            if sync.failed_action() {
+                format!("Next read in {seconds} s")
+            } else {
+                format!("Retry in {seconds} s")
+            },
             c.result.warning,
         )
     } else if sync.dirty() {
