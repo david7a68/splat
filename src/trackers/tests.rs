@@ -2264,6 +2264,19 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         !t.ticked(&two),
         "Undo Dismiss restores the unchecked proposal"
     );
+    t.dismiss(&wagon, &t.asker(TRACKERS));
+    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+    read_again(&mut race);
+    let t = &mut race.trackers;
+    t.undo(&t.newest().to_vec(), &t.asker(TRACKERS));
+    let row = &view::due_rows(t)[0];
+    assert!(
+        !t.ticked(&two) && row.parts.words.contains("Choose the changes again"),
+        "Undo after restart needs a fresh choice"
+    );
+    t.set_ticked(&two, true);
+    t.test_settle();
+    assert!(t.ticked(&two), "the new choice survives a refresh");
 }
 
 #[test]

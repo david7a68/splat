@@ -2452,7 +2452,8 @@ headings coincide. For repeated headings, use the table’s position and dice, s
 show the next name and the number rolled until all names have a result. Keep results for a removed
 table after the other rolls. Tick proposed changes by default. Finish with quiet `Done`.
 Offer `Dismiss` only for a notice with proposed changes. Explain that it ends the notice
-without applying the changes. Undo of either choice restores the ticks.
+without applying the changes. Undo of either choice restores the ticks. If a restart lost those choices,
+leave all proposals on the reopened notice unticked and ask the DM to choose again.
 
 A jump from the rail, `Show notice` or a Due row uses the active Lookup tile in Play. Otherwise the panel
 takes the place of Notes. Leave Arrange alone. Scroll the first available roll fully into view and

@@ -289,13 +289,13 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
             let def = match &tracker.def {
                 Ok(def) => def,
                 Err(error) => {
-                    let fault = format!("{}: {error}", tracker.key);
-                    inline.insert((Some(tracker.note), fault.clone()));
-                    let (name, pin) = rules
-                        .member_names
-                        .get(&(tracker.note, tracker.key.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| (tracker.key.clone(), false));
+                    let (name, pin, fault) = crate::trackers::history::member_problem(
+                        rules,
+                        tracker.note,
+                        &tracker.key,
+                        error,
+                    );
+                    inline.insert((Some(tracker.note), fault));
                     return TrackerView {
                         key: tracker.key.clone(),
                         note: tracker.note,
@@ -1042,7 +1042,7 @@ fn due_row(
             .gap(XS)
             .child(done)
             .when(
-                !parts.checks.is_empty() || row.notice.days.len() > 1,
+                !parts.checks.is_empty() || parts.dismiss_series.is_some(),
                 |finish| finish.child(menu),
             )
             .children(reveal.map(kit::reveal::reveal))

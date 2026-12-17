@@ -149,6 +149,17 @@ fn removed_words(rules: &Rules, ledger: &Ledger, press: &[Entry]) -> String {
     }
 }
 
+/// Use a member's display name even when its definition does not parse.
+pub fn member_problem(rules: &Rules, note: Uuid, key: &str, error: &str) -> (String, bool, String) {
+    let (name, pin) = rules
+        .member_names
+        .get(&(note, key.to_owned()))
+        .cloned()
+        .unwrap_or_else(|| (key.to_owned(), false));
+    let words = format!("{name}: {error}");
+    (name, pin, words)
+}
+
 /// The problems list, each with the note it belongs to: a note in play that cannot be used, a
 /// member that cannot be used, a ledger row that counts for nothing, and a value below its `min`
 /// (an edit in Obsidian can force one; Splat changes nothing).
@@ -156,12 +167,18 @@ pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
     let mut out = rules.problems.clone();
     for tracker in &rules.trackers {
         if let Err(error) = &tracker.def {
-            out.push((Some(tracker.note), format!("{}: {error}", tracker.key)));
+            out.push((
+                Some(tracker.note),
+                member_problem(rules, tracker.note, &tracker.key, error).2,
+            ));
         }
     }
     for mark in &rules.day_marks {
         if let Err(error) = &mark.def {
-            out.push((Some(mark.note), format!("{}: {error}", mark.key)));
+            out.push((
+                Some(mark.note),
+                member_problem(rules, mark.note, &mark.key, error).2,
+            ));
         }
     }
     for ((key, line), count) in &state.missing_lines {

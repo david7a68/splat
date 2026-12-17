@@ -211,7 +211,7 @@ value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the
 suggested rolls and changes. For a table with several names, Trackers shows
 who rolls next and how many rolls you made. Select **Done** to apply the checked
-changes or **Dismiss** from the menu to skip them. Undo restores your choices. [Example house-rule note](design/world-examples/heralds-tournament.md)
+changes or **Dismiss** from the menu to skip them. Undo restores your choices. After a restart, select the changes again before you press **Done**. [Example house-rule note](design/world-examples/heralds-tournament.md)
 
 Day marks use the Timeline clock. In `day_marks`, `at: 721` means the start of
 Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days

@@ -812,6 +812,7 @@ impl Trackers {
         self.view.follow_resolutions(&self.ledger);
         self.first_due.clear();
         for notice in &self.state.due {
+            self.view.reopen(&self.rules, notice);
             if let NoticeRef::Value { change, .. } = &notice.id {
                 self.first_due
                     .entry(change.clone())
@@ -1049,7 +1050,8 @@ impl Trackers {
         result: Result<(Vec<u8>, Ledger, Op), Fault>,
     ) -> Result<(), Option<Unrecorded>> {
         match result {
-            Ok((bytes, ledger, _)) => {
+            Ok((bytes, ledger, op)) => {
+                self.view.recorded(&op);
                 self.baseline = Some(Some(bytes));
                 self.ledger = ledger;
                 self.unreadable = None;

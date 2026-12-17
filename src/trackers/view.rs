@@ -29,6 +29,9 @@ pub(crate) struct ViewState {
     unticked: HashSet<Tick>,
     /// Resolved choices are no longer drafts. Keep them for Undo in this campaign.
     resolved: HashSet<Tick>,
+    // A previous app session did not save the ticks it retired. Reopen those
+    // notices with no proposals selected until the DM chooses again.
+    resolutions: std::collections::HashMap<NoticeRef, Resolution>,
     pub(super) review: Option<Sentence>,
     /// The act pressed in this frame, with the view it was pressed in and its owner at the press
     /// ([`Asker`]). The shell applies it after Lookup drew, once it has read the day count again,
@@ -118,7 +121,47 @@ pub struct AskingView<'a> {
     pub invalid: bool,
 }
 
+enum Resolution {
+    Recorded(String),
+    ChooseAgain,
+}
+
 impl ViewState {
+    /// Only successful ledger writes can make a resolution ours, or undo it.
+    pub(super) fn recorded(&mut self, op: &super::Op) {
+        let (entries, removing) = match op {
+            super::Op::Append(entries) => (entries, false),
+            super::Op::Remove(entries) => (entries, true),
+            super::Op::Restore(_) => return,
+        };
+        for entry in entries.iter().filter(|e| e.done || e.dismissed) {
+            let Some(id) = &entry.notice else { continue };
+            if !removing {
+                self.resolutions
+                    .insert(id.clone(), Resolution::Recorded(entry.id.clone()));
+            } else if !matches!(self.resolutions.get(id), Some(Resolution::Recorded(own)) if *own == entry.id)
+            {
+                self.resolutions.insert(id.clone(), Resolution::ChooseAgain);
+            }
+        }
+    }
+
+    fn needs_choice(&self, id: &NoticeRef) -> bool {
+        matches!(self.resolutions.get(id), Some(Resolution::ChooseAgain))
+    }
+
+    pub(super) fn reopen(&mut self, rules: &Rules, notice: &super::Notice) {
+        if self.needs_choice(&notice.id)
+            && let Some(mark) = super::mark_of(rules, notice)
+        {
+            self.unticked.extend(
+                change_keys(notice, mark)
+                    .into_iter()
+                    .map(|key| (notice.id.clone(), key)),
+            );
+        }
+    }
+
     /// Only a recorded resolution closes a draft. Reopening its notice restores the
     /// same choices, including after Undo of a grouped dismissal or a history edit.
     pub(super) fn follow_resolutions(&mut self, ledger: &super::Ledger) {
@@ -424,6 +467,10 @@ impl Trackers {
 
     /// Tick or untick a proposed change of a Due row.
     pub fn set_ticked(&mut self, tick: &Tick, on: bool) {
+        if self.view.needs_choice(&tick.0) {
+            self.view.resolutions.remove(&tick.0);
+            self.count_settle();
+        }
         if on {
             self.view.unticked.remove(tick);
         } else {
@@ -755,7 +802,14 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         .iter()
         .filter_map(|notice| {
             let mark = super::mark_of(rules, notice)?;
-            let parts = due_parts(rules, notice, mark);
+            let mut parts = due_parts(rules, notice, mark);
+            if !parts.ticks.is_empty() && trackers.view.needs_choice(&notice.id) {
+                let instruction = " Choose the changes again. Earlier choices are unavailable.";
+                parts.words.push_str(instruction);
+                if let Some(words) = &mut parts.under_heading {
+                    words.push_str(instruction);
+                }
+            }
             *names.entry(parts.short.clone()).or_insert(0) += 1;
             Some(DueRow {
                 notice: notice.clone(),

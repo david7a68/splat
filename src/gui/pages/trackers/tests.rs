@@ -350,9 +350,11 @@ fn edit_the_new_rule_and_return_to_trackers() {
     shell.press("ctrl-t");
     shell.click(crate::trackers::view::MAKE_HOUSE_RULE);
     shell.click("Edit rule");
-    shell.wait_until("Library opened the new rule", |root| {
-        root.app.library.source_open()
-    });
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    assert!(
+        shell.library_source_open(),
+        "Edit rule opens the new note's source"
+    );
     let changed = shell
         .library_draft()
         .replace("Good deed", "Help a stranger");
@@ -965,6 +967,26 @@ fn tracker_panel_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
+            if size.width == px(960.) && size.height == px(640.) {
+                let road = shell.update(|root, _, cx| {
+                    let timeline = &mut root.app.timeline;
+                    let id = timeline.add(crate::timeline::Kind::Travel, None);
+                    timeline.event_mut(&id).unwrap().duration = "61 days".into();
+                    timeline.touch();
+                    timeline.save();
+                    cx.notify();
+                    id
+                });
+                shell.settle();
+                shell.click("id:trackers-due-market-day-32-more");
+                shell.expect_unclipped("Dismiss 2 days of Market");
+                shell.capture("tracker-dates__series__960x640");
+                shell.press("escape");
+                shell.update_and_notify(|root| {
+                    root.app.timeline.remove(&road);
+                    root.app.timeline.save();
+                });
+            }
             shell.click("Undo: Oath, Day 1 done");
             shell.click("Find a tracker");
             assert!(
@@ -1083,7 +1105,11 @@ fn tracker_panel_layout() {
             assert_eq!(value(shell, "good", None), 3);
             shell.press("ctrl-t");
             shell.click("Open note");
-            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Tournament"));
+            assert!(
+                !shell.trackers_open()
+                    && shell.lookup_entry_name().as_deref() == Some("Tournament"),
+                "Open note leaves the panel on the source rule"
+            );
             let note = shell.read_app(|app| {
                 app.campaigns
                     .active_campaign()
