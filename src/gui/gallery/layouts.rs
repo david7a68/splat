@@ -360,11 +360,14 @@ pub(super) fn settings<V: Host>(
             "Players",
             None,
             None,
-            kit::Stepper::new("g-players", "Players", draft.players, 1..=12).on_change(
-                kit::on_edit(cx, |root, count: &i64| {
+            kit::Stepper::new("g-players", "Players", draft.players, 1..=12)
+                .on_escape(kit::on_act(cx, |root| {
+                    let sample = &mut root.gallery_mut().layouts;
+                    sample.draft.players = sample.saved.players;
+                }))
+                .on_change(kit::on_edit(cx, |root, count: &i64| {
                     root.gallery_mut().layouts.draft.players = *count
-                }),
-            ),
+                })),
         ));
     let reminders = kit::v_flex()
         .child(kit::heading(kit::Heading::Panel("At the table"), true))

@@ -66,9 +66,8 @@ pub(crate) fn stop_dialog(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let cancel = kit::on_edit(cx, move |root, _: &()| answer(root, false));
-    let mut dialog =
-        kit::Dialog::new("stop-sync", title).on_escape(move |window, cx| cancel(&(), window, cx));
+    let cancel = kit::on_act(cx, move |root| answer(root, false));
+    let mut dialog = kit::Dialog::new("stop-sync", title).on_escape(cancel);
     if !pending.changes.is_empty() {
         dialog = dialog.child(kit::body_text(format!(
             "D&D Beyond has not confirmed changes for {}. Splat keeps the edits here. When you start sync again, Splat reads each sheet and asks about differences.",
@@ -721,11 +720,9 @@ fn rests(
         );
     }
     let shown = sync.review_rest();
-    let close = kit::on_edit(cx, move |root, _: &()| {
-        host.with(root, CombatSync::cancel_rest)
-    });
+    let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
     let review = kit::Dialog::new(host.id("recovery"), title)
-        .on_escape(move |window, cx| close(&(), window, cx))
+        .on_escape(close)
         .child(fields)
         .child(kit::help(if invalid_dice { " " } else { note }))
         .child(if blocker.is_none() {

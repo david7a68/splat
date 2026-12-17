@@ -280,11 +280,8 @@ impl List {
                 s.reason = None;
                 s.item_page = 0;
             }))
-            .on_enter(super::super::editor::on_key(
-                cx,
-                self.submit(first.clone(), true),
-            ))
-            .on_escape(super::super::editor::on_key(
+            .on_enter(kit::on_act(cx, self.submit(first.clone(), true)))
+            .on_escape(kit::on_act(
                 cx,
                 self.update(|s| {
                     if s.highlight.take().is_none() {

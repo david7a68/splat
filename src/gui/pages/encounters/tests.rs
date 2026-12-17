@@ -2857,6 +2857,62 @@ fn a_rows_changes_are_edited_in_its_form() {
         inherited + 2,
         "Set keeps the effective AC"
     );
+    // An invalid addition leaves Set to empty. Typing the first valid digit
+    // must keep the keyboard in the same field for the rest of the number.
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Add"));
+    shell.replace_in("AC: amount", "0");
+    assert!(
+        shell.shows_text("Enter a change other than zero."),
+        "explain zero for Add"
+    );
+    shell.replace_in("AC: amount", "-");
+    shell.press("escape");
+    shell = shell.reopen("run-overrides");
+    ready(&mut shell);
+    if !shell.has_target("Done with changes") {
+        shell.click(&change);
+    }
+    shell.click("AC: amount");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("-"),
+        "keep an unfinished amount"
+    );
+    shell.replace_in("AC: amount", "1000");
+    shell.click_starting("id:changes-how:AC:");
+    shell.click(Query::menu("Set to"));
+    shell.replace_in("AC: value", "-2");
+    shell.press("escape");
+    shell.expect_no_target(
+        "Done with changes",
+        "Escape keeps the unfinished change and closes the form",
+    );
+    shell.click(&change);
+    shell.click("AC: value");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("-2"),
+        "keep the rejected AC"
+    );
+    shell.type_text("1");
+    shell.type_text("6");
+    let (_, _, set) = form(&mut shell).unwrap();
+    assert_eq!(
+        set.iter().find(|row| row.0 == "AC").unwrap().2,
+        16,
+        "the second digit reaches the same AC field"
+    );
+    shell.replace_in("AC: value", "0");
+    shell.press("up");
+    let (_, _, raised) = form(&mut shell).unwrap();
+    assert_eq!(
+        raised.iter().find(|row| row.0 == "AC").unwrap().2,
+        1,
+        "step from a typed zero AC"
+    );
     shell.click_starting("id:changes-how:AC:");
     shell.click(Query::menu("Add"));
     assert!(shell.read(|root| root.app.encounters.encounter_dirty()));

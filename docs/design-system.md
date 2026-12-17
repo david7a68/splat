@@ -266,6 +266,7 @@ Read the part's doc comment and its callers. See
 
 | Task | Shared behaviour | Page decision |
 | --- | --- | --- |
+| Respond to a key or button | [`on_act`, `clicked` and `on_edit`](../src/gui/kit/mod.rs) update the view and request a frame | What the action changes |
 | Offer a first step in an empty pane | [Empty state](../src/gui/kit/empty.rs) fits each action to its label and gives forms the available width up to the reading measure | Supply the purpose, first action or form and any alternatives |
 | Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/outcome.rs) orders the actions and asks before irreversible changes. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns, navigates and copies changed lines | Supply the reviewed texts, the choices with their Undo support and the checked writes |
 | Return from a form or panel | [`pane_step::Detour`](../src/gui/kit/pane_step.rs) remembers the control and checks that it is still on screen after closing | Identify the owner, the page and when the detour is open |
@@ -294,6 +295,7 @@ Read the part's doc comment and its callers. See
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure text | [Measure](../src/gui/kit/measure.rs) uses the widest line when text includes a line break | Supply the type and words as drawn |
 | Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button. Use [`Status::link_width`](../src/gui/kit/status.rs) for a one-line status link | Which actions to show |
+| Edit a required number | [`Stepper::review`](../src/gui/kit/stepper.rs) keeps incomplete input in the same field while the DM corrects it | Give the accepted value and any rejected words. Use `on_escape` when the form owns Escape |
 | Suggest a completion | [`TextField::suggestion_field`](../src/gui/kit/field.rs) keeps a Use button beside the caption and puts more names in a menu | Which names fit and where an exact match opens |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_tool` and `search_edit`](../src/gui/kit/field.rs) keep Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to an existing Filter menu and includes typed filters in its count. [`creature_filter::chip` and `remove_label`](../src/gui/kit/creature_filter.rs) give the button and menu the same name | Which words to insert or remove |
@@ -432,7 +434,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Use `TextField::field(caption, warning, help)` for a warning that blocks work. The input reads the warning and uses the caption as its default name. Show the caption, control, warning, help, error, then `L`. See [Fields and help](#fields-and-help) |
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, number)` | `Label: a · b` on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit. An ability score (`Str: 8`) and modifier share one roll button. |
-| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Use `.compact()` in a 24 px list row to fit the well and both buttons. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
+| Action handler | `kit::on_act(cx, change)`, `kit::clicked(cx, change)`, `kit::on_edit(cx, change)` | Update the view and request a frame. Use on_act for Enter or Escape, clicked for a button, on_edit for a value. |
+| Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`. Use `.on_escape(handler)` before binding to give the press to the form. Then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Use `.compact()` in a 24 px list row to fit the well and both buttons. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Action tile (`action_tile`) | `action_tile::tile(…)` for readers, `compact(…)` for sheet attacks and `spell(…)` for sheet spells. Use `spell_for(…)` for a reference reader with Find and its own focus handles. Use `appearance(highlighted)` for inline rolls and the linked sheet in Run | Show a spell card on hover or keyboard focus until the description opens. Keep roll instructions with the cast numbers. A save with no damage opens the description in Party and the reference reader. Keep it available for targeting in Run. The reader adds Find and its own focus handling. A sheet spell shows its name on up to two lines, then compact facts. Use no icons. Press the name or facts to read. Each effect has its own Roll or Preview roll row. Both targets take Tab, Enter and Space. The open tile has the selected fill and warm left mark. Use `spell_heading(name, level)` for the title band and append any actions. Give `spell_reader(id, heading, words)` a maximum height so only the text scrolls. Reserve the accent edge and stronger name for an armed action or roll preview. |
 | Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Use `.in_cell` for a right-aligned stat cell or `.in_reader` for initiative, saves and independent attack and damage rolls in combat. Keep the underline, the reader’s Tab stop and its scroll behaviour. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number, an inline dice link or a compact attack. Use `roll_link::button(button, ask, inspired)` for a compact action. A live sheet passes its participant’s inspiration rule to `roll_link::modes`. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | Measure the widest line before wrapping. A link label can span lines and keeps one keyboard stop. Markdown uses the same measurement with styled runs |
@@ -800,7 +803,8 @@ window's state does not go in one.
   typed: `3−5` stays as typed and reads as nothing, so no other number is applied.
 - A count that can reach the thousands (`Stepper::grouped`) shows its digits grouped (`1,000`, as
   `design::count` writes them) and reads back what the DM types with or without the commas.
-  `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0; `Stepper::signed` a modifier
+  `Stepper::change` shows a change (`+3`, `−1`). Its steps skip 0. A review keeps a
+  typed zero for correction and explains why it cannot be applied. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
 - The well keeps the DM's words while they type: an empty well, a lone sign or a number out of range
   stays as typed and never jumps back to the old number between keys. Each valid whole number is the value at
@@ -811,7 +815,8 @@ window's state does not go in one.
   number outside it. Leave room for the caret and the warning. When an action needs
   confirmation, use `Stepper::review` to keep rejected words with the proposal and
   block the action. This includes Hit Dice in the short rest draft and counts in
-  party inventory, even when a filter hides the stack.
+  party inventory, even when a filter hides the stack. By default Escape restores
+  the accepted number. A form can supply `on_escape` to handle the press itself.
 - Up and Down in the well step the value, as + and − do. Keep wheel and touchpad gestures for
   scrolling, even when the well has focus. A scroll must never change a value on a linked sheet.
   Start a step at the valid number on screen, including a pending edit. Two presses before the next frame are two
@@ -4317,7 +4322,10 @@ Save group with `Add a creature first.`; the save row says `New` for a new group
 A change form (group member or roster slot) has one right edge: Display name, Note, the Other effect field with its
 Add, and the Loot field end at one x. The loot actions sit above the field. The press that opens the form puts the keyboard in Display
 name with its words selected. Switching forms keeps the pressed row in place.
-Show the side first, then display name and stats. Keep the full display name in the draft and ask for a shorter name above 120 characters. Give Same the inherited number where known. Start Set to and Starting HP at the effective value. If the stat is unknown, ask for a value before saving.
+Show the side first, then display name and stats. Keep the full display name in the draft and ask for a shorter name above 120 characters. Give Same the inherited number where known. Start Set to and Starting HP at the effective value. If a stat has no usable value, start Set to empty and require a value before saving. Keep the
+same field while the DM types. Escape closes the form and keeps unfinished input in the draft.
+For Add, offer Same as the way to remove the change. A zero amount cannot be saved.
+Set to accepts zero when the stat allows it.
 Show a changed value’s preview below its stepper. Replace the row’s Edit button with Done
 and omit Edit from its menu while open. Escape in the form closes it as Done does.
 

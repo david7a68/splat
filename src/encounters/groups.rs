@@ -982,7 +982,7 @@ impl GroupDraft {
         // FA1: Save's check names a member as every view does. A draft's lines may have
         // moved since the note was read, so it names no line.
         let changed = member.overrides.get("name").and_then(Value::as_str);
-        let overrides = Overrides::parse(&member.overrides);
+        let overrides = view::checked_changes(&member.overrides);
         let assessed = assess_member(
             snapshot,
             &member.creature,

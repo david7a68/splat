@@ -771,11 +771,8 @@ impl List {
                         .name(label)
                         .width(XXL + L)
                         .on_change(kit::on_edit(cx, change))
-                        .on_blur(super::editor::on_key(
-                            cx,
-                            self.update(move |s| s.finish_count(at)),
-                        ))
-                        .on_escape(super::editor::on_key(
+                        .on_blur(kit::on_act(cx, self.update(move |s| s.finish_count(at))))
+                        .on_escape(kit::on_act(
                             cx,
                             self.update(move |s| {
                                 s.finish_count(at);
@@ -871,7 +868,7 @@ impl List {
                                     }
                                 })
                             }))
-                            .on_blur(super::editor::on_key(cx, move |root| {
+                            .on_blur(kit::on_act(cx, move |root| {
                                 blur.change(root, |lines, s| {
                                     if s.edits.remove(&at).is_some()
                                         && lines.get(at).is_some_and(|l| l.trim().is_empty())

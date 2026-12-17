@@ -691,7 +691,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 })
         });
     let saved = kit::UndoScope::new("g-saved");
-    let undo_save = kit::on_edit(cx, |root, _: &()| {
+    let undo_save = kit::on_act(cx, |root| {
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
     let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
@@ -706,7 +706,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 &saved,
                 None,
                 kit::Button::quiet("g-undo", "Undo").name("Undo save Bridge Ambush"),
-                move |window, cx| undo_save(&(), window, cx),
+                undo_save,
             )),
         )
         .child(
@@ -990,15 +990,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                         },
                     )),
                 )
-                .on_escape({
-                    let root = cx.entity().downgrade();
-                    move |_, cx| {
-                        let _ = root.update(cx, |root, cx| {
-                            root.gallery_mut().dialog = false;
-                            cx.notify();
-                        });
-                    }
-                })
+                .on_escape(kit::on_act(cx, |root| root.gallery_mut().dialog = false))
                 .present(window, cx),
         );
     }

@@ -248,6 +248,15 @@ pub fn on_edit<V: 'static, E: ?Sized>(
     })
 }
 
+/// Change the view and request a new frame for an action with no value.
+pub fn on_act<V: 'static>(
+    cx: &gpui::Context<V>,
+    change: impl Fn(&mut V) + 'static,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) + 'static {
+    let act = on_edit(cx, move |view, (): &()| change(view));
+    move |window, cx| act(&(), window, cx)
+}
+
 /// A handler with no event (Escape in a dialog, Enter in a field).
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 

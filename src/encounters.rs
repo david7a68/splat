@@ -1682,7 +1682,7 @@ impl Draft {
             Invalid::from(format!("{row}: {error}"))
                 .because(RowCause::ChangesInvalid(shown.to_owned()))
         };
-        let overrides = Overrides::parse(&slot.overrides).map_err(named)?;
+        let overrides = groups::view::checked_changes(&slot.overrides).map_err(named)?;
         let resolved = overrides.resolve_for(entry, &slot.side).map_err(named)?;
         if let Some(side) = &overrides.side
             && !self.setup.sides.contains_key(side.trim())
@@ -6677,8 +6677,8 @@ impl Encounters {
                     );
                 }
             };
-            let overrides =
-                Overrides::parse(&slot.overrides).map_err(|error| format!("{}: {error}", row()))?;
+            let overrides = groups::view::checked_changes(&slot.overrides)
+                .map_err(|error| format!("{}: {error}", row()))?;
             let entry =
                 snapshot
                     .npc_names
@@ -12556,12 +12556,27 @@ mod tests {
         assert!(refusal.contains("speed"), "{refusal}");
         apply_change(
             &mut d.setup.roster[0].overrides,
-            ChangeEdit::SetText("Speed", "0".into()),
+            ChangeEdit::Number("Speed", ChangeHow::Set, Ok(0)),
         );
         assert_eq!(
             d.setup.roster[0].overrides["speed"]["set"].as_i64(),
             Some(0),
             "an explicit zero is valid"
+        );
+        let slot = &mut d.setup.roster[0].overrides;
+        assert!(
+            !apply_change(slot, ChangeEdit::Number("Speed", ChangeHow::Add, Ok(5))),
+            "an earlier amount cannot change Set to"
+        );
+        apply_change(slot, ChangeEdit::How("Attack bonus", ChangeHow::Add, None));
+        apply_change(
+            slot,
+            ChangeEdit::Number("Attack bonus", ChangeHow::Add, Err("-".into())),
+        );
+        let refusal = d.save(&campaign, &[]).unwrap_err().into_text();
+        assert!(
+            refusal.contains("attack bonus"),
+            "an unfinished amount blocks Save: {refusal}"
         );
         for (block, words) in [
             ("{hit_points: 3}", "unknown override"),

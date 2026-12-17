@@ -62,6 +62,15 @@ fn settings(shell: &mut Shell) -> (bool, gpui::Pixels) {
     select_tab(shell, "Sample settings");
     shell.click("Show a reminder");
     shell.capture_layout("gallery-settings");
+    if shell.size().width == gpui::px(1200.) {
+        shell.replace_in("Players", "8");
+        shell.press("escape ctrl-a ctrl-c");
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some("4"),
+            "Escape restores the saved player count"
+        );
+    }
     let save = shell.expect_unclipped("Save sample");
     let party = shell.expect_unclipped("Party name");
     let reminder = shell.expect_unclipped("Show a reminder");

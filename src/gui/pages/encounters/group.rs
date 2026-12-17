@@ -148,7 +148,7 @@ fn head(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_group(|group| group.name(words));
     }))
-    .on_enter(editor::on_key(cx, |root| {
+    .on_enter(kit::on_act(cx, |root| {
         super::filter::reset(root);
         root.app.encounters.ask_focus_search();
     }));

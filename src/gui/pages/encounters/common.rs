@@ -45,7 +45,7 @@ pub(super) fn picker_keys(
                 cx.notify();
             });
         })
-        .on_enter(super::editor::on_key(cx, move |root| {
+        .on_enter(kit::on_act(cx, move |root| {
             if count > 0 {
                 pick(root, active_choice(root, &id, count));
             }
@@ -512,9 +512,9 @@ pub(super) fn side_choice(
                         words.clone_into(text);
                     }
                 }))
-                .on_enter(super::editor::on_key(cx, send))
-                .on_blur(super::editor::on_key(cx, blur))
-                .on_escape(super::editor::on_key(cx, |root| {
+                .on_enter(kit::on_act(cx, send))
+                .on_blur(kit::on_act(cx, blur))
+                .on_escape(kit::on_act(cx, |root| {
                     root.pages.encounters.other_side = None;
                 })),
         );

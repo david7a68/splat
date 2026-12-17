@@ -240,7 +240,7 @@ impl List {
             .name("Find a roll table")
             .placeholder("Find a roll table…")
             .clearable(self.id("clear-table"), "Clear table search")
-            .on_escape(super::super::editor::on_key(
+            .on_escape(kit::on_act(
                 cx,
                 self.update(|s| {
                     if s.tables.word.is_empty() {

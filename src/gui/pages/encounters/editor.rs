@@ -533,7 +533,7 @@ fn head(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_draft(|draft| draft.name(words));
     }))
-    .on_enter(on_key(cx, |root: &mut SplatRoot| {
+    .on_enter(kit::on_act(cx, |root: &mut SplatRoot| {
         super::filter::reset(root);
         root.app.encounters.ask_focus_search();
     }));
@@ -1343,20 +1343,6 @@ fn starting_values(
     values.child(kit::help(form.help))
 }
 
-/// A handler with no event (Enter in a field) that changes the root and draws again.
-pub(super) fn on_key(
-    cx: &mut Context<SplatRoot>,
-    act: impl Fn(&mut SplatRoot) + 'static,
-) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let root = cx.entity().downgrade();
-    move |_, cx| {
-        let _ = root.update(cx, |root, cx| {
-            act(root);
-            cx.notify();
-        });
-    }
-}
-
 fn roster_act(
     cx: &mut Context<SplatRoot>,
     key: String,
@@ -1510,7 +1496,7 @@ pub(super) fn search(
         },
     )
     .focus_selected(focus)
-    .on_enter(on_key(cx, move |root| {
+    .on_enter(kit::on_act(cx, move |root| {
         root.app
             .encounters
             .add_best_match(roster, &results, close_names);

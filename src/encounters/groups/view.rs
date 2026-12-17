@@ -75,7 +75,7 @@ pub struct ChangeRowView {
     pub how: ChangeHow,
     pub inherited: Option<i64>,
     pub effective: Option<i64>,
-    /// A missing base has no safe default. Keep the typed value until it is valid.
+    /// Keep the typed value with its operation until the DM corrects it.
     pub pending: Option<String>,
     /// `Set to` is a choice (a bonus only changes by an amount).
     pub can_set: bool,
@@ -130,8 +130,7 @@ pub enum ChangeEdit {
     Name(String),
     Note(String),
     How(&'static str, ChangeHow, Option<i64>),
-    SetText(&'static str, String),
-    Number(&'static str, i64),
+    Number(&'static str, ChangeHow, Result<i64, String>),
     /// A changed side, or none (`Same as row`, `Same as group`).
     Side(Option<String>),
     /// An official condition on or off.
@@ -143,13 +142,13 @@ pub enum ChangeEdit {
 }
 
 /// The form's numbers, in its order.
-const CHANGE_LABELS: [&str; 6] = [
-    "Maximum HP",
-    "AC",
-    "Initiative bonus",
-    "Attack bonus",
-    "Damage bonus",
-    "Speed",
+const STATS: [(&str, &str); 6] = [
+    ("Maximum HP", "max_hp"),
+    ("AC", "armor_class"),
+    ("Initiative bonus", "initiative_bonus"),
+    ("Attack bonus", "attack_bonus"),
+    ("Damage bonus", "damage_bonus"),
+    ("Speed", "speed"),
 ];
 
 /// A number's `Set to` range (none for a bonus) and its `Add` range (`overrides_form`).
@@ -190,24 +189,49 @@ fn set_value(overrides: &mut Overrides, label: &str, value: Option<Change>) {
     }
 }
 
-const SET_FIELDS: [(&str, &str); 4] = [
-    ("Maximum HP", "max_hp"),
-    ("AC", "armor_class"),
-    ("Initiative bonus", "initiative_bonus"),
-    ("Speed", "speed"),
-];
-
 fn stat_key(label: &str) -> Option<&'static str> {
-    SET_FIELDS
+    STATS
         .iter()
         .find_map(|&(name, key)| (name == label).then_some(key))
 }
 
-fn unfinished_set(pending: &mut Mapping, label: &str, words: String) {
-    if let Some(key) = stat_key(label) {
-        let value = Mapping::from_iter([("set".into(), words.into())]);
-        pending.insert(key.into(), Value::Mapping(value));
+/// An unfinished change uses the same field and operation as a complete
+/// change. Only the draft can hold text in place of the number.
+fn unfinished<'a>(fields: &'a Mapping, key: &str) -> Option<(ChangeHow, &'a str)> {
+    let field = fields.get(key)?.as_mapping().filter(|m| m.len() == 1)?;
+    if let Some(words) = field.get("set") {
+        Some((ChangeHow::Set, words.as_str()?))
+    } else {
+        Some((ChangeHow::Add, field.get("add")?.as_str()?))
     }
+}
+
+fn input<'a>(
+    pending: &'a Mapping,
+    key: &str,
+    value: Option<Change>,
+) -> (ChangeHow, Option<&'a str>) {
+    match unfinished(pending, key) {
+        Some((how, words)) => (how, Some(words)),
+        None => (ChangeHow::of(value), None),
+    }
+}
+
+/// Show the field the DM can correct instead of the file syntax for a draft.
+pub(in crate::encounters) fn checked_changes(block: &Mapping) -> Result<Overrides, String> {
+    Overrides::parse(block).map_err(|reason| {
+        for (label, key) in STATS {
+            if unfinished(block, key).is_some() {
+                let stat = match label {
+                    "AC" => "AC".to_owned(),
+                    "Maximum HP" => "maximum HP".to_owned(),
+                    _ => label.to_lowercase(),
+                };
+                return format!("Correct the {stat} change before saving.");
+            }
+        }
+        reason
+    })
 }
 
 /// Keep unfinished fields in the draft mapping. Only this form accepts them.
@@ -218,11 +242,9 @@ fn editing(block: &Mapping) -> Result<(Overrides, Mapping), String> {
     }
     let mut fields = block.clone();
     let mut pending = Mapping::new();
-    for (_, key) in SET_FIELDS {
-        if fields
-            .get(key)
-            .and_then(Value::as_mapping)
-            .is_some_and(|value| value.len() == 1 && value.get("set").is_some_and(Value::is_string))
+    for (label, key) in STATS {
+        if let Some((how, _)) = unfinished(&fields, key)
+            && (how == ChangeHow::Add || ranges(label).0.is_some())
             && let Some(value) = fields.remove(key)
         {
             pending.insert(key.into(), value);
@@ -278,11 +300,16 @@ pub fn changes_form(
     let base = Base::of(entry, side);
     let linked = entry.fields.contains_key("splat_external");
     let inherited = Overrides::default().resolve(&base).ok();
-    form.rows = CHANGE_LABELS
+    form.rows = STATS
         .iter()
         // A linked character's sheet decides its HP. One already here can still be cleared.
-        .filter(|label| **label != "Maximum HP" || !linked || overrides.max_hp.is_some())
-        .map(|&label| {
+        .filter(|&&(label, key)| {
+            label != "Maximum HP"
+                || !linked
+                || overrides.max_hp.is_some()
+                || pending.contains_key(key)
+        })
+        .map(|&(label, key)| {
             let value = value_of(&overrides, label);
             let mut preview = Overrides::default();
             set_value(&mut preview, label, value);
@@ -294,43 +321,33 @@ pub fn changes_form(
                 "Speed" => stats.speed,
                 _ => None,
             };
-            let pending = stat_key(label)
-                .and_then(|key| pending.get(key))
-                .and_then(|field| field.get("set")?.as_str())
-                .map(str::to_owned);
+            let (how, pending) = input(&pending, key, value);
             let resolved = preview.resolve(&base);
             ChangeRowView {
                 label,
-                how: if pending.is_some() {
-                    ChangeHow::Set
-                } else {
-                    ChangeHow::of(value)
-                },
+                how,
                 inherited: inherited.as_ref().and_then(read),
                 effective: resolved
                     .as_ref()
                     .ok()
                     .and_then(read)
                     .filter(|n| set.as_ref().is_some_and(|range| range.contains(n))),
-                pending: pending.clone(),
+                pending: pending.map(str::to_owned),
                 can_set: set.is_some(),
                 number: match value {
                     Some(Change::Set(number) | Change::Add(number)) => number,
                     None => 0,
                 },
-                range: match value {
-                    Some(Change::Set(_)) => set.unwrap_or(0..=0),
-                    _ => add,
+                range: if how == ChangeHow::Set {
+                    set.unwrap_or(0..=0)
+                } else {
+                    add
                 },
                 preview: preview
                     .rows(&base)
                     .first()
                     .map(crate::encounter_run::change_preview),
-                fault: if pending.is_some() {
-                    Some(format!("Enter a whole number for {label}."))
-                } else {
-                    resolved.err().map(|e| override_error(&e))
-                },
+                fault: resolved.err().map(|e| override_error(&e)),
             }
         })
         .collect();
@@ -376,57 +393,33 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
             overrides.name = (!words.trim().is_empty()).then_some(words);
         }
         ChangeEdit::Note(words) => overrides.note = (!words.trim().is_empty()).then_some(words),
-        ChangeEdit::How(label, how, effective) => {
-            let current = if stat_key(label).is_some_and(|key| pending.contains_key(key)) {
-                ChangeHow::Set
-            } else {
-                ChangeHow::of(value_of(&overrides, label))
-            };
-            if current != how {
-                if let Some(key) = stat_key(label) {
-                    pending.remove(key);
-                }
-                let value = match how {
-                    ChangeHow::Same => None,
-                    ChangeHow::Set => effective.map(Change::Set).or_else(|| {
-                        unfinished_set(&mut pending, label, String::new());
-                        None
-                    }),
-                    ChangeHow::Add => Some(Change::Add(1)),
-                };
-                set_value(&mut overrides, label, value);
-            }
-        }
-        ChangeEdit::SetText(label, words) => {
+        ChangeEdit::How(label, how, _) | ChangeEdit::Number(label, how, _) => {
             let Some(key) = stat_key(label) else {
                 return false;
             };
+            let (current, _) = input(&pending, key, value_of(&overrides, label));
+            let number = match edit {
+                ChangeEdit::How(_, _, effective) if how != current => match how {
+                    ChangeHow::Set => Some(effective.ok_or_else(String::new)),
+                    ChangeHow::Add => Some(Ok(1)),
+                    ChangeHow::Same => None,
+                },
+                ChangeEdit::Number(_, _, result) if how == current => Some(result),
+                _ => return false,
+            };
             pending.remove(key);
-            let value = words
-                .parse::<i64>()
-                .ok()
-                .filter(|n| ranges(label).0.is_some_and(|range| range.contains(n)));
-            if value.is_none() {
-                unfinished_set(&mut pending, label, words);
-            }
-            set_value(&mut overrides, label, value.map(Change::Set));
-        }
-        ChangeEdit::Number(label, number) => {
-            let (set, add) = ranges(label);
-            match value_of(&overrides, label) {
-                Some(Change::Set(_)) => {
-                    let range = set.unwrap_or(0..=0);
-                    let number = number.clamp(*range.start(), *range.end());
-                    set_value(&mut overrides, label, Some(Change::Set(number)));
+            let value = match (how, number) {
+                (ChangeHow::Set, Some(Ok(n))) => Some(Change::Set(n)),
+                (ChangeHow::Add, Some(Ok(n))) => Some(Change::Add(n)),
+                (_, Some(Err(words))) => {
+                    let operation = if how == ChangeHow::Set { "set" } else { "add" };
+                    let field = Mapping::from_iter([(operation.into(), words.into())]);
+                    pending.insert(key.into(), Value::Mapping(field));
+                    None
                 }
-                // Zero changes nothing, so the choice for that is Same: a typed 0 keeps the
-                // amount (issue #586).
-                Some(Change::Add(_)) if number != 0 => {
-                    let number = number.clamp(*add.start(), *add.end());
-                    set_value(&mut overrides, label, Some(Change::Add(number)));
-                }
-                _ => {}
-            }
+                _ => None,
+            };
+            set_value(&mut overrides, label, value);
         }
         ChangeEdit::Side(side) => {
             overrides.side = side
@@ -1311,7 +1304,7 @@ fn member_row(
     saved_members: bool,
     (expanded, sources): (Option<&str>, Option<&crate::loot_editor::Sources>),
 ) -> MemberRow {
-    let parsed = Overrides::parse(&member.overrides);
+    let parsed = checked_changes(&member.overrides);
     let assessed = assess_member(
         snapshot,
         &member.creature,
