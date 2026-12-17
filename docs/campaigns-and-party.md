@@ -4,11 +4,15 @@
 
 - **Local campaign.** In **Settings**, open the **Add campaign** form if it is
   closed. Enter a **Campaign name** and a **Folder**. You can use **Browse…**
-  to choose an existing folder in an Obsidian vault. Select **Add campaign**.
+  to choose an existing folder in an Obsidian vault. If you type a folder path,
+  select **Check folder**. Browse checks it for you. Select **Add campaign**
+  to create a campaign or **Open campaign** to open the one Splat found.
 - **D&D Beyond campaign.** After connecting, expand **Add from D&D Beyond**
   and select **Add…** beside the campaign. Splat fills in its name. Check the
   folder and select **Add campaign**. Each D&D Beyond campaign can link to
-  one local campaign.
+  one local campaign. If the campaign disappears from the list, open the
+  drafts menu to review, copy or discard the unfinished import. Connect and
+  refresh to resume it when the campaign returns.
 - **Switch or remove.** Use the sidebar switcher to change campaigns. It lists
   your campaigns first, then **Close campaign** if one is open, then **Add campaign**. To remove
   a registration, open **More actions** on its row. The campaign files stay.
@@ -32,6 +36,9 @@ its own identity. The result offers **Undo add campaign**.
    cookies for `dndbeyond.com`, copy the value of `CobaltSession`.
 4. Paste the value into **Sign-in cookie**. To reconnect at startup, select
    **Remember my D&D Beyond sign-in on this computer**. Select **Connect**.
+
+When a sign-in expires, **Connect** keeps your Remember choice. Splat asks
+before a new sign-in replaces or removes a saved one.
 
 Keep the cookie and tokens out of Git. If the keyring is unavailable, you can
 connect for the current app session. Splat tells you if it could not save the cookie.

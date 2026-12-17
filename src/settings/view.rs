@@ -35,7 +35,7 @@ impl Settings {
 
     /// The keyring's warning, while it stands.
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_deref()
+        self.warning.as_ref().map(|(_, words)| words.as_str())
     }
 
     /// The DM asked to sign in again (the sign-in form stays open while connected).
@@ -94,6 +94,9 @@ impl Settings {
     }
 
     pub fn set_cookie(&mut self, words: &str) {
+        if words != self.cookie_input {
+            self.retry_saved = false;
+        }
         use zeroize::Zeroize as _;
         self.cookie_input.zeroize();
         self.cookie_input = words.to_owned();
@@ -124,6 +127,12 @@ impl Settings {
     /// The account form keeps the primary action once a cookie is ready.
     pub fn connect_ready(&self) -> bool {
         self.sign_in_open() && !self.connecting() && self.connect_reason().is_none()
+    }
+
+    /// A cancelled restore can leave an earlier sign-in on this computer.
+    pub fn saved_change(&self) -> Option<bool> {
+        ((self.saved_session || self.remembered) && !(self.retry_saved && self.remember))
+            .then_some(self.remember)
     }
 
     /// `Connect` with the pasted cookie.

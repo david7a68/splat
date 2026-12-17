@@ -1778,6 +1778,10 @@ struct BackgroundRead {
 /// The app's reads that `settle` waits for: the one list of them. A new read whose result
 /// changes what a page shows goes here.
 const BACKGROUND_READS: &[BackgroundRead] = &[
+    BackgroundRead {
+        busy: |root| root.app.campaigns.checking_folder(),
+        wait: |root| root.app.campaigns.wait_for_folder(),
+    },
     // Loading Packages can move a button between pointer down and up.
     BackgroundRead {
         busy: |root| {

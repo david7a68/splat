@@ -1,6 +1,8 @@
 //! The campaign list's and form's acts and reads, free of any toolkit, for the GPUI pages
 //! (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
-use super::{Campaigns, CopyTicket, FormKept, FormOwner, FormReason, folder_preview};
+use super::{
+    AddAction, Campaigns, CopyTicket, Folder, FormKept, FormOwner, FormReason, folder_preview,
+};
 use crate::design::{CreateReasons as _, memo::Revised};
 use crate::persistence::Campaign;
 use uuid::Uuid;
@@ -142,7 +144,8 @@ impl Campaigns {
         self.end_copy_offer();
         self.form_edited();
         self.path = words.to_owned();
-        self.inspect_folder();
+        self.folder = Folder::Unchecked;
+        self.suggested_path = false;
     }
 
     /// Only opening an unlinked folder from an import also changes its link.
@@ -158,7 +161,10 @@ impl Campaigns {
     }
 
     pub fn existing_name(&self) -> Option<&str> {
-        self.folder.campaign().map(|c| c.name.as_str())
+        match &self.folder {
+            Folder::Open(campaign) => Some(&campaign.name),
+            _ => None,
+        }
     }
 
     /// The name field asked for the keyboard (once).
@@ -180,14 +186,18 @@ impl Campaigns {
     /// `Will create /home/…/Salt Road`: the folder the add form makes, whole, while it does not
     /// exist yet.
     pub fn form_preview(&self) -> Option<String> {
-        folder_preview(&self.path)
+        (self.add_action() == AddAction::Add)
+            .then(|| folder_preview(&self.path))
+            .flatten()
     }
 
     /// `Browse…`: the folder the DM picks goes in the folder field.
-    pub fn browse_folder(&mut self) {
+    pub fn browse_folder(&mut self) -> bool {
         if let Some(path) = crate::hermetic::pick_folder() {
             self.set_form_path(&path.to_string_lossy());
+            return true;
         }
+        false
     }
 
     /// `Cancel`: the form closes; the add form's words come back after an edit.
@@ -218,7 +228,7 @@ impl Campaigns {
             let (name, path, suggested) = (*fields).clone();
             self.name = name;
             self.path = path;
-            self.inspect_folder();
+            self.folder = Folder::Unchecked;
             self.suggested_path = suggested;
             self.focus_name = true;
         }
@@ -278,7 +288,7 @@ impl Campaigns {
 
     /// The list's or the form's error.
     pub fn error(&self) -> Option<&str> {
-        self.form_error.as_deref().or(self.error.as_deref())
+        self.folder_error().or(self.error.as_deref())
     }
 
     /// `Add as a new campaign`, from the inline error or footer.

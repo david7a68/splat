@@ -59,7 +59,7 @@ pub(super) fn render(
                     Button::quiet("account-disconnect", "Disconnect")
                         .density(Density::Read)
                         .on_click(kit::clicked(cx, |root| {
-                            root.pages.settings.disconnect = true;
+                            root.pages.settings.account_question = Some(Question::Disconnect);
                         })),
                 )
             },
@@ -211,7 +211,7 @@ fn body(
             .disabled(busy)
             .focus(focus_cookie && !busy)
             .on_enter(super::act(cx, |root, _, cx| {
-                root.app.settings.connect(&root.ctx);
+                connect(root);
                 cx.notify();
             }))
             .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
@@ -241,10 +241,7 @@ fn body(
         } else {
             Button::primary_when(settings.connect_ready(), "account-connect", "Connect")
                 .blocked(reason)
-                .on_click(kit::clicked(cx, |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.settings.connect(ctx);
-                }))
+                .on_click(kit::clicked(cx, connect))
         };
         column = column.child(
             kit::h_flex()
@@ -290,31 +287,94 @@ fn close_sign_in(root: &mut SplatRoot) {
     root.pages.settings.cookie_help_open = false;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Question {
+    Disconnect,
+    Replace,
+    Remove,
+}
+
+fn change(root: &SplatRoot) -> Option<Question> {
+    root.app.settings.saved_change().map(|save| {
+        if save {
+            Question::Replace
+        } else {
+            Question::Remove
+        }
+    })
+}
+
+fn connect(root: &mut SplatRoot) {
+    if !root.app.settings.connect_ready() {
+        return;
+    }
+    if let Some(question) = change(root) {
+        root.pages.settings.account_question = Some(question);
+    } else {
+        root.app.settings.connect(&root.ctx);
+    }
+}
+
 pub(super) fn dialog(
     root: &SplatRoot,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    root.pages.settings.disconnect.then(|| {
-        let keep = if root.app.settings.campaign_session().1.is_some() {
+    let question = root.pages.settings.account_question?;
+    let (title, help, action) = match question {
+        Question::Disconnect => (
+            "Disconnect from D&D Beyond?",
+            "Splat signs out and removes its saved sign-in from this computer. Your browser stays signed in.",
+            "Disconnect",
+        ),
+        Question::Replace => (
+            "Replace the saved sign-in?",
+            "If you connect, Splat replaces any saved D&D Beyond sign-in on this computer with this one.",
+            "Replace and connect",
+        ),
+        Question::Remove => (
+            "Remove the saved sign-in?",
+            "If you connect, Splat removes any saved D&D Beyond sign-in from this computer. This sign-in lasts until you close Splat.",
+            "Remove and connect",
+        ),
+    };
+    let keep =
+        if question == Question::Disconnect && root.app.settings.campaign_session().1.is_some() {
             super::Keep::Connection
         } else {
             super::Keep::SignIn
         };
-        kit::Dialog::new("disconnect-account", "Disconnect from D&D Beyond?")
-            .child(kit::body_text("Splat signs out and removes its saved sign-in from this computer. Your browser stays signed in."))
-            .action(keep.button("disconnect-cancel")
-                .on_click(kit::clicked(cx, |root| root.pages.settings.disconnect = false)))
-            .action(Button::destructive("disconnect-confirm", "Disconnect")
-                .on_click(kit::clicked(cx, |root| {
-                    root.pages.settings.disconnect = false;
-                    close_sign_in(root);
-                    root.app.settings.forget(&root.ctx);
-                })))
+    Some(
+        kit::Dialog::new("disconnect-account", title)
+            .child(kit::body_text(help))
+            .action(
+                keep.button("disconnect-cancel")
+                    .on_click(kit::clicked(cx, |root| {
+                        root.pages.settings.account_question = None
+                    })),
+            )
+            .action(
+                Button::destructive("disconnect-confirm", action).on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        if root.pages.settings.account_question.take() != Some(question) {
+                            return;
+                        }
+                        if question == Question::Disconnect {
+                            close_sign_in(root);
+                            root.app.settings.forget(&root.ctx);
+                        } else if change(root) == Some(question)
+                            && root.app.settings.connect_ready()
+                        {
+                            root.app.settings.connect(&root.ctx);
+                        }
+                    },
+                )),
+            )
             .on_escape(super::act(cx, |root, _, cx| {
-                root.pages.settings.disconnect = false;
+                root.pages.settings.account_question = None;
                 cx.notify();
             }))
-            .present(window, cx)
-    })
+            .present(window, cx),
+    )
 }

@@ -285,6 +285,21 @@ fn account_states() {
         shell.read_app(|app| app.settings.account()),
         Account::NotConnected
     );
+    shell.click("Connect…");
+    shell.type_text("fixture");
+    shell.press("enter");
+    assert!(
+        shell.has_target("Remove and connect"),
+        "Enter asks before removing an earlier sign-in"
+    );
+    shell.press("escape");
+    shell.click("id:account-remember");
+    shell.click("Connect");
+    assert!(
+        shell.has_target("Replace and connect"),
+        "Connect asks before replacing a saved sign-in"
+    );
+    shell.click("Keep the sign-in");
     shell.update_app(|app| {
         app.settings.set_cookie("synthetic-not-a-real-cookie");
         app.settings.simulate(Account::Busy);
@@ -559,6 +574,10 @@ fn remove_campaign_and_undo() {
             .expect("a third campaign")
     });
     shell.update_app(|app| app.campaigns.open_campaign(third));
+    assert!(
+        !shell.has_text(|line| line.contains("Opened “")),
+        "switch ends the removal’s opened line"
+    );
     assert_eq!(active(&mut shell), Some(third));
     shell.click(&format!("Undo remove {}", first.name));
     assert!(
@@ -706,7 +725,27 @@ fn add_the_first_campaign() {
     );
     shell.click("Close Lookup");
     let path = folder.path().to_string_lossy().into_owned();
+    std::fs::create_dir(folder.path().join("notes")).unwrap();
+    shell.click("Folder");
+    let walks = splat::content::work::folders_walked();
+    shell.insert_text(&path);
+    shell.type_text("/notes");
+    assert_eq!(
+        splat::content::work::folders_walked(),
+        walks,
+        "typing existing prefixes does not scan"
+    );
+    assert!(
+        shell.has_target("Check folder"),
+        "typing leaves the folder unchecked"
+    );
     shell.update_app(|app| app.campaigns.set_form_path(&path));
+    shell.click("Folder");
+    shell.press("enter");
+    assert!(
+        !folder.path().join("Campaign.md").exists(),
+        "Enter checks without creating a campaign"
+    );
     shell.click("Add campaign");
     assert_eq!(shell.read_app(|app| app.campaigns.all().len()), 1);
     assert_eq!(
@@ -723,8 +762,25 @@ fn add_the_first_campaign() {
     let before = std::fs::read(&manifest).unwrap();
     shell.click(&format!("id:campaign-more-{}", added.id));
     shell.click("Remove from Splat");
-    shell.update_app(|app| app.campaigns.set_form_path(&path));
+    std::fs::write(&manifest, "---\nsplat_id: [\n---\n").unwrap();
+    crate::hermetic::closed::next_folder(folder.path().to_owned());
+    shell.click("id:campaign-browse-add");
+    assert!(
+        shell.has_text(|text| text.contains("Campaign.md")),
+        "Browse shows the malformed file"
+    );
+    std::fs::write(&manifest, &before).unwrap();
+    let duplicate = folder.path().join("Second.md");
+    std::fs::write(&duplicate, &before).unwrap();
+    shell.click("Check folder");
+    assert!(
+        shell.has_text(|text| text.contains("Second.md")),
+        "duplicate manifest blocks Open"
+    );
+    std::fs::remove_file(duplicate).unwrap();
+    shell.click("Check folder");
     assert!(shell.read_app(|app| app.campaigns.form_words().0.is_empty()));
+    shell.click("id:campaign-browse-add");
     shell.expect_unclipped("Open campaign");
     assert!(shell.has_text(|text| text.contains("Campaign.md") && text.contains("Edit details")));
     shell.click("id:campaign-add");
@@ -735,6 +791,10 @@ fn add_the_first_campaign() {
     shell.update_and_notify(|root| root.app.campaigns.choose(None));
     shell.expect_no_target("Build an encounter", "the added campaign is not active");
     shell.update_and_notify(|root| root.app.campaigns.choose(Some(added.id)));
+    assert!(
+        shell.shows_text("Current campaign."),
+        "reselecting keeps shortcuts without reviving Opened"
+    );
     assert!(shell.has_target("Build an encounter"));
     shell.click(&format!("id:campaign-edit-{}", added.id));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
@@ -752,10 +812,55 @@ fn add_the_first_campaign() {
 /// A local Add on a work page cannot inherit an unfinished remote link.
 #[test]
 fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
-    let mut shell = settings("local-first", Seed::Empty);
+    let mut shell = Shell::small("local-first", Seed::Empty);
+    shell.click("Settings");
     remote_list(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
     shell.replace_in("Campaign name", "Later import");
+    shell.replace_in("Folder", "Sea cliffs");
+    shell.update_app(|app| app.dndbeyond.reply_for_test(&[("91", "Salt Road")]));
+    assert!(
+        shell.has_target("Add campaign"),
+        "local Add survives a missing remote"
+    );
+    shell.type_in("Campaign name", "Local work");
+    let mut shell = shell.reopen("local-first");
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.press("end");
+    shell.capture("local-first__offline-imports__960x640");
+    shell.click("Review Import Salt Road · #9002");
+    shell.capture("local-first__review-import__960x640");
+    shell.click("Copy draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Later import\nSea cliffs"),
+        "offline import keeps both fields"
+    );
+    shell.click("Discard draft");
+    shell.click("Close");
+    shell.click_through(&["id:rail-saved-drafts-trigger", "New campaign · Settings"]);
+    shell.replace_in("Campaign name", "Local work revised");
+    shell.click_through(&[
+        "id:rail-saved-drafts-trigger",
+        "Discarded drafts",
+        "Undo discard of Import Salt Road · #9002",
+    ]);
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "Local work revised",
+        "import undo leaves local Add alone"
+    );
+    assert!(
+        shell.read_app(|app| app.campaigns.all().is_empty()),
+        "recovery never submits"
+    );
+    shell.click("Clear");
+    remote_list(&mut shell);
+    shell.click_through(&["id:rail-saved-drafts-trigger", "Import Salt Road · #9002"]);
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words() == ("Later import", "Sea cliffs")),
+        "matching remote resumes both words"
+    );
     shell.show_page(Page::World);
     assert!(
         shell.read_app(|app| !app.campaigns.import_open()),
@@ -768,6 +873,7 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
         app.campaigns
             .set_form_path(&folder.path().to_string_lossy())
     });
+    shell.click("Check folder");
     shell.click("Add campaign");
     assert_eq!(shell.page(), Page::World);
     assert!(shell.campaign().dndbeyond_campaign_id.is_none());
@@ -781,6 +887,42 @@ fn local_add_stays_on_the_page_and_keeps_the_import_separate() {
     assert!(shell.read_app(
         |app| app.campaigns.import_open() && app.campaigns.form_words().0 == "Later import"
     ));
+}
+
+#[test]
+fn checked_folder_layout() {
+    let folder = tempfile::tempdir().unwrap();
+    let sizes = crate::gui::harness::layouts("checked-folder", Seed::Empty, |shell| {
+        shell.type_in("Campaign name", "Northern coast");
+        shell.update_app(|app| {
+            app.campaigns
+                .set_form_path(&folder.path().to_string_lossy())
+        });
+        shell.capture_layout("first-folder");
+        let first = shell.expect_unclipped("Check folder");
+        shell.click("Settings");
+        shell.capture_layout("settings-folder");
+        let check = shell.expect_unclipped("Check folder");
+        shell.update_app(|app| app.settings.simulate(Account::Restoring));
+        shell.click_through(&["Cancel sign-in", "Connect…"]);
+        shell.type_text("fixture");
+        shell.press("enter");
+        shell.capture_layout("remove-sign-in");
+        let remove = shell.expect_unclipped("Remove and connect");
+        (first, check, remove)
+    });
+    assert!(
+        sizes.desktop.1.right() > sizes.compact.1.right(),
+        "more room for the folder at desktop width"
+    );
+    assert_eq!(
+        sizes.desktop.0.size, sizes.full_4k.0.size,
+        "first launch keeps the action compact"
+    );
+    assert_eq!(
+        sizes.desktop.2.size, sizes.tall.2.size,
+        "the sign-in question needs no more height"
+    );
 }
 
 #[test]
@@ -1695,6 +1837,33 @@ fn open_import_list(shell: &mut Shell) {
     shell.settle();
 }
 
+#[test]
+fn link_labels_follow_the_list() {
+    let mut shell = settings("link-labels", Seed::Campaign);
+    remote_list(&mut shell);
+    let current = shell.campaign();
+    shell.update_app(|app| {
+        app.dndbeyond
+            .reply_for_test(&[("7700001", "North"), ("9002", "North")]);
+    });
+    assert!(
+        shell.shows_text("Linked to North · #7700001"),
+        "link status distinguishes matching remotes"
+    );
+    shell.update_app(|app| {
+        app.campaigns.link(None).unwrap();
+        let other = app.campaigns.all()[1].clone();
+        app.campaigns.start_edit(&current, false);
+        app.campaigns.set_form_name(&other.name);
+        app.campaigns.commit_form();
+    });
+    let label = shell.read_app(|app| app.campaigns.campaign_label(current.id).unwrap());
+    assert!(
+        shell.has_target(&format!("Link North · #9002 to {label}")),
+        "link action follows duplicate local names after rename"
+    );
+}
+
 /// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
 /// added one with its destination and the others with Add…, which opens the import form under its row.
 /// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
@@ -1731,6 +1900,25 @@ fn signed_in_remote_list_and_link() {
         "Refresh is not stretched to the section: {refresh:?}"
     );
     shell.capture("signed-in__02-remote-campaign-list__1200x800");
+    let current = shell.campaign();
+    let destination = format!("Link and folder for {}", current.name);
+    assert!(
+        (0..80).any(|_| {
+            shell.press("tab");
+            crate::gui::kit::probe::focused()
+                .zip(shell.bounds(destination.as_str()))
+                .is_some_and(|((focus, _), row)| row.contains(&focus.center()))
+        }),
+        "Tab reaches Link and folder for the current campaign"
+    );
+    shell.press("enter");
+    assert_eq!(shell.page(), Page::Campaign, "Enter opens Link and folder");
+    assert_eq!(
+        shell.campaign().id,
+        current.id,
+        "Link and folder keeps the current campaign"
+    );
+    shell.click("Settings");
     shell.click("Add Salt Road from D&D Beyond");
     assert!(
         shell.read_app(|app| app
@@ -1840,7 +2028,7 @@ fn signed_in_remote_list_and_link() {
     let folder = open.path.to_string_lossy().into_owned();
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&folder));
-    shell.click("Open campaign");
+    shell.click_through(&["Check folder", "Open campaign"]);
     assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
     let other = shell.read_app(|app| {
         app.campaigns
@@ -1853,9 +2041,27 @@ fn signed_in_remote_list_and_link() {
     shell.update_app(|app| app.campaigns.choose(Some(other)));
     open_import_list(&mut shell);
     shell.click("Add Salt Road from D&D Beyond");
-    shell.update_app(|app| app.campaigns.set_form_path(&folder));
+    crate::hermetic::closed::next_folder(open.path.clone());
+    shell.click("id:campaign-browse-add");
+    assert!(
+        shell.has_target("Saved campaign name"),
+        "Open shows a separate read-only name"
+    );
+    assert!(
+        !shell.shows_text("Current campaign."),
+        "the pending import has no stale success"
+    );
     shell.capture("signed-in__04-open-link__1200x800");
-    shell.click("Open and link");
+    shell.update_app(|app| app.campaigns.set_form_path(""));
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        "Salt Road",
+        "another path restores the creation name"
+    );
+    shell.update_app(|app| app.campaigns.set_form_path(&folder));
+    shell.click("Check folder");
+    shell.click("Folder");
+    shell.press("enter");
     assert_eq!(shell.campaign().id, open.id);
     assert_eq!(
         shell.campaign().dndbeyond_campaign_id.as_deref(),
@@ -1981,7 +2187,7 @@ fn campaign_copy_registered() {
     }
     let path = copy.to_string_lossy().into_owned();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
-    shell.click("id:campaign-add");
+    shell.click_through(&["Check folder", "id:campaign-add"]);
     shell.expect_bounds("Add as a new campaign", "a copy has a recovery action");
     shell.type_in("Campaign name", NAME);
     shell.expect_bounds("Add as a new campaign", "entering the name keeps the offer");
@@ -1991,7 +2197,7 @@ fn campaign_copy_registered() {
         "another folder must pass its own copy check",
     );
     shell.update_app(|app| app.campaigns.set_form_path(&path));
-    shell.click("id:campaign-add");
+    shell.click_through(&["Check folder", "id:campaign-add"]);
     shell.click("Add as a new campaign");
     assert!(
         shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)),
@@ -2072,7 +2278,7 @@ fn campaign_copy_registered() {
     // Register again. Saving the copy's own details spends only the file Undo.
     add_from_switcher(&mut shell);
     shell.update_app(|app| app.campaigns.set_form_path(&path));
-    shell.click("id:campaign-add");
+    shell.click_through(&["Check folder", "id:campaign-add"]);
     shell.type_in("Campaign name", NAME);
     shell.click("Add as a new campaign");
     let copy_id = shell.campaign().id;

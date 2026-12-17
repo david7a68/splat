@@ -69,6 +69,7 @@ impl Splat {
                 crate::unsaved::add_campaign(),
             ));
         }
+        rows.extend(self.import_draft_rows(failed_only));
         if open(key::LIBRARY_FORMS) && failed_only {
             rows.extend(self.library_forms());
         }

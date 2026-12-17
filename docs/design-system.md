@@ -8271,6 +8271,9 @@ is only the quiet idle state. Its cause sits in Connect's reason slot, `S` left 
 wraps there and never moves Connect. While the cookie field is empty, the slot says `Paste your sign-in cookie
 first.` instead.
 Explain the cookie and the storage choice above the field. Leave Remember off on first use.
+When a sign-in expires, keep its Remember choice for the retry. Use an unchanged saved cookie
+without writing it again. Ask before replacing or removing a saved sign-in, including after a
+cancelled restore. Enter and Connect ask the same question.
 Enter submits a filled cookie field. While connecting, keep the disabled form in place with Cancel at
 its right edge. Cancel during automatic or manual sign-in leaves saved sign-ins alone.
 Keep Disconnect available when an earlier sign-in may remain. Connect is primary
@@ -8292,7 +8295,11 @@ duplicate names. When no campaign exists, each page that needs one shows its own
 Keep the form width steady as the folder preview appears. Offer Connect to D&D Beyond…
 beside Open the Library when disconnected. Keep a pending import separate.
 Propose a folder in Documents for the first campaign and beside it for later campaigns.
-Follow changes to the name until the DM chooses a folder or edits the path.
+Follow changes to the name until the DM chooses a folder or edits the path. Keep that choice on restart.
+For a typed path, offer `Check folder` even with a blank name. Browse starts the same background
+check after a choice. Typing and recovery never start a scan. Show folder errors and allow another check
+after repair. Check again before writing. Keep the name from the file read-only while opening a campaign.
+Keep the typed name for a new folder or copy.
 Back and Forward revisit setup even before campaign data can load. Show only available
 shortcuts in Keys. Until a campaign is open, Notes takes the DM to Session to add or choose one.
 At first launch, focus Campaign name and explain that a name creates a campaign and Browse opens one.
@@ -8313,6 +8320,9 @@ Keep `Add as a new campaign` available while the DM types the name. Check the fo
 again on that press. A different path ends the offer. For an existing campaign, enable
 Open campaign even with the name field empty. Edit details focuses and reveals the name field. Keep `Add campaign` available when `Add from D&D Beyond` is collapsed.
 The command opens the local form and focuses Name. Keep any unfinished import.
+If a remote row disappears, return to local Add. The drafts menu names each import and
+offers review, Copy and Discard with Undo while its remote campaign is unavailable.
+Only a matching remote ID can resume an import.
 In the stacked layout, when signed out with existing campaigns, follow
 the open add form with `To import from D&D Beyond, connect your account first.` At first launch
 the account's own invitation follows the form, so omit the extra hint.
@@ -8323,8 +8333,8 @@ Discard clear only that campaign's edits. Ask for the existing Campaign.md folde
 a campaign. A folder error ends with its form. Global read errors stay visible.
 The edit form uses a save row with Cancel or Discard at the left and Save details at the right.
 An unchanged form blocks Save details with `No changes to save.`
-One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
-inline creation form); Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
+One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses the displayed action.
+Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
 key. In Settings, **Save details** can take the key while the form is open on
 **Campaigns and account**. The account controls leave campaign edits pending.
 On Campaign, follow the [Link and folder](#link-and-folder) rule.
@@ -8340,7 +8350,9 @@ Undo. When the added campaign is open, offer `New session` or `Continue session`
 `Removed <name>. Folder kept.` with `Undo remove <name>` (locked as Undo add campaign is), one
 result for each removed campaign. Show the reason only while Undo is locked.
 Adding that campaign again ends its removal result.
-Removing the open campaign opens the first campaign left and names it in the result. Undo opens
+Changing or closing the active campaign ends its Added or Opened message. On return, show the
+shortcuts with a neutral label. Keep copy and removal Undo. Removing the open campaign opens
+the first campaign left and names it in the result until the next switch. Undo opens
 the removed one again while that campaign is still open. Undo puts back only the registration and writes no campaign
 file or folder: while the settings file holds the bytes the removal wrote, it gets its earlier bytes back; after
 Splat's own later saves, only that campaign's entry goes back in. A settings file changed outside Splat, and a
@@ -8348,7 +8360,8 @@ folder or `Campaign.md` that is gone, refuse with the reason, and the Undo stays
 here: it belongs to Link and folder. The account's footer holds restore and worker errors. One column's result never moves the
 other column. In the stacked layout, show each group’s results directly under that group. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
 action column starts `L` after the widest remote name. Linked rows name the local campaign and
-offer Open, with the switcher's lock when it would change campaigns. The picker names the same destination. While the open campaign has no link, each row
+offer Open, with the switcher’s lock when it would change campaigns. The current row offers
+`Link and folder`. Use the list labels for the local link status and the Link to action. The picker names the same destination. While the open campaign has no link, each row
 not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
 where the link's result `Campaign link saved.` stands with `Undo link campaign`. Undo puts the campaign's earlier
 link back while the campaign still has the one saved; otherwise it refuses with the reason. The link goes to the
