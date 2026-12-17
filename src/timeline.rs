@@ -601,7 +601,7 @@ pub struct Book {
     /// The draft of an edit that the file refused, and the revision it was last kept at.
     draft_editor: recovery::Editor,
     drafted: Option<Revision>,
-    draft: Option<Draft>,
+    draft: Option<Left>,
     revision: BookRevision,
     /// The picker reads the shape and titles. Only a title edit invalidates it among word edits.
     names: Memo<Revision, Arc<EventNames>>,
@@ -617,14 +617,16 @@ struct RunUpdate {
     road: Option<Within>,
 }
 
-/// An edit that could not be saved, for the next start: the whole text, and the file it was
-/// written against. While the file is still that one, the save goes on; else the DM chooses.
+/// An edit that could not be saved, for the next start: the whole text, its events as the DM
+/// left them (a save refuses words the text cannot hold, so the text can lack them), and the
+/// file it was written against. While the file is still that one, the save goes on; else the
+/// DM chooses.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Draft {
     text: String,
+    events: Vec<Event>,
     base: Option<String>,
     /// It waited for the DM (a conflict, or a file that went), and it waits again.
-    #[serde(default)]
     waits: bool,
 }
 
@@ -1494,13 +1496,14 @@ impl Book {
 
     /// A draft from before a close. While the file is the one it was written against, its save
     /// goes on.
-    fn resume(&mut self, draft: Draft) {
-        let mine = formats::read(&draft.text, Some(&self.session_links));
+    fn resume(&mut self, left: Left) {
+        let draft = self.draft_of(left);
         if self.baseline.as_deref() == Some(draft.text.as_bytes()) {
             return;
         }
         let goes_on = !draft.waits && draft.base == self.base();
-        self.hold(mine.story, mine.events);
+        let mine = formats::read(&draft.text, Some(&self.session_links));
+        self.hold(mine.story, draft.events);
         if goes_on {
             self.edits = Edits::Saved.edited();
         } else if self.baseline.is_none() {
@@ -1514,6 +1517,7 @@ impl Book {
         let file = std::mem::replace(&mut self.story, draft);
         self.story.compare(&file);
         self.events = events;
+        self.story.spell(&self.events, &self.session_links);
         self.revision.advance();
         self.end_acts_that_changed();
         self.edits = Edits::Conflict;
@@ -1527,11 +1531,12 @@ impl Book {
         // A campaign has one Timeline. Its session folder can move while Splat is closed.
         let (claim, left) =
             drafts.claim::<Left>(&self.draft_editor, recovery::Kind::TIMELINE_FAILED);
-        if let Some(draft) = left.map(|left| self.draft_of(left)) {
+        // An older draft is laid over the file's events, so it waits for a file that reads.
+        if let Some(left) = left {
             if self.unreadable().is_some() {
-                self.draft = Some(draft);
+                self.draft = Some(left);
             } else {
-                self.resume(draft);
+                self.resume(left);
             }
         }
         let now = Some(self.revision());
@@ -1543,6 +1548,7 @@ impl Book {
                 drafts,
                 Draft {
                     text: self.text(),
+                    events: self.events.clone(),
                     base: self.base(),
                     waits: self.conflict() || self.gone(),
                 },
@@ -1578,6 +1584,7 @@ impl Book {
         story.spell(&events, &self.session_links);
         Draft {
             text: story.text(&day_numbers(&events)),
+            events,
             base: None,
             waits: true,
         }
@@ -1710,9 +1717,10 @@ impl Book {
             return;
         }
         // A draft that waited for a file that reads is what the DM keeps.
-        if let Some(draft) = self.draft.take() {
-            let mine = formats::read(&draft.text, Some(&self.session_links));
-            (self.story, self.events) = (mine.story, mine.events);
+        if let Some(left) = self.draft.take() {
+            let draft = self.draft_of(left);
+            let story = formats::read(&draft.text, Some(&self.session_links)).story;
+            (self.story, self.events) = (story, draft.events);
             self.revision.advance();
         }
         // It waits until it is written: a failed one stays gone, for the DM's retry.
@@ -2537,11 +2545,34 @@ mod tests {
     }
 
     /// An outside change under an edit always asks. The draft survives a crash and a moved
-    /// folder, and Overwrite needs a comparison of the draft as it is now.
+    /// folder, and Overwrite needs a comparison of the draft as it is now. Words the file
+    /// cannot hold survive a restart whole.
     #[test]
     fn a_conflict_draft_survives_a_restart_and_overwrite_needs_a_fresh_comparison() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = book(dir.path());
+        let road = book.add(Kind::Travel, None);
+        book.save();
+        let path = dir.path().join(FILE);
+        let saved = fs::read(&path).unwrap();
+        let notes = "Copied: Round 2 %% splat order=1 %% and the words after it.";
+        book.edit_event(&road, |event| event.notes = notes.into());
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), saved, "the file cannot hold them");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(Uuid::from_u128(9)));
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut book = self::book(dir.path());
+        book.recover(&mut drafts);
+        assert_eq!(
+            book.events[0].notes, notes,
+            "the refused words come back whole"
+        );
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), saved);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = self::book(dir.path());
         book.add(Kind::Travel, None);
         let other = book.add(Kind::Travel, None);
         book.save();
@@ -4249,7 +4280,11 @@ mod tests {
         assert_eq!(restored.events[1].result, "Round 5");
         // The DM's retry writes the events where the file was.
         book.retry_save();
-        assert!(!book.not_saved(), "{:?}", book.error);
+        let error = &book.error;
+        assert!(
+            !book.not_saved(),
+            "the retry writes where the file was: {error:?}"
+        );
         assert_eq!(fs::read(&path).ok(), book.baseline, "restored");
     }
 
