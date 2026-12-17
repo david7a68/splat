@@ -61,8 +61,12 @@ impl Needle {
                 .collect::<String>();
             folded.as_str()
         };
-        let finder = if options.whole_word {
-            Finder::Whole(aho_corasick::AhoCorasick::new([pattern]).expect("one search phrase"))
+        // The boundary check below also applies if the pattern exceeds the
+        // automaton's limits. The byte finder retries after a rejected start.
+        let finder = if options.whole_word
+            && let Ok(finder) = aho_corasick::AhoCorasick::new([pattern])
+        {
+            Finder::Whole(finder)
         } else {
             Finder::Anywhere(Box::new(
                 memchr::memmem::Finder::new(pattern.as_bytes()).into_owned(),

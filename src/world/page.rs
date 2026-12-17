@@ -1420,32 +1420,31 @@ impl WorldPage {
         (drafts.len() > 1).then_some((previous, next))
     }
 
-    pub fn select_answer(&mut self, target: &AnswerTarget) -> bool {
-        if !matches!(self.view, View::Reader | View::Questions)
-            || self
-                .answers
-                .drafts
-                .get(&target.0)
-                .is_none_or(|draft| draft.id != target.1)
-        {
-            return false;
-        }
-        self.answers.selected = Some(target.0.clone());
-        self.answers.saved = None;
-        true
-    }
-
-    pub fn resume_answer(&mut self, target: &AnswerTarget) -> bool {
-        if !self.select_answer(target) {
-            return false;
+    fn select_answer_mut(&mut self, target: &AnswerTarget) -> Option<&mut AnswerDraft> {
+        if !matches!(self.view, View::Reader | View::Questions) {
+            return None;
         }
         let draft = self
             .answers
             .drafts
             .get_mut(&target.0)
-            .expect("the selected answer");
+            .filter(|draft| draft.id == target.1)?;
+        self.answers.selected = Some(target.0.clone());
+        self.answers.saved = None;
+        Some(draft)
+    }
+
+    pub fn select_answer(&mut self, target: &AnswerTarget) -> bool {
+        self.select_answer_mut(target).is_some()
+    }
+
+    pub fn resume_answer(&mut self, target: &AnswerTarget) -> bool {
+        let from = self.view;
+        let Some(draft) = self.select_answer_mut(target) else {
+            return false;
+        };
         draft.id = AnswerId(Uuid::new_v4());
-        draft.from = self.view;
+        draft.from = from;
         self.press_check_row(View::Answer);
         true
     }

@@ -463,13 +463,7 @@ fn line(
         lower,
         links,
         targets,
-        markdown_paths: if raw.contains("](") || raw.contains("][") {
-            super::checks::markdown_paths(raw)
-                .map(|(_, path)| path)
-                .collect()
-        } else {
-            Box::default()
-        },
+        markdown_paths: Box::default(),
         task,
         open_box: None,
         reminder: None,
@@ -651,6 +645,17 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
     }
     close(&mut found, &mut open, &heading, names);
+    // Reference links can take their destination from another paragraph.
+    // Assign each use to its own source line, skipping hidden blocks and definitions.
+    if editor.contains("](") || editor.contains("]:") {
+        let mut links = super::checks::markdown_paths(editor).peekable();
+        for line in &mut found {
+            let source = line.source;
+            line.markdown_paths = std::iter::from_fn(|| links.next_if(|(at, _)| *at < source.end))
+                .filter_map(|(at, path)| (at >= source.start).then_some(path))
+                .collect();
+        }
+    }
     found
 }
 

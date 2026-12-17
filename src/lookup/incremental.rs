@@ -49,13 +49,18 @@ impl Names {
 
 impl Item {
     pub(super) fn exact_names(&self) -> impl Iterator<Item = String> {
-        exact_names(&self.entry.name).into_iter().chain(
-            self.in_world()
-                .then(|| world::aliases(&self.entry))
-                .into_iter()
-                .flatten()
-                .map(str::to_lowercase),
-        )
+        // A section can be a search hit without naming a file.
+        (!self.is_heading())
+            .then(|| exact_names(&self.entry.name))
+            .into_iter()
+            .flatten()
+            .chain(
+                self.in_world()
+                    .then(|| world::aliases(&self.entry))
+                    .into_iter()
+                    .flatten()
+                    .map(str::to_lowercase),
+            )
     }
 }
 

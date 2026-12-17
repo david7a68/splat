@@ -82,9 +82,16 @@ pub(super) fn render(
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
-    let selected = super::selected(root) == Some(card);
-    let state = match &mut root.pages.canvas.mode {
-        super::Mode::Editing(state) if selected => state,
+    let workspace = &mut root.pages.canvas.active;
+    let selected = workspace.current.as_ref().filter(|board| {
+        workspace
+            .open
+            .get(*board)
+            .and_then(|tab| tab.selection.as_deref())
+            == Some(card)
+    });
+    let (state, board) = match (&mut root.pages.canvas.mode, selected) {
+        (super::Mode::Editing(state), Some(board)) => (state, board),
         _ => {
             let held = texts.held_view(&campaign, &file);
             let words = card_words(item, held.as_ref());
@@ -165,12 +172,12 @@ pub(super) fn render(
             held.handle.clone()
         }
         _ => {
-            let workspace = &mut root.pages.canvas.active;
-            let board = workspace.current.clone().expect("a card on an open board");
-            let handle =
-                workspace
-                    .editors
-                    .open((board, card.to_owned(), id), &view.snapshot, window, cx);
+            let handle = workspace.editors.open(
+                (board.clone(), card.to_owned(), id),
+                &view.snapshot,
+                window,
+                cx,
+            );
             handle.follow(&view.snapshot, window, cx);
             // Creation parked focus on the page until the index found the new file.
             // Leave it alone if the DM has since moved to the draft or Lookup.

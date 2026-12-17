@@ -4568,12 +4568,7 @@ impl ContentIndex {
             item.searched() || item.note_role() == Some(Role::Session)
         });
         let total = found.len();
-        let order = |&(rank, origin, at): &(Rank, Origin, usize),
-                     &(other, source, pos): &(Rank, Origin, usize)| {
-            (rank, origin)
-                .cmp(&(other, source))
-                .then_with(|| self.compare_items(at, pos))
-        };
+        let order = |a: &_, b: &_| self.compare_hits(a, b);
         if found.len() > best {
             found.select_nth_unstable_by(best, order);
             found.truncate(best);
@@ -4615,15 +4610,21 @@ impl ContentIndex {
                 .into_iter()
                 .map(|(at, rank)| (rank, self.items[at].origin(), at)),
         );
-        found.sort_unstable_by(|&(rank, origin, at), &(other, source, pos)| {
-            (rank, origin)
-                .cmp(&(other, source))
-                .then_with(|| self.compare_items(at, pos))
-        });
+        found.sort_unstable_by(|a, b| self.compare_hits(a, b));
         found
             .into_iter()
             .map(|(rank, _, index)| (index, rank))
             .collect()
+    }
+
+    fn compare_hits(
+        &self,
+        &(rank, origin, at): &(Rank, Origin, usize),
+        &(other, source, pos): &(Rank, Origin, usize),
+    ) -> std::cmp::Ordering {
+        (rank, origin)
+            .cmp(&(other, source))
+            .then_with(|| self.compare_items(at, pos))
     }
 
     /// The items of `candidates` that `typed` finds, among those `wanted` takes, unsorted.
@@ -8713,6 +8714,10 @@ mod tests {
         let (note, heading) = index.target_of(hit);
         assert_eq!(index.items[note].entry.name, "Gate Mechanics");
         assert_eq!(heading.as_deref(), Some("Reliability"));
+        assert!(
+            !index.names_exactly("reliability"),
+            "a heading leaves the note name available"
+        );
     }
 
     #[test]

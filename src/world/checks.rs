@@ -944,5 +944,35 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(requests(&updated), requests(&loaded));
+
+        // A definition in another paragraph belongs to its use. An explicit
+        // path stays missing even though Ash names a note and an alias.
+        let reference = session.replace(
+            "[[../Places/Old Ford#^ford|the keeper]]",
+            "[the keeper][route] or [the watch][guard]",
+        ) + "\n[route]: ../Places/Old%20Ford.md#^ford\n[guard]: ../Places/Ash.md\n";
+        std::fs::write(&path, &reference).unwrap();
+        let updated = updated.followed(&[file.to_owned()].into()).unwrap();
+        let checks = updated.world_checks();
+        assert!(
+            checks
+                .example(page, "Places/Ash")
+                .is_some_and(|row| updated.items[page].lines[row].words().contains("Ask "))
+        );
+        assert_eq!(
+            repair_at(&updated, &from, &reference, "Places/Ash"),
+            reference.find("[the watch]")
+        );
+        assert!(
+            updated
+                .lines_about(crate::world::note_id(target))
+                .iter()
+                .any(|mention| mention.source == page
+                    && mention
+                        .line
+                        .is_some_and(|row| updated.items[page].lines[row]
+                            .words()
+                            .contains("Ask ")))
+        );
     }
 }

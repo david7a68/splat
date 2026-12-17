@@ -2074,36 +2074,6 @@ fn folder_for(campaign: &Campaign, kind: &WorldType) -> String {
     .unwrap_or_else(|| default_folder(kind))
 }
 
-/// The link to an entry just made by `create_entry` or `create_generated`, before the index
-/// reads it. Its bare name serves when that is the file's name and nothing else has it.
-pub fn new_entry_link(index: Option<&ContentIndex>, name: &str, kind: &WorldType) -> String {
-    let name = name.trim();
-    if name.contains('/') {
-        let path = new_entry_path(index, name, kind);
-        return format!("[[{}]]", path.trim_end_matches(".md"));
-    }
-    let stem = sessions::file_safe(name);
-    let taken = index.is_some_and(|index| {
-        index.has_file_named(&stem) || !matches!(index.resolve_link(name, None), Go::Missing(_))
-    });
-    if stem == name && !taken {
-        format!("[[{name}]]")
-    } else {
-        let shown: String = name
-            .chars()
-            .filter(|c| !matches!(c, '|' | '[' | ']'))
-            .collect();
-        let folder = index
-            .and_then(|index| index.type_folder(kind))
-            .unwrap_or_else(|| default_folder(kind));
-        if folder.is_empty() {
-            format!("[[{stem}|{shown}]]")
-        } else {
-            format!("[[{folder}/{stem}|{shown}]]")
-        }
-    }
-}
-
 /// The title New writes before any sections.
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
