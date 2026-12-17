@@ -6620,14 +6620,16 @@ each Add button. Keep Day and Long rest visible in tight spaces. Use the remaini
 Travel, Short rest and then the other kinds. `More actions for adding events` holds only the
 ones that do not fit. Use `Record fight` on buttons and menus. Explain in both places that
 the session plan is where to plan a fight. Keep a linked fight's kind fixed. Offer
-`Add long rest after fight` to record a separate rest in the same session.
+`Add long rest` under Linked fight. Name the rest’s session below it. For a continued
+fight use `Add to` and for a single session keep the fight’s own session.
 
 Match the whole day number in a date search such as `Day 1`. Show the matching passage
-for a hit in Notes at every width. Include `Unassigned` in the session filter.
+for a hit in Notes or a saved encounter check at every width. Opening the row
+reveals the passage without taking the keyboard from the list. Include `Unassigned` in the session filter.
 Start the list keys at the open event in view or the first
 visible row. Keep the open event visible through edits until the selection or filters change.
 After a filter change prefer the open row, then the nearest neighbour of the top row.
-Keep each filter that matches a new or linked event. Offer `Restore filters` after clearing any.
+Keep each filter that matches a new or linked event. Keep the original `Restore filters` choice through subsequent reveals until the DM restores or edits the filters.
 When no events match, offer **Show all events** to clear the search and filters.
 Use Alt+Up and Alt+Down or the row menu to move one place. Stop before a hidden neighbour
 and offer `Show all events`. `Place after` can move farther.
@@ -6672,6 +6674,7 @@ immediately refreshes the comparison notice and names the missing file.
 On Travel, show `Encounter checks` whenever tables are available. Start at `No checks`.
 A table menu has its arrow after the name on both pages. Distinguish identical names by
 file and identical names in one file by key. Explain a blocked roll below the table.
+Use `Use roll` and Enter for a typed result. Roll only empty rows in a batch.
 Keep invalid manual rolls selected until corrected. A successful roll clears the field
 and reveals its result and actions. Keep the result and Undo in the checks block.
 Use `Table for new rolls` and explain that earlier rolls stay. Leave `XS` between days and

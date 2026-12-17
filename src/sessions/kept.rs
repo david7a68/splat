@@ -308,11 +308,19 @@ impl Kept for NoteChange {
     }
 }
 
-/// `Links now say “<title>”.` and `Undo link update`, or why no link changed: the page's last
-/// link update, with all of its state, which is held here only. A new update replaces it; its
-/// Undo, a new write to the affected notes or a campaign switch ends it.
-pub(super) struct LinkUpdate {
+/// Session links to one event in this session folder.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct LinkedEvent {
     pub page: Page,
+    pub event: String,
+}
+
+result_scope!(LinkedEvent, page.root: Path);
+
+/// A new update for this event replaces the last. Undo, a later write to all
+/// affected notes or a campaign switch ends it.
+pub(super) struct LinkUpdate {
+    pub owner: LinkedEvent,
     pub title: String,
     pub state: LinkState,
 }
@@ -393,10 +401,10 @@ impl LinkUpdate {
 }
 
 impl Kept for LinkUpdate {
-    type Owner = Page;
+    type Owner = LinkedEvent;
     const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> Page {
-        self.page.clone()
+    fn owner(&self) -> LinkedEvent {
+        self.owner.clone()
     }
 }
 

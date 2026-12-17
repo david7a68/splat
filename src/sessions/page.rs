@@ -1055,6 +1055,7 @@ thread_local! {
 /// A rename's offer to update the links in the notes: what it says, its action, and what it
 /// would write.
 pub struct LinkOffer<T = Vec<(Draft, String)>> {
+    event: String,
     changes: T,
     title: String,
     /// The old names the links say, and how many links would change.
@@ -1227,9 +1228,12 @@ pub struct Sessions {
     /// after it is in view above the footer (or a few draws pass), the draws it took, and the
     /// pass it was last drawn in.
     pub(super) row_reveal: Option<(String, u8, u64)>,
-    /// The last link update: its result and Undo, or why it changed no link, with all of its
-    /// state (`kept::LinkUpdate`).
-    link_updates: design::Results<kept::Page, kept::LinkUpdate>,
+    /// One result per event, indexed once per change for the open event's footer.
+    link_updates: design::Results<kept::LinkedEvent, kept::LinkUpdate>,
+    link_positions: design::results::FooterIndex<
+        PathBuf,
+        std::collections::HashMap<String, design::results::Position>,
+    >,
     deleted_run: design::Results<kept::Page, kept::DeletedRun>,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
@@ -3596,6 +3600,7 @@ impl Sessions {
             }
         }
         (count > 0).then_some(LinkOffer {
+            event: event.to_owned(),
             changes: (),
             title,
             old,
@@ -3705,6 +3710,7 @@ impl Sessions {
         // label, never blank), not the event's title, which a rename can leave blank.
         let day = book.shape().days()[at];
         (count > 0).then(|| LinkOffer {
+            event: event.to_owned(),
             changes,
             title: timeline::reference_label(current, day),
             old: renamed
@@ -3718,14 +3724,14 @@ impl Sessions {
 
     /// The DM took the link offer: write the notes, and keep what Undo needs.
     pub fn accept_event_link_offer(&mut self, offer: LinkOffer) {
-        self.update_event_link_notes(offer.changes, offer.title);
+        self.update_event_link_notes(&offer.event, offer.changes, offer.title);
     }
 
-    /// The page's last link update, while it stands.
-    fn link_update(&self) -> Option<&kept::LinkUpdate> {
-        self.link_updates
-            .get(&self.page())
-            .map(|shown| shown.value())
+    fn linked_event(&self, event: &str) -> kept::LinkedEvent {
+        kept::LinkedEvent {
+            page: self.page(),
+            event: event.to_owned(),
+        }
     }
 
     /// `Undo link update`, pressed on the result its ticket names. The result stays, with its
@@ -3739,11 +3745,9 @@ impl Sessions {
     /// `undo_event_link_update`, and the typed refusal it kept on the result, if any.
     fn undo_link_update(&mut self, ticket: &design::results::Ticket) -> Option<LinkUndoRefused> {
         let page = self.page();
-        if self
-            .link_updates
-            .get_by(ticket)
-            .is_none_or(|shown| shown.value().page != page || shown.value().writes().is_none())
-        {
+        if self.link_updates.get_by(ticket).is_none_or(|shown| {
+            shown.value().owner.page != page || shown.value().writes().is_none()
+        }) {
             return None;
         }
         let mut updates = std::mem::take(&mut self.link_updates);
@@ -3779,13 +3783,30 @@ impl Sessions {
         refused
     }
 
+    fn shown_link_update(
+        &self,
+        event: &str,
+    ) -> Option<design::results::Shown<'_, kept::LinkUpdate>> {
+        let root = self.page().root;
+        let positions = self
+            .link_positions
+            .get(self.link_updates.revision(), root.clone(), || {
+                self.link_updates
+                    .positions(&root)
+                    .map(|(at, shown)| (shown.value().owner.event.clone(), at))
+                    .collect()
+            });
+        self.link_updates.at_position(*positions.get(event)?)
+    }
+
     /// The link update's result with its Undo, from its store, for a pane's typed footer.
     pub fn event_link_line<'f, A: 'static>(
         &self,
+        event: &str,
         frame: &'f PaneFrame,
         undo: A,
     ) -> Option<design::outcome::KeptLine<'f, A>> {
-        let shown = self.link_updates.get(&self.page())?;
+        let shown = self.shown_link_update(event)?;
         shown.value().writes()?;
         Some(shown.outcome(frame, |update| {
             Said::new(crate::sentence!("Links now say “{}”.", update.title))
@@ -3795,20 +3816,22 @@ impl Sessions {
     }
 
     /// Why the last link update did not finish.
-    pub fn event_link_problem(&self) -> Option<&str> {
-        self.link_update().and_then(kept::LinkUpdate::problem)
+    pub fn event_link_problem(&self, event: &str) -> Option<&str> {
+        self.shown_link_update(event)?.value().problem()
     }
 
-    /// Write the links of `changes`, which now say `title`, and keep the update's result, with
-    /// its Undo, or why it changed no link. A new update ends the last one's result: its
-    /// warning, its Undo and its hold.
-    fn update_event_link_notes(&mut self, changes: Vec<(Draft, String)>, title: String) {
-        self.link_updates.owner_changed(&self.page());
+    /// A blocked update also belongs to the event whose links the DM chose.
+    fn update_event_link_notes(
+        &mut self,
+        event: &str,
+        changes: Vec<(Draft, String)>,
+        title: String,
+    ) {
         let Some(state) = self.write_event_links(changes) else {
             return;
         };
         self.link_updates.record(kept::LinkUpdate {
-            page: self.page(),
+            owner: self.linked_event(event),
             title,
             state,
         });
@@ -5907,16 +5930,7 @@ impl Sessions {
             } else {
                 format!("Timeline · {summary}")
             },
-            text: [
-                event.place.as_str(),
-                event.result.as_str(),
-                event.notes.as_str(),
-            ]
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-            .into(),
+            text: timeline::page::written_text(event, None).0.into(),
             place: WrittenIn::Event(event.id.clone()),
         }
     }
@@ -8599,6 +8613,14 @@ mod tests {
     }
 
     impl Sessions {
+        // Single-event fixtures use the most recent update in this folder.
+        fn link_update(&self) -> Option<&kept::LinkUpdate> {
+            self.link_updates
+                .newest_first(self.folder.as_deref().unwrap_or_else(|| Path::new("")))
+                .next()
+                .map(|shown| shown.value())
+        }
+
         /// Tests: how many notes the page's link update would put back (`None`: no Undo).
         fn link_writes(&self) -> Option<usize> {
             let update = self.link_update()?;
@@ -8608,7 +8630,7 @@ mod tests {
         /// Tests: the Undo of the page's link update, pressed on its line, and the typed
         /// refusal it kept on the result.
         fn undo_links(&mut self) -> Option<LinkUndoRefused> {
-            let line = self.link_updates.get(&self.page())?;
+            let line = self.link_updates.get(&self.link_update()?.owner)?;
             let ticket = line.ticket_for_caller_test();
             self.undo_link_update(&ticket)
         }
@@ -8650,17 +8672,57 @@ mod tests {
         };
         let draft = Draft::open(&note.path, note.id).unwrap();
         let updated = updated_event_links(&draft.body, &book).0;
-        sessions.update_event_link_notes(vec![(draft, updated)], "Rest at the mill".into());
-        book.add(Kind::Day, None);
+        sessions.update_event_link_notes(&id, vec![(draft, updated)], "Rest at the mill".into());
+        let day = book.add(Kind::Day, None);
+        let second = create_note(
+            dir.path(),
+            &NewNote {
+                number: 2,
+                title: "",
+                date: "2026-11-04",
+                campaign: "Test",
+                template: &format!("[[Timeline#^{day}|Day 1]]"),
+            },
+        )
+        .unwrap();
+        let update_day = || {
+            let draft = Draft::open(&second.path, second.id).unwrap();
+            let next = draft.body.as_str().replace("|Day 1]]", "|Day 2]]");
+            vec![(draft, next)]
+        };
+        let stale = update_day();
+        let mut outside = fs::read_to_string(&second.path).unwrap();
+        outside.push_str("An outside edit.\n");
+        fs::write(&second.path, &outside).unwrap();
+        sessions.update_event_link_notes(&day, stale, "Day 2".into());
+        let frame = design::outcome::PaneFrame::new();
+        assert!(
+            sessions.event_link_line(&id, &frame, ()).is_some(),
+            "a refusal on Day keeps the rest’s Undo"
+        );
+        assert!(
+            sessions.event_link_problem(&day).is_some(),
+            "Day keeps its refusal"
+        );
+        sessions.update_event_link_notes(&day, update_day(), "Day 2".into());
         super::NOTE_READS.set(0);
         for _ in 0..5 {
             let frame = design::outcome::PaneFrame::new();
-            let _line = sessions.event_link_line(&frame, ());
-            let _problem = sessions.event_link_problem();
+            let _line = sessions.event_link_line(&id, &frame, ());
+            let _problem = sessions.event_link_problem(&id);
             let _offer = sessions.shown_link_offer(&book, &id);
         }
         let draws = super::NOTE_READS.get();
-        sessions.undo_links();
+        let ticket = sessions
+            .shown_link_update(&id)
+            .expect("a second write keeps the rest’s Undo")
+            .ticket_for_caller_test();
+        sessions.undo_event_link_update(ticket);
+        assert_eq!(
+            fs::read_to_string(&second.path).unwrap(),
+            outside.replace("|Day 1]]", "|Day 2]]"),
+            "Undo of the rest leaves Day updated"
+        );
         assert_eq!(
             (
                 draws,
@@ -8720,7 +8782,7 @@ mod tests {
             .collect();
         let title = || "Rest at the mill".to_owned();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         assert_eq!(sessions.link_writes(), Some(2));
         for note in &notes {
             let saved = fs::read_to_string(&note.path).unwrap();
@@ -8739,7 +8801,7 @@ mod tests {
             fs::read_to_string(&notes[0].path).unwrap()
         );
         fs::write(&notes[0].path, &outside).unwrap();
-        sessions.update_event_link_notes(vec![(draft, updated)], title());
+        sessions.update_event_link_notes(&id, vec![(draft, updated)], title());
         assert_eq!(fs::read_to_string(&notes[0].path).unwrap(), outside);
         assert_eq!(sessions.link_writes(), None);
         // Review of PR 255, item 4: a blocked second target stops the whole update. First the
@@ -8760,12 +8822,12 @@ mod tests {
         // The first write was published even if its folder could not be
         // confirmed. Keep the warning and the exact Undo for every publication.
         splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.update_event_link_notes(prepare(), title());
+        sessions.update_event_link_notes(&id, prepare(), title());
         splat_campaign::file_batch::fail_folder_sync(false);
         let receipt = (
             sessions.link_writes(),
             sessions
-                .event_link_problem()
+                .event_link_problem(&id)
                 .is_some_and(|why| why.contains("did not confirm")),
         );
         sessions.undo_links();
@@ -8781,7 +8843,7 @@ mod tests {
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
@@ -8798,7 +8860,7 @@ mod tests {
         );
         fs::write(&notes[1].path, &outside).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title());
+        sessions.update_event_link_notes(&id, changes, title());
         assert_eq!(fs::read(&notes[0].path).unwrap(), original[0]);
         assert_eq!(fs::read_to_string(&notes[1].path).unwrap(), outside);
         assert!(blocked(&sessions));
@@ -8843,14 +8905,17 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         let a_written = fs::read_to_string(&note_a).unwrap();
         assert!(a_written.contains("|Rest at the mill]]"));
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
-        let problem = sessions.event_link_problem().unwrap_or_default().to_owned();
+        let problem = sessions
+            .event_link_problem(&id)
+            .unwrap_or_default()
+            .to_owned();
         let a_name = note_a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(problem.contains(&a_name), "{problem}");
         // (d) While that result is held, with the notes listed, a frame away from Timeline
@@ -8858,8 +8923,8 @@ mod tests {
         sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         super::NOTE_READS.with(|reads| reads.set(0));
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
@@ -8902,7 +8967,7 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         let left = temporary_files();
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -8917,18 +8982,18 @@ mod tests {
         // Re-check 3: the retry writes B. The old "only A" warning ends, and Undo now puts back
         // only B; A keeps its links.
         let a_linked = fs::read(&note_a).unwrap();
-        sessions.update_event_link_notes(vec![open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_b)], title());
         assert!(
-            sessions.event_link_problem().is_none(),
+            sessions.event_link_problem(&id).is_none(),
             "{:?}",
-            sessions.event_link_problem()
+            sessions.event_link_problem(&id)
         );
         assert!(
             fs::read_to_string(&note_b)
                 .unwrap()
                 .contains("|Rest at the mill]]")
         );
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         assert_eq!(sessions.undo_links(), None);
         assert_eq!(fs::read(&note_b).unwrap(), original[1]);
@@ -8954,9 +9019,9 @@ mod tests {
         };
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
         sessions.accept_event_link_offer(offer);
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(2));
-        let owner = sessions.page();
+        let owner = sessions.linked_event(&id);
         let result = sessions.link_updates.get(&owner).unwrap();
         let ticket = result.ticket_for_caller_test();
         let stale_ticket = result.ticket_for_caller_test();
@@ -8969,7 +9034,7 @@ mod tests {
             .link_updates
             .get(&owner)
             .and_then(|shown| shown.refusal().cloned());
-        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&id, &design::outcome::PaneFrame::new(), ());
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(left, Vec::<String>::new());
         assert_eq!(fs::read(&note_a).unwrap(), original[0], "A is put back");
@@ -9043,7 +9108,7 @@ mod tests {
         fs::write(&note_a, &original[0]).unwrap();
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
+        sessions.update_event_link_notes(&id, vec![open(&note_a), open(&note_b)], title());
         assert_eq!(sessions.link_writes(), Some(2));
         sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());

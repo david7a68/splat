@@ -47,15 +47,21 @@ impl OnTable {
 pub enum Roll {
     /// A single offset, with a player's own roll when entered.
     One(u64, Option<i64>),
-    /// The complete list of open rows as shown.
-    All(Vec<u64>),
+    /// Keep all open rows for the schedule check, but roll only empty fields.
+    All(Batch),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Batch {
+    waiting: Vec<u64>,
+    empty: Vec<u64>,
 }
 
 impl Roll {
     pub fn offsets(&self) -> &[u64] {
         match self {
             Self::One(at, _) => std::slice::from_ref(at),
-            Self::All(offsets) => offsets,
+            Self::All(batch) => &batch.empty,
         }
     }
 }
@@ -430,15 +436,15 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
             let open = waiting(event, schedule.as_deref().unwrap_or_default());
             let current = match roll {
                 Roll::One(at, _) => open.contains(at),
-                Roll::All(rows) => rows.len() > 1 && *rows == open,
+                Roll::All(batch) => batch.waiting == open,
             };
             if *owner != OnTable::of(event) || !current {
                 return Err("The travel checks changed. Check the journey and roll again.".into());
             }
             match roll {
                 Roll::One(at, typed) => add(table, *at, *typed)?,
-                Roll::All(rows) => {
-                    for at in rows {
+                Roll::All(batch) => {
+                    for at in &batch.empty {
                         add(table, *at, None)?;
                     }
                 }
@@ -533,6 +539,25 @@ impl State {
     /// The roll typed for the line at `at`, so far.
     pub fn typed(&self, at: u64) -> &str {
         self.typed.get(&at).map_or("", String::as_str)
+    }
+
+    /// Make the same choice for the label and the press. A typed value, even
+    /// one that needs correction, reserves its row for the DM.
+    pub fn batch(&self, waiting: &[u64]) -> Option<Roll> {
+        if waiting.len() < 2 {
+            return None;
+        }
+        let empty: Vec<_> = waiting
+            .iter()
+            .copied()
+            .filter(|&at| self.typed(at).trim().is_empty())
+            .collect();
+        (!empty.is_empty()).then(|| {
+            Roll::All(Batch {
+                waiting: waiting.to_vec(),
+                empty,
+            })
+        })
     }
 
     /// The DM typed in the line at `at`.
@@ -1199,7 +1224,7 @@ mod tests {
         );
         assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
         let road = OnTable::of(&book.events()[0]);
-        let batch = Act::Roll(road.clone(), Roll::All(vec![0, 24]));
+        let batch = Act::Roll(road.clone(), State::default().batch(&[0, 24]).unwrap());
         let third = |value| Act::Roll(road.clone(), Roll::One(48, Some(value)));
         assert!(
             apply(&mut book, &id, &batch, &tables).is_err(),

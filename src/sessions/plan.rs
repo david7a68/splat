@@ -7431,10 +7431,10 @@ mod tests {
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let draft = page.draft.as_ref().unwrap().clone();
         let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
-        page.update_event_link_notes(vec![(draft, linked)], "Drift ridge".into());
+        page.update_event_link_notes(&b, vec![(draft, linked)], "Drift ridge".into());
         assert!(
-            page.link_update()
-                .and_then(kept::LinkUpdate::writes)
+            page.shown_link_update(&b)
+                .and_then(|shown| shown.value().writes())
                 .is_some()
         );
         let updated = read();

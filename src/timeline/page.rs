@@ -119,7 +119,7 @@ pub struct EventWords {
     /// The book's revision the kept texts were last compared at.
     seen: design::memo::Revision,
     /// Each event's searched texts, in lower case, as they are now.
-    texts: Vec<[Box<str>; 6]>,
+    texts: Vec<[Box<str>; 7]>,
     words: splat_content::matching::LiteralIndex,
 }
 
@@ -134,7 +134,7 @@ impl EventWords {
         #[cfg(any(test, feature = "test-support"))]
         WORDS_MADE.with(|made| made.set(made.get() + 1));
         splat_session_records::walks::walked(book.events().len());
-        let texts: Vec<[Box<str>; 6]> = book
+        let texts: Vec<[Box<str>; 7]> = book
             .events()
             .iter()
             .zip(days)
@@ -214,7 +214,7 @@ pub struct KeptView {
     seen: design::memo::Revision,
     view: std::sync::Arc<ListView>,
     /// Only rows brought into view. A word edit removes just its own passage.
-    passages: std::collections::HashMap<usize, Option<String>>,
+    passages: std::collections::HashMap<usize, Option<(DetailReveal, String)>>,
 }
 
 /// A session label belongs to a run of consecutive rows in this filtered view.
@@ -325,12 +325,19 @@ impl ListView {
 }
 
 /// An event's texts that a search reads.
-fn searched_texts(event: &Event, day: u64) -> [std::borrow::Cow<'_, str>; 6] {
+fn searched_texts(event: &Event, day: u64) -> [std::borrow::Cow<'_, str>; 7] {
     [
         event.label(day).into(),
         event.place.as_str().into(),
         event.notes.as_str().into(),
         event.result.as_str().into(),
+        event
+            .checks
+            .iter()
+            .map(|check| check.words.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into(),
         event.kind.word().into(),
         if day > 0 {
             format!("Day {day}").into()
@@ -410,13 +417,66 @@ thread_local! {
 
 pub use super::{SessionLink, choices::Session};
 
-/// One destination for the journey's next draw. Starting checks needs a duration
-/// first if the field is empty. A new roll always shows its own result and offers.
+/// One destination for the next draw of the open event.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CheckReveal {
+pub enum DetailReveal {
     Length,
     Table,
     Result(u64),
+    Notes(usize),
+    SavedCheck(usize),
+}
+
+/// The order of the sections in Lookup also maps an exact reader position
+/// back to its field. Check indices include results outside a shortened trip.
+fn passages(event: &Event) -> impl Iterator<Item = (DetailReveal, &str)> {
+    std::iter::once((DetailReveal::Notes(0), event.notes.as_str())).chain(
+        event
+            .checks
+            .iter()
+            .enumerate()
+            .map(|(at, check)| (DetailReveal::SavedCheck(at), check.words.as_str())),
+    )
+}
+
+fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, String)> {
+    if needle.is_empty() {
+        return None;
+    }
+    passages(event).find_map(|(field, text)| {
+        let (at, line) = crate::sessions::folder_read::matching_passage(text, needle, 7)?;
+        let target = match field {
+            DetailReveal::Notes(_) => DetailReveal::Notes(at),
+            other => other,
+        };
+        Some((target, line))
+    })
+}
+
+pub(crate) fn written_text(
+    event: &Event,
+    position: Option<usize>,
+) -> (String, Option<DetailReveal>) {
+    let mut written = String::new();
+    let mut target = None;
+    let fields = [event.place.as_str(), event.result.as_str()]
+        .into_iter()
+        .map(|text| (None, text))
+        .chain(passages(event).map(|(field, text)| (Some(field), text)));
+    for (field, text) in fields.filter(|(_, text)| !text.trim().is_empty()) {
+        if !written.is_empty() {
+            written.push_str("\n\n");
+        }
+        let start = written.len();
+        written.push_str(text);
+        if let Some(at) = position.filter(|at| (start..written.len()).contains(at)) {
+            target = match field {
+                Some(DetailReveal::Notes(_)) => Some(DetailReveal::Notes(at - start)),
+                other => other,
+            };
+        }
+    }
+    (written, target)
 }
 
 #[derive(Default)]
@@ -471,9 +531,8 @@ pub struct TimelinePage {
     pub tables: Option<std::sync::Arc<splat_campaign::loot::Sources>>,
     /// Row 123: the campaign's fights and groups by name, for a check result's plan offer.
     pub plan_names: PlanNames,
-    /// What to show on the next draw of this journey. A new selection or a return
-    /// to the page cancels the request.
-    pub reveal_checks: Option<(String, CheckReveal)>,
+    /// Show a search match or a check on the next draw of this event.
+    pub reveal_detail: Option<(String, DetailReveal)>,
     /// What the DM typed in a journey's checks. The book owns the result.
     pub checks: checks::State,
     /// The sessions the session pickers offer, for the listing they were made from
@@ -837,8 +896,8 @@ impl TimelinePage {
         changed
     }
 
-    /// A match in a visible row's notes, including while the edited row is held.
-    pub fn note_hit(&mut self, index: usize, notes: &str) -> Option<&str> {
+    /// The list preview and the open action use the same match, once per visible row.
+    pub fn hit(&mut self, index: usize, event: &Event) -> Option<(DetailReveal, &str)> {
         let search = self.filters.search.trim();
         if search.is_empty() {
             return None;
@@ -847,11 +906,46 @@ impl TimelinePage {
             .as_mut()?
             .passages
             .entry(index)
-            .or_insert_with(|| {
-                crate::sessions::folder_read::matching_passage(notes, &search.to_lowercase(), 7)
-                    .map(|(_, passage)| passage)
-            })
-            .as_deref()
+            .or_insert_with(|| matching_passage(event, &search.to_lowercase()))
+            .as_ref()
+            .map(|(target, line)| (*target, line.as_str()))
+    }
+
+    pub fn open_match(&mut self, id: String, book: &Book) {
+        let target = book
+            .position(&id)
+            .and_then(|at| self.hit(at, &book.events()[at]))
+            .map(|(target, _)| (id.clone(), target));
+        self.select(Some(id));
+        self.focus_title = false;
+        self.reveal_detail = target;
+    }
+
+    pub fn open_written(
+        &mut self,
+        id: &str,
+        book: &Book,
+        query: &str,
+        excerpt: Option<&crate::lookup::panel_view::Excerpt>,
+    ) {
+        self.reveal(id, book);
+        let Some(at) = book.position(id) else {
+            return;
+        };
+        let event = &book.events()[at];
+        let target = if let Some(excerpt) = excerpt {
+            let (text, target) = written_text(event, Some(excerpt.at));
+            target.filter(|_| text == excerpt.text.as_ref())
+        } else {
+            let lower = query.trim().to_lowercase();
+            matching_passage(event, &lower)
+                .or_else(|| {
+                    splat_content::matching::words(&lower)
+                        .find_map(|word| matching_passage(event, word))
+                })
+                .map(|(target, _)| target)
+        };
+        self.reveal_detail = target.map(|target| (id.to_owned(), target));
     }
 
     /// The active filters are read-only. The list and its scroll key use this same value.
@@ -897,10 +991,9 @@ impl TimelinePage {
     /// Opening a link and adding an event relax only filters that hide the destination.
     fn expose(&mut self, id: &str, book: &Book) {
         self.scroll_to = book.position(id);
-        self.previous_filters = None;
         if let Some(at) = self.scroll_to {
             let event = &book.events()[at];
-            self.previous_filters = self.change_filters(|filters| {
+            let previous = self.change_filters(|filters| {
                 if !filters.kind.includes(event.kind) {
                     filters.kind = Filter::All;
                 }
@@ -920,6 +1013,9 @@ impl TimelinePage {
                     filters.search.clear();
                 }
             });
+            if self.previous_filters.is_none() {
+                self.previous_filters = previous;
+            }
         }
     }
 
@@ -1085,7 +1181,10 @@ impl TimelinePage {
     }
 
     pub fn reopen(&mut self) {
-        self.reveal_checks = None;
+        // Lookup can request a passage before the first frame back on Timeline.
+        self.reveal_detail.take_if(|(_, target)| {
+            !matches!(target, DetailReveal::Notes(_) | DetailReveal::SavedCheck(_))
+        });
     }
 
     /// A row's words: its title, its second line with each status part's span and tint, the
@@ -1338,9 +1437,6 @@ impl TimelinePage {
         offer: Option<&crate::sessions::page::LinkOffer<()>>,
     ) -> Messages<'f, ListAct> {
         let mut messages = Messages::new();
-        if let Some(line) = notes.event_link_line(frame, ListAct::UndoLinks) {
-            messages.kept(line);
-        }
         // Row 123: the plan line's result, or its refused Undo's answer, from the one store the
         // Session plan reads too.
         for line in notes.plan_line_lines(
@@ -1353,10 +1449,13 @@ impl TimelinePage {
         if let Some(offer) = offer {
             messages.outcome(offer.notice(ListAct::UpdateLinks));
         }
-        if let Some(problem) = notes.event_link_problem() {
-            messages.outcome(design::outcome::Outcome::Refused(as_sentence(problem)));
-        }
         if let Some(id) = open {
+            if let Some(line) = notes.event_link_line(id, frame, ListAct::UndoLinks) {
+                messages.kept(line);
+            }
+            if let Some(problem) = notes.event_link_problem(id) {
+                messages.outcome(design::outcome::Outcome::Refused(as_sentence(problem)));
+            }
             ruling_line(frame, &mut messages, book, id, ListAct::UndoRuling);
             if let Some(shown) = book.choice_shown(id)
                 && let Some(choice) = shown.value().choice()
@@ -1489,17 +1588,17 @@ impl TimelinePage {
                 } else {
                     match checks::apply(book, &id, &act, tables) {
                         Ok(true) => {
-                            self.reveal_checks = match &act {
+                            self.reveal_detail = match &act {
                                 checks::Act::Start
                                     if book.position(&id).is_some_and(|at| {
                                         book.events()[at].duration.trim().is_empty()
                                     }) =>
                                 {
-                                    Some(CheckReveal::Length)
+                                    Some(DetailReveal::Length)
                                 }
-                                checks::Act::Start => Some(CheckReveal::Table),
+                                checks::Act::Start => Some(DetailReveal::Table),
                                 checks::Act::Roll(_, roll) => {
-                                    roll.offsets().first().copied().map(CheckReveal::Result)
+                                    roll.offsets().first().copied().map(DetailReveal::Result)
                                 }
                                 _ => None,
                             }

@@ -378,13 +378,16 @@ in place too.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3` to see only that day. A match in Notes shows the matching
-  line. Choose **Unassigned** to find events without a session. Use the arrow
+  date such as `Day 3` to see only that day. Open a match to see the line
+  in **Notes** or the saved encounter check. Lookup finds these checks too.
+  Choose **Unassigned** to find events without a session. Use the arrow
   keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
   Timeline while the event and the order are unchanged. A Day shows only its start time.
-- For **Travel**, choose a table under **Encounter checks**. Two tables with
+- For **Travel**, go to **Encounter checks** and select **Table for new rolls**.
+  Choose **Roll**, or type a die result and press Enter or **Use roll**.
+  **Roll empty rows** skips the results you typed. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change
   to encounter checks. This includes picking a table and choosing **No checks**.
   If you have no tables, open a table in World and choose **Add to roll tables**.
@@ -397,8 +400,10 @@ in place too.
   If you edit that event, undoing **Begin combat** clears its result and keeps
   your edits and links. **Redo** puts the result back on the same event.
 - Use **Record fight** for a manual record. To plan a fight, use the session plan.
-  A fight linked to combat keeps its kind. Choose **Add long rest after fight**
-  to record a separate rest. You can then choose **Count for starting HP**.
+  A fight linked to combat keeps its kind. Check the session shown under
+  **Add long rest**. For a fight that continued in another session, use **Add to**
+  to choose where the rest goes. Choose **Add long rest** under **Linked fight**,
+  then **Count for starting HP** if the rest should restore HP in that session.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.
@@ -406,8 +411,8 @@ in place too.
 - Use **Copy link** in the event menu, or press **Ctrl+C** on its row. Only Splat
   can follow a Day link. Paste a reference such as
   `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the session notes
-  that link to the event. After a rename, **Update N links** updates
-  aliases that still use the old title. You can follow a link, return and
+  that link to the event. When the title, day number or kind changes,
+  **Update N links** changes links that still use the old label. You can follow a link, return and
   choose **Undo link update**. Splat checks the notes before restoring them.
 - **Delete event** lists the session notes that still link to the event. You can
   open each one. **Undo remove** restores that event, even after another deletion.
@@ -437,7 +442,8 @@ either side of the comparison.
 - On Timeline, **Use disk version** reloads the file. **Undo reload Timeline.md**
   restores your draft and keeps unrelated changes on disk. If the edits
   still conflict, choose again. To replace the file, select **Overwrite with
-  my draft…** and confirm. You cannot undo this write. If either version
+  my draft…**. Choose **Cancel** to return to the comparison, or confirm
+  with **Overwrite with my draft**. You cannot undo this write. If either version
   changes before you confirm, review the new comparison and choose again.
   After a repair, Splat reads the file again and applies the open fight's
   latest result.

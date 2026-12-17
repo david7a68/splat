@@ -60,7 +60,7 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         |root: &mut SplatRoot| &mut root.pages.timeline.list,
         |root: &mut SplatRoot, row, _, cx| {
             if let Some(id) = event_id(root, row) {
-                open_event(root, id);
+                root.app.timeline_page.open_match(id, &root.app.timeline);
                 cx.notify();
             }
         },
@@ -220,7 +220,10 @@ pub(crate) fn render(
                         (selected, unsaved),
                         preview(
                             &event.notes,
-                            root.app.timeline_page.note_hit(index, &event.notes),
+                            root.app
+                                .timeline_page
+                                .hit(index, event)
+                                .map(|(_, line)| line),
                             width >= px(600.),
                         ),
                         !selected && super::copied(root, &event.id),
@@ -293,13 +296,6 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
             })
             .collect()
     })
-}
-
-/// Open the event `id`, as a press on its row does.
-fn open_event(root: &mut SplatRoot, id: String) {
-    let page = &mut root.app.timeline_page;
-    page.select(Some(id));
-    page.focus_title = false;
 }
 
 /// A row menu keeps the event it showed when it opened. The detail menu follows

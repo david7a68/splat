@@ -18,6 +18,13 @@ pub(super) struct State {
     room: Option<Pixels>,
 }
 
+#[cfg(test)]
+impl State {
+    pub(super) fn editor(&self) -> &kit::NoteHandle {
+        &self.open.as_ref().unwrap().1.handle
+    }
+}
+
 struct Draft {
     view: ElementId,
     handle: kit::NoteHandle,
@@ -145,6 +152,19 @@ pub(crate) fn field(
     let handle = draft.handle.clone();
     draft.follow(book, words);
     let now = draft.body.snapshot();
+    let show = if root.app.page == crate::Page::Timeline
+        && let Some((_, crate::timeline::page::DetailReveal::Notes(at))) =
+            root.app.timeline_page.reveal_detail
+        && let Some(rest) = words.get(at..)
+    {
+        root.app.timeline_page.reveal_detail = None;
+        handle.follow(&now, window, cx);
+        let end = at + rest.lines().next().unwrap_or_default().len();
+        handle.show_passage(at..end, window, cx);
+        true
+    } else {
+        false
+    };
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let owner = draft.body.key().draft();
     let mut editor = kit::NoteEditor::new(
@@ -179,7 +199,7 @@ pub(crate) fn field(
     let field = kit::field("Notes", None, None, editor);
     // A new result or an expanded list of earlier additions can cover the
     // editor. Scroll the form once so the DM can see the link and its Undo.
-    if less_room && handle.has_results(window, cx) {
+    if show || (less_room && handle.has_results(window, cx)) {
         field.child(kit::reveal::reveal(kit::reveal::Align::Least))
     } else {
         field

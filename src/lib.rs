@@ -1701,8 +1701,13 @@ impl Splat {
                 }
                 self.page = Page::Sessions;
             }
-            Some((lookup::WrittenIn::Event(id), _)) => {
-                self.timeline_page.reveal(&id, &self.timeline);
+            Some((lookup::WrittenIn::Event(id), excerpt)) => {
+                self.timeline_page.open_written(
+                    &id,
+                    &self.timeline,
+                    self.lookup.query(),
+                    excerpt.as_ref(),
+                );
                 self.page = Page::Timeline;
             }
             None => {}

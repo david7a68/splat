@@ -362,13 +362,13 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         {
             page.edit_filters(|filters| filters.session = None);
         }
-        // A pending reveal is its journey's: a changed selection drops it before any draw.
+        // A pending reveal is its event's: a changed selection drops it before any draw.
         if page
-            .reveal_checks
+            .reveal_detail
             .as_ref()
             .is_some_and(|(journey, _)| page.selected.as_deref() != Some(journey.as_str()))
         {
-            page.reveal_checks = None;
+            page.reveal_detail = None;
         }
         // The pickers' sessions and events, made again only where what they list changed.
         let sessions = &app.sessions;
