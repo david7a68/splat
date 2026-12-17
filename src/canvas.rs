@@ -821,7 +821,10 @@ mod tests {
         };
         let by_id = format!(r#"{{"nodes":[{{"splatNoteId":"{id}"}}"#);
         for (kind, text) in [
-            ("escaped path", r#"{"nodes":[{"file":"Places\/\u00c9lan.md"}"#),
+            (
+                "escaped path",
+                r#"{"nodes":[{"file":"Places\/\u00c9lan.md"}"#,
+            ),
             ("note ID", by_id.as_str()),
             ("unfinished string", r#"{"nodes":[{"file":"Places\/\u00"#),
             ("unquoted path", r#"{"nodes":[{"file":Places/Élan.md}"#),

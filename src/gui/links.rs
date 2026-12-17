@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 /// A slash card belongs to the note, even when another view of it opens. Never remember an
 /// insertion point: the next /gen chooses one in the current words, also after an outside edit.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Host {
     Session(Option<Uuid>),
     Event(String),
@@ -181,8 +181,8 @@ fn saved_task(snapshot: &Snapshot, task: &str) -> Option<std::ops::Range<usize>>
     crate::sessions::thread_at(&snapshot.headings(), at)
 }
 
-/// The page draws its editors after the root assembles the page. Wait until
-/// that draw ends before deciding that the task, command or note is unavailable.
+/// The page draws its editors after the root assembles the page. Resolve an
+/// unclaimed request at the end of that draw, before another input can act.
 pub(super) fn saved_name(
     root: &SplatRoot,
     window: &mut Window,
@@ -195,7 +195,7 @@ pub(super) fn saved_name(
         NameRequest::Open(key) => {
             let key = key.clone();
             let pending = pending.clone();
-            window.on_next_frame(move |window, _| {
+            window.defer(cx, move |window, _| {
                 let mut request = pending.borrow_mut();
                 if matches!(request.as_ref(), Some(NameRequest::Open(current)) if *current == key) {
                     *request = Some(NameRequest::Copy(key, None));

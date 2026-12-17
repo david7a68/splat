@@ -728,16 +728,12 @@ fn key_row(
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
     };
-    // A TextField keeps its first placeholder as well as its edit history.
     let placeholder = if key.fits {
         "Paste a new key to replace it"
     } else {
         "Paste the key"
     };
-    let input = (
-        gpui::ElementId::from((id, key.input.revision())),
-        placeholder,
-    );
+    let input = gpui::ElementId::from((id, key.input.revision()));
     let field = TextField::new(input, key.typing)
         .placeholder(placeholder)
         .name(label)

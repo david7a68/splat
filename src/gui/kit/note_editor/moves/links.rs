@@ -23,7 +23,8 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{
-    BEST, Made, MadeFile, MadeKind, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
+    BEST, Made, MadeFile, MadeKind, NamePlace, NewImage, NoteKey, NoteLink, NoteLinks, NpcAction,
+    NpcCard,
 };
 use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
@@ -744,7 +745,8 @@ impl NoteState {
         }
         match place {
             NamePlace::Storyline(task) => {
-                self.note.program(window, cx, |model| model.jump_to(task.start));
+                self.note
+                    .program(window, cx, |model| model.jump_to(task.start));
                 self.note.reveal_caret(cx);
                 self.story_title(words, task, cx)
             }
@@ -759,7 +761,8 @@ impl NoteState {
                 if model.link_around(range.clone()).is_some() {
                     return false;
                 }
-                self.note.program(window, cx, |model| model.jump_to(range.end));
+                self.note
+                    .program(window, cx, |model| model.jump_to(range.end));
                 self.note.reveal_caret(cx);
                 let model = self.note.read();
                 if model.source() != words || !model.window().holds(range.start) {

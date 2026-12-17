@@ -3162,13 +3162,16 @@ fn recording_banner_priority() {
     let pending = shell.update(|root, _, cx| {
         let app = &mut root.app;
         app.sessions.open(second);
-        app.sessions.simulate_job(crate::processing::Progress::Asking {
-            pass: crate::processing::Pass::Clean,
-            seconds: 9,
-        });
+        app.sessions
+            .simulate_job(crate::processing::Progress::Asking {
+                pass: crate::processing::Pass::Clean,
+                seconds: 9,
+            });
         app.sessions
             .simulate_job_end(Err(crate::processing::CANCELLED.into()));
-        let clip = app.sessions.gv_recording_rows(&app.processing, &app.timeline)[0]
+        let clip = app
+            .sessions
+            .gv_recording_rows(&app.processing, &app.timeline)[0]
             .path
             .clone();
         app.sessions.open(first);
@@ -7507,10 +7510,33 @@ fn interrupted_entry_names() {
     shell.click("Copy name");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Salt road"));
     shell.press("escape");
+    assert!(!shell.has_target("Copy name"), "Escape closes the copy dialog");
     assert_eq!(note_words(&mut shell), completed);
     shell.click("Draft saved locally");
-    assert!(shell.has_target(&east), "copying leaves the other title available");
+    assert!(
+        shell.has_target(&east),
+        "copying leaves the other title available"
+    );
     shell.press("escape");
+
+    // Reopening the task makes its own title editable again. Discarding
+    // that last title ends the saved entry names for this campaign.
+    set_note(&mut shell, &updated);
+    shell.click("Draft saved locally");
+    shell.click(&east);
+    assert!(
+        shell.has_target("Storyline title") && shell.has_target("Discard name"),
+        "the reopened task resumes its copied title in the picker"
+    );
+    shell.click("Discard name");
+    shell.press("escape");
+    checkpoint(&mut shell);
+    assert!(
+        shell.read_app(|app| app.recovery.campaign.as_ref().is_some_and(|file| {
+            file.drafts.keys(splat_content::recovery::key::ENTRY_NAMES).is_empty()
+        })),
+        "discarding the last title ends the entry name draft"
+    );
 }
 
 /// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it

@@ -1411,7 +1411,10 @@ fn world_paging_keeps_next_in_place() {
             if questions {
                 assert!(second > 0);
                 assert!(shell.shows_text("Notes 41–80 of 82"));
-                let (w, h) = (f32::from(shell.size().width), f32::from(shell.size().height));
+                let (w, h) = (
+                    f32::from(shell.size().width),
+                    f32::from(shell.size().height),
+                );
                 shell.capture(&format!("world-questions-pages__second__{w}x{h}"));
                 if w >= 1920. {
                     assert!(shell.has_text(|words| words.contains("guards the pier.")));
@@ -1441,7 +1444,8 @@ fn world_paging_keeps_next_in_place() {
                 shell.type_in("Filter questions", "chart 12");
                 shell.settle();
                 assert!(
-                    shell.has_target("Where is chart 12?") && !shell.has_target("Where is chart 13?")
+                    shell.has_target("Where is chart 12?")
+                        && !shell.has_target("Where is chart 13?")
                 );
             } else {
                 let start = here(shell);
@@ -4034,7 +4038,16 @@ fn world_at_960() {
         "Save and Cancel stay clear with Lookup open"
     );
     shell.press("escape");
-    shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.choose_menu("New ▾", "Generate NPC");
+    assert!(
+        shell.read_app(|app| app.world_page.has_generated()),
+        "World holds the new NPC"
+    );
+    assert_eq!(
+        shell.lookup_entry_name().as_deref(),
+        Some("Ashfall Keep"),
+        "Lookup keeps the place open"
+    );
     shell.capture("world-held-npc__01-held-npc-card__960x640");
 }
 

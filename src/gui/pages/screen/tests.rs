@@ -1645,6 +1645,39 @@ fn compact_grid_layout() {
                     "omit the empty stats line: {row:?}"
                 );
                 assert!(painted_in(shell, "Party").contains("Brannoch"));
+                if shell.size() == size(px(960.), px(640.)) {
+                    // The third member has a condition. Its count must not
+                    // take the space that distinguishes the three names.
+                    shell.update_app(|app| {
+                        let reader = &mut app.party.reader;
+                        reader.members[1].name = "Brannoch Cairn".into();
+                        reader.members[2].name = "Brannoch Reed".into();
+                        reader.glances_changed();
+                    });
+                    for (at, name) in ["Brannoch V.", "Brannoch C.", "Brannoch R."]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let label = shell.expect_text(in_table("party", name));
+                        let hp = shell.expect_unclipped(&format!("party row {at} HP"));
+                        let width = shell.read_window(|window, _| {
+                            crate::gui::kit::measure::width(window, Type::Small, name)
+                        });
+                        assert!(
+                            label.size.width + px(1.) >= width && label.bottom() <= hp.top(),
+                            "{name} stays whole above its HP: {label:?}, {hp:?}"
+                        );
+                    }
+                    let marker = shell.target_starting(in_table("party", "conditions "));
+                    let count = shell.expect_unclipped(&marker);
+                    let name = shell.expect_text(in_table("party", "Brannoch R."));
+                    let hp = shell.expect_unclipped("party row 2 HP");
+                    assert!(
+                        name.bottom() <= count.top() && count.bottom() <= hp.top(),
+                        "the condition count fits between its name and HP"
+                    );
+                    shell.capture("screen-compact-play__namesakes__960x640");
+                }
             }
             for name in [
                 "id:screen-table-party-party-short",
@@ -8609,7 +8642,10 @@ fn tracker_choices_layout() {
     shell.click("Move key 3 up");
     let mut shell = shell.reopen(name);
     shell.expect_index();
-    shell.click_through(&["Draft saved locally", "DM screen · Table · New quick actions tile"]);
+    shell.click_through(&[
+        "Draft saved locally",
+        "DM screen · Table · New quick actions tile",
+    ]);
     let path = shell.read_app(|app| app.screen.file().unwrap());
     assert_eq!(
         path.read().unwrap(),

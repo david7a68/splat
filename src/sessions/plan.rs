@@ -32,9 +32,32 @@ use uuid::Uuid;
 /// the note's words and the timeline's events just after the act. The next edit of either ends
 /// that folder's results.
 pub(super) struct PlanWitness {
-    root: std::path::PathBuf,
-    body: String,
+    page: kept::Page,
+    body: Arc<str>,
+    body_revision: Option<splat_content_ui::note_editor::history::BodyRevision>,
     events: Vec<timeline::Event>,
+    book_revision: design::memo::Revision,
+}
+
+impl PlanWitness {
+    /// An edit and its Undo can leave the same words or events before the next draw.
+    /// Compare each changed input once, then remember the revision that matched.
+    fn matches(&mut self, draft: &crate::sessions::Draft, book: &Book) -> bool {
+        let body = draft.body.revision();
+        if self.body_revision != Some(body) && !draft.body.same_words(&self.body) {
+            return false;
+        }
+        let revision = book.revision();
+        if self.book_revision != revision {
+            splat_session_records::walks::walked(book.events().len());
+            if book.events() != self.events {
+                return false;
+            }
+            self.book_revision = revision;
+        }
+        self.body_revision = Some(body);
+        true
+    }
 }
 
 /// The inputs of the plan's Add words besides its store: the book's revision (the event's rest
@@ -2342,7 +2365,9 @@ impl Sessions {
         run: Uuid,
     ) -> Result<Option<RewardRow>, String> {
         let Some(at) = reward_event(book, run)? else {
-            return Err("This fight has no Timeline event. Copy rewards into a session note.".into());
+            return Err(
+                "This fight has no Timeline event. Copy rewards into a session note.".into(),
+            );
         };
         let event = &book.events()[at];
         let mut sessions = event.sessions().flatten();
@@ -3892,10 +3917,7 @@ impl Sessions {
         book: &Book,
     ) {
         match crate::encounter_run::DeletedRun::delete(saved) {
-            Ok(deleted) => {
-                self.witness_plan_results_now(book);
-                self.record_deleted_run(book, deleted, saved.id);
-            }
+            Ok(deleted) => self.record_deleted_run(book, deleted, saved.id),
             Err(error) => self.rename_problem = Some(error),
         }
     }
@@ -4184,39 +4206,15 @@ impl Sessions {
         }
     }
 
-    /// The plan's results were just issued, over the note's words `after` and the events now,
-    /// in the session folder open now: their next edit ends them (`end_plan_results_after_edits`).
-    fn witness_plan_results(&mut self, after: String, book: &Book) {
-        self.plan_notice_state = Some(PlanWitness {
-            root: self.folder.clone().unwrap_or_default(),
-            body: after,
-            events: book.events().to_vec(),
-        });
-    }
-
-    /// `witness_plan_results` over the open note's words as they are now.
-    pub(super) fn witness_plan_results_now(&mut self, book: &Book) {
-        let after = self
-            .draft
-            .as_ref()
-            .map_or_else(String::new, |draft| draft.body.as_str().to_owned());
-        self.witness_plan_results(after, book);
-    }
-
-    /// The plan's results end at the next edit of the note or the timeline events. They end as
-    /// the results of the folder that issued them (`PlanWitness::root`), whatever folder is
-    /// open now: after a change of the session folder they would else stay, and come back.
+    /// End the result in the folder that issued it, even if another folder is open now.
     pub(super) fn end_plan_results_after_edits(&mut self, book: &Book) {
-        if let Some(witness) = &self.plan_notice_state
-            && (self
+        if let Some(witness) = &mut self.plan_notice_state
+            && self
                 .draft
                 .as_ref()
-                .is_none_or(|draft| !draft.body.same_words(&witness.body))
-                || book.events() != witness.events)
+                .is_none_or(|draft| !witness.matches(draft, book))
         {
-            self.deleted_run.owner_changed(&kept::Page {
-                root: witness.root.clone(),
-            });
+            self.deleted_run.owner_changed(&witness.page);
             self.plan_notice_state = None;
         }
     }
@@ -4230,8 +4228,17 @@ impl Sessions {
         run: Option<Uuid>,
     ) {
         let replaces = removal_replaced_by(book, run);
+        let page = self.page();
+        let draft = self.draft.as_ref();
+        self.plan_notice_state = Some(PlanWitness {
+            page: page.clone(),
+            body: draft.map(|draft| draft.body.shared()).unwrap_or_default(),
+            body_revision: draft.map(|draft| draft.body.revision()),
+            events: book.events().to_vec(),
+            book_revision: book.revision(),
+        });
         self.deleted_run.record(kept::DeletedRun {
-            page: self.page(),
+            page,
             deleted,
             replaces,
         });
@@ -4259,7 +4266,14 @@ impl Sessions {
             .deleted_run
             .undo_by(ticket, |run| run.deleted.restore())
         {
-            Ok(_) => self.wants_runs_refresh = true,
+            Ok((run, _)) => {
+                if let Some(witness) = &self.plan_notice_state
+                    && witness.page == run.page
+                {
+                    self.plan_notice_state = None;
+                }
+                self.wants_runs_refresh = true;
+            }
             Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
             Err(design::results::ByTicket::Gone) => {}
         }
@@ -5404,7 +5418,6 @@ mod tests {
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
             sessions.record_deleted_run(book, deleted, id);
-            sessions.witness_plan_results_now(book);
         };
         let mut sessions = Sessions::default();
         // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
@@ -5936,6 +5949,8 @@ mod tests {
         b_file(0);
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
         assert!(sessions.note_changes.contains_key(&owner));
+        sessions.follow_note_change();
+        assert!(!sessions.note_changes.contains_key(&owner), "A’s own edit ends its old scene Undo");
         // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
         sessions.select(Some(b));
         let draft = sessions.draft.as_mut().unwrap();

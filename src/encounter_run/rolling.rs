@@ -403,7 +403,10 @@ impl Run {
             && self.page.also().is_empty()
             && self.takes_half(row)
             && self.save_caster().is_some()
-            && super::dock::Amount::read(&words).ok().and_then(super::dock::Amount::damage).is_some()
+            && super::dock::Amount::read(&words)
+                .ok()
+                .and_then(super::dock::Amount::damage)
+                .is_some()
         {
             self.page.mark_half(row, false);
         }
@@ -1688,7 +1691,10 @@ impl Run {
         if let [row] = targets {
             return if self.dock.amount_source != AmountSource::Action {
                 if self.takes_half(*row) {
-                    return format!("Enter deals {} damage (half).", self.damage_share(*row, amount));
+                    return format!(
+                        "Enter deals {} damage (half).",
+                        self.damage_share(*row, amount)
+                    );
                 }
                 "Enter applies Amount to this target."
             } else if self.takes_half(*row) {
@@ -2725,7 +2731,11 @@ mod tests {
                         "save amount",
                         Move::SaveAmount(4),
                         DockState {
-                            amount: if rolled { "4".into() } else { before.amount.clone() },
+                            amount: if rolled {
+                                "4".into()
+                            } else {
+                                before.amount.clone()
+                            },
                             ..before.clone()
                         },
                     );
@@ -3209,8 +3219,14 @@ mod tests {
             run.targets() == [row]
                 && run.amount() == "9"
                 && run.row_badge(row).as_deref() == Some("Saved · 4 damage (half)")
-                && run.armed_view().unwrap().status.contains("Enter deals 4 damage")
-                && run.target_hint(super::super::Panel::Conditions).is_some_and(|s| s.starts_with("Enter deals 4 damage")),
+                && run
+                    .armed_view()
+                    .unwrap()
+                    .status
+                    .contains("Enter deals 4 damage")
+                && run
+                    .target_hint(super::super::Panel::Conditions)
+                    .is_some_and(|s| s.starts_with("Enter deals 4 damage")),
             "the survivor keeps half the typed total on the row, card and Conditions panel"
         );
         run.toggle_key_row_half();
@@ -3224,14 +3240,21 @@ mod tests {
         run.row_choice(others[1], RowChoice::Save(false));
         assert_eq!(
             [row, others[1]].map(|r| run.row_badge(r)),
-            [Some("Saved · 4 damage (half)".into()), Some("Failed · 9 damage".into())],
+            [
+                Some("Saved · 4 damage (half)".into()),
+                Some("Failed · 9 damage".into())
+            ],
             "adding a target back uses the original typed total"
         );
         run.target(others[1], None);
         run.enter();
         let mut expected = before;
         expected[row] = (Some(16), 0);
-        assert_eq!(health(&run), expected, "only the survivor takes its four damage");
+        assert_eq!(
+            health(&run),
+            expected,
+            "only the survivor takes its four damage"
+        );
     }
 
     #[test]
@@ -3317,8 +3340,18 @@ mod tests {
         let full = run.row_badge(others[1]);
         run.toggle_key_row_half();
         assert_eq!(
-            (half.as_deref(), full.as_deref(), run.amount(), run.takes_half(others[1])),
-            (Some("Saved · 5 damage (half)"), Some("Saved · 11 damage"), "11", true),
+            (
+                half.as_deref(),
+                full.as_deref(),
+                run.amount(),
+                run.takes_half(others[1])
+            ),
+            (
+                Some("Saved · 5 damage (half)"),
+                Some("Saved · 11 damage"),
+                "11",
+                true
+            ),
             "half and full use the edited amount even after an earlier roll"
         );
         run.dock.step(Move::Amount("12".into()));

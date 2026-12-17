@@ -270,11 +270,22 @@ fn run_rolls() {
         run.amount().parse::<i64>().unwrap()
     });
     let pending = |shell: &mut Shell| {
-        shell.read_run(|run| (run.targets(), run.page.halved().clone(), run.amount().to_owned(), run.save_caster()))
+        shell.read_run(|run| {
+            (
+                run.targets(),
+                run.page.halved().clone(),
+                run.amount().to_owned(),
+                run.save_caster(),
+            )
+        })
     };
     let ready = pending(&mut shell);
     shell.press("c");
-    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions, "C opens Conditions during a save");
+    assert_eq!(
+        shell.read_run(|run| run.page.panel()),
+        Panel::Conditions,
+        "C opens Conditions during a save"
+    );
     shell.press("escape");
     assert_eq!(
         (shell.read_run(|run| run.page.panel()), pending(&mut shell)),
@@ -1543,8 +1554,7 @@ fn run_add_creature() {
     });
     shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
-    // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
-    // new one is a new field).
+    // The chosen Wolf's HP is the new default.
     assert!(
         shell.has_target("id:run-creature-hp-11"),
         "HP shows the Wolf’s 11: {:?}",

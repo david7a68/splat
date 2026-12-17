@@ -28,7 +28,7 @@ fn shown(root: &SplatRoot) -> Option<&Open> {
     }
 }
 
-#[derive(Clone, Copy, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum SettingsKind {
     Section,
     QuickActions,

@@ -773,9 +773,11 @@ fn entry(
         ));
     }
     if view.editable && view.parsed.empty_actions && view.disk.is_none() {
-        head = head.child(kit::help(
-            "No actions yet. Choose Edit Markdown and add attacks under Actions.",
-        ));
+        head = head.child(kit::help(if view.toolbar.source {
+            "No actions yet. Add attacks under Actions."
+        } else {
+            "No actions yet. Choose Edit Markdown and add attacks under Actions."
+        }));
     }
     if let Some(discarded) = view.discarded.take() {
         head = head.children(footer::render_named(

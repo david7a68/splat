@@ -568,8 +568,8 @@ pub(super) struct Marks {
     pub found: Found,
     pub current: Option<usize>,
     pub reveal: bool,
-    /// The current match is in an embed's words, which start at this source byte: the embed
-    /// comes into view, and its own reader brings the match into view (`markdown::FindPart`).
+    /// Place the embed at this source byte so its own reader can scroll to the current
+    /// match (`markdown::FindPart`).
     pub inner: Option<usize>,
 }
 
@@ -1091,10 +1091,10 @@ impl FindHandle {
             };
             #[cfg(test)]
             WALKED.with(|walked| walked.set(walked.get() + 1));
-            // A document the last frame did not draw starts after every match counted.
-            let before = state.starts.get(id).copied().unwrap_or(state.total);
+            // Wait for the count before revealing a match. With no offsets yet, every
+            // part of a new query would otherwise claim the first match.
             let current = current
-                .and_then(|at| at.checked_sub(before))
+                .and_then(|at| at.checked_sub(*state.starts.get(id)?))
                 .filter(|at| *at < found.len());
             state.drawing.push(Reported {
                 id: id.clone(),
@@ -1667,7 +1667,8 @@ mod tests {
                 match_case: false,
             },
         );
-        assert_eq!(whole.matches("xa-A-a", 0..6), [3..6]);
+        let overlapping_word = 3..6;
+        assert_eq!(whole.matches("xa-A-a", 0..6), [overlapping_word]);
         assert!(whole.matches("xa-A-a", 1..4).is_empty());
         // Only inside the given part of the text.
         assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);

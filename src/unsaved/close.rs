@@ -133,13 +133,16 @@ pub(crate) struct CloseWork {
     pub(super) write: Option<Write>,
     pub(crate) link: Link,
     remedy: Option<String>,
+    /// Stable within the campaign, even for equal labels or a different row order.
+    local_id: Option<String>,
 }
 
 // Equality identifies a close decision or a reader link. The two Library creation
 // forms share a place and protection, but only the rail uses their distinct callbacks.
 impl PartialEq for CloseWork {
     fn eq(&self, other: &Self) -> bool {
-        self.remedy == other.remedy
+        self.local_id == other.local_id
+            && self.remedy == other.remedy
             && (self.place, self.protection, self.effect, self.link)
                 == (other.place, other.protection, other.effect, other.link)
     }
@@ -163,9 +166,24 @@ impl CloseWork {
     pub(crate) fn local(
         place: &'static str,
         key: &'static str,
+        owner: String,
         open: impl Fn(&mut SplatRoot) + 'static,
     ) -> Self {
-        Self::new(place, Protection::Draft(key), open)
+        Self {
+            local_id: Some(format!("{key}:{owner}")),
+            ..Self::new(place, Protection::Draft(key), open)
+        }
+    }
+
+    /// A missing editor has the same explanation in the menu and at close.
+    pub(crate) fn unavailable(mut self, reason: &'static str) -> Self {
+        self.place = None;
+        self.remedy = Some(reason.to_owned());
+        self
+    }
+
+    pub(crate) fn local_choice(&self) -> Option<(&str, Option<&str>)> {
+        Some((self.local_id.as_deref()?, self.remedy.as_deref()))
     }
 
     pub(super) fn new(
@@ -181,6 +199,7 @@ impl CloseWork {
             write: None,
             link: Link::Plain,
             remedy: None,
+            local_id: None,
         }
     }
     pub(super) fn page(page: Page, protection: Protection) -> Self {

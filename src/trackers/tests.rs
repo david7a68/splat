@@ -2237,7 +2237,8 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
             2,
             "only the checked change applied"
         );
-        t.undo(&t.newest().to_vec(), &t.asker(TRACKERS));
+        let applied = t.newest().to_vec();
+        t.undo(&applied, &t.asker(TRACKERS));
     }
     let text = fs::read_to_string(&note).unwrap();
     let without = text.replacen(">     - {tracker: seals, for: Party, add: 1}\n", "", 1);
@@ -2259,7 +2260,8 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
     race.trackers.recover(&mut drafts);
     assert!(drafts.is_empty(), "Dismiss ends the notice's draft");
     let t = &mut race.trackers;
-    t.undo(&t.newest().to_vec(), &t.asker(TRACKERS));
+    let dismissed = t.newest().to_vec();
+    t.undo(&dismissed, &t.asker(TRACKERS));
     assert!(
         !t.ticked(&two),
         "Undo Dismiss restores the unchecked proposal"
@@ -2268,7 +2270,8 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
     race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
     read_again(&mut race);
     let t = &mut race.trackers;
-    t.undo(&t.newest().to_vec(), &t.asker(TRACKERS));
+    let dismissed = t.newest().to_vec();
+    t.undo(&dismissed, &t.asker(TRACKERS));
     let row = &view::due_rows(t)[0];
     assert!(
         !t.ticked(&two) && row.parts.words.contains("Choose the changes again"),

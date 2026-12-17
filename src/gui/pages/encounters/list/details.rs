@@ -275,10 +275,13 @@ fn plan_links(plans: &Arc<[(String, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) 
         .child(reason("Planned in"));
     for (label, id) in plans.iter().take(3) {
         line = line.child(
-            kit::Link::new(ElementId::Name(format!("planned-{id}").into()), label.clone())
-                .small()
-                .wrap()
-                .on_click(open(*id)),
+            kit::Link::new(
+                ElementId::Name(format!("planned-{id}").into()),
+                label.clone(),
+            )
+            .small()
+            .wrap()
+            .on_click(open(*id)),
         );
     }
     if plans.len() > 3 {

@@ -687,11 +687,7 @@ impl CampaignContent {
         let catalogue = &snapshot.catalogue;
         let reasons = snapshot.closure.required.get(&id)?;
         let entry = catalogue.entries.get(&id)?;
-        let owner = if entry.private {
-            "Campaign".to_owned()
-        } else {
-            snapshot.label(entry.owner)
-        };
+        let owner = snapshot.entry_owner(entry);
         Some(NeededRow {
             id,
             name: entry.entry.name.clone(),
@@ -720,6 +716,23 @@ impl CampaignContent {
             })
             .collect::<Vec<_>>();
         users.sort_by(|a, b| a.1.cmp(&b.1));
+        // The row menu uses each command's words as its key. Only equal names
+        // and paths need the same source label as the row above the menu.
+        let mut shown = std::collections::HashSet::new();
+        for group in users.chunk_by_mut(|a, b| a.1 == b.1) {
+            let shared = group.len() > 1;
+            for (user, name) in group {
+                if shared {
+                    let owner = snapshot.entry_owner(&snapshot.catalogue.entries[user]);
+                    *name = format!("{owner} · {name}");
+                }
+                // A package can itself be named Campaign.
+                if shown.contains(name.as_str()) {
+                    *name = format!("{name} · {user}");
+                }
+                shown.insert(name.as_str());
+            }
+        }
         users
     }
 

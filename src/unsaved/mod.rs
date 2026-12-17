@@ -39,7 +39,7 @@ macro_rules! editors {
 
 editors! {
     Campaigns, Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
-    EditorDrafts, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
+    NoteLinks, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
 }
 
 pub(crate) use close::CloseWork;
@@ -667,7 +667,7 @@ fn register(editor: Editor) -> Registration {
                 }
             },
         },
-        EditorDrafts => Registration {
+        NoteLinks => Registration {
             files: None,
             switch: None,
             reader: None,

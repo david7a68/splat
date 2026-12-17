@@ -25,15 +25,21 @@ pub(super) fn saved_drafts(
         let mut entries = switch_drafts(root, cx);
         let owner = root.app.campaigns.active_id();
         for (label, work) in root.app.local_drafts(&root.pages, false) {
-            entries.push(
-                kit::MenuItem::keyed(format!("local-{}", entries.len()), label).on_click(
-                    kit::clicked(cx, move |root| {
-                        if root.app.campaigns.active_id() == owner {
-                            resume(root, &work);
-                        }
-                    }),
-                ),
-            );
+            let item = match work.local_choice() {
+                // A disabled explanation replaces the action. The kit retires
+                // the old keyboard stop if it was selected when the file changed.
+                Some((id, reason)) => kit::MenuItem::keyed(
+                    format!("local-{owner:?}-{}-{id}", reason.is_some()),
+                    label,
+                )
+                .blocked(reason.map(str::to_owned)),
+                None => kit::MenuItem::new(label),
+            };
+            entries.push(item.on_click(kit::clicked(cx, move |root| {
+                if root.app.campaigns.active_id() == owner {
+                    resume(root, &work);
+                }
+            })));
         }
         if root.app.party.unconfirmed() {
             entries.push(
@@ -98,10 +104,10 @@ impl Splat {
         }
         if let Some(run) = self.encounters.run() {
             let owner = run.id();
-            for (label, review) in run.draft_locations() {
+            for (label, field, review) in run.draft_locations() {
                 rows.push((
                     format!("Fight · {label}"),
-                    CloseWork::local("Run", "run/", move |root| {
+                    CloseWork::local("Run", "run/", format!("{owner}-{field}"), move |root| {
                         let app = &mut root.app;
                         if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner)
                         {
@@ -122,7 +128,7 @@ impl Splat {
             let id = id.to_owned();
             rows.push((
                 format!("Timeline · How long · {title}"),
-                CloseWork::local("Timeline", key::JOURNEY_LENGTHS, move |root| {
+                CloseWork::local("Timeline", key::JOURNEY_LENGTHS, id.clone(), move |root| {
                     let app = &mut root.app;
                     app.page = Page::Timeline;
                     app.timeline_page.reveal(&id, &app.timeline);
@@ -132,7 +138,7 @@ impl Splat {
         if open(key::TRACKER_CHOICES) {
             rows.push((
                 "Trackers · Changes left unchecked".into(),
-                CloseWork::local("Trackers", key::TRACKER_CHOICES, |root| {
+                CloseWork::local("Trackers", key::TRACKER_CHOICES, String::new(), |root| {
                     pages::trackers::show(root, None);
                 }),
             ));
@@ -156,7 +162,7 @@ impl Splat {
             let label = format!("Thread · {name} · {}", session_name(session));
             rows.push((
                 label,
-                CloseWork::local("World", key::WORLD_THREADS, move |root| {
+                CloseWork::local("World", key::WORLD_THREADS, format!("{entry}-{session}"), move |root| {
                     root.app.page = Page::World;
                     root.app.world_page.press_note(entry);
                     root.pages.world.focus_thread(campaign, entry, session);
@@ -166,7 +172,11 @@ impl Splat {
         for held in pages.editor_drafts.held(campaign) {
             let host = held.host;
             let draft = held.label;
-            let key = if held.name.is_some() { key::ENTRY_NAMES } else { key::SLASH_NPCS };
+            let key = if held.name.is_some() {
+                key::ENTRY_NAMES
+            } else {
+                key::SLASH_NPCS
+            };
             let (place, name) = match &host {
                 Host::Session(id) => ("Session", id.map(&mut session_name).unwrap_or_default()),
                 Host::Template(path) => (
@@ -193,19 +203,21 @@ impl Splat {
                         .unwrap_or_default(),
                 ),
             };
-            let label = match &host {
-                Host::Session(_) => format!("{draft} · {name}"),
-                _ => format!("{draft} · {place} · {name}"),
+            let label = if name.is_empty() {
+                format!("{draft} · {place}")
+            } else if matches!(host, Host::Session(_)) {
+                format!("{draft} · {name}")
+            } else {
+                format!("{draft} · {place} · {name}")
             };
             rows.push((
                 label,
-                CloseWork::local(place, key, move |root| {
+                CloseWork::local(place, key, format!("{host:?}-{:?}", held.name), move |root| {
                     let app = &mut root.app;
                     if let Some((kind, task)) = &held.name {
-                        root.pages.editor_drafts.request_name(
-                            campaign,
-                            (host.clone(), kind.clone(), task.clone()),
-                        );
+                        root.pages
+                            .editor_drafts
+                            .request_name(campaign, (host.clone(), kind.clone(), task.clone()));
                         app.lookup.close();
                         app.sessions.notes_open = false;
                     }

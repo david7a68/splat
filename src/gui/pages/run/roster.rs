@@ -648,6 +648,7 @@ fn parts(
     run: &Run,
     index: usize,
     inline: bool,
+    order: &[usize],
     conditions: usize,
     bonuses: Bonuses,
     short: Option<&str>,
@@ -695,7 +696,6 @@ fn parts(
         )
     });
     parts.extend(conc);
-    let order = condition_order(run, index);
     for (shown, &at) in order.iter().take(conditions).enumerate() {
         let short = short.filter(|_| shown == 0);
         parts.extend(condition_parts(&p.conditions[at], at, short));
@@ -774,17 +774,18 @@ fn parts(
     }
     if inline && let Some(sync) = run.row_sync_word(index) {
         let status = sync_status(sync);
-        parts.push(Part {
-            mark: true,
-            ..part(
+        let state = if sync == SyncState::Conflict {
+            part(status.word.to_string(), status.color, Act::Conflict)
+        } else {
+            part(
                 format!("{} {}", status.icon, status.word),
                 status.color,
-                if sync == SyncState::Conflict {
-                    Act::Conflict
-                } else {
-                    Act::None
-                },
+                Act::None,
             )
+        };
+        parts.push(Part {
+            mark: true,
+            ..state
         });
     }
     if let Some(dc) = run.conc_save_dc(index) {
@@ -983,7 +984,10 @@ fn fit_line(
     let order = condition_order(run, index);
     let mut shown = order.len();
     let mut short: Option<String> = None;
-    let mut parts = parts(run, index, columns.inline_state, shown, bonuses, None);
+    let build = |shown, bonuses, short: Option<&str>| {
+        parts(run, index, columns.inline_state, &order, shown, bonuses, short)
+    };
+    let mut parts = build(shown, bonuses, None);
     let first_effect = order
         .first()
         .map(|&at| &p.conditions[at])
@@ -1026,14 +1030,7 @@ fn fit_line(
                 shown -= 1;
             } else {
                 short = Some(cut);
-                let trial = self::parts(
-                    run,
-                    index,
-                    columns.inline_state,
-                    shown,
-                    bonuses,
-                    short.as_deref(),
-                );
+                let trial = build(shown, bonuses, short.as_deref());
                 if !fits(&trial, role, size) {
                     short = None;
                     shown -= 1;
@@ -1045,14 +1042,7 @@ fn fit_line(
         } else {
             break;
         }
-        parts = self::parts(
-            run,
-            index,
-            columns.inline_state,
-            shown,
-            bonuses,
-            short.as_deref(),
-        );
+        parts = build(shown, bonuses, short.as_deref());
     }
     let small = !fits(&parts, role, size);
     let (ty, at) = if small {
@@ -1071,7 +1061,7 @@ fn fit_line(
     }
     if !p.present && !fits(&parts, ty, at) {
         // Keep Absent first and offer all effects through their count.
-        let folded = self::parts(run, index, columns.inline_state, 0, Bonuses::None, None);
+        let folded = build(0, Bonuses::None, None);
         parts = folded
             .into_iter()
             .enumerate()
@@ -1206,8 +1196,13 @@ fn second_line(
                     .child(if part.joined { "\u{a0}" } else { DOT }),
             );
         }
-        if live && part.act == Act::Conflict {
-            words = words.child(conflict_link(p, conflict_status(&part.words), cx));
+        if part.act == Act::Conflict {
+            let status = conflict_status(&part.words);
+            words = if live {
+                words.child(conflict_link(p, status, cx))
+            } else {
+                words.child(kit::status(&status))
+            };
             continue;
         }
         let id = ElementId::Name(format!("run-row-{}-part-{at}", p.key).into());
@@ -1986,9 +1981,7 @@ pub(super) fn row(
 
 fn conflict_status(words: &str) -> kit::Status {
     let mut status = sync_status(SyncState::Conflict);
-    if words == "Fix" {
-        status.word = "Fix".into();
-    }
+    status.word = words.to_owned().into();
     status
 }
 

@@ -856,10 +856,8 @@ fn tile_list(
                 },
             ))
         } else {
-            let tile = kit::WithTooltip::with_tooltip(
-                tile,
-                rolls::with_mode_hint(&chip.link, chip.text),
-            );
+            let tile =
+                kit::WithTooltip::with_tooltip(tile, rolls::with_mode_hint(&chip.link, chip.text));
             column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
         };
     }
@@ -1124,8 +1122,10 @@ pub(super) fn compact_actions(
     if shown < chips.len() {
         let mut menu = kit::MenuButton::new(("run-compact-menu", row), more(chips.len() - shown));
         for (at, chip) in chips.iter().enumerate().skip(shown) {
-            let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
-                .on_click(kit::roll_link::press(chip_ask(chip, row, &actor.name), None));
+            let mut item =
+                kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone()).on_click(
+                    kit::roll_link::press(chip_ask(chip, row, &actor.name), None),
+                );
             if at < 9 {
                 item = item.key(format!("Ctrl+{}", at + 1));
             }
@@ -2696,8 +2696,7 @@ fn creature_form(
         column = column.child(kit::secondary_text("Made up here. It stays in this fight."));
     }
     // A field fits its placeholder whole (`Needed`, a stat block's `11`): the words, the
-    // field's frame and padding, and the caret. A field keeps its first placeholder, so a new
-    // one is a new field.
+    // field's frame and padding, and the caret.
     let fits = |hint: &str, least: f32| {
         (f32::from(super::measure::width(window, Type::Body, hint)) + FIELD_CHROME).max(least)
     };

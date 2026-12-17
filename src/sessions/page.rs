@@ -1733,7 +1733,8 @@ fn excerpt_source(body: &str, excerpt: &crate::lookup::panel_view::Excerpt) -> O
     let line = lines.next()?;
     // Only a trailing mark leaves the selected column unchanged.
     let visible = shown.get(start..)?.lines().next()?;
-    line.starts_with(visible).then_some(before + (excerpt.at - start))
+    line.starts_with(visible)
+        .then_some(before + (excerpt.at - start))
 }
 
 #[cfg(test)]

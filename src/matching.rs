@@ -29,7 +29,7 @@ pub struct Needle {
 }
 
 enum Matcher {
-    Plain(memchr::memmem::Finder<'static>),
+    Plain(Box<memchr::memmem::Finder<'static>>),
     // A rejected partial word can overlap a whole match, e.g. "a-a" in "xa-a-a".
     Whole(aho_corasick::AhoCorasick),
 }
@@ -59,7 +59,9 @@ impl Needle {
         let finder = if options.whole_words {
             Matcher::Whole(aho_corasick::AhoCorasick::new([pattern]).expect("one search phrase"))
         } else {
-            Matcher::Plain(memchr::memmem::Finder::new(pattern.as_bytes()).into_owned())
+            Matcher::Plain(Box::new(
+                memchr::memmem::Finder::new(pattern.as_bytes()).into_owned(),
+            ))
         };
         Self {
             words: words.to_owned(),

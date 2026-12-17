@@ -16,9 +16,9 @@
 //!   visible part. A row's top is the sum of the heights above it, so it is the same whether the
 //!   rows above are built or not: scrolling moves no content. The rows built are those that cross
 //!   the visible part and one view height above and below it, the hole's row and one row on each
-//!   side of it, and the Tab-stop rows the keyboard can reach next (`TabRows`). A placed row from
-//!   the flow is drawn where the flow put it; another is built now, laid out alone at the true
-//!   width and put at its top. A flow row that is not placed is not drawn.
+//!   side of it, and the rows needed for Tab, an open figure or a Find match inside an embed.
+//!   A placed row from the flow is drawn where the flow put it. Another is built now, laid out
+//!   alone at the true width and put at its top. A flow row that is not placed is not drawn.
 //! - **Hidden rows** (`Hidden`): the rows of a folded heading's section (`Markdown::heading_folds`)
 //!   stay in the document, with their blocks, controls and matches. They take no height, are not
 //!   built or measured, and hold no Tab stop the keyboard reaches; their kept heights stay, so an
@@ -477,6 +477,7 @@ impl Layout {
         }
     }
 
+    #[cfg(test)]
     pub fn height(&self, slot: Slot) -> Pixels {
         match (slot, &self.hole) {
             (Slot::Hole, Some((_, height))) => *height,
@@ -560,15 +561,13 @@ impl Layout {
 
 /// The slots one frame builds, top to bottom: the rows that cross the band (the visible part
 /// and one view height above and below it), the hole, one row on each side of the hole, and the
-/// Tab-stop rows the keyboard can reach next. The one way to make it takes the layout, which
-/// holds the hole.
+/// rows required for Tab, an open figure or a Find match inside an embed.
 pub(super) struct Placed {
     slots: Vec<Slot>,
 }
 
 impl Placed {
-    /// The band's rows, the hole and its neighbours, and the `stops` rows (the Tab-stop rows
-    /// Tab or Shift+Tab can reach next: `TabRows::reach`).
+    /// The band's rows, the hole and its neighbours, and the extra rows in `stops`.
     pub fn new(layout: &Layout, band: Range<Pixels>, stops: &[usize]) -> Self {
         let mut slots = Vec::new();
         let covered = layout
@@ -1013,6 +1012,15 @@ impl Element for PlacedRows {
             ),
         );
         stops.extend(self.viewing);
+        // The embed shares this column. Place its row even off screen so only the reader
+        // that owns the match moves the column, including when Tab already placed the row.
+        if let Some(found) = &self.found
+            && found.marks.reveal
+            && let Some(at) = found.marks.inner
+            && let Some(Slot::Row(row)) = self.find_slot(at, &layout)
+        {
+            stops.push(row);
+        }
         let placed = Placed::new(&layout, band, &stops);
         // In row order, wherever a row came from: GPUI's Tab order is the order the frame
         // registers the focus handles in.
@@ -1061,12 +1069,6 @@ impl Element for PlacedRows {
                 .and_then(|current| found.marks.found.get(current))
         {
             self.reveal(at.anchor, bounds, &layout, found, window, cx);
-        } else if complete
-            && let Some(found) = &self.found
-            && found.marks.reveal
-            && let Some(at) = found.marks.inner
-        {
-            self.reveal_embed(at, bounds, &layout, window);
         }
         if let Some(presses) = &self.presses {
             presses.place(Placement {
@@ -1135,38 +1137,6 @@ impl PlacedRows {
     fn find_slot(&self, at: usize, layout: &Layout) -> Option<Slot> {
         let row = rows::containing(&self.rows, self.first..self.end, at)?;
         (!layout.hidden.holds(row)).then(|| layout.slot(row))
-    }
-
-    /// The find's current match is in the embed whose words start at source byte `at`: its row
-    /// comes into the column's view, a third of the way down, when none of it is in view. The
-    /// embed's own reader then brings the match into view and tells the find
-    /// (`markdown::FindPart`), so a tall embed is not pulled back to its top.
-    fn reveal_embed(
-        &self,
-        at: usize,
-        bounds: Bounds<Pixels>,
-        layout: &Layout,
-        window: &mut Window,
-    ) {
-        let Some(column) = &self.draw.column else {
-            return;
-        };
-        let Some(slot) = self.find_slot(at, layout) else {
-            return;
-        };
-        let top = bounds.top() + layout.top(slot);
-        let bottom = top + layout.height(slot);
-        let view = column.bounds();
-        if bottom > view.top() && top < view.bottom() {
-            return;
-        }
-        let offset = column.offset();
-        let to = (offset.y - (top - view.top() - view.size.height / 3.0))
-            .clamp(-column.max_offset().y, px(0.0));
-        if (to - offset.y).abs() > px(0.5) {
-            column.set_offset(point(offset.x, to));
-            crate::gui::kit::refresh_next_frame(window);
-        }
     }
 
     /// Bring the find's current match (at source byte `at`) into the column's view, with a line

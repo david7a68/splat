@@ -1778,7 +1778,7 @@ fn the_kit_parts_work() {
     shell.press("ctrl-z");
     assert_eq!(undone(&mut shell), "undo-ash");
     // A text field (in no pane) keeps Ctrl+Z for its own edits.
-    shell.click("Campaign name");
+    shell.click("Name");
     assert!(
         !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
         "no line shows the key"
@@ -1806,13 +1806,13 @@ fn the_kit_parts_work() {
     let gallery = |shell: &mut Shell, read: fn(&Gallery) -> String| {
         shell.read(|root| read(root.gallery.as_ref().expect("the gallery")))
     };
-    shell.type_in("Campaign name", "Ashen");
+    shell.type_in("Name", "Ashen");
     assert_eq!(gallery(&mut shell, |g| g.name.clone()), "Ashen");
     // The program's change replaces the field's words.
     shell.update_and_notify(|root| {
         root.gallery.as_mut().expect("the gallery").name = "Reset".into()
     });
-    shell.type_in("Campaign name", "!");
+    shell.type_in("Name", "!");
     assert!(gallery(&mut shell, |g| g.name.clone()).contains("Reset"));
     shell.click_through(&["id:g-kind", "Spell"]);
     assert_eq!(gallery(&mut shell, |g| g.kind.unwrap().to_owned()), "Spell");
@@ -1946,7 +1946,7 @@ fn the_kit_parts_work() {
     shell.press("ctrl-shift-tab");
     assert_eq!(tab(&mut shell), "2", "Ctrl+Shift+Tab chose the tab before");
     // A text field keeps its own Left and Right: Left moves its caret, and chooses no tab.
-    shell.click("Campaign name");
+    shell.click("Name");
     shell.press("end left");
     shell.type_text("X");
     assert_eq!(tab(&mut shell), "2", "Left in a field chose no tab");
@@ -3779,13 +3779,21 @@ fn nav_state() {
     };
     let party_set_up = shell.read(party);
     assert_eq!(party_set_up.1, 3, "the Equipment page");
-    // The status shares the health line with HP and AC.
-    let condition = shell.expect_unclipped("Kestrel Dunmoor conditions");
+    // The first condition and its source have their own line above HP.
+    let name = shell.expect_unclipped("Kestrel Dunmoor name");
+    let condition = shell.expect_unclipped("Kestrel Dunmoor first condition");
+    let hp = shell.expect_unclipped("Kestrel Dunmoor HP");
     let armor = shell.expect_unclipped("Kestrel Dunmoor AC");
     let words = shell
-        .text_bounds(|words| words == "Poisoned")
-        .expect("condition");
-    assert!(condition.contains(&words.center()) && words.right() <= armor.left());
+        .text_bounds(|words| words == "Sheet: Poisoned")
+        .expect("the sheet names Poisoned");
+    assert!(
+        condition.contains(&words.center())
+            && words.right() <= armor.left()
+            && name.bottom() <= condition.top()
+            && condition.bottom() <= hp.top(),
+        "Kestrel’s condition fits between the name and HP"
+    );
     shell.capture("nav-state__02-party-set-up__1200x800");
     shell.click("Encounters");
     shell.wait_until("the encounters are read", |root| {

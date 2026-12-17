@@ -601,9 +601,7 @@ impl Run {
     /// Keep a surviving half mark available to switch back to full damage.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
-            && (!self.page.also().is_empty()
-                || self.takes_half(row)
-                || self.has_save_amount())
+            && (!self.page.also().is_empty() || self.takes_half(row) || self.has_save_amount())
             && self.is_target(row)
     }
 

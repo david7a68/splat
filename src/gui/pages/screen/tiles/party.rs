@@ -377,9 +377,10 @@ fn project(
         .get_or(key, || {
             #[cfg(test)]
             PARTY_WORK.with(|work| work.set(work.get() + 1));
-            let glances = party.glances(&inputs.run);
+            let mut glances = party.glances(&inputs.run);
             let source = party.glance_source(&glances);
-            let measured: Vec<Measured> = glances.iter().map(|g| bar::measure(window, g)).collect();
+            let mut measured: Vec<Measured> =
+                glances.iter().map(|g| bar::measure(window, g)).collect();
             // A row's sides (`kit::Row`'s `S`) hold the measure's own `XS` at each end.
             let whole = inputs.room as f32 - S_F * 2.0 + XS_F * 2.0;
             let most = measured
@@ -467,32 +468,32 @@ fn project(
                 })
                 .or_else(|| steps.last().copied())
                 .expect("at least one step");
-            // The HP line can be wider than the name line. Shortening the
-            // name would not make room there.
-            if table.is_none()
-                && step.names == Names::Initial
-                && measured.iter().zip(&glances).all(|(item, glance)| {
-                    let marker = if step.shown == 0 && !glance.conditions.is_empty() {
-                        reserve
-                    } else {
-                        0.0
-                    };
-                    item.first.unwrap_or_default() + 2.0 * XS_F + marker <= room
-                })
-            {
-                step.names = Names::First;
-            }
-            // Two lines leave room next to a first name for AC and sometimes
-            // more. Keep the same set of stats across the party.
+            // Wrapped names have their own line. Shorten only the one that
+            // needs it, keeping the full name for focus and hover.
             let inline_stats = table.is_none() && step.shown == 0;
-            if inline_stats && step.names == Names::First {
+            if inline_stats {
+                let line = room - 2.0 * XS_F;
+                step.names = Names::First;
+                for (item, glance) in measured.iter_mut().zip(&mut glances) {
+                    if item.first.unwrap_or_default() > line {
+                        glance.first_name.clone_from(&glance.short_name);
+                        item.first = item.initial;
+                    }
+                }
+                // Keep the same stats across the party. Allow for a count
+                // only in rows that actually have conditions.
                 step.shown = (1..=most)
                     .rev()
                     .find(|&shown| {
-                        measured.iter().all(|item| {
+                        measured.iter().zip(&glances).all(|(item, glance)| {
                             let stats =
                                 item.stats.iter().take(shown).map(|w| *w + S_F).sum::<f32>();
-                            item.first.unwrap_or_default() + 2.0 * XS_F + stats + reserve <= room
+                            let marker = if glance.conditions.is_empty() {
+                                0.0
+                            } else {
+                                reserve
+                            };
+                            item.first.unwrap_or_default() + stats + marker <= line
                         })
                     })
                     .unwrap_or_default();
@@ -615,6 +616,7 @@ fn item(
             parts,
             conditions,
             matches!(projection.layout, Layout::Wrapped { detail: false }),
+            format!("{tile} row {at} HP"),
         )
     };
     let content = if focused && !glance.conditions.is_empty() {
@@ -810,10 +812,21 @@ fn wrapped_width(item: &Measured, step: Step, reserve: f32) -> f32 {
     .fold(0.0, f32::max)
 }
 
-/// With no stats line the count sit beside the name.
-fn wrapped(mut parts: bar::Parts, mut conditions: Option<AnyElement>, inline: bool) -> AnyElement {
+/// Keep the count together. If it does not fit beside the name, it takes
+/// the next line, above HP, within the same two Scan rows.
+fn wrapped(
+    mut parts: bar::Parts,
+    mut conditions: Option<AnyElement>,
+    inline: bool,
+    hp_label: String,
+) -> AnyElement {
     let line = || kit::h_flex();
-    let mut first = line();
+    let compact = inline && conditions.is_some() && parts.stats.is_empty();
+    let mut first = if inline {
+        kit::wrapping_row().gap_x(S)
+    } else {
+        line()
+    };
     if let Some(portrait) = parts.portrait {
         first = first.child(div().mr(XS).child(portrait));
     }
@@ -821,12 +834,10 @@ fn wrapped(mut parts: bar::Parts, mut conditions: Option<AnyElement>, inline: bo
         first = first.child(name);
     }
     if inline {
-        first = first.children(parts.stats.drain(..).map(|stat| div().ml(S).child(stat)));
-    }
-    if parts.stats.is_empty()
-        && let Some(marker) = conditions.take()
-    {
-        first = first.child(div().ml(S).child(marker));
+        first = first.children(parts.stats.drain(..));
+        if let Some(marker) = conditions.take() {
+            first = first.child(div().flex_none().child(marker));
+        }
     }
     let mut second = line().child(parts.hp);
     if let Some(temp) = parts.temp {
@@ -842,12 +853,15 @@ fn wrapped(mut parts: bar::Parts, mut conditions: Option<AnyElement>, inline: bo
             .children(parts.stats)
             .children(conditions.map(|item| div().flex_1().min_w_0().child(item)))
     });
-    kit::v_flex()
-        .w_full()
-        .py(XS)
-        .gap(XS)
+    let column = kit::v_flex().w_full();
+    let column = if compact {
+        column
+    } else {
+        column.py(XS).gap(XS)
+    };
+    column
         .child(first)
-        .child(second)
+        .child(kit::target(second, hp_label))
         .children(third)
         .into_any_element()
 }

@@ -1282,7 +1282,7 @@ enum DraftInput {
     Outcome,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum RowDraft {
     Note,
     Tag,
@@ -1493,7 +1493,9 @@ impl Run {
         !self.draft_inputs().is_empty()
     }
 
-    pub fn draft_locations(&self) -> impl Iterator<Item = (String, impl Fn(&mut Run) + use<>)> {
+    pub fn draft_locations(
+        &self,
+    ) -> impl Iterator<Item = (String, String, impl Fn(&mut Run) + use<>)> {
         self.draft_inputs().into_iter().map(|input| {
             let label = match input {
                 DraftInput::Row(index, field) => {
@@ -1541,13 +1543,15 @@ impl Run {
                 DraftInput::Outcome => "outcome".to_owned(),
             };
             // A delayed press must still point to the same participant after initiative changes.
-            let participant = match input {
+            let (id, participant) = match input {
                 DraftInput::Row(index, field) => {
-                    Some((self.fight.rows()[index].key.clone(), field))
+                    let key = self.fight.rows()[index].key.clone();
+                    (format!("{field:?}-{key}"), Some((key, field)))
                 }
-                _ => None,
+                DraftInput::Creature => ("creature".to_owned(), None),
+                DraftInput::Outcome => ("outcome".to_owned(), None),
             };
-            (label, move |run: &mut Run| {
+            (label, id, move |run: &mut Run| {
                 if let Some((key, field)) = &participant {
                     if let Some(index) = run.fight.rows().iter().position(|row| &row.key == key) {
                         run.review_input(DraftInput::Row(index, *field));
@@ -1562,7 +1566,7 @@ impl Run {
     pub fn draft_fields(&self) -> String {
         let fields = self
             .draft_locations()
-            .map(|(label, _)| label)
+            .map(|(label, _, _)| label)
             .collect::<Vec<_>>();
         splat_campaign::and_list(&fields)
     }

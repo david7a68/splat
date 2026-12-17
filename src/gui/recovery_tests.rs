@@ -252,7 +252,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
         "id:library-scope",
         "Ashen Marches",
         "Ash Exposure · Rule",
-        "Source",
+        "Edit Markdown",
         "Markdown editor",
     ]);
     let file = shell.read_app(|app| app.library.open_file().unwrap());
@@ -272,12 +272,17 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     // A normal quit also keeps both drafts. It must never publish the valid source.
     shell.click("Library");
     loaded(&mut shell);
-    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(
+        shell.library_draft(),
+        draft,
+        "the Library recovers its own draft after a crash"
+    );
     assert_eq!(
         shell
             .read_run(|run| run.note_fields.get(&key).cloned())
             .as_deref(),
-        Some(NOTE)
+        Some(NOTE),
+        "the fight recovers the participant’s note after a crash"
     );
     let mut shell = shell.restart(NAME, Exit::Quit);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);

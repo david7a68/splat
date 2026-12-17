@@ -369,9 +369,10 @@ pub(super) fn entries_column(
                     window,
                     cx,
                 )
-                .search_actions(kit::secondary_text(
-                    "Counts include all entries in the selected sources.",
-                ), 0)
+                .search_actions(
+                    kit::secondary_text("Counts include all entries in the selected sources."),
+                    0,
+                )
                 .facts(facts)
                 .entries(entries)
                 .on_change(kit::on_edit(

@@ -1553,6 +1553,11 @@ impl Campaigns {
             }));
         }
         if list {
+            let reason = locked.map(|why| {
+                Sentence::outside(why).unwrap_or(splat::sentence!(
+                    "Save or discard your changes to change campaigns."
+                ))
+            });
             for shown in self.results.visible(frame, &rows.added) {
                 let (id, words, undo) = match shown.value() {
                     FormKept::Added { id, words } => (*id, words, None),
@@ -1563,14 +1568,10 @@ impl Campaigns {
                             .pressed_as(A::from(CampaignAct::UndoRegister));
                         let undo = if copy.is_none() {
                             undo.blocked(crate::content_workspace::UNDO_ENDED_REASON)
+                        } else if let Some(reason) = &reason {
+                            undo.blocked(reason.clone())
                         } else {
-                            let reason =
-                                locked
-                                    .and_then(Sentence::outside)
-                                    .unwrap_or(splat::sentence!(
-                                        "Save or discard your changes to change campaigns."
-                                    ));
-                            undo.locked_when(locked.is_some(), reason)
+                            undo
                         };
                         (*id, words, Some(undo))
                     }
@@ -1599,11 +1600,6 @@ impl Campaigns {
             }
             // Each removed campaign's own line. Its Undo can open the campaign again, so it
             // waits for what blocks a switch. Don't reserve a blank line for each result.
-            let reason = locked.map(|why| {
-                Sentence::outside(why).unwrap_or(splat::sentence!(
-                    "Save or discard your changes to change campaigns."
-                ))
-            });
             for shown in self.results.visible(frame, &rows.removed) {
                 let FormKept::Removed(removal) = shown.value() else {
                     continue;

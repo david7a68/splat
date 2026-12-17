@@ -487,10 +487,11 @@ impl RowData {
             line = line.child(kit::icon(icons::EDIT, Type::Small, c.muted))
         }
         if let Some(condition) = condition {
-            return line.child(
+            return line.child(kit::target(
                 kit::text::one_line(Type::Small, c.participant.condition, condition.clone())
                     .min_w_0(),
-            );
+                format!("{} first condition", self.name),
+            ));
         }
         // During a session the HP source takes the class line. The full
         // class and level stay in the card's label, tooltip and picker.

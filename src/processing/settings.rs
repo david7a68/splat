@@ -852,7 +852,12 @@ impl ProcessingSettings {
     }
 
     fn missing_input(&self, chosen: Option<&str>) -> bool {
-        chosen.is_some_and(|name| !self.available_inputs().iter().any(|input| input.name == name))
+        chosen.is_some_and(|name| {
+            !self
+                .available_inputs()
+                .iter()
+                .any(|input| input.name == name)
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]

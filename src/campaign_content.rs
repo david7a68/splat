@@ -153,6 +153,14 @@ impl Snapshot {
             .unwrap_or_else(|| self.catalogue.package_name(module))
     }
 
+    fn entry_owner(&self, entry: &crate::content_workspace::IndexedEntry) -> String {
+        if entry.private {
+            "Campaign".to_owned()
+        } else {
+            self.label(entry.owner)
+        }
+    }
+
     /// The one way to make a snapshot: the closure of the document's selections, the
     /// subtitles, and each package's name index, worked out from `catalogue` once.
     fn new(document: CampaignDocument, catalogue: Arc<Catalogue>) -> Self {

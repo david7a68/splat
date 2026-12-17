@@ -12,8 +12,8 @@ use crate::world::page::{Connection, ConnectionPages};
 use crate::world::texts::Place;
 use crate::world::{InlineField, Nav, is_link_list};
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
 use splat_content::matching::choices::{ChoiceList, Found};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};

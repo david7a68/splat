@@ -283,7 +283,10 @@ fn encounter_run_live() {
     );
     shell.press("9 c down space");
     let owner = participant(&mut shell, &row_name).shown_name();
-    assert!(shell.shows_text(&format!("Conditions for {owner}")), "the heading names the keyboard row");
+    assert!(
+        shell.shows_text(&format!("Conditions for {owner}")),
+        "the heading names the keyboard row"
+    );
     let deafened = participant(&mut shell, &row_name)
         .conditions
         .iter()
@@ -332,9 +335,17 @@ fn encounter_run_live() {
     };
     let (on, here) = row_state(&mut shell);
     shell.press("shift-c");
-    assert_eq!(row_state(&mut shell), (!on, here), "Shift+C changes the keyboard row");
+    assert_eq!(
+        row_state(&mut shell),
+        (!on, here),
+        "Shift+C changes the keyboard row"
+    );
     shell.press("shift-c shift-a");
-    assert_eq!(row_state(&mut shell), (on, !here), "Shift+A changes the keyboard row");
+    assert_eq!(
+        row_state(&mut shell),
+        (on, !here),
+        "Shift+A changes the keyboard row"
+    );
     shell.press("shift-a");
     assert_eq!(row_state(&mut shell), (on, here));
     shell.click("Ember Cultist");
@@ -2561,6 +2572,11 @@ fn run_sync_conflict() {
         app.encounters.simulate_sync_conflict("Iselle Marrowind");
     });
     let lines = shell.read_run(|run| run.log_len());
+    let mark = shell.expect_unclipped("Review conflict for Iselle Marrowind");
+    assert!(
+        shell.unique_text(|text, seen| matches!(text, "Conflict" | "Fix") && mark.contains(&seen.center())).is_some(),
+        "one conflict mark and its label on the roster"
+    );
     shell.click("Review conflict for Iselle Marrowind");
     let use_iselle = conflict_choice(&mut shell, "Iselle Marrowind", true);
     shell.expect_unclipped(&use_iselle);
@@ -2721,6 +2737,10 @@ fn run_sync_conflict() {
             .expect("the conflict");
     let undo = wide.bounds("id:run-undo").expect("Undo");
     let count = wide.read_window(|window, _| super::header::reminder_button("3").width(window));
+    assert!(
+        crate::gui::kit::probe::layout::whole_label("3", reminders, || wide.settle()),
+        "the count is fully visible inside the reminder button"
+    );
     assert!(
         reminders.left() > conflict.right()
             && reminders.right() < undo.left()

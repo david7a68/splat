@@ -6021,14 +6021,16 @@ fn package_to_table() {
         !saved.contains("Describe the"),
         "instructions never become rules"
     );
-    assert!(
-        shell.shows_text("No actions yet. Choose Edit Markdown and add attacks under Actions.")
-    );
+    assert!(shell.shows_text("No actions yet. Add attacks under Actions."));
     assert!(
         reader_shows(&mut shell, "Creatures/Copper Drake.md"),
         "the reader's file line lays out the new file"
     );
     shell.capture("package-to-table__03-created-entry__1200x800");
+    shell.click("Read");
+    assert!(
+        shell.shows_text("No actions yet. Choose Edit Markdown and add attacks under Actions.")
+    );
     // 04: the open encounter adds it; the draft Save accepts says Unsaved.
     shell.click("id:nav-Encounters");
     shell.type_in("Find a creature or party member", "Copper Drake");

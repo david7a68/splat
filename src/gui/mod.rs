@@ -1047,8 +1047,7 @@ impl SplatRoot {
                         .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
                 });
             v_flex()
-                .w(theme::READER_MEASURE)
-                .max_w_full()
+                .w_full()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
                 .child(kit::empty::steps(std::iter::once(library).chain(connect)))

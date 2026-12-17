@@ -2932,7 +2932,12 @@ impl Book {
             Some(after) => self
                 .position(after)
                 .map(|at| at + 1)
-                .or_else(|| removal.before.as_deref().and_then(|next| self.position(next)))
+                .or_else(|| {
+                    removal
+                        .before
+                        .as_deref()
+                        .and_then(|next| self.position(next))
+                })
                 .unwrap_or_else(|| removal.index.min(self.events.len())),
         };
         self.events.insert(at, removal.event);

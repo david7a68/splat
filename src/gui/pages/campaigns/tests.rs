@@ -2567,6 +2567,30 @@ fn list_formats_campaign() {
     use crate::gui::harness::{list_capture, list_formats};
     use std::fs;
     list_formats("list-campaign", |shell, size| {
+        // Two packages with equal names and relative paths need the same creature.
+        let cultist = crate::fixtures::module_entry_id("ember_cultist");
+        let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
+        let guides = ["north", "south"].map(|folder| {
+            let package = crate::library::create_module(&shell.home().join(folder), "Book", folder)
+                .unwrap();
+            let id = crate::hermetic::new_uuid();
+            let text = splat::content::formats::fixture(
+                "Guide.md",
+                &format!(
+                    "splat_id: {id}\nsplat_kind: rule\nsplat_name: Guide\nsplat_rule: {{}}\nsplat_requires:\n- id: {cultist}\n"
+                ),
+                "",
+            )
+            .unwrap();
+            fs::write(package.path.join("Guide.md"), text).unwrap();
+            document.selections.push(crate::content_workspace::PackageSelection::all(
+                Some(package.name.clone()),
+                package.id,
+            ));
+            shell.update_app(|app| app.campaigns.register_module(package).unwrap());
+            (folder, id)
+        });
+        document.save().unwrap();
         let path = shell.campaign().path.join("Campaign.md");
         let before = fs::read_to_string(&path).unwrap();
         let module = shell.read_app(|app| app.campaigns.modules()[0].id);
@@ -2664,10 +2688,7 @@ fn list_formats_campaign() {
         // Even beside Lookup, the last user is reachable from the row menu.
         shell.replace_in("Find a needed entry", "Ember Cultist");
         shell.press("down shift-f10");
-        let users = shell.read_app(|app| {
-            app.campaign_content
-                .needed_users(crate::fixtures::module_entry_id("ember_cultist"))
-        });
+        let users = shell.read_app(|app| app.campaign_content.needed_users(cultist));
         assert!(users.len() > 1);
         let (last, name) = users.last().unwrap();
         assert_eq!(
@@ -2684,6 +2705,19 @@ fn list_formats_campaign() {
         shell.click(Query::menu(&action));
         shell.expect_index();
         assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(*last));
+        for (folder, user) in guides {
+            shell.click("Find a needed entry");
+            shell.press("down shift-f10");
+            let action = format!("Open {folder} · Book · Guide · Guide.md");
+            shell.expect_unclipped(Query::menu(&action));
+            shell.click(Query::menu(&action));
+            shell.expect_index();
+            assert_eq!(
+                shell.read_app(|app| app.lookup.current_id()),
+                Some(user),
+                "the package folder identifies the file that opens in Lookup"
+            );
+        }
         shell.click("Clear package search");
         shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
         shell.expect_unclipped("Open Bridge Ambush");

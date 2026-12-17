@@ -55,7 +55,7 @@ fn content(
 ) -> Div {
     let column = beside_form(icon, title).child(body);
     match action {
-        Some(action) => column.child(div().pt(XS).child(action)),
+        Some(action) => column.child(div().w_full().pt(XS).child(action)),
         None => column,
     }
 }
