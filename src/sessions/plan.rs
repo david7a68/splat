@@ -25,7 +25,6 @@ use crate::{
     timeline::{
         self, Book, checks,
         page::{PlanNames, added_message, file_act, file_messages},
-        removed_event_words,
     },
 };
 use splat::content::links::{fold, same_name};
@@ -79,6 +78,7 @@ pub enum FooterAct {
     /// `Undo add`: the press's ticket names the result (`Sessions::added`).
     UndoAdd,
     UndoRemove,
+    OpenMention(Uuid),
     UndoRuling,
     /// `Undo add` or `Undo remove` of a scene: the press's ticket names the result, whose data
     /// says which.
@@ -337,9 +337,10 @@ fn log_revision(log: &[String]) -> LogRevision {
 /// The removal action a deletion of this run follows: the book's live removal, when its event
 /// is that same run's. A deletion in another fight or session replaces no removal.
 fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
-    book.removed_event()
-        .filter(|event| deleted_run.is_some() && event.run == deleted_run)
-        .and(book.removal_action())
+    let run = deleted_run?;
+    book.removals()
+        .find(|gone| gone.event().run == Some(run))
+        .map(timeline::Removal::action)
 }
 
 /// A scene of the plan: a task line that links no fight and no group.
@@ -3309,25 +3310,24 @@ impl Sessions {
 
     /// Row 123: Timeline's view of the plan of `journey`'s session, for its check results'
     /// offers. Read again only when the campaign, the session's note or its words, the Timeline
-    /// or the read of the names changed. A journey with no session, or whose note is gone,
-    /// offers nothing.
+    /// or the read of the names changed. An unassigned journey can already identify
+    /// eligible encounters, but must get a session before adding one to the plan.
     pub fn journey_plan(
         &mut self,
         book: &Book,
         journey: &str,
         names: &PlanNames,
     ) -> Arc<JourneyPlan> {
-        let session = book
-            .events()
-            .iter()
-            .find(|event| event.id == journey)
-            .and_then(|event| event.own_session());
-        let Some((note, path)) = session.and_then(|id| {
-            self.notes
-                .iter()
-                .find(|note| note.id == id)
-                .map(|note| (note.id, note.path.clone()))
-        }) else {
+        let Some(at) = book.position(journey) else {
+            return Arc::default();
+        };
+        let Some(note) = book.events()[at].own_session() else {
+            return Arc::new(JourneyPlan {
+                targets: names.targets.clone(),
+                ..Default::default()
+            });
+        };
+        let Some(path) = self.gv_note_of(note).map(|note| note.path.clone()) else {
             return Arc::default();
         };
         let source = self.note_source(note, &path);
@@ -3831,12 +3831,8 @@ impl Sessions {
         done.map(|(mark, ())| mark.held)
     }
 
-    /// An event the plan's Add strip just added: its title is its kind's word, and its result
-    /// (`timeline::Added`, the event's own, in the book) keeps its Undo (both UIs).
+    /// Keep an automatic name as a display fallback, so it follows Kind.
     pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book) {
-        if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == *id) {
-            event.title = event.kind.word().to_owned();
-        }
         book.record_added(id);
         self.open_event = None;
     }
@@ -3872,11 +3868,10 @@ impl Sessions {
                         book.undo_added(&ticket);
                     }
                 }
+                FooterAct::OpenMention(id) => self.open(id),
                 FooterAct::UndoRemove => {
                     if let Some(ticket) = press.ticket {
                         book.undo_remove(ticket);
-                        self.removed_event_in_plan = false;
-                        self.plan_notice_state = None;
                     }
                 }
                 FooterAct::UndoRuling => {
@@ -4026,9 +4021,7 @@ impl Sessions {
 
     /// A planned event's `Remove` (both UIs).
     pub(super) fn remove_plan_event(&mut self, id: &str, book: &mut Book) {
-        book.remove(id);
-        self.removed_event_in_plan = true;
-        self.witness_plan_results_now(book);
+        book.remove_linked(id, self.mentioning(id).to_vec(), false);
         self.open_event = None;
     }
 
@@ -4451,7 +4444,6 @@ impl Sessions {
                 root: witness.root.clone(),
                 kind: PlanKind::DeletedRun,
             });
-            self.removed_event_in_plan = false;
             self.plan_notice_state = None;
         }
     }
@@ -4476,14 +4468,18 @@ impl Sessions {
     /// One step, one result: decided each draw from the two live results. The book's removal
     /// result hides only while the deletion result that followed that same removal action
     /// shows. A new removal, even of the same event, is another action and shows.
-    fn removal_superseded(&self, book: &Book) -> bool {
+    fn superseded_removal(&self) -> Option<u64> {
         match self.plan_mark(PlanKind::DeletedRun) {
-            Some(Held::DeletedRun {
-                replaces: Some(action),
-                ..
-            }) => book.removal_action() == Some(*action),
-            _ => false,
+            Some(Held::DeletedRun { replaces, .. }) => *replaces,
+            _ => None,
         }
+    }
+
+    #[cfg(test)]
+    fn removal_superseded(&self, book: &Book) -> bool {
+        book.removals()
+            .next()
+            .is_some_and(|gone| Some(gone.action()) == self.superseded_removal())
     }
 
     /// Put the deleted run's file back, and say whether it is back: then its result ends, and a
@@ -4576,32 +4572,51 @@ impl Sessions {
             && let Ok(Some(line)) = book.results.acts.present(frame, projection, key, inputs)
         {
             messages.kept(line);
-        } else if !self.removal_superseded(book)
-            && let Some(shown) = book.results.removal.get(&book.file())
-        {
-            let days = timeline::day_numbers(book.events());
-            let label = shown.value().label().to_owned();
-            let words = as_sentence(&removed_event_words(book, session, &days, &label, planned));
-            // M-N1.7: the Undo names the event, as Timeline's line of the same removal does.
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(Verb::Delete, label)
-                            .pressed_as(pressed(FooterAct::UndoRemove)),
-                    )
-                    .into()
-            }));
         }
-        if let Some(rest) = book.rest_undo_id().filter(|id| {
-            book.events()
-                .iter()
-                .any(|event| event.id == *id && event.is_in(session))
-        }) {
+        let replaced = self.superseded_removal();
+        let deleted = &book.results.removal;
+        let rows = self.plan_removals.get(
+            deleted.revision(),
+            (book.file().0, session, replaced),
+            || {
+                deleted
+                    .positions(&book.file().0)
+                    .filter(|(_, shown)| {
+                        shown.value().event().is_in(session)
+                            && Some(shown.value().action()) != replaced
+                    })
+                    .map(|(position, _)| position)
+                    .collect()
+            },
+        );
+        for shown in deleted.visible(frame, &rows) {
+            messages.kept(timeline::page::removal_line(
+                frame,
+                book,
+                shown,
+                session,
+                planned,
+                pressed(FooterAct::UndoRemove),
+                |id| pressed(FooterAct::OpenMention(id)),
+            ));
+        }
+        let acts = &book.results.acts;
+        let rows = self
+            .plan_rulings
+            .get(acts.revision(), (book.file().0, session), || {
+                acts.positions(&book.file().0)
+                    .filter(|(_, shown)| {
+                        shown.value().is_ruling() && shown.value().event().is_in(session)
+                    })
+                    .map(|(position, _)| position)
+                    .collect()
+            });
+        for shown in acts.visible(frame, &rows) {
             timeline::page::ruling_line(
                 frame,
                 messages,
                 book,
-                rest,
+                shown.value().id(),
                 pressed(FooterAct::UndoRuling),
             );
         }
@@ -5662,7 +5677,7 @@ mod tests {
         // removal's result shows again (review of PR 245, path 2).
         undo_last(&mut sessions);
         assert!(folder.path().join("run.json").exists());
-        assert!(book.removed_event().is_some());
+        assert!(book.removed().is_some());
         assert!(!sessions.removal_superseded(&book));
         // Undo on Timeline ends the removal, and the plan sees the edit.
         delete(&mut sessions, &book, Some(run));
@@ -7562,7 +7577,7 @@ mod tests {
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let draft = page.draft.as_ref().unwrap().clone();
         let linked = draft.body.as_str().replace("Slate ridge", "Drift ridge");
-        page.update_event_link_notes(vec![(draft, linked)], "Drift ridge".into(), &book);
+        page.update_event_link_notes(vec![(draft, linked)], "Drift ridge".into());
         assert!(
             page.link_update()
                 .and_then(kept::LinkUpdate::writes)

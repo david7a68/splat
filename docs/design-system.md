@@ -279,6 +279,7 @@ Read the part's doc comment and its callers. See
 | Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) keeps a sheet spell at a fixed width, gives its roll a separate target and marks the open spell. Use `spell_heading` in `spell_reader` above its text | Supply the resolved spell, level and optional roll. Use the reader form of `RollNumber` for separate rolls |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button | Which actions to show |
+| Suggest a completion | [`TextField::suggestion_field`](../src/gui/kit/field.rs) keeps a Use button beside the caption and puts more names in a menu | Which names fit and where an exact match opens |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
 | Filter a search in place | [`TextField::search_tool` and `search_edit`](../src/gui/kit/field.rs) keep Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds commands to an existing Filter menu. [`creature_filter::chip` and `remove_label`](../src/gui/kit/creature_filter.rs) give the button and menu the same name | Which words to insert or remove |
 | Complete a search value | [`Hosted::suggestions`](../src/gui/kit/picker.rs) keeps typing in the field while the picker handles navigation and selection | Which values to suggest and how to insert them |
@@ -394,7 +395,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)` for a move to a place or a web address; `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row). A link to an object is a `Link::object`: `to` is its `lookup::card::Destination`, where its press goes, found once by its host, and the link has its card. A middle click on a link to an object opens the object beside, in Lookup, as a page's "open beside" does; `kit::Link` does it for every page, from that one place. A link to a place or a web address has no second place to open in: a middle click on it does nothing |
 | Spell (`spell`) | `spell::parts` for a reader, `spell::compact` for a card, combat panel or character sheet, `spell::facts` for a bounded preview | Put the same labelled facts above the description. Keep named effects and scaling rules in bold for printed spells. Preserve authored Markdown. A reader places the parts in columns and keeps its links. Keep compact Markdown passive. Put cast numbers first on a preview and separate targeting and roll controls first in combat. Show level, casting time, range, duration, concentration, area and save before muted school, components and classes on a card. In combat, keep components with the casting facts and put school and classes after the rules. For an upcast spell, label the printed level just above its description. Apply creature exceptions to the cast and keep the printed spell intact. Keep the imported description and casting facts for a character’s own spell. When only the sheet attack gives its range, use it on the card and in both open sheet views. |
 | Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, list, row, window)` for Lookup results and links in a session outline; every note link and bold name the Reader's Markdown draws has one (`Markdown::destinations` for a host with its own rule) | Rest the pointer or keyboard on a link for 500 ms to see a card below or above it, clear of every line of the link and inside the pane. Show the name in `Strong` and the kind in muted `Small`. For a spell, put the action of the trigger in the header (`Read spell`, `Preview roll` or `Choose a target`). Show a creature’s CR, AC, HP and speed or an item’s kind and rarity, then the first line cut with `…`. For a spell, show level, school, casting time, range, components, duration, concentration and classes with the complete description at up to `READER_MEASURE`. Keep tables and named options readable. Open the link to use links and dice. Scroll a long spell with the wheel over the link or card, or Page Up and Page Down on the focused link. Keep the same scroll position when the pointer moves from the keyboard-focused link to its card or back. A row keeps its keyboard preview only while the list or its search field has focus. Keep arrows and Enter with the link or list. Other cards take no press. Escape, an outside press, leaving the link and its spell card, moving focus, losing the link or deactivating the window hides the card. A new card starts at the top. Refresh a visible card when its note changes. An unrelated edit keeps its scroll position. Missing or ambiguous links say so. Keep cards out of Ctrl+F and hide them while a menu is open. The window owns one card. The link and card use the same destination. A spell tile supplies its own resolved spell, including any changes to the cast, without looking up the spell by name. |
-| Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestion_field(caption, names, exact)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. Use `search_tool` for an action beside Clear and `search_edit` for a checked replacement of the search words. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
+| Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestion_field(caption, names, exact)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. Each render updates the placeholder without changing the text or Undo. Use followed by a suggested name replaces the text as one edit. Use `search_tool` for an action beside Clear and `search_edit` for a checked replacement of the search words. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap. A filled editor uses the surrounding surface. A press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code in Hack with a fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
 | Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f).previews(Previews).on_embed(f).on_destination(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | Edit [formatted words in place](#notes-and-templates). A filled note sits directly on the page and shows its frame on focus. The caller's draft (`NoteBody`) owns the Markdown, revision and typing history. Each editor follows its `NoteSnapshot` by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `NoteRead` gives the Markdown and selection at one revision. Keep a `Place` to track a position across events. Every editor takes `NoteLinks` from `gui::links::note_links` for the [link picker](#links-in-a-note). `previews` supplies read-only content for whole blocks at one revision. `on_embed` opens the note named by `From` and `on_destination` follows a link from its own file. `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment. Up and Down skip it. A press opens it whole. Draw it as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
@@ -6092,13 +6093,13 @@ A timeline event's row menu says `Delete event`, not `Remove`: it deletes the ev
 only from the plan, and keeps its Undo. Deleting a timeline event names it by its state or result, `Removed “Bridge Ambush”
 (Round 2 · Paused).`, and, when another row of that name stays in the session, says so: `The other “Bridge
 Ambush” and its result stay.` The book owns that message and its `Undo remove <event>` (the event as the message names it), on the plan and on Timeline,
-and they belong to the removed event's session. They end at an edit of that session's note, plan or Timeline
-events, and when combat begins in that session (its event reaches Timeline; opening Setup does not). Another
-session's edit, opening a note, a run's new round and a reload that leaves that session alone keep them. A
-newer removal replaces them. One step gives one result in the plan: after a removal, Delete the saved run
-replaces the removal's message there, and Timeline keeps its Undo remove until the book's removal changes.
-Undo puts the event back after the event that was before it. The book keeps one result per file and
-event for Add, a move, a change of Kind or Session, or a change to encounter checks (`Book::results.acts`).
+and they belong to the removed event. Name and link the session notes that still mention it.
+Opening a note, changing sessions, editing a different event and deleting another event leave this
+Undo available. Do not restore a duplicate event or a second copy of a linked run. Explain a refusal.
+On the plan, deleting the saved run replaces that event's removal message while the run result
+is available. Timeline still offers Undo. Restore the event after its previous neighbour.
+The book keeps one result per file and event for Add, a move, a rest ruling, a change of Kind
+or Session, or a change to encounter checks (`Book::results.acts`).
 Each view uses that result's ticket. Undo add removes the event without offering Undo remove.
 The plan and Timeline each show the newest Add that still applies. Trackers and Recordings show
 the book's result for an event they added. Each Add stays until the next act on that event or a change
@@ -6121,7 +6122,7 @@ Recording a rest in Session or Timeline leaves starting HP and sheets alone. A l
 In either form, checking `Count for starting HP` gives the rest a place in its session's starting HP calculation.
 An entry recorded as history leaves Continue fight available. `Ignore for
 starting HP` leaves its place alone. Undo restores both the ruling and the order. Keep that
-Undo until the next edit. An unassigned rest cannot affect HP. Explain this once in the form.
+Undo until the next edit of that rest. An unassigned rest cannot affect HP. Explain this once in the form.
 On Timeline, put the result in the event footer.
 When the session changes in a fresh Setup with sync off, update only automatic starting HP that
 still has its original value. Keep encounter overrides and corrections. The run owns one step,
@@ -6201,7 +6202,8 @@ up to two `LIST_MEASURE` widths for the whole list.
 In narrow windows the form replaces the list and its filters. `Events` returns to the list.
 
 `Add to` chooses a session or `No session` for manual entries until the DM leaves Timeline.
-Offer a link back to the session in play or the suggested session when the choice differs.
+When the choice differs, show `Until you leave Timeline` and `Use playing session`
+or the name of the suggested session. The link resets the destination and stays on Timeline.
 Keep Notes, combat and recording in the same session.
 With no sessions, show `No sessions yet` and `New session…`. Hide the session filter.
 Ctrl+N focuses Day and waits for the DM to choose a kind. On an empty Timeline put one
@@ -6209,10 +6211,13 @@ primary **Day 1** button and a quiet **Other events** menu under the introductio
 destination below both. With events in the list, use the Kind order and a plus sign for
 each Add button. Keep Day and Long rest visible in tight spaces. Use the remaining room for
 Travel, Short rest and then the other kinds. `More actions for adding events` holds only the
-ones that do not fit. Fight records a Timeline event without an encounter. Its hint explains
-how to plan one instead.
+ones that do not fit. Use `Record fight` on buttons and menus. Explain in both places that
+the session plan is where to plan a fight. Keep a linked fight's kind fixed. Offer
+`Add long rest after fight` to record a separate rest in the same session.
 
-Search includes campaign dates. Start the list keys at the open event in view or the first
+Match the whole day number in a date search such as `Day 1`. Show the matching passage
+for a hit in Notes at every width. Include `Unassigned` in the session filter.
+Start the list keys at the open event in view or the first
 visible row. Keep the open event visible through edits until the selection or filters change.
 After a filter change prefer the open row, then the nearest neighbour of the top row.
 Keep each filter that matches a new or linked event. Offer `Restore filters` after clearing any.
@@ -6232,7 +6237,7 @@ Start the form with Title. Enter returns to the list. Pair Kind and How long, wi
 duration examples under How long. A day has just Kind with its start time as help.
 Show the long rest ruling before Notes. An unassigned rest cannot change starting HP.
 
-Show suggestions beside the Where caption. A suggestion is one text edit across a save.
+Show the first suggestion as a Use button beside the Where caption. A suggestion is one text edit across a save.
 Stack Session and Place after below `READER_MEASURE`. Keep `Open this session` under Session. For a fight
 played in several sessions, `Started in` identifies the assignment. Add a `Continued in`
 link to each later session. Use `Dropdown` for Kind and `Picker` for the session and event
@@ -6240,9 +6245,10 @@ choices from `TimelinePage::follow_choices`. Show a refused move under Place aft
 Title, Where and How long share a field builder with the plan. The file, event id and
 field identify the input. Notes shares its typing history and linked note results with
 the plan. Show at least three lines and use the measured space left by the form for a longer note.
+On short windows put Notes after the rest ruling and before Where, Session and Place after.
 Show `Other fields in Timeline.md` after the notes that mention the event. Loading
 different words starts a new history. Keep a closed editor only while it has a result.
-A title that is empty or only says the event's kind (the plan names a new event by its kind) is no title
+Leave new plan titles empty. A title that is empty or only says the event's kind is no title
 (`Event::own_title`): the header, the row and the label say the kind once (`Day 1`, not `Day 1: Day`). The
 file and the event links keep the title exactly (`timeline::Stored`): `## Day 1: Day` stays in `Timeline.md`. Context shows visible
 out of total while filtering; the filter says Major events.
@@ -6270,7 +6276,10 @@ to it and uses warning tone when any do. Show `Saving…` during the delay and `
 When saving is blocked, show `Unsaved` for an edited event or `Saving blocked` for an unchanged one.
 Keep the short cause in the header and the full message with `Try to save again` in the footer.
 If Splat wrote the file but could not confirm the save, say `Save not confirmed`.
-Rests show default duration as a faint placeholder, with Starts and Ends below duration help.
+For Travel without a table, explain how to use `Add to roll tables` in World.
+If a roll links to an encounter or group, offer `Assign session` on an unassigned journey
+so the DM can plan it without rolling again.
+Rests show the current kind’s default duration as a faint placeholder, with Starts and Ends below duration help.
 The clock counts a number and a unit (`4 hours`, `1 day`,
 `half a day`); the help names these forms. A length it cannot count is a warning, not a muted fact: the row's
 detail and the plan row say `⚠ Not counted in the day’s time` in the warning colour, with how to write it on
@@ -6281,9 +6290,10 @@ saved on its own, after one more check of its file. If a save fails part way, no
 names every note already written and the error, and `Undo link update` puts back exactly those; the result stays
 until Undo or a new update. Undo writes only into the file the update wrote, with the same bytes and session ID.
 If Undo fails on any note, the result names the first such note, gives the reason and the next step, and keeps
-Undo for the remaining notes. The refusal and retry stay through ordinary expiry.
-Custom aliases remain. An ordinary Undo stays in the event footer until a note or event edit, a draft
-fault, or leaving Timeline. Completed link updates use the success tone.
+Undo for the remaining notes. Custom aliases remain.
+Keep the result and Undo through navigation and unrelated edits. Verify the affected notes at
+Undo. Never read files during a redraw to decide whether to show Undo. A new update or a campaign
+change ends the result. Completed link updates use the success tone.
 
 A Travel event's checks are lines of the event: `- Checks table: road` (no key while none is chosen) and
 `- Check at 24h: "16 · …"`, one for each result, its words in quotes so that the reader of the format before

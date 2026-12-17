@@ -81,8 +81,9 @@ This reference describes how Splat behaves across pages. The
   The panel stays beside the draft and keeps its width when you switch views.
   Choose **Editor** to work on two parts of the same note. Each side scrolls
   independently. Selecting a note in **All sessions** keeps the list open.
-- On Timeline, **Next entry** affects one event. **Restore filters** brings back
-  any filters cleared to show that event. Day and Record long rest stay visible
+- On Timeline, **Add to** sets the session for manual entries until you leave
+  Timeline or reset it. **Use playing session** resets the choice without leaving
+  Timeline. **Restore filters** brings back filters cleared to show the new event. Day and Record long rest stay visible
   when other actions move into **More**.
   Party tabs and Library reader actions also move into **More**.
 

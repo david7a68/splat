@@ -195,7 +195,7 @@ impl EventWords {
 pub struct Filters {
     pub kind: Filter,
     pub search: String,
-    pub session: Option<Uuid>,
+    pub session: Option<Session>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -213,6 +213,8 @@ pub struct KeptView {
     /// The book's revision the rows were brought up to.
     seen: design::memo::Revision,
     view: std::sync::Arc<ListView>,
+    /// Only rows brought into view. A word edit removes just its own passage.
+    passages: std::collections::HashMap<usize, Option<String>>,
 }
 
 /// A session label belongs to a run of consecutive rows in this filtered view.
@@ -339,18 +341,30 @@ fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 6] {
 }
 
 /// Does this event pass the filters?
-fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, day: u32) -> bool {
+fn matches(
+    filter: Filter,
+    search: &str,
+    session: Option<Session>,
+    event: &Event,
+    day: u32,
+) -> bool {
     #[cfg(any(test, feature = "test-support"))]
     EVENTS_TESTED.with(|tested| tested.set(tested.get() + 1));
     if !filter.includes(event.kind) {
         return false;
     }
-    if session.is_some() && !event.is_in(session) {
+    if session.is_some_and(|session| !session.includes(event)) {
         return false;
     }
     let search = search.trim().to_lowercase();
     if search.is_empty() {
         return true;
+    }
+    if let Some(number) = search.strip_prefix("day ")
+        && !number.is_empty()
+        && number.bytes().all(|digit| digit.is_ascii_digit())
+    {
+        return day > 0 && number.parse::<u32>() == Ok(day);
     }
     searched_texts(event, day)
         .iter()
@@ -394,7 +408,7 @@ thread_local! {
     pub static PLAN_LINE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub use super::SessionLink;
+pub use super::{SessionLink, choices::Session};
 
 /// One destination for the journey's next draw. Starting checks needs a duration
 /// first if the field is empty. A new roll always shows its own result and offers.
@@ -421,8 +435,7 @@ pub struct TimelinePage {
     held: Option<String>,
     /// Filters relaxed by the most recent Add or event link.
     previous_filters: Option<Filters>,
-    /// Reopen only the event whose deletion closed this form.
-    pub removed_open: Option<String>,
+    pub removals: design::results::FooterIndex<std::path::PathBuf>,
     pub focus_title: bool,
     /// A modal is open over the app (the app's one test, `modal_open`): Ctrl+S waits for it.
     pub modal: bool,
@@ -465,7 +478,7 @@ pub struct TimelinePage {
     pub checks: checks::State,
     /// The sessions the session pickers offer, for the listing they were made from
     /// (`Sessions::notes_revision`): `follow_choices`.
-    pub session_choices: super::choices::ChoiceList<Uuid>,
+    pub session_choices: super::choices::ChoiceList<Session>,
     pub session_choices_of: Option<u64>,
     /// The events Place after offers, for the book's revision and the sessions' listing.
     pub event_choices: super::choices::ChoiceList<String>,
@@ -527,6 +540,7 @@ pub enum ListAct {
     UndoRuling,
     UndoChoice,
     UndoRemove,
+    OpenMention(Uuid),
     UndoAdd,
     /// `Undo move` of a Place after (`Book::undo_placed`).
     UndoPlace,
@@ -620,16 +634,11 @@ pub fn ruling_line<'f, A: 'static>(
     open: &str,
     undo: A,
 ) {
-    let Some(shown) = book
-        .results
-        .ruling
-        .get(&book.file())
-        .filter(|shown| shown.value().rest().id == open && book.rest_undo_id() == Some(open))
-    else {
+    let Some(shown) = book.ruling_shown(open) else {
         return;
     };
     messages.kept(shown.outcome(frame, |ruling| {
-        let words = if ruling.rest().restores {
+        let words = if ruling.event().restores {
             crate::sentence!("This long rest counts for starting HP in its session.")
         } else {
             crate::sentence!("This long rest no longer counts for starting HP.")
@@ -642,18 +651,52 @@ pub fn ruling_line<'f, A: 'static>(
 
 /// Timeline's removal notice: the plan's words, for the removed event's own session, then how
 /// many notes still link to it.
-fn timeline_removal_words(book: &Book, label: &str, mentions: usize) -> String {
-    let session = book.removed_event().and_then(|event| event.own_session());
-    let shape = book.shape();
-    let mut words = super::removed_event_words(book, session, shape.days(), label, &[]);
+fn timeline_removal_words(
+    book: &Book,
+    removal: &super::Removal,
+    mentions: usize,
+    session: Option<Uuid>,
+    planned: &[(String, bool)],
+) -> String {
+    let mut words = super::removed_event_words(book, session, removal, planned);
     if mentions > 0 {
         words.push_str(&format!(
             " {} still {} to it.",
-            design::count(mentions, "note", "notes"),
+            design::count(mentions, "session note", "session notes"),
             if mentions == 1 { "links" } else { "link" }
         ));
     }
     words
+}
+
+/// The plan and Timeline show the same deleted event and the same affected notes.
+pub fn removal_line<'f, A: 'static>(
+    frame: &'f PaneFrame,
+    book: &Book,
+    shown: design::results::Shown<'_, super::Removal>,
+    session: Option<Uuid>,
+    planned: &[(String, bool)],
+    undo: A,
+    open: impl Fn(Uuid) -> A,
+) -> design::outcome::KeptLine<'f, A> {
+    shown.outcome(frame, |gone| {
+        let undo = UndoStep::of(Verb::Delete, gone.label()).pressed_as(undo);
+        let words = as_sentence(&timeline_removal_words(
+            book,
+            gone,
+            gone.mentions.len(),
+            session,
+            planned,
+        ));
+        if gone.mentions.is_empty() {
+            return Said::new(words).undo(undo).into();
+        }
+        let mut fault = FaultMessage::new(&FileFault::Linked(words));
+        for (id, note) in &gone.mentions {
+            fault = fault.choice(Choice::named(crate::choice!("Open {}", note), open(*id)));
+        }
+        KeptOutcome::Fault(fault, undo)
+    })
 }
 
 /// What a live party rest does to the next fight.
@@ -794,6 +837,23 @@ impl TimelinePage {
         changed
     }
 
+    /// A match in a visible row's notes, including while the edited row is held.
+    pub fn note_hit(&mut self, index: usize, notes: &str) -> Option<&str> {
+        let search = self.filters.search.trim();
+        if search.is_empty() {
+            return None;
+        }
+        self.view
+            .as_mut()?
+            .passages
+            .entry(index)
+            .or_insert_with(|| {
+                crate::sessions::folder_read::matching_passage(notes, &search.to_lowercase(), 7)
+                    .map(|(_, passage)| passage)
+            })
+            .as_deref()
+    }
+
     /// The active filters are read-only. The list and its scroll key use this same value.
     pub fn list_filters(&self) -> &Filters {
         &self.filters
@@ -844,7 +904,10 @@ impl TimelinePage {
                 if !filters.kind.includes(event.kind) {
                     filters.kind = Filter::All;
                 }
-                if filters.session.is_some() && !event.is_in(filters.session) {
+                if filters
+                    .session
+                    .is_some_and(|session| !session.includes(event))
+                {
                     filters.session = None;
                 }
                 if !matches(
@@ -953,8 +1016,11 @@ impl TimelinePage {
                 Some(edited) => {
                     if searching {
                         EventWords::follow(&mut self.event_words, book, &made.days);
-                        for edit in edited.iter().filter(|edit| held != Some(edit.at)) {
-                            ListView::follow(&mut kept.view, book, edit.at, &self.filters);
+                        for edit in edited {
+                            kept.passages.remove(&edit.at);
+                            if held != Some(edit.at) {
+                                ListView::follow(&mut kept.view, book, edit.at, &self.filters);
+                            }
                         }
                     }
                     kept.seen = book.revision();
@@ -986,6 +1052,7 @@ impl TimelinePage {
                     std::sync::Arc::make_mut(&mut view).rows.insert(row, at);
                 }
                 self.view = Some(KeptView {
+                    passages: Default::default(),
                     shape,
                     filters,
                     seen: book.revision(),
@@ -1207,7 +1274,7 @@ impl TimelinePage {
             }
             ListAct::UpdateLinks => {
                 if let Some(offer) = offer {
-                    notes.accept_event_link_offer(offer, book);
+                    notes.accept_event_link_offer(offer);
                 }
             }
             ListAct::UndoChoice => {
@@ -1220,10 +1287,13 @@ impl TimelinePage {
                     book.undo_restores(ticket);
                 }
             }
+            ListAct::OpenMention(target) => self.open_session = Some(target),
             ListAct::UndoRemove => {
                 if let Some(ticket) = press.ticket
+                    && let Some(shown) = book.results.removal.get_by(&ticket)
+                    && let reopen = shown.value().reopen
                     && let Some(id) = book.undo_remove(ticket)
-                    && self.removed_open.take().as_deref() == Some(&id)
+                    && reopen
                 {
                     self.scroll_to = book.position(&id);
                     self.select(Some(id));
@@ -1297,21 +1367,20 @@ impl TimelinePage {
             }
         }
         file_messages(frame, &mut messages, book, ListAct::File);
-        if let Some(shown) = book.results.removal.get(&book.file()) {
-            // The removal keeps its own count, so a campaign switch and back keeps the warning.
-            let mentions = shown.value().mentions();
-            let label = shown.value().label().to_owned();
-            let words = as_sentence(&timeline_removal_words(book, &label, mentions));
-            messages.kept(shown.outcome(frame, |_| {
-                // M-N1.7: the Undo names the event, as the Session plan's line of it does.
-                let undo = UndoStep::of(Verb::Delete, label).pressed_as(ListAct::UndoRemove);
-                // A finished change has the success tone; links left to it make it a warning.
-                if mentions > 0 {
-                    KeptOutcome::Fault(FaultMessage::new(&FileFault::Linked(words)), undo)
-                } else {
-                    Said::new(words).undo(undo).into()
-                }
-            }));
+        let rows = self
+            .removals
+            .positions(&book.results.removal, book.file().0);
+        for shown in book.results.removal.visible(frame, &rows) {
+            let session = shown.value().event().own_session();
+            messages.kept(removal_line(
+                frame,
+                book,
+                shown,
+                session,
+                &[],
+                ListAct::UndoRemove,
+                ListAct::OpenMention,
+            ));
         }
         // Each kept Place after (`Placed`): the book ends one at the next act on its event or a
         // change of the order. Its Undo names the event, as the plan's moves do.
@@ -1365,7 +1434,7 @@ impl TimelinePage {
                     let event = shown.value().event();
                     let to = event
                         .own_session()
-                        .and_then(|id| self.session_choices.get(&id))
+                        .and_then(|id| self.session_choices.get(&Session::Named(id)))
                         .map(|session| short_session(&session.words).to_owned());
                     let words =
                         added_message(label.as_deref().unwrap_or(""), to.as_deref(), restores);
@@ -1394,7 +1463,6 @@ impl TimelinePage {
         &mut self,
         book: &mut Book,
         notes: &mut crate::sessions::page::Sessions,
-        sessions: &[SessionLink],
         id: &str,
         action: DetailAct,
     ) {
@@ -1448,12 +1516,11 @@ impl TimelinePage {
                 Err(reason) => self.place_refused = Some((id.clone(), reason)),
             },
             DetailAct::Remove => {
-                let mentions = sessions
-                    .iter()
-                    .filter(|session| session.mentions.contains(&id))
-                    .count();
-                book.remove_linked(&id, mentions);
-                self.removed_open = self.selected.clone().filter(|open| *open == id);
+                book.remove_linked(
+                    &id,
+                    notes.mentioning(&id).to_vec(),
+                    self.selected.as_deref() == Some(&id),
+                );
                 // A row's Delete can remove another event than the open one, which stays open.
                 if self.selected.as_deref() == Some(id.as_str()) {
                     self.select(None);
@@ -1617,12 +1684,24 @@ mod tests {
         let fight = book.events_mut().iter_mut().find(|e| e.id == id).unwrap();
         fight.record_play(later, 1);
         let fight = &book.events()[0];
-        assert!(matches(Filter::All, "", first, fight, 0));
+        assert!(matches(
+            Filter::All,
+            "",
+            first.map(Session::Named),
+            fight,
+            0
+        ));
         assert!(
-            matches(Filter::All, "", later, fight, 0),
+            matches(Filter::All, "", later.map(Session::Named), fight, 0),
             "a fight that went on in the later session shows in its filter"
         );
-        assert!(!matches(Filter::All, "", Some(Uuid::new_v4()), fight, 0));
+        assert!(!matches(
+            Filter::All,
+            "",
+            Some(Session::Named(Uuid::new_v4())),
+            fight,
+            0
+        ));
         // Only the filtered predecessor matters, including when it is off screen.
         let mut page = TimelinePage::default();
         book.events_mut().extend([
@@ -1638,7 +1717,7 @@ mod tests {
             all.session_group(book.events(), 4),
             SessionGroup::LeftSession
         );
-        page.edit_filters(|filters| filters.session = first);
+        page.edit_filters(|filters| filters.session = first.map(Session::Named));
         let filtered = page.view(&book);
         assert_eq!(filtered.rows, [0, 1, 3]);
         assert_eq!(
@@ -1695,6 +1774,11 @@ mod tests {
         }
     }
 
+    fn removed_words(book: &Book, mentions: usize) -> String {
+        let gone = book.removals().next().unwrap();
+        timeline_removal_words(book, gone, mentions, gone.event().own_session(), &[])
+    }
+
     #[test]
     fn iter12_c_ft4_timeline_removal_names_the_fight_from_its_own_session() {
         let (here, elsewhere) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
@@ -1712,30 +1796,43 @@ mod tests {
             id
         };
         let paused = fight(here, "Round 2");
-        fight(here, "Held the bridge, round 1");
+        let same = fight(here, "Held the bridge, round 1");
         // A fight of the same name in another session is not "the other" one.
         let other = fight(elsewhere, "Round 3");
         book.remove(&paused);
         assert_eq!(
-            timeline_removal_words(&book, "Bridge Ambush", 0),
+            removed_words(&book, 0),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
         // The notes that still link to it stay last.
         assert_eq!(
-            timeline_removal_words(&book, "Bridge Ambush", 2),
+            removed_words(&book, 2),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
-             stay. 2 notes still link to it."
+             stay. 2 session notes still link to it."
         );
         assert_eq!(
-            timeline_removal_words(&book, "Bridge Ambush", 1),
+            removed_words(&book, 1),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
-             stay. 1 note still links to it."
+             stay. 1 session note still links to it."
+        );
+        let walked = splat_session_records::walks::rows_walked();
+        book.edit_event(&same, |event| event.title = "Ford".into());
+        assert_eq!(
+            removed_words(&book, 0),
+            "Deleted “Bridge Ambush” (Round 2 · Paused)."
+        );
+        book.edit_event(&same, |event| event.title = "Bridge Ambush".into());
+        assert!(removed_words(&book, 0).contains("and its result stay"));
+        assert_eq!(
+            splat_session_records::walks::rows_walked(),
+            walked,
+            "the receipt follows title edits without rescanning the session"
         );
         // The session comes from the removed event: the one in the other session stands alone.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.remove(&other);
         assert_eq!(
-            timeline_removal_words(&book, "Bridge Ambush", 0),
+            removed_words(&book, 0),
             "Deleted “Bridge Ambush” (Round 3 · Paused)."
         );
     }
@@ -1760,8 +1857,8 @@ mod tests {
         fight("Held the bridge, round 1");
         book.remove(&paused);
         assert_eq!(
-            timeline_removal_words(&book, "Bridge Ambush", 1),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 note still links to it."
+            removed_words(&book, 1),
+            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 session note still links to it."
         );
     }
 
@@ -2097,6 +2194,7 @@ mod tests {
         let travel = book.add(Kind::Travel, session);
         book.edit_event(&travel, |event| event.duration = "2 days".into());
         let rest = book.add(Kind::LongRest, session);
+        let session = session.map(Session::Named);
         let rests = Filters {
             kind: Filter::Rests,
             search: "Day 3".into(),
@@ -2262,17 +2360,35 @@ mod tests {
         book.save();
         let mut page = TimelinePage::default();
         let mut notes = crate::sessions::page::Sessions::default();
-        book.remove_linked(&id, 1);
+        let destinations = [Uuid::new_v4(), Uuid::new_v4()];
+        book.remove_linked(
+            &id,
+            vec![
+                (destinations[0], "Session 1".into()),
+                (destinations[1], "Session 2".into()),
+            ],
+            false,
+        );
         let warned =
             |page: &mut TimelinePage, book: &Book, notes: &mut crate::sessions::page::Sessions| {
                 footer(page, book, notes, None)
                     .iter()
-                    .any(|line| line.words.contains("1 note still links to it"))
+                    .any(|line| line.words.contains("2 session notes still link to it"))
             };
         assert!(
             warned(&mut page, &book, &mut notes),
             "A's removal says a note links to it"
         );
+        let lines = footer(&mut page, &book, &mut notes, None);
+        let line = lines
+            .iter()
+            .find(|line| line.words.contains("Toll gate"))
+            .unwrap();
+        for (at, target) in destinations.into_iter().enumerate() {
+            assert_eq!(line.choices[at].words, format!("Open Session {}", at + 1));
+            page.footer_act(line.press_choice(at).unwrap(), &mut book, &mut notes, None);
+            assert_eq!(page.open_session.take(), Some(target));
+        }
         // Campaign B: its own Timeline, and a day added there.
         book.open(Some(b.path()));
         book.add(Kind::Day, None);

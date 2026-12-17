@@ -22,7 +22,7 @@ use crate::gui::theme::{
     colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct};
+use crate::timeline::page::{ADD_KINDS, FILTERS, ListAct, Session};
 use crate::timeline::{Kind, kind_icon};
 use crate::{Page, timeline};
 use gpui::{
@@ -339,7 +339,10 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         if page
             .list_filters()
             .session
-            .is_some_and(|id| app.sessions.gv_note_of(id).is_none())
+            .is_some_and(|session| match session {
+                Session::Named(id) => app.sessions.gv_note_of(id).is_none(),
+                Session::Unassigned => app.sessions.gv_notes().is_empty(),
+            })
         {
             page.edit_filters(|filters| filters.session = None);
         }
@@ -474,9 +477,6 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         page = page.child(filters(root, page_width, window, cx));
     }
     page = page.child(kit::gap(XS));
-    root.app
-        .sessions
-        .expire_event_link_undo(true, &root.app.timeline);
     if narrow && let Some(id) = open.as_deref() {
         let back = kit::Button::quiet("timeline-back", "Events")
             .name("All events")
@@ -643,6 +643,7 @@ fn footers(
             let app = &mut root.app;
             let offer = open
                 .as_deref()
+                .filter(|_| press.id == ListAct::UpdateLinks)
                 .and_then(|id| app.sessions.event_link_offer(&app.timeline, id));
             app.timeline_page
                 .footer_act(press, &mut app.timeline, &mut app.sessions, offer);
@@ -860,6 +861,9 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
 }
 
 const ADD_TO: &str = "Add to";
+const UNTIL_LEAVING: &str = "Until you leave Timeline";
+const RECORD_FIGHT: &str = "Record fight";
+const FIGHT_HELP: &str = "Saves an event. Plan fights in Session.";
 const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
 
 /// Where the next manual entry goes. This belongs to Add even when the detail replaces the list.
@@ -886,16 +890,17 @@ fn destination(
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
         "Session for new events",
-        pickers::sessions(),
+        pickers::sessions().excluding(Session::Unassigned),
         cx,
     )
     .search_name("Find a session")
     .clear("No session")
     .width(DESTINATION_WIDTH);
     new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
-        Some((id, words)) => {
-            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
-        }
+        Some((id, words)) => new_events.chosen(
+            timeline::page::short_session(&words).to_owned(),
+            Some(Session::Named(id)),
+        ),
         None => new_events.chosen("No session", None),
     };
     kit::h_flex()
@@ -908,7 +913,7 @@ fn destination(
         .child(kit::secondary_text(ADD_TO))
         .child(new_events.on_pick(|root, pick, _, cx| {
             let chosen = match pick {
-                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Row(session) => session.id(),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
             root.app.sessions.send_next_event_to(chosen);
@@ -917,9 +922,15 @@ fn destination(
         }))
         .when_some(back, |row, name| {
             row.child(
-                kit::link("timeline-return-to-play", name).on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.follow_play_for_events()
-                })),
+                kit::v_flex()
+                    .items_start()
+                    .child(kit::secondary_text(UNTIL_LEAVING))
+                    .child(
+                        kit::link("timeline-return-to-play", name)
+                            .on_click(kit::clicked(cx, |root| {
+                                root.app.sessions.follow_play_for_events()
+                            })),
+                    ),
             )
         })
         .into_any_element()
@@ -943,23 +954,36 @@ fn add_controls(
         .then_some("The timeline file must be repaired first.");
     let playing = root.app.sessions.gv_list_playing();
     let back = (root.app.sessions.timeline_destination() != playing).then(|| {
+        if playing.is_some() && playing == root.app.sessions.gv_explicit_play() {
+            return "Use playing session".into();
+        }
         let name = playing.and_then(|id| pickers::session_words(root, id));
         let name = name
             .as_deref()
             .map(timeline::page::short_session)
             .unwrap_or("No session");
-        format!("Back to {name}")
+        format!("Use {name}")
     });
     let id = |kind: Kind| ElementId::Name(format!("timeline-add-{}", kind.word()).into());
     let day = kit::focus::own_handle(&id(Kind::Day), window, cx);
     if focus_add {
         window.focus(&day, cx);
     }
+    let label = |kind: Kind| {
+        if kind == Kind::Encounter {
+            RECORD_FIGHT
+        } else {
+            kind.word()
+        }
+    };
     let menu = |mut menu: kit::MenuButton, kinds: Vec<Kind>| {
         for kind in kinds {
+            let mut item = kit::MenuItem::new(label(kind));
+            if kind == Kind::Encounter {
+                item = item.detail(FIGHT_HELP);
+            }
             menu = menu.item(
-                kit::MenuItem::new(kind.word())
-                    .icon(kind_icon(kind))
+                item.icon(kind_icon(kind))
                     .blocked(blocked)
                     .on_click(kit::clicked(cx, move |root| add_kind(root, kind))),
             );
@@ -997,19 +1021,17 @@ fn add_controls(
     // On the list, Day and Long rest stay on the line. Use any remaining
     // room before sharing `More actions for adding events`.
     let buttons = ADD_KINDS.map(|kind| {
-        let button = kit::Button::quiet(id(kind), kind.word())
+        let button = kit::Button::quiet(id(kind), label(kind))
             .icon(icons::ADD)
             .when(kind == Kind::Day, |button| button.track(&day))
-            .name(if let Some(rest) = crate::rests::Rest::of_kind(kind) {
+            .name(if kind == Kind::Encounter {
+                RECORD_FIGHT.to_owned()
+            } else if let Some(rest) = crate::rests::Rest::of_kind(kind) {
                 rest.record_label().to_owned()
             } else {
                 format!("Add {}", kind.word())
             })
-            .when(kind == Kind::Encounter, |button| {
-                button.hint(
-                    "Adds a fight to the timeline. To plan an encounter, use a session’s plan.",
-                )
-            })
+            .when(kind == Kind::Encounter, |button| button.hint(FIGHT_HELP))
             .density(Density::Read)
             .blocked(blocked);
         (kind, button)
@@ -1027,7 +1049,11 @@ fn add_controls(
         .fold(px(0.0), |sum, (_, button)| sum + button.width(window))
         + XS * (ADD_KINDS.len() - 1) as f32;
     let return_width = back.as_ref().map_or(px(0.), |name| {
-        S + kit::measure::width(window, Type::Body, name)
+        S + kit::measure::width(window, Type::Body, name).max(kit::measure::width(
+            window,
+            Type::Small,
+            UNTIL_LEAVING,
+        ))
     });
     let room = page_width - destination_width - return_width - M;
     let fits = buttons_width <= room;
@@ -1073,7 +1099,7 @@ fn add_controls(
             .collect();
         let hint = rest
             .iter()
-            .map(|&kind| kind.word())
+            .map(|&kind| label(kind))
             .collect::<Vec<_>>()
             .join(", ");
         strip = strip.child(menu(
@@ -1139,8 +1165,8 @@ fn filters(
     .width(SESSION_WIDTH);
     session = match page.list_filters().session {
         None => session.chosen("All sessions", None),
-        Some(id) => match pickers::session_words(root, id) {
-            Some(words) => session.chosen(words, Some(id)),
+        Some(key) => match page.session_choices.get(&key) {
+            Some(row) => session.chosen(row.words, Some(key)),
             None => session.chosen("All sessions", None),
         },
     };

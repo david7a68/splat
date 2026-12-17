@@ -337,7 +337,7 @@ in place too.
 
 - Open an event in the plan to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new plan event starts closed
-  and uses its kind as its title. A new Timeline event opens with **Title** focused.
+  and shows its current kind until you give it a title. A new Timeline event opens with **Title** focused.
 - In **Where**, type a place or select a suggestion. Press **Ctrl+Z** to undo
   the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
 - After you change **Kind** or **Session**, use **Undo change to Kind** or
@@ -347,29 +347,39 @@ in place too.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Press **Escape** or choose **Close details** to return to the list. Search for a
-  date such as `Day 3`. Use the arrow keys and Enter to open a result.
+  date such as `Day 3` to see only that day. A match in Notes shows the matching
+  line. Choose **Unassigned** to find events without a session. Use the arrow
+  keys and Enter to open a result.
 - Use **Alt+Up** or **Alt+Down** on an event to move it one place. Use
   **Place after** to move it farther. You can undo a move from the plan or
   Timeline while the event and the order are unchanged. A Day shows only its start time.
 - For **Travel**, choose a table under **Encounter checks**. Two tables with
   the same heading show their source file. The plan and Timeline share **Undo** for the last change
   to encounter checks. This includes picking a table and choosing **No checks**.
-- Use **Next entry** to choose a session for the next Timeline entry. After you
-  add it, the picker returns to the session in play or the suggested session.
-  This choice leaves play alone. If your filters hid the new event, choose
+  If you have no tables, open a table in World and choose **Add to roll tables**.
+  If a roll links to an encounter or group, use **Assign session** to choose a
+  session for the journey. Then you can plan the encounter without rolling again.
+- Use **Add to** to file manual entries in another session or choose **No session**.
+  This choice lasts until you leave Timeline or reset it with **Use playing session**
+  or the suggested session link. Play stays in the same session. If your filters hid the new event, choose
   **Restore filters** to return to the previous list. Combat adds its own event when it begins.
   If you edit that event, undoing **Begin combat** clears its result and keeps
   your edits and links. **Redo** puts the result back on the same event.
+- Use **Record fight** for a manual record. To plan a fight, use the session plan.
+  A fight linked to combat keeps its kind. Choose **Add long rest after fight**
+  to record a separate rest. You can then choose **Count for starting HP**.
 - If you start a session during a fight, choose **Move it here** to move that
   fight's Timeline event. **Started in** identifies the first session and
   **Continued in** links to later sessions. **Undo move** restores the previous sessions.
   You can still use it after editing another event’s location.
 - Use **Copy link** in the event menu, or press **Ctrl+C** on its row. Only Splat
   can follow a Day link. Paste a reference such as
-  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the notes
+  `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the session notes
   that link to the event. After a rename, **Update N links** updates
-  aliases that still use the old title. The event offers one Undo
-  until the next note or event edit, or until you leave Timeline.
+  aliases that still use the old title. You can follow a link, return and
+  choose **Undo link update**. Splat checks the notes before restoring them.
+- **Delete event** lists the session notes that still link to the event. You can
+  open each one. **Undo remove** restores that event, even after another deletion.
 
 ## Resolve a changed or missing file
 

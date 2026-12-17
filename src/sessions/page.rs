@@ -1017,8 +1017,8 @@ thread_local! {
     /// Tests: runs right before Undo reads a note it wrote, to replace it under the read.
     static BEFORE_UNDO_READ: std::cell::RefCell<Option<LinkWriteHook>> =
         std::cell::RefCell::new(None);
-    /// Tests: how many notes `note_bodies` read.
-    static NOTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many session drafts were opened or reopened from disk.
+    pub(super) static NOTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// A rename's offer to update the links in the notes: what it says, its action, and what it
 /// would write.
@@ -1062,11 +1062,6 @@ struct Mentioned {
 struct TimelineLinks {
     draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
     events: std::collections::HashMap<String, Mentioned>,
-}
-
-struct LinkUndoState {
-    notes: Vec<(PathBuf, String)>,
-    events: Vec<timeline::Event>,
 }
 
 /// Words typed elsewhere (the run's Amount) that wait for one draft: made only while that draft
@@ -1225,12 +1220,8 @@ pub struct Sessions {
     /// A journey's encounter checks in the plan.
     travel: plan::Travel,
     plan_notice_state: Option<plan::PlanWitness>,
-    removed_event_in_plan: bool,
-    /// What the removal's owner note looked like; a later edit of it ends the removal.
-    removal_note: Option<RemovalNote>,
-    /// How often the owner's note was looked for, which only a change may cause.
-    #[cfg(any(test, feature = "test-support"))]
-    removal_scans: usize,
+    plan_removals: design::results::FooterIndex<(PathBuf, Option<Uuid>, Option<u64>)>,
+    plan_rulings: design::results::FooterIndex<(PathBuf, Option<Uuid>)>,
     /// The plan's view and results last for one selection. Drafts follow their session.
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
@@ -2269,72 +2260,6 @@ impl Sessions {
         }
     }
 
-    /// A removed event's result and Undo belong to the event's session. An edit of that
-    /// session's note ends them, from any page; another note's edit does not. Book edits and
-    /// combat that begins in that session end them in the book itself. This runs every frame,
-    /// so it looks at the notes and the words only when the removal or the draft changed.
-    fn end_removal_on_note_edit(&mut self, book: &mut Book) {
-        let Some(removed) = book.removed_event() else {
-            self.removal_note = None;
-            return;
-        };
-        let revision = self.draft.as_ref().map(Draft::revision);
-        let same_removal = self
-            .removal_note
-            .as_ref()
-            .is_some_and(|seen| seen.id == removed.id);
-        if same_removal
-            && self
-                .removal_note
-                .as_ref()
-                .is_some_and(|seen| seen.revision == revision)
-        {
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.removal_scans += 1;
-        }
-        let owner = removed.own_session();
-        let id = removed.id.clone();
-        // The owner's words, while its note is the one open.
-        let words = self.draft.as_ref().filter(|draft| {
-            owner.is_some()
-                && self
-                    .notes
-                    .iter()
-                    .any(|note| note.path == draft.path && Some(note.id) == owner)
-        });
-        match self.removal_note.as_mut().filter(|_| same_removal) {
-            Some(seen) => {
-                match (&seen.words, words) {
-                    (Some(before), Some(draft))
-                        if !draft.body.same_as(before.revision(), before, &seen.same) =>
-                    {
-                        book.forget_removed();
-                        self.removal_note = None;
-                        return;
-                    }
-                    (None, Some(draft)) => {
-                        seen.words =
-                            Some(design::memo::Revised::new(draft.body.as_str().to_owned()));
-                    }
-                    _ => {}
-                }
-                seen.revision = revision;
-            }
-            None => {
-                self.removal_note = Some(RemovalNote {
-                    id,
-                    revision,
-                    words: words
-                        .map(|draft| design::memo::Revised::new(draft.body.as_str().to_owned())),
-                    same: design::text_draft::KeptCompare::default(),
-                });
-            }
-        }
-    }
-
     /// Follow the active campaign, watch the recorder and the job, and save what is due.
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
@@ -2343,7 +2268,6 @@ impl Sessions {
         self.link_book(book);
         book.open(self.folder.as_deref());
         self.follow_fight(book);
-        self.end_removal_on_note_edit(book);
         self.end_dropped();
         if let Some(live) = &mut self.live {
             live.recorder.poll();
@@ -2768,7 +2692,6 @@ impl Sessions {
         // had (review A item 3): the switch ends them all, not only the open folder's.
         self.notices = design::Results::new();
         self.plan_notice_state = None;
-        self.removed_event_in_plan = false;
         self.link_updates = design::Results::new();
         self.note_changes.clear();
         self.scenes = plan::Scenes::default();
@@ -3739,8 +3662,8 @@ impl Sessions {
     }
 
     /// The DM took the link offer: write the notes, and keep what Undo needs.
-    pub fn accept_event_link_offer(&mut self, offer: LinkOffer, book: &Book) {
-        self.update_event_link_notes(offer.changes, offer.title, book);
+    pub fn accept_event_link_offer(&mut self, offer: LinkOffer) {
+        self.update_event_link_notes(offer.changes, offer.title);
     }
 
     /// The page's last link update, while it stands.
@@ -3786,12 +3709,12 @@ impl Sessions {
             })
             .ok();
         let refused = left.map(|(refused, writes)| {
-            // The notes it left keep their Undo, through the usual expiry, for a retry.
+            // The notes it left keep their Undo for a retry.
             updates
                 .revise_by(ticket, |update| {
                     update.state = kept::LinkState::Written {
                         writes,
-                        retry: kept::Retry::UndoRefused,
+                        partial: None,
                     };
                 })
                 .ok();
@@ -3821,67 +3744,17 @@ impl Sessions {
         self.link_update().and_then(kept::LinkUpdate::problem)
     }
 
-    fn note_bodies(&self) -> Vec<(PathBuf, String)> {
-        self.notes
-            .iter()
-            .filter_map(|note| {
-                #[cfg(any(test, feature = "test-support"))]
-                NOTE_READS.with(|reads| reads.set(reads.get() + 1));
-                let body = self
-                    .draft
-                    .as_ref()
-                    .filter(|draft| draft.path == note.path)
-                    .map(|draft| draft.body.as_str().to_owned())
-                    .or_else(|| {
-                        fs::read_to_string(&note.path)
-                            .ok()
-                            .map(|text| body_of(&text).to_owned())
-                    })?;
-                let disk = fs::read_to_string(&note.path).unwrap_or_default();
-                Some((note.path.clone(), format!("{body}\0{disk}")))
-            })
-            .collect()
-    }
-
-    pub fn expire_event_link_undo(&mut self, on_timeline: bool, book: &Book) {
-        let Some(update) = self.link_update() else {
-            return;
-        };
-        // A partial update or refused Undo keeps its result while notes still need Undo.
-        // Check those notes when the DM presses Undo.
-        if !update.expires() {
-            return;
-        }
-        let ends = !on_timeline || self.draft.as_ref().is_some_and(Draft::needs_attention);
-        let changed = !ends
-            && (update.witness.events != book.events()
-                || update.witness.notes != self.note_bodies());
-        if ends || changed {
-            self.link_updates.owner_changed(&self.page());
-        }
-    }
-
     /// Write the links of `changes`, which now say `title`, and keep the update's result, with
     /// its Undo, or why it changed no link. A new update ends the last one's result: its
     /// warning, its Undo and its hold.
-    fn update_event_link_notes(
-        &mut self,
-        changes: Vec<(Draft, String)>,
-        title: String,
-        book: &Book,
-    ) {
+    fn update_event_link_notes(&mut self, changes: Vec<(Draft, String)>, title: String) {
         self.link_updates.owner_changed(&self.page());
         let Some(state) = self.write_event_links(changes) else {
             return;
         };
-        let witness = LinkUndoState {
-            notes: self.note_bodies(),
-            events: book.events().to_vec(),
-        };
         self.link_updates.record(kept::LinkUpdate {
             page: self.page(),
             title,
-            witness,
             state,
         });
     }
@@ -3961,8 +3834,8 @@ impl Sessions {
             });
         }
         self.last_time = None;
-        let retry = match failed {
-            None => kept::Retry::No,
+        let partial = match failed {
+            None => None,
             Some(failed) if written.is_empty() => {
                 return Some(kept::LinkState::Blocked(format!(
                     "No links changed. {failed}"
@@ -3981,7 +3854,7 @@ impl Sessions {
                             .into_owned()
                     })
                     .collect();
-                kept::Retry::Partial(format!(
+                Some(format!(
                     "Links changed only in {}. {failed} Undo link update puts {} back.",
                     names.join(", "),
                     if names.len() == 1 { "it" } else { "them" }
@@ -3990,7 +3863,7 @@ impl Sessions {
         };
         self.read_files_again(written.iter().map(|write| write.before.path.as_path()));
         let writes = kept::LinkWrites::new(written)?;
-        Some(kept::LinkState::Written { writes, retry })
+        Some(kept::LinkState::Written { writes, partial })
     }
 
     /// Put back what a link update wrote, note by note. A note it cannot put back keeps the new
@@ -7308,17 +7181,6 @@ impl Sessions {
     }
 }
 
-/// The removal's owner note as it was first seen open, and the draft revision last looked at.
-struct RemovalNote {
-    /// The removed event.
-    id: String,
-    revision: Option<u64>,
-    /// The note's words when the result began, with their revision (layout PR 9b-C), and the
-    /// kept answer of the draft's compare with them: a quiet frame compares two revisions.
-    words: Option<design::memo::Revised<String>>,
-    same: design::text_draft::KeptCompare,
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -7499,14 +7361,18 @@ mod tests {
             fight("b", "Held the bridge, round 1"),
         ];
         book.remove("a");
-        let days = timeline::day_numbers(book.events());
         assert_eq!(
-            removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
         // A same-name fight in another session is not in this plan.
         assert_eq!(
-            removed_event_words(&book, Some(Uuid::new_v4()), &days, "Bridge Ambush", &[]),
+            removed_event_words(
+                &book,
+                Some(Uuid::new_v4()),
+                book.removals().next().unwrap(),
+                &[]
+            ),
             "Deleted “Bridge Ambush” (Round 2 · Paused)."
         );
         // A removal from another session (made on the Timeline page) is not "the other" fight of
@@ -7514,7 +7380,7 @@ mod tests {
         let other = Some(Uuid::new_v4());
         book.events_mut()[0].set_own_session(other);
         assert_eq!(
-            removed_event_words(&book, other, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, other, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused).",
             "iter10-lead-other-session"
         );
@@ -7524,7 +7390,7 @@ mod tests {
         book.events_mut()[1].result.clear();
         book.remove("a");
         assert_eq!(
-            removed_event_words(&book, session, &days, "Bridge Ambush", &[]),
+            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” stays."
         );
         // A planned fight of the same name counts too, with its ended run as its result.
@@ -7533,8 +7399,7 @@ mod tests {
             removed_event_words(
                 &book,
                 session,
-                &days,
-                "Bridge Ambush",
+                book.removals().next().unwrap(),
                 &[
                     ("Bridge Ambush".to_owned(), true),
                     ("Shrine".to_owned(), true)
@@ -7542,9 +7407,7 @@ mod tests {
             ),
             "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
         );
-        // iter-23-S FK2: the removal's result and Undo belong to the removed event's session.
-        // With B's note open, A's event goes from Timeline: an edit to B keeps A's Undo, and
-        // Undo brings back A's event and its words together. An edit to A's note ends it.
+        // Neither session note owns the deleted event.
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let note = |id: Uuid, name: &str| {
@@ -7575,27 +7438,11 @@ mod tests {
             ..Default::default()
         };
         book.remove("a");
-        let days = timeline::day_numbers(book.events());
-        let words = removed_event_words(&book, Some(a), &days, "Bridge Ambush", &[]);
+        let words = removed_event_words(&book, Some(a), book.removals().next().unwrap(), &[]);
         assert_eq!(words, "Deleted “Bridge Ambush” (Round 2 · Paused).");
-        sessions.end_removal_on_note_edit(&mut book);
-        // Unchanged polls do not look at the notes or the words again.
-        let scans = sessions.removal_scans;
-        for _ in 0..3 {
-            sessions.end_removal_on_note_edit(&mut book);
-        }
-        assert_eq!(sessions.removal_scans, scans, "unchanged polls do no work");
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("B’s words.\n"));
         draft.edited();
-        sessions.end_removal_on_note_edit(&mut book);
-        assert_eq!(
-            sessions.removal_scans,
-            scans + 1,
-            "an edit is looked at once"
-        );
-        sessions.end_removal_on_note_edit(&mut book);
-        assert_eq!(sessions.removal_scans, scans + 1);
         assert_eq!(
             book.removed(),
             Some("Bridge Ambush"),
@@ -7610,9 +7457,7 @@ mod tests {
         assert_eq!(book.events()[0].own_session(), Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
         book.remove("a");
-        sessions.end_removal_on_note_edit(&mut book);
         sessions.draft = Some(Draft::open(&note_a.path, note_a.id).unwrap());
-        sessions.end_removal_on_note_edit(&mut book);
         assert_eq!(
             book.removed(),
             Some("Bridge Ambush"),
@@ -7621,11 +7466,11 @@ mod tests {
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("[[Bridge Ambush]]\n"));
         draft.edited();
-        sessions.end_removal_on_note_edit(&mut book);
-        assert!(book.removed().is_none(), "an edit to A ends it");
+
         assert!(
             crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .is_none()
+                .is_some(),
+            "editing the session note keeps the event’s Undo"
         );
     }
 
@@ -8485,7 +8330,7 @@ mod tests {
     }
 
     #[test]
-    fn link_update_undo_expires_on_navigation_note_edits_and_event_edits() {
+    fn link_update_checks_only_the_written_note_on_undo() {
         let dir = tempfile::tempdir().unwrap();
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
@@ -8503,36 +8348,42 @@ mod tests {
         let original = fs::read(&note.path).unwrap();
         book.events_mut()[0].title = "Rest at the mill".into();
         book.touch();
-        let mut sessions = Sessions {
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            ..Default::default()
-        };
         // A link update holds no Undo without a note it wrote (`kept::LinkWrites`).
         assert!(kept::LinkWrites::new(Vec::new()).is_none());
-        for edit in 0..3 {
-            fs::write(&note.path, &original).unwrap();
-            let draft = Draft::open(&note.path, note.id).unwrap();
-            let updated = updated_event_links(&draft.body, &book).0;
-            sessions.update_event_link_notes(
-                vec![(draft, updated)],
-                "Rest at the mill".into(),
-                &book,
-            );
-            sessions.expire_event_link_undo(true, &book);
-            assert_eq!(sessions.link_writes(), Some(1));
-            match edit {
-                0 => sessions.expire_event_link_undo(false, &book),
-                1 => {
-                    fs::write(&note.path, "Changed outside Splat.").unwrap();
-                    sessions.expire_event_link_undo(true, &book);
-                }
-                _ => {
-                    book.add(Kind::Day, None);
-                    sessions.expire_event_link_undo(true, &book);
-                }
-            }
-            assert!(sessions.link_update().is_none(), "edit {edit}");
+        let mut sessions = Sessions {
+            notes: crate::design::memo::Revised::new(
+                std::iter::once(note.clone())
+                    .chain((2..=1500).map(|number| Note {
+                        id: Uuid::new_v4(),
+                        path: dir.path().join(format!("{number}.md")),
+                        number,
+                        ..note.clone()
+                    }))
+                    .collect(),
+            ),
+            ..Default::default()
+        };
+        let draft = Draft::open(&note.path, note.id).unwrap();
+        let updated = updated_event_links(&draft.body, &book).0;
+        sessions.update_event_link_notes(vec![(draft, updated)], "Rest at the mill".into());
+        book.add(Kind::Day, None);
+        super::NOTE_READS.set(0);
+        for _ in 0..5 {
+            let frame = design::outcome::PaneFrame::new();
+            let _line = sessions.event_link_line(&frame, ());
+            let _problem = sessions.event_link_problem();
+            let _offer = sessions.shown_link_offer(&book, &id);
         }
+        let draws = super::NOTE_READS.get();
+        sessions.undo_links();
+        assert_eq!(
+            (
+                draws,
+                super::NOTE_READS.get(),
+                fs::read(&note.path).unwrap()
+            ),
+            (0, 1, original)
+        );
     }
 
     #[test]
@@ -8584,7 +8435,7 @@ mod tests {
             .collect();
         let title = || "Rest at the mill".to_owned();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         assert_eq!(sessions.link_writes(), Some(2));
         for note in &notes {
             let saved = fs::read_to_string(&note.path).unwrap();
@@ -8603,7 +8454,7 @@ mod tests {
             fs::read_to_string(&notes[0].path).unwrap()
         );
         fs::write(&notes[0].path, &outside).unwrap();
-        sessions.update_event_link_notes(vec![(draft, updated)], title(), &book);
+        sessions.update_event_link_notes(vec![(draft, updated)], title());
         assert_eq!(fs::read_to_string(&notes[0].path).unwrap(), outside);
         assert_eq!(sessions.link_writes(), None);
         // Review of PR 255, item 4: a blocked second target stops the whole update. First the
@@ -8624,7 +8475,7 @@ mod tests {
         // The first write was published even if its folder could not be
         // confirmed. Keep the warning and the exact Undo for every publication.
         splat_campaign::file_batch::fail_folder_sync(true);
-        sessions.update_event_link_notes(prepare(), title(), &book);
+        sessions.update_event_link_notes(prepare(), title());
         splat_campaign::file_batch::fail_folder_sync(false);
         let receipt = (
             sessions.link_writes(),
@@ -8645,7 +8496,7 @@ mod tests {
         let mut changes = prepare();
         changes[1].0.conflict_with_followed();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         for (note, before) in notes.iter().zip(&original) {
             assert_eq!(fs::read(&note.path).unwrap(), *before);
         }
@@ -8662,7 +8513,7 @@ mod tests {
         );
         fs::write(&notes[1].path, &outside).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(changes, title(), &book);
+        sessions.update_event_link_notes(changes, title());
         assert_eq!(fs::read(&notes[0].path).unwrap(), original[0]);
         assert_eq!(fs::read_to_string(&notes[1].path).unwrap(), outside);
         assert!(blocked(&sessions));
@@ -8707,12 +8558,12 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         assert_eq!(fs::read_to_string(&note_b).unwrap(), b_outside);
         let a_written = fs::read_to_string(&note_a).unwrap();
         assert!(a_written.contains("|Rest at the mill]]"));
-        sessions.expire_event_link_undo(false, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         let problem = sessions.event_link_problem().unwrap_or_default().to_owned();
         let a_name = note_a.file_name().unwrap().to_string_lossy().into_owned();
@@ -8722,8 +8573,8 @@ mod tests {
         sessions.notes = crate::design::memo::Revised::new(crate::sessions::list_notes(dir.path()));
         assert!(!sessions.notes.is_empty());
         super::NOTE_READS.with(|reads| reads.set(0));
-        sessions.expire_event_link_undo(false, &book);
-        sessions.expire_event_link_undo(false, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(super::NOTE_READS.get(), 0);
         // (b) A is replaced by a note with another session id and the same words. Undo refuses
         // it, names it, and leaves it byte for byte.
@@ -8766,7 +8617,7 @@ mod tests {
             }));
         });
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         super::AFTER_LINK_WRITE.with(|hook| *hook.borrow_mut() = None);
         let left = temporary_files();
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
@@ -8781,7 +8632,7 @@ mod tests {
         // Re-check 3: the retry writes B. The old "only A" warning ends, and Undo now puts back
         // only B; A keeps its links.
         let a_linked = fs::read(&note_a).unwrap();
-        sessions.update_event_link_notes(vec![open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_b)], title());
         assert!(
             sessions.event_link_problem().is_none(),
             "{:?}",
@@ -8792,7 +8643,7 @@ mod tests {
                 .unwrap()
                 .contains("|Rest at the mill]]")
         );
-        sessions.expire_event_link_undo(true, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(1));
         assert_eq!(sessions.undo_links(), None);
         assert_eq!(fs::read(&note_b).unwrap(), original[1]);
@@ -8817,8 +8668,8 @@ mod tests {
             ..Default::default()
         };
         let offer = sessions.event_link_offer(&book, &id).expect("link offer");
-        sessions.accept_event_link_offer(offer, &book);
-        sessions.expire_event_link_undo(true, &book);
+        sessions.accept_event_link_offer(offer);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         assert_eq!(sessions.link_writes(), Some(2));
         let owner = sessions.page();
         let result = sessions.link_updates.get(&owner).unwrap();
@@ -8833,7 +8684,7 @@ mod tests {
             .link_updates
             .get(&owner)
             .and_then(|shown| shown.refusal().cloned());
-        sessions.expire_event_link_undo(true, &book);
+        let _ = sessions.event_link_line(&design::outcome::PaneFrame::new(), ());
         fs::set_permissions(&folder_b, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(left, Vec::<String>::new());
         assert_eq!(fs::read(&note_a).unwrap(), original[0], "A is put back");
@@ -8886,7 +8737,7 @@ mod tests {
         let offer = sessions
             .event_link_offer(&book, &id)
             .expect("new link offer");
-        sessions.accept_event_link_offer(offer, &book);
+        sessions.accept_event_link_offer(offer);
         sessions.undo_event_link_update(stale_ticket);
         assert_eq!(
             fs::read(&note_b).unwrap(),
@@ -8907,7 +8758,7 @@ mod tests {
         fs::write(&note_a, &original[0]).unwrap();
         fs::write(&note_b, &original[1]).unwrap();
         let mut sessions = Sessions::default();
-        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title(), &book);
+        sessions.update_event_link_notes(vec![open(&note_a), open(&note_b)], title());
         assert_eq!(sessions.link_writes(), Some(2));
         sessions.draft = Some(Draft::open(&note_b, notes[1].id).unwrap());
         let b_outside = format!("{}Written outside.\n", fs::read_to_string(&note_b).unwrap());

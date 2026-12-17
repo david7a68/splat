@@ -3,10 +3,11 @@
 //! for each change of what it lists (`TimelinePage::follow_choices`): a search reads its name
 //! index, and a picker asks for the rows in view only.
 use crate::gui::{SplatRoot, kit};
+use crate::timeline::page::Session;
 use uuid::Uuid;
 
 /// The campaign’s sessions. Duplicate titles show the path from the session folder.
-pub(super) fn sessions() -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
+pub(super) fn sessions() -> kit::picker::Indexed<SplatRoot, Session, u64> {
     kit::picker::Indexed::new(|root: &SplatRoot| {
         let page = &root.app.timeline_page;
         Some((page.session_choices_of?, &page.session_choices))
@@ -16,7 +17,7 @@ pub(super) fn sessions() -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
 /// The words of session `id` in the list, if it is there.
 pub(super) fn session_words(root: &SplatRoot, id: Uuid) -> Option<String> {
     let list = &root.app.timeline_page.session_choices;
-    list.get(&id).map(|row| row.words)
+    list.get(&Session::Named(id)).map(|row| row.words)
 }
 
 /// Every event except the one being placed.

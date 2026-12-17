@@ -28,8 +28,8 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
     };
     // Each store keeps its own kind of result: the same line from each.
     macro_rules! line {
-        ($store:ident) => {
-            book.results.$store.get(&file).map(|shown| {
+        ($shown:expr) => {
+            $shown.map(|shown| {
                 shown.outcome(&frame, |_| {
                     Said::new(words).undo(step.pressed_as(())).into()
                 })
@@ -37,14 +37,15 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         };
     }
     let kept = match which {
-        TestUndo::Remove => line!(removal),
-        TestUndo::Reload => line!(reloaded),
-        TestUndo::Ruling => line!(ruling),
-        TestUndo::Placed => book.placed_shown().next().map(|shown| {
-            shown.outcome(&frame, |_| {
-                Said::new(words).undo(step.pressed_as(())).into()
-            })
-        }),
+        TestUndo::Remove => line!(book.results.removal.newest_first(&file.0).next()),
+        TestUndo::Reload => line!(book.results.reloaded.get(&file)),
+        TestUndo::Ruling => line!(
+            book.results
+                .acts
+                .newest_first(&file.0)
+                .find(|shown| shown.value().is_ruling())
+        ),
+        TestUndo::Placed => line!(book.placed_shown().next()),
     };
     if let Some(kept) = kept {
         messages.kept(kept);

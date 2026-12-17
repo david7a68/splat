@@ -1814,8 +1814,6 @@ impl Splat {
         let open = self.campaigns.active_campaign();
         self.timeline.run_open = self.encounters.has_run();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
-        self.sessions
-            .expire_event_link_undo(self.page == Page::Timeline, &self.timeline);
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
             self.party.reader.session_changed();

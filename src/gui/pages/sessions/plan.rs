@@ -1435,8 +1435,8 @@ fn event_details(
         column = column.child(kit::field("Where", None, None, place));
     } else {
         // No checks hides the table, but its Undo stays on the open event.
-        use crate::gui::pages::timeline::checks::{Host, result_message};
-        column = column.children(
+        use crate::gui::pages::timeline::checks::{Host, result_message, setup_hint};
+        column = column.children(setup_hint(root, event)).children(
             checks.or_else(|| result_message(root, Host::Plan, event, &plan_scope(), cx)),
         );
         let title = event_field(

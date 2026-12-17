@@ -287,8 +287,8 @@ impl Event {
         added || changed_order
     }
 
-    /// The event's own name: its title, unless that is empty or only says its kind (the plan
-    /// gives a new event its kind as its title, `Day` or `Travel`). Every place that shows the
+    /// The event's own name: its title, unless that is empty or only says its kind.
+    /// Every place that shows the
     /// kind beside the name asks this one question, so no line says the kind twice (round 28
     /// FL8, FN3, FH7).
     pub fn own_title(&self) -> Option<&str> {

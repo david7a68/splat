@@ -2135,6 +2135,8 @@ impl Draft {
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, ReadError> {
+        #[cfg(any(test, feature = "test-support"))]
+        page::NOTE_READS.with(|reads| reads.set(reads.get() + 1));
         Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
     }
 

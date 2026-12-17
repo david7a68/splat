@@ -7,7 +7,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{
-    CheckReveal, DetailAct, PlaceHelp, saving_blocked, saving_now, saving_states,
+    CheckReveal, DetailAct, PlaceHelp, Session, saving_blocked, saving_now, saving_states,
 };
 use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
 use gpui::{
@@ -27,10 +27,9 @@ pub(crate) fn apply(
     action: DetailAct,
     cx: &mut Context<SplatRoot>,
 ) {
-    let sessions = root.app.sessions.links();
     let app = &mut root.app;
     app.timeline_page
-        .apply_detail(&mut app.timeline, &mut app.sessions, &sessions, id, action);
+        .apply_detail(&mut app.timeline, &mut app.sessions, id, action);
     cx.notify();
 }
 
@@ -306,7 +305,7 @@ fn session_field(
     let mut session = kit::Picker::new(
         part(id, "session"),
         "Session of this event",
-        super::pickers::sessions(),
+        super::pickers::sessions().excluding(Session::Unassigned),
         cx,
     )
     .search_name("Find a session")
@@ -323,7 +322,7 @@ fn session_field(
                         root.app.timeline_page.open_session = Some(target)
                     })),
             );
-            session = session.chosen(words, Some(target));
+            session = session.chosen(words, Some(Session::Named(target)));
         }
     } else {
         session = session.chosen("No session", None);
@@ -335,7 +334,7 @@ fn session_field(
         None,
         session.on_pick(move |root, pick, _, cx| {
             let session = match pick {
-                kit::Pick::Row(session) => Some(session),
+                kit::Pick::Row(session) => session.id(),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
             root.app.timeline.choose(
@@ -493,23 +492,41 @@ fn form(
         .map(|start| SharedString::from(format!("Starts: {}", clock_words(start))));
     let owner = book.of_event(id);
     let from = event.kind;
-    let kind = kit::field(
-        "Kind",
-        day_start,
-        None,
-        kit::Dropdown::keyed(
-            part(id, "kind"),
-            "Kind of event",
-            Kind::ALL.iter().map(|kind| (*kind, kind.word())),
-            Some(event.kind),
+    let kind = if event.run.is_some() {
+        kit::field(
+            "Linked fight",
+            None,
+            None,
+            kit::button::line([
+                kit::Button::quiet(part(id, "rest"), "Add long rest after fight")
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, move |root| {
+                        let app = &mut root.app;
+                        if let Some(id) = app.timeline.rest_after_fight(&owner) {
+                            app.timeline_page.record_added(id, &mut app.timeline);
+                        }
+                    })),
+            ]),
         )
-        .on_select(kit::on_edit(cx, move |root, kind: &Kind| {
-            root.app.timeline.choose(
-                &owner,
-                crate::timeline::EventChoice::Kind { from, to: *kind },
-            );
-        })),
-    );
+    } else {
+        kit::field(
+            "Kind",
+            day_start,
+            None,
+            kit::Dropdown::keyed(
+                part(id, "kind"),
+                "Kind of event",
+                Kind::ALL.iter().map(|kind| (*kind, kind.word())),
+                Some(event.kind),
+            )
+            .on_select(kit::on_edit(cx, move |root, kind: &Kind| {
+                root.app.timeline.choose(
+                    &owner,
+                    crate::timeline::EventChoice::Kind { from, to: *kind },
+                );
+            })),
+        )
+    };
     // settle_length keeps a draft only for a journey with checks.
     let length = book.length.words(event);
     let with_checks = crate::timeline::checks::shown(event)
@@ -660,6 +677,12 @@ fn form(
             kit::Answer::Took
         }),
     );
+    // On short windows, keep the note and the rest ruling
+    // together above the controls for arranging the event.
+    let mut notes = Some(notes);
+    if side.is_none() && window.viewport_size().height <= px(700.) {
+        form = form.children(notes.take());
+    }
     form = form.child(where_field);
     form = if width < crate::gui::theme::READER_MEASURE {
         form.child(session).child(after)
@@ -676,22 +699,24 @@ fn form(
         ));
     }
     let aside = if let Some(width) = side {
-        Some(div().w(width).flex_none().pt(M).child(notes))
+        Some(div().w(width).flex_none().pt(M).children(notes))
     } else {
-        form = form.child(notes);
+        form = form.children(notes);
         None
     };
     // Checks are offered on the form before the DM chooses a table.
     if with_checks {
         form = form.child(checks::render(root, id, index, &length, starts, window, cx));
     } else {
-        form = form.children(checks::result_message(
-            root,
-            checks::Host::Timeline,
-            id,
-            &super::detail_scope(),
-            cx,
-        ));
+        form = form
+            .children(checks::setup_hint(root, id))
+            .children(checks::result_message(
+                root,
+                checks::Host::Timeline,
+                id,
+                &super::detail_scope(),
+                cx,
+            ));
     }
     let book = &root.app.timeline;
     let event = &book.events()[index];

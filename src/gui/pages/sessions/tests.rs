@@ -5332,8 +5332,9 @@ fn session_delete_and_undo() {
     // C: Gate, the newest session, with a fight's rest in it. A Timeline filter
     // by it shows every session once it is gone, without starting another game.
     shell.update_app(move |app| {
-        app.timeline_page
-            .edit_filters(|filters| filters.session = Some(gate))
+        app.timeline_page.edit_filters(|filters| {
+            filters.session = Some(crate::timeline::page::Session::Named(gate))
+        })
     });
     open(&mut shell, gate);
     shell.click_through(&["More actions for this session", "Delete session"]);
@@ -10150,7 +10151,7 @@ fn the_note_editor_on_the_page() {
             .sessions
             .event_link_offer(book, &event)
             .expect("rename offer");
-        app.sessions.accept_event_link_offer(offer, book);
+        app.sessions.accept_event_link_offer(offer);
     });
     let updated = note_words(&mut shell);
     assert!(updated.contains("|Gate watch]]"));
