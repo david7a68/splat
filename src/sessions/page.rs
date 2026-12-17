@@ -454,7 +454,7 @@ struct LastTime {
 /// session's details has a Save. Closing never creates a session, template or scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
-    Form,
+    Form(Option<Uuid>),
     NewTemplate,
     Note,
     Template,
@@ -463,7 +463,7 @@ pub enum CloseWork {
 
 /// The forms that need a decision even after the note editors flush.
 pub enum CampaignForm {
-    Session,
+    Session(Option<Uuid>),
     Template,
     Scene,
 }
@@ -547,13 +547,23 @@ impl Form {
         self.words() != self.opened.each_ref().map(String::as_str)
     }
 
-    fn close_line(&self) -> String {
-        match self.editing {
+    fn owner(&self) -> Option<Uuid> {
+        self.editing.as_ref().map(|note| note.id)
+    }
+
+    fn label(&self) -> String {
+        self.editing
+            .as_ref()
+            .map_or_else(|| "New session".to_owned(), Note::label)
+    }
+
+    fn close_line(&self, label: &str) -> String {
+        match &self.editing {
             None if !self.title.trim().is_empty() => {
                 format!("The new session “{}” is not made yet.", self.title.trim())
             }
             None => "A new session is not made yet.".to_owned(),
-            Some(_) => "Changes to a session’s details are not saved.".to_owned(),
+            Some(_) => format!("Changes to “{label}” are not saved."),
         }
     }
 }
@@ -4313,7 +4323,7 @@ impl Sessions {
             && let Some(at) = self
                 .other_forms
                 .iter()
-                .position(|form| form.editing.as_ref().map(|note| note.id) == session)
+                .position(|form| form.owner() == session)
         {
             self.form = Some(self.parked_forms_mut().swap_remove(at));
         }
@@ -4417,8 +4427,9 @@ impl Sessions {
                 {
                     self.select(Some(note.id));
                 }
+                let owner = form.owner();
                 self.form = Some(form);
-                self.keep_editing(CloseWork::Form);
+                self.keep_editing(CloseWork::Form(owner));
             }
         }
         // Restore the files last so opening a form cannot flush either file.
@@ -4527,12 +4538,42 @@ impl Sessions {
     pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
         let forms = self.unsent_forms();
         [
-            forms.session.map(|_| CampaignForm::Session),
+            forms
+                .session
+                .map(|form| CampaignForm::Session(form.owner())),
             forms.template.map(|_| CampaignForm::Template),
             self.scene_drafts.line().map(|_| CampaignForm::Scene),
         ]
         .into_iter()
         .flatten()
+    }
+
+    /// Resolve names only for an open menu or the close prompt. A second
+    /// note can have the same number and title after a sync.
+    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
+        let forms = self
+            .unsent_forms()
+            .session
+            .into_iter()
+            .chain(&self.other_forms);
+        let mut counts = std::collections::HashMap::new();
+        for note in forms.clone().filter_map(|form| form.editing.as_ref()) {
+            *counts.entry(note.label()).or_insert(0) += 1;
+        }
+        forms.map(move |form| {
+            let mut label = form.label();
+            if let Some(note) = &form.editing
+                && counts[&label] > 1
+            {
+                label.push_str(&format!(" · {}", note.link()));
+            }
+            (form, label)
+        })
+    }
+
+    pub fn form_drafts(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
+        self.named_forms()
+            .map(|(form, label)| (form.owner(), label))
     }
 
     fn has_unsent_forms(&self) -> bool {
@@ -4559,13 +4600,10 @@ impl Sessions {
     pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
         let mut items = Vec::new();
         let forms = self.unsent_forms();
-        if let Some(form) = forms.session {
-            items.push((form.close_line(), CloseWork::Form, None));
-        }
         items.extend(
-            self.other_forms
-                .iter()
-                .map(|form| (form.close_line(), CloseWork::Form, None)),
+            self.named_forms().map(|(form, label)| {
+                (form.close_line(&label), CloseWork::Form(form.owner()), None)
+            }),
         );
         if forms.template.is_some() {
             items.push((
@@ -4615,10 +4653,12 @@ impl Sessions {
 
     pub fn can_save_on_close(&self, item: CloseWork) -> bool {
         match item {
-            CloseWork::Form => {
+            CloseWork::Form(owner) => {
                 self.other_forms.is_empty()
                     && self.form.as_ref().is_some_and(|form| {
-                        form.editing.is_some() && form.check(&self.templates).is_ok()
+                        owner.is_some()
+                            && form.owner() == owner
+                            && form.check(&self.templates).is_ok()
                     })
             }
             CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
@@ -4638,7 +4678,7 @@ impl Sessions {
             return false;
         }
         if save_details {
-            if !self.can_save_on_close(CloseWork::Form) {
+            if !self.can_save_on_close(CloseWork::Form(self.selected)) {
                 return false;
             }
             self.gv_form_create();
@@ -4660,38 +4700,47 @@ impl Sessions {
                     self.new_template = None;
                 }
             }
-            CloseWork::Form | CloseWork::Scene | CloseWork::Note => {
+            CloseWork::Form(owner) => {
+                if self.form.as_ref().is_none_or(|form| form.owner() != owner) {
+                    if !self.other_forms.iter().any(|form| form.owner() == owner) {
+                        return;
+                    }
+                    if let Some(id) = owner {
+                        self.select(Some(id));
+                        if self.selected != owner {
+                            return;
+                        }
+                    }
+                    self.leave_form();
+                    self.resume_form(owner);
+                }
                 self.view = View::Notes;
-                if matches!(item, CloseWork::Form) {
-                    if self.unsent_forms().session.is_none()
-                        && let Some(form) = self.parked_forms_mut().pop()
-                    {
-                        if let Some(note) = &form.editing {
-                            self.select(Some(note.id));
-                        }
-                        self.form = Some(form);
-                    }
-                    self.focus_form = Some(gpui_facade::FormField::Title);
+                self.focus_form = Some(if self.gv_date_only() && self.gv_editing_details() {
+                    gpui_facade::FormField::Date
                 } else {
-                    if self.unsent_forms().session.is_none() {
-                        self.form = None;
+                    gpui_facade::FormField::Title
+                });
+            }
+            CloseWork::Scene | CloseWork::Note => {
+                self.view = View::Notes;
+                if self.unsent_forms().session.is_none() {
+                    self.form = None;
+                }
+                if matches!(item, CloseWork::Scene) {
+                    if self.scene_drafts.line().is_none()
+                        && let Some(id) = self
+                            .notes
+                            .iter()
+                            .map(|note| note.id)
+                            .find(|id| self.scene_drafts.has_parked(*id))
+                    {
+                        self.select(Some(id));
                     }
-                    if matches!(item, CloseWork::Scene) {
-                        if self.scene_drafts.line().is_none()
-                            && let Some(id) = self
-                                .notes
-                                .iter()
-                                .map(|note| note.id)
-                                .find(|id| self.scene_drafts.has_parked(*id))
-                        {
-                            self.select(Some(id));
-                        }
-                        self.agenda = Agenda::Open;
-                        self.scenes.focus_now = true;
-                    } else {
-                        self.gv_cancel_note_jump();
-                        self.refocus_note = true;
-                    }
+                    self.agenda = Agenda::Open;
+                    self.scenes.focus_now = true;
+                } else {
+                    self.gv_cancel_note_jump();
+                    self.refocus_note = true;
                 }
             }
         }
@@ -4699,7 +4748,9 @@ impl Sessions {
 
     /// The session form, while its words changed since it opened.
     pub fn form_not_saved(&self) -> Option<String> {
-        self.unsent_forms().session.map(Form::close_line)
+        self.unsent_forms()
+            .session
+            .map(|form| form.close_line(&form.label()))
     }
 
     pub fn edited_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {

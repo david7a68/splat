@@ -1862,8 +1862,12 @@ impl TaskLine {
 
 fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
     let at = start + line.trim_end().len() - words.len();
+    at..at + task_text(words).len()
+}
+
+fn task_text(words: &str) -> &str {
     let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
-    at..at + words[..end].trim_end().len()
+    words[..end].trim_end()
 }
 
 /// Include all indented lines that move with a plan item, even across blanks.
@@ -2020,6 +2024,7 @@ impl PlanLink {
 /// One line of the plan (`PlanLine`) and its links (`PlanLink`), in the note's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
+    pub at: usize,
     pub line: PlanLine,
     pub links: Vec<PlanLink>,
 }
@@ -2099,7 +2104,7 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                 }),
                 None => PlanLine::Links(each_linked_name(line)),
             };
-            PlanEntry { line, links }
+            PlanEntry { at, line, links }
         })
         .collect()
 }

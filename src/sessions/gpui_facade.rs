@@ -2339,6 +2339,8 @@ impl GroupRow {
 }
 
 pub struct SceneRow {
+    pub name: String,
+    pub nested: usize,
     pub task: crate::sessions::TaskLine,
     pub slot: (usize, usize),
     pub line: usize,
@@ -2809,13 +2811,15 @@ impl Sessions {
                                 at: scene.task.at,
                                 line: scene.task.line.clone(),
                             },
-                            crate::sessions::plain_links(&scene.task.words),
+                            scene.name.clone(),
                         )
                     });
                     if added {
                         reveal_added = Some(rows.len());
                     }
                     let row = PlanRow::Scene(SceneRow {
+                        name: scene.name.clone(),
+                        nested: scene.nested,
                         task: scene.task.clone(),
                         slot,
                         line,
@@ -2827,7 +2831,7 @@ impl Sessions {
                             .fights
                             .iter()
                             .filter(|_| plan.open_run.is_none())
-                            .map(|fight| fight.name.clone())
+                            .map(|(_, label)| label.clone())
                             .collect(),
                         logs: scene
                             .logs
@@ -3504,9 +3508,11 @@ impl Sessions {
                 };
                 let act = match command {
                     SceneCommand::Tick => SceneAct::Tick(scene.task.clone()),
-                    SceneCommand::Remove => SceneAct::Remove(scene.task.clone()),
+                    SceneCommand::Remove => {
+                        SceneAct::Remove(scene.task.clone(), scene.name.clone())
+                    }
                     SceneCommand::Start(at) => {
-                        let Some(fight) = scene.fights.get(at) else {
+                        let Some((fight, _)) = scene.fights.get(at) else {
                             return;
                         };
                         SceneAct::StartFight(fight.clone())

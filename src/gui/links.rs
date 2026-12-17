@@ -237,6 +237,17 @@ pub(crate) fn links_in(
     SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
     let mut links = campaign_links(root, cx);
     links.world_directory = world_directory;
+    links.from = match &host {
+        Host::Session(Some(id)) => root.app.sessions.gv_note_of(*id).and_then(|note| {
+            crate::gui::pages::sessions::note::document(&root.app.campaigns, &note.path)
+        }),
+        Host::World(id) => links.index().and_then(|index| {
+            index
+                .position(*id)
+                .map(|at| crate::lookup::NoteFile::of(&index.items[at].entry))
+        }),
+        _ => None,
+    };
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         (
             host,
@@ -262,6 +273,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let events = root.app.timeline.event_names_made();
     CampaignLinks {
         owner: None,
+        from: None,
         world_directory: false,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
@@ -272,6 +284,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 }
 
 struct CampaignLinks {
+    from: Option<crate::lookup::NoteFile>,
     owner: Option<(Host, Drafts)>,
     world_directory: bool,
     index: Weak<ContentIndex>,
@@ -461,14 +474,53 @@ fn make(
             name,
             summary,
             ..
-        } => crate::world::create_placed(
-            &campaign,
-            index.as_deref(),
-            place.as_ref(),
-            name,
-            kind,
-            summary,
-        )?,
+        } => {
+            // Only the copy changes. The stamped edit and its Undo keep the
+            // original task, including aliases and any local block ID.
+            let mut details = std::borrow::Cow::Borrowed(summary.as_str());
+            if !summary.is_empty()
+                && let Some(Host::Session(Some(id))) = source
+            {
+                let note = root
+                    .app
+                    .sessions
+                    .gv_note_of(*id)
+                    .ok_or("The session moved.")?;
+                let from = crate::lookup::NoteFile::session(&campaign.path, &note.path);
+                let destination =
+                    crate::world::planned_entry(&campaign, index.as_deref(), name, kind)?;
+                let up = "../".repeat(destination.matches('/').count());
+                let folder = from
+                    .path()
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent);
+                details = crate::world::rename_links_with(summary, |target| {
+                    if target.is_empty() {
+                        // External session files have no path inside the campaign.
+                        if from.path().starts_with('/')
+                            || from.path().contains(['#', '|', '[', ']'])
+                        {
+                            return Some(from.id().to_string());
+                        }
+                        let path = from.path().strip_suffix(".md").unwrap_or(from.path());
+                        return Some(format!("{up}{path}"));
+                    }
+                    let relative = splat::content::links::RelativePath::wiki(target)?;
+                    let path = relative.placed(folder)?;
+                    Some(format!("{up}{path}"))
+                })
+                .0
+                .into();
+            }
+            crate::world::create_placed(
+                &campaign,
+                index.as_deref(),
+                place.as_ref(),
+                name,
+                kind,
+                &details,
+            )?
+        }
         Made::Npc(npc) => crate::world::create_placed(
             &campaign,
             index.as_deref(),
@@ -817,7 +869,7 @@ impl kit::LinkSource for CampaignLinks {
 
     fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
         let index = self.index()?;
-        let Destination::Object { id, path, .. } = index.note_link(name, None) else {
+        let Destination::Object { id, path, .. } = index.note_link(name, self.from.as_ref()) else {
             return None;
         };
         let item = &index.items[index.at_file(id, &path)?];

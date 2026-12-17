@@ -12,7 +12,7 @@ use crate::{
         },
     },
     encounters::PlanFight,
-    lookup::ContentIndex,
+    lookup::{ContentIndex, NoteFile},
     resolved::Resolved,
     sessions::{
         ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
@@ -367,9 +367,11 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
 /// A scene of the plan: a task line that links no fight and no group.
 pub(super) struct Scene {
     pub(super) task: TaskLine,
+    pub(super) name: String,
+    pub(super) nested: usize,
     pub(super) not_found: bool,
     pub(super) detail: Option<String>,
-    pub(super) fights: Vec<crate::world::StartFight>,
+    pub(super) fights: Vec<(crate::world::StartFight, String)>,
     pub(super) logs: Vec<(Uuid, String)>,
 }
 
@@ -451,10 +453,14 @@ impl Scene {
     /// One resolution per name. Each entry can supply facts, a fight and a Log independently.
     fn read(
         task: TaskLine,
+        lines: &[&str],
+        source: Option<&NoteFile>,
         index: Option<&ContentIndex>,
         logged: &std::collections::HashSet<Uuid>,
     ) -> Self {
         let mut row = Self {
+            name: plain_links(&task.words),
+            nested: crate::sessions::item_end(lines, task.at) - task.at - 1,
             task,
             not_found: false,
             detail: None,
@@ -465,9 +471,11 @@ impl Scene {
         let mut seen = std::collections::HashSet::new();
         let mut facts = Vec::new();
         let names = each_linked_name(&row.task.words);
+        let mut linked = Vec::new();
+        let mut counts = BTreeMap::new();
         row.not_found = !names.is_empty();
         for name in &names {
-            let link = index.resolve_link(name, None);
+            let link = index.resolve_link(name, source);
             row.not_found &= matches!(link, crate::world::Go::Missing(_));
             let crate::world::Go::Item(at, _) = link else {
                 continue;
@@ -475,21 +483,32 @@ impl Scene {
             if !seen.insert(at) {
                 continue;
             }
+            linked.push(at);
+            *counts.entry(&index.items[at].entry.name).or_insert(0) += 1;
+        }
+        for at in linked {
             let item = &index.items[at];
             let entry = &item.entry;
+            let label = if counts[&entry.name] > 1 {
+                format!("{} · {}", entry.name, entry.path)
+            } else {
+                entry.name.clone()
+            };
             if is_world(index, at) {
                 let detail = world_detail(index, at);
                 facts.push(if logged.contains(&entry.id) {
-                    format!("{} · {detail} · Logged this session", entry.name)
+                    format!("{label} · {detail} · Logged this session")
                 } else if names.len() > 1 {
-                    format!("{} · {detail}", entry.name)
+                    format!("{label} · {detail}")
                 } else {
                     detail
                 });
             }
-            row.fights.extend(crate::world::start_fight(item, index));
+            if let Some(fight) = crate::world::start_fight(item, index) {
+                row.fights.push((fight, label.clone()));
+            }
             if crate::world::takes_log(item, index) {
-                row.logs.push((entry.id, entry.name.clone()));
+                row.logs.push((entry.id, label));
             }
         }
         row.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
@@ -574,18 +593,59 @@ impl PlanModel {
                 });
             }
         }
-        let lines = crate::sessions::plan_entries_in(headings)
+        let source =
+            index.and_then(|index| Some(NoteFile::session(&index.campaign.as_ref()?.path, path?)));
+        let body: Vec<_> = headings.body().split('\n').collect();
+        let mut lines: Vec<_> = crate::sessions::plan_entries_in(headings)
             .into_iter()
             .map(|entry| {
                 if !entry.is_fight_line(targets)
                     && let PlanLine::Task(task) = entry.line
                 {
-                    ModelLine::Scene(Scene::read(task, index, &logged))
+                    ModelLine::Scene(Scene::read(task, &body, source.as_ref(), index, &logged))
                 } else {
                     ModelLine::Fights(entry.fights(targets).collect())
                 }
             })
             .collect();
+        let mut names = BTreeMap::<String, Vec<_>>::new();
+        for line in &mut lines {
+            if let ModelLine::Scene(scene) = line {
+                names.entry(scene.name.clone()).or_default().push(scene);
+            }
+        }
+        for group in names.into_values().filter(|group| group.len() > 1) {
+            let mut counts = BTreeMap::new();
+            let children = group
+                .iter()
+                .map(|scene| {
+                    let start = scene.task.at + 1;
+                    let nested = body[start..start + scene.nested].join("\n");
+                    let child = crate::note_editor::comments::without_comments(&nested)
+                        .lines()
+                        .map(|line| line.trim().trim_start_matches("- "))
+                        .find(|line| !line.is_empty())
+                        .map(|line| plain_links(line).chars().take(48).collect::<String>())
+                        .unwrap_or_default();
+                    *counts.entry(child.clone()).or_insert(0) += 1;
+                    child
+                })
+                .collect::<Vec<_>>();
+            let total = group.len();
+            for (n, (scene, child)) in group.into_iter().zip(children).enumerate() {
+                let detail = if child.is_empty() || counts[&child] > 1 {
+                    format!("{} of {total}", n + 1)
+                } else {
+                    child
+                };
+                scene.name.push_str(&format!(" · {detail}"));
+                scene.detail = Some(match &scene.detail {
+                    Some(facts) => format!("{detail} · {facts}"),
+                    None if scene.not_found => format!("{detail} · Not found"),
+                    None => detail,
+                });
+            }
+        }
         Self {
             lines,
             changes: changes.into(),
@@ -1449,7 +1509,7 @@ pub enum SceneAct {
     Add(String),
     Reminder(String),
     Tick(TaskLine),
-    Remove(TaskLine),
+    Remove(TaskLine, String),
     StartFight(crate::world::StartFight),
     /// A done scene's `Add to Log`: its entry, its name, and the scene's words outside its link.
     AddToLog(Uuid, String, String),
@@ -4169,11 +4229,16 @@ impl Sessions {
                 });
                 (result, (failed, false))
             }
-            SceneAct::Remove(task) => {
+            SceneAct::Remove(task, words) => {
                 let result = draft.apply(note, Apply::Now, |text| {
-                    change_line(text, task.at, &task.line, None)
+                    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
+                    if lines.get(task.at)?.trim_end_matches(['\n', '\r']) != task.line {
+                        return None;
+                    }
+                    let end = crate::sessions::item_end(&lines, task.at);
+                    lines.drain(task.at..end);
+                    Some(lines.concat())
                 });
-                let words = plain_links(&task.words);
                 let failed = FailedAct::NotRemoved {
                     what: scene_thing(&words),
                     from: within,

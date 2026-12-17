@@ -3270,7 +3270,10 @@ the reminder still matches and keeps its block ID on the Log entry.
 Under **Open threads**, a story without a task offers to add a link to the session in play.
 
 When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
-the cursor. The DM gives the story a title. The story starts with the task’s words. Append a link to the story after those words. Keep the original links, checkbox and any block ID.
+the cursor. The DM gives the story a title. The story starts with the task’s words. Keep
+links to the original passages when copying them. Append a link to the story after the
+task’s words. Keep the original links, checkbox and any block ID. Omit the final block ID
+when showing the thread. Resolve each reminder and scene link from the note that contains it.
 
 ### Passages in World and Lookup
 
@@ -5257,8 +5260,9 @@ after the title controls. Keep the picker and actions above the panes so switchi
 them in place. On a narrow page, reserve a second line for the recording controls and
 **More actions for this session**. A save failure or file conflict leaves
 the title, notebook panel and open plan in place. Explain why changing sessions must wait.
-Use **New session** as the heading when creating a note. Show the previous selection’s title
-and date above the form. With room for two columns, keep the session list beside the form.
+Use **New session** as the heading when creating a note. Keep the session list beside the form
+when it fits. Without the list, label the previous title and date **Previously selected**.
+The draft menu and the close prompt open the chosen form. Keep other unfinished forms with their sessions.
 
 The session number, title and date form one edit. Ctrl+S in any of those fields does the same
 as **Save session**. The note body still saves on its own. While the details form is open,
@@ -5366,7 +5370,8 @@ the draft. Keep the comparison choice for each draft and the scroll position
 for each reference. Switching references leaves the draft, event destination
 and session in play alone. Use the same session name as the title picker. Keep it on one
 line with an ellipsis when needed. Reserve room for both arrows beside it. On the next
-line, **Open** beside **Read only** opens that session for editing. Keep Last time and Carry over
+line, **Open** beside **Read only** opens that session for editing at the selected Find match
+while the text still matches. Keep Last time and Carry over
 with the draft as the reference changes.
 
 Use quiet header actions for **Play session** and **Return to play**. Keep the accent fill
@@ -5374,7 +5379,8 @@ for the main fight or recording action.
 **Play session** makes the open session current and opens the DM screen on the chosen heading.
 It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
 during play leaves quick notes, runs and events with the session in play. **Return to play**
-keeps the live section, grid, tabs and reading positions.
+keeps the live section, grid, tabs and reading positions. If a repeated heading disappears
+and its passage cannot be identified, ask the DM to choose the section again.
 
 Play, Start round 1, resuming a live fight and starting a recording share one session.
 Keep quick notes, automatic World Log entries, party rests, recording and combat together.
@@ -5878,7 +5884,8 @@ adds, through `Draft::apply_with_properties` and in one save, the recap as one e
 against your memory.`, which the embed replaces once What happened has prose), the plan lines still to come
 with empty boxes and the open threads, each below what its heading holds and never twice (the words go in at
 a block boundary, and no other byte of the note changes), and the properties
-`carried_from` and `carried_parts`. The result is a kept line in the Session page's message footer (as
+`carried_from` and `carried_parts`. Carry the indented lines with their task.
+Compare whole tasks only under their destination heading. The result is a kept line in the Session page's message footer (as
 every result of that page, so the Last time line and the plan never move), success tone, naming only
 what it added, with `Undo carry over from <session>`, which puts back the exact text and properties; its order
 and its Undo's ticket come from the page's store (`Carries::record`). The result belongs to
@@ -6410,7 +6417,8 @@ Lookup and World say it, where the row has room, so no row changes height with i
 when the entry had one when it was last found; else after the warning mark at the end of the words' own line,
 the words giving up whole words first, with the whole words on hover. The action place is empty until the scene is done; then,
 when its words link World entries of the campaign, show a quiet
-`Add to Log` before the row menu at every width. Offer a choice of entries when several take a Log. Let the words wrap.
+`Add to Log` before the row menu at every width. Offer a choice of entries when several take a Log.
+Show the path beside matching names. Let the words wrap.
 It opens Lookup on that entry with
 the Log field open, filled with the scene's words outside its link and selected, so typing replaces them and
 Enter keeps them; a field that already holds typed words keeps them, and the session they came with. The Log
@@ -6423,7 +6431,9 @@ stays where it was for another line. The folded **World changes** list shows eac
 Log line for the session once, including those for entries outside the plan. Link its owner.
 While no run is open, the menu offers `Start fight` first for each linked NPC or creature,
 blocked as the editor's is. After any moves, **Edit scene** selects the words in
-the draft without the checkbox. **Remove from plan** comes last. Its footer result
+the draft without the checkbox. For scenes with the same words, show the first nested line
+or a number if needed. Keep that detail in action names. **Remove from plan** comes last.
+Show how many nested lines it removes with the scene. Its footer result
 offers `Undo remove <words>`. Changing sessions keeps this Undo with its note. Plan counts all rows, including completed scenes.
 The plan preview hides
 scenes along with link-only plan lines and counts them with the session’s Timeline events (`1 fight, 2 scenes and 1 event, in the plan`).

@@ -406,10 +406,9 @@ pub(crate) fn document(
     campaigns: &crate::campaigns::Campaigns,
     file: &std::path::Path,
 ) -> Option<crate::lookup::NoteFile> {
-    let path = crate::world::indexed_path(&campaigns.active_campaign()?.path, file);
-    Some(crate::lookup::NoteFile::new(
-        crate::world::note_id(&path),
-        &path,
+    Some(crate::lookup::NoteFile::session(
+        &campaigns.active_campaign()?.path,
+        file,
     ))
 }
 

@@ -15,7 +15,12 @@ use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default)]
 pub(crate) struct Scene {
-    key: Option<(u64, BodyRevision, LiveScene)>,
+    key: Option<(
+        u64,
+        BodyRevision,
+        LiveScene,
+        Option<crate::lookup::NoteFile>,
+    )>,
     prompt: Option<(uuid::Uuid, Reminder)>,
     cues: Vec<Cue>,
     selected: usize,
@@ -28,14 +33,15 @@ impl Scene {
         index: &ContentIndex,
         revision: BodyRevision,
         scene: LiveScene,
+        from: Option<crate::lookup::NoteFile>,
         section: &str,
         cx: &mut Context<SplatRoot>,
     ) -> Option<AnyElement> {
-        let key = (index.generation(), revision, scene);
+        let key = (index.generation(), revision, scene, from);
         if self.key.as_ref() != Some(&key) {
             let mut targets = BTreeSet::new();
             for (_, embed, name) in crate::world::visible_links(section) {
-                if !embed && let Go::Item(target, _) = index.resolve_link(&name, None) {
+                if !embed && let Go::Item(target, _) = index.resolve_link(&name, key.3.as_ref()) {
                     targets.insert(target);
                 }
             }

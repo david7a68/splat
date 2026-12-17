@@ -7,7 +7,7 @@ use crate::{
         outcome::{Done, FaultMessage, Messages, PaneFrame, Verb},
         results::{Ends, Kept, Ticket},
     },
-    lookup::ContentIndex,
+    lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},
     sessions::{ActFault, Apply, Draft, Kind, Note, NoteUndo, headings, task_mark, task_parts},
     world::{self, FooterAct, Go},
@@ -56,20 +56,20 @@ fn open(body: &str) -> (&'static str, Vec<Thread>) {
                 start: block.lines.start,
                 mark: task_mark(line, block.lines.start, &comments)?,
                 line: line.to_owned(),
-                words: splat_content_ui::session_notes::plain_links(words),
+                words: crate::sessions::plain_links(crate::sessions::task_text(words)),
             })
         })
         .collect();
     (heading, lines)
 }
 
-fn linked(index: &ContentIndex, line: &str) -> Vec<Uuid> {
+fn linked(index: &ContentIndex, source: &NoteFile, line: &str) -> Vec<Uuid> {
     let mut ids = world::visible_links(line)
         .filter_map(|(_, embed, target)| {
             if embed {
                 return None;
             }
-            let Go::Item(at, _) = index.resolve_link(&target, None) else {
+            let Go::Item(at, _) = index.resolve_link(&target, Some(source)) else {
                 return None;
             };
             Some(index.items[at].entry.id)
@@ -85,17 +85,23 @@ impl Threads {
         self.by_entry.get(&entry).map_or(&[], Vec::as_slice)
     }
 
-    fn read(session: Uuid, label: String, source: Uuid, body: &str, index: &ContentIndex) -> Self {
+    fn read(
+        session: Uuid,
+        label: String,
+        source: &NoteFile,
+        body: &str,
+        index: &ContentIndex,
+    ) -> Self {
         let (heading, lines) = open(body);
         let mut by_entry = HashMap::<Uuid, Vec<Thread>>::new();
         for line in lines {
-            for entry in linked(index, &line.line) {
+            for entry in linked(index, source, &line.line) {
                 by_entry.entry(entry).or_default().push(line.clone());
             }
         }
         Self {
             session,
-            source,
+            source: source.id(),
             label,
             heading,
             by_entry,
@@ -213,8 +219,8 @@ impl Sessions {
         let label = self.gv_note_of(session)?.label();
         let body = self.source_words(session, seen)?;
         let root = self.campaign_root()?;
-        let source = world::note_id(&world::indexed_path(&root, &path));
-        let view = Arc::new(Threads::read(session, label, source, body, index));
+        let source = NoteFile::session(&root, &path);
+        let view = Arc::new(Threads::read(session, label, &source, body, index));
         let owner = self.thread_owner(session)?;
         if self
             .threads
@@ -273,7 +279,10 @@ impl Sessions {
             Edit::Complete(thread) => (Verb::Tick, &thread.line),
             Edit::Add(words) => (Verb::Add, words),
         };
-        let subjects = linked(index, words);
+        let (Some(root), Some(note)) = (self.campaign_root(), self.gv_note_of(session)) else {
+            return false;
+        };
+        let subjects = linked(index, &NoteFile::session(&root, &note.path), words);
         if !subjects.contains(&subject) {
             self.threads.error = Some((
                 session,

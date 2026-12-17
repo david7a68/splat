@@ -379,6 +379,12 @@ pub struct NoteFile {
 }
 
 impl NoteFile {
+    /// Session notes have a path-based Lookup identity, independent of session_id.
+    pub fn session(root: &std::path::Path, file: &std::path::Path) -> Self {
+        let path = world::indexed_path(root, file);
+        Self::new(world::note_id(&path), &path)
+    }
+
     /// The file `entry` was read from.
     pub fn of(entry: &Entry) -> Self {
         Self::new(entry.id, &entry.path)
@@ -4015,8 +4021,7 @@ impl ContentIndex {
         let Some(campaign) = &self.campaign else {
             return Vec::new();
         };
-        let path = world::indexed_path(&campaign.path, session_note);
-        self.lines_about(world::note_id(&path))
+        self.lines_about(NoteFile::session(&campaign.path, session_note).id())
             .iter()
             .filter_map(|mention| {
                 let line = &self.items[mention.source].lines[mention.line?];

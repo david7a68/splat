@@ -548,6 +548,11 @@ fn body(
             .position(|(row, _)| matches!(row, PlanRow::Scene(scene) if !scene.done))
     })
     .flatten();
+    let from = root
+        .app
+        .sessions
+        .gv_selected_note()
+        .and_then(|note| super::note::document(&root.app.campaigns, &note.path));
     for (at, (row, order)) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
@@ -593,7 +598,14 @@ fn body(
                 let blocked = row.remove_blocked(&view.group_blocked);
                 many_row(row, moves, blocked, cx)
             }
-            PlanRow::Scene(row) => scene_row(row, moves, &view.fight_blocked, measures.scroll, cx),
+            PlanRow::Scene(row) => scene_row(
+                row,
+                moves,
+                &view.fight_blocked,
+                measures.scroll,
+                from.clone(),
+                cx,
+            ),
         };
         let element = ordered(element, at, order, cx);
         let element = probed(element, probes, move |probe, bounds| {
@@ -1897,6 +1909,7 @@ fn scene_row(
     moves: RowMoves,
     blocked: &Option<String>,
     scroll: &ScrollHandle,
+    from: Option<crate::lookup::NoteFile>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1911,7 +1924,7 @@ fn scene_row(
         logs,
         ..
     } = row;
-    let plain = crate::sessions::plain_links(&words);
+    let plain = row.name;
     // Its name says the scene's state and words (`Not done: …`, `Done: …`).
     let command = |act| PlanAct::OnScene(moves.read.at(line), act);
     let state = if done { "Done" } else { "Not done" };
@@ -1921,6 +1934,7 @@ fn scene_row(
         .into_any_element();
     let title = kit::markdown(id(format!("plan-scene-{line}")), words)
         .row_words(done)
+        .document(from)
         .jump_in(scroll)
         .on_note(kit::on_edit(cx, |root, to| {
             root.app.sessions.gv_open_destination(to)
@@ -1996,11 +2010,13 @@ fn scene_row(
                 cx.notify();
             })),
     );
-    items.push(
-        kit::MenuItem::new("Remove from plan")
-            .removal()
-            .on_click(on(cx, command(SceneCommand::Remove))),
-    );
+    let remove = kit::MenuItem::new("Remove from plan").removal();
+    let remove = match row.nested {
+        0 => remove,
+        1 => remove.detail("Includes 1 nested line"),
+        n => remove.detail(format!("Includes {n} nested lines")),
+    };
+    items.push(remove.on_click(on(cx, command(SceneCommand::Remove))));
     actions.push(row_menu(
         &format!("scene-{}-{}", slot.0, slot.1),
         &plain,

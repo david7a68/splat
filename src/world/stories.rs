@@ -200,7 +200,7 @@ impl Stories {
         }
         let mut destinations = Vec::with_capacity(item.reminders.len());
         for (i, reminder) in item.reminders.iter().enumerate() {
-            destinations.push(match index.resolve_link(&reminder.target, None) {
+            destinations.push(match index.follow(&reminder.target, item) {
                 Go::Item(target, _) => {
                     self.by_target.entry(target).or_default().insert((at, i));
                     Destination::Note(target)

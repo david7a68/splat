@@ -292,6 +292,21 @@ pub(in crate::gui) fn switch_drafts(
             },
         ))
     };
+    let campaign = app.campaigns.active_id();
+    for (owner, label) in app.sessions.form_drafts() {
+        let work = session(crate::sessions::page::CloseWork::Form(owner));
+        entries.push(
+            kit::MenuItem::keyed(
+                format!("session-form-{campaign:?}-{owner:?}"),
+                format!("Resume {label}"),
+            )
+            .on_click(kit::clicked(cx, move |root| {
+                if root.app.campaigns.active_id() == campaign {
+                    crate::unsaved::resume(root, &work);
+                }
+            })),
+        );
+    }
     for (state, action) in app.statuses() {
         let Some(action) = action.filter(|_| state.icon == icons::DRAFT) else {
             continue;
@@ -300,6 +315,7 @@ pub(in crate::gui) fn switch_drafts(
             continue;
         }
         let label = match action.link() {
+            Link::SessionForm(_) => continue,
             Link::Settings(crate::SettingsForm::Recording) => continue,
             Link::CampaignRepair => {
                 entries.extend(
@@ -539,6 +555,7 @@ pub(in crate::gui) fn draft_links(
                 Link::WorldRepair
                 | Link::WorldNpc
                 | Link::LookupNpc
+                | Link::SessionForm(_)
                 | Link::Page(_)
                 | Link::Plain
                 | Link::Settings(_) => {}
@@ -604,7 +621,9 @@ impl RailAction {
                 Link::Settings(form) if app.recovery.sole_saved_form() == Some(form) => {
                     Some(format!("{word} saved locally. Return to your edits."))
                 }
-                Link::Plain | Link::Settings(_) => Some(format!("{word}. Return to your edits.")),
+                Link::Plain | Link::SessionForm(_) | Link::Settings(_) => {
+                    Some(format!("{word}. Return to your edits."))
+                }
             },
         }
     }

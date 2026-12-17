@@ -229,6 +229,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             kit::Answer::Took
         });
     let id = note.id;
+    let compared = sessions.gv_compare(note, &mut root.pages.sessions.comparison.body);
+    let shown = compared.clone();
     let navigation = kit::h_flex()
         .flex_none()
         .child(
@@ -265,7 +267,23 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                                 && root.app.sessions.gv_selected() == Some(owner.1)
                                 && showing(root, id)
                             {
+                                let at = root
+                                    .pages
+                                    .sessions
+                                    .comparison
+                                    .search
+                                    .as_ref()
+                                    .filter(|(target, _)| *target == (owner.0, id))
+                                    .and_then(|(_, find)| find.current_source());
                                 super::choose_draft(root, id);
+                                let sessions = &mut root.app.sessions;
+                                if let Some(at) = at
+                                    && sessions.gv_selected() == Some(id)
+                                    && let Some(now) = sessions.gv_note_snapshot()
+                                    && shown.as_deref() == Some(now.words.as_ref())
+                                {
+                                    sessions.gv_show_in_note(at);
+                                }
                             }
                         })),
                 ),
@@ -277,7 +295,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         Some(entry) if entry.0 == target => entry,
         search => search.insert((target, kit::FindHandle::default())),
     };
-    let body = match sessions.gv_compare(note, &mut state.body) {
+    let body = match compared {
         Some(text) if text.is_empty() => {
             kit::secondary_text("Nothing written yet.").into_any_element()
         }

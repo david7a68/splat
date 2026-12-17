@@ -484,10 +484,18 @@ fn notes_view(
         return (pane.into_any_element(), Columns::single(width));
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
-        let has_notes = !sessions.gv_notes().is_empty();
-        let previous = sessions.gv_selected_note().map(|note| {
-            kit::secondary_text(format!("{} · {}", note.label(), note.date)).pb(theme::S)
-        });
+        let show_list = !sessions.gv_notes().is_empty() && width >= TWO_COLUMNS_FROM;
+        let previous = sessions
+            .gv_selected_note()
+            .filter(|_| !show_list)
+            .map(|note| {
+                kit::secondary_text(format!(
+                    "Previously selected · {} · {}",
+                    note.label(),
+                    note.date
+                ))
+                .pb(theme::S)
+            });
         // Include the quiet Cancel button's hanging target in the scroll area.
         let form = div().h_full().ml(-theme::S).child(kit::scroll_column(
             "session-form",
@@ -496,7 +504,7 @@ fn notes_view(
                 .children(previous)
                 .child(form::fields(root, cx)),
         ));
-        if !has_notes || width < TWO_COLUMNS_FROM {
+        if !show_list {
             return (form.into_any_element(), Columns::single(width));
         }
         let left = session::left_column(width, width);
