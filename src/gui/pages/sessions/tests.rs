@@ -12287,6 +12287,9 @@ fn storylines_from_a_session_task_and_at_the_table() {
         );
         let second = "Log outcome for The seal · Court · Check the wax.";
         shell.expect_bounds(second, "the name identifies the second prompt at Court");
+        set_note(&mut shell, &format!("{now}\n## Notes\n\nA bell rings.\n"));
+        shell.settle();
+        shell.expect_bounds(second, "editing Notes keeps the selected Garden reminder");
         if width == 960 {
             use crate::gui::kit::probe;
             assert!(

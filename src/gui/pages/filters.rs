@@ -69,10 +69,23 @@ pub(super) fn world(
     let edit = field.search_edit(window, cx);
     let mut menu = kit::v_flex()
         .items_start()
-        .child(kit::secondary_text("Search"));
+        .child(kit::secondary_text("Edit search"));
+    let query = Rc::new(Query::parse(&edit.words));
+    for (at, filter) in query.filters.iter().enumerate() {
+        let input = edit.clone();
+        let parsed = query.clone();
+        menu = menu.child(
+            creature_filter::chip(Host::World.id(&format!("chip-{at}")), &filter.label()).on_click(
+                move |_, window, cx| {
+                    kit::menu::close_open_popup(window, cx);
+                    input.replace(parsed.without(at), window, cx);
+                },
+            ),
+        );
+    }
     for op in Op::ALL {
         let label = if op == Op::Type {
-            "Search by type"
+            "Insert type filter"
         } else {
             op.label()
         };
@@ -178,7 +191,7 @@ fn controls(
         field,
         width,
     });
-    if !in_menu && query.filtered() {
+    if host != Host::World && !in_menu && query.filtered() {
         let mut chips = kit::wrapping_row().gap(XS).min_w_0();
         for (at, clause) in query.filters.iter().enumerate() {
             let words = clause.label();

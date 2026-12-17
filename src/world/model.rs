@@ -172,8 +172,8 @@ pub enum PickAct {
     Cancel,
     /// `Create location “words”` (Place): a new location note, which becomes the place.
     CreateLocation(String),
-    /// `Create faction “words”` (Part of): a new note of type `faction`, which joins the groups.
-    CreateFaction(String),
+    /// `Create organization “words”` (Part of): a new note of type `organization`, which joins the groups.
+    CreateOrganization(String),
 }
 
 /// What a picker press hands the writer: a value, or a note to make that then becomes the value
@@ -217,6 +217,7 @@ pub struct LogFieldView {
     pub reminder: Option<String>,
     /// `[[Session 1]], Day 2:` in the session's name, or none.
     pub stamp: Option<String>,
+    pub use_current: Option<String>,
     pub words: String,
     /// The field's accessible name: `Log line for <name>`.
     pub name: String,
@@ -921,17 +922,20 @@ impl Reader {
             });
         }
         for &field in InlineField::ALL {
-            if reader.and_then(Self::inline_field) == Some(field) {
-                continue;
-            }
             let key = field.key();
             let unread = field.unread(entry);
             let words = field.read(entry);
             if field == InlineField::Status {
-                if ReaderStatus::of(item, index, true) != ReaderStatus::Row {
+                if ReaderStatus::of(item, index, true) != ReaderStatus::Row
+                    && reader.and_then(Self::inline_field) != Some(field)
+                {
                     continue;
                 }
-            } else if unread.is_none() && words.trim().is_empty() && !offered(key) {
+            } else if unread.is_none()
+                && words.trim().is_empty()
+                && !offered(key)
+                && reader.and_then(Self::inline_field) != Some(field)
+            {
                 continue;
             }
             rows.push(ValueRow {
@@ -1111,10 +1115,10 @@ impl Reader {
             PickAct::CreateLocation(ref name) if matches!(key, "in" | "home") => {
                 new(name, WorldType::LOCATION)
             }
-            PickAct::CreateFaction(ref name) if key == "part_of" => {
-                new(name, WorldType::from_words("faction"))
+            PickAct::CreateOrganization(ref name) if key == "part_of" => {
+                new(name, WorldType::ORGANIZATION)
             }
-            PickAct::CreateLocation(_) | PickAct::CreateFaction(_) => None,
+            PickAct::CreateLocation(_) | PickAct::CreateOrganization(_) => None,
         };
         if chosen.is_some() || act == PickAct::Cancel {
             self.picker = None;
@@ -1293,6 +1297,14 @@ impl Reader {
                 LogSource::Reminder(cue) => Some(cue.describe()),
                 _ => None,
             },
+            use_current: open
+                .stamp
+                .as_ref()
+                .filter(|stamp| {
+                    !matches!(open.source, LogSource::Scene(_)) && **stamp != self.current_stamp()
+                })
+                .and_then(|_| self.current_stamp().words())
+                .map(|stamp| format!("Use {}", plain_named_links(&stamp, index.session_names()))),
             stamp: self
                 .line_stamp_of(key)
                 .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),
@@ -1312,8 +1324,28 @@ impl Reader {
     }
 
     pub fn set_log_words(&mut self, campaign: Uuid, id: Uuid, words: &str) {
-        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id)) {
+        let key = (campaign, id);
+        let Some(open) = self.held.log_fields.get(&key) else {
+            return;
+        };
+        let stamp = (!words.is_empty()).then(|| {
+            open.stamp
+                .clone()
+                .unwrap_or_else(|| self.initial_stamp(&open.source))
+        });
+        if let Some(open) = self.held.log_fields.get_mut(&key) {
             words.clone_into(&mut open.field.words);
+            open.stamp = stamp;
+        }
+    }
+
+    pub fn use_current_stamp(&mut self, campaign: Uuid, id: Uuid) {
+        let now = self.current_stamp();
+        if let Some(open) = self.held.log_fields.get_mut(&(campaign, id))
+            && !matches!(open.source, LogSource::Scene(_))
+            && open.stamp.is_some()
+        {
+            open.stamp = Some(now);
         }
     }
 

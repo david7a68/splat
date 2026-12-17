@@ -475,6 +475,20 @@ pub(crate) fn render_reader(
     let log_focused = jump.focused(&[Field::Log], window, cx);
     let inline_focused = host.inline_focused(window);
     let text_focused = jump.focused(&[Field::Text], window, cx);
+    let mut facts = host.reader(root).body_facts(item, index, Some(campaign));
+    // Keep the path and repair links on screen when they identify a problem.
+    // A clean typed note only needs them in its actions.
+    let file = facts.file_line.take_if(|line| {
+        !facts.plain_note
+            && !line.shared_name
+            && line.editor
+            && facts.notices.is_empty()
+            && facts.warnings.is_empty()
+            && facts.unread.is_none()
+            && facts.duplicates.is_empty()
+            && facts.rename.is_none()
+            && crate::world::files::Note::of(index, id).is_some()
+    });
     let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     column = column.children(link_choices(root, host, index, cx));
@@ -484,7 +498,7 @@ pub(crate) fn render_reader(
             host.id(("world-entry", id.as_u128() as u64)),
             Some(crate::lookup::NoteFile::of(&item.entry)),
         ))
-        .child(title_line(root, host, item, index, campaign, cx));
+        .child(title_line(root, host, item, index, campaign, file, cx));
     let log = log_field(root, host, item, index, campaign, cx);
     let editing = host.reader(root).editing(id, campaign);
     // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
@@ -506,7 +520,6 @@ pub(crate) fn render_reader(
     {
         column = column.children(super::stories::for_note(&shared, at, host, cx));
     }
-    let facts = host.reader(root).body_facts(item, index, Some(campaign));
     // Empty value blocks add no blank band in either reader.
     let mut empty_value_block = false;
     if editing {
@@ -558,7 +571,13 @@ pub(crate) fn render_reader(
         )
     });
     if host == Host::World && (item.entry.kind == "world" || item.is_world_note()) {
-        column = column.children(note_questions(&root.app.world_page, index, at, cx));
+        column = column.children(note_questions(
+            &root.app.world_page,
+            index,
+            at,
+            &mut root.pages.world.focus_answer,
+            cx,
+        ));
     }
     if crate::world::stories::empty_sections(item) {
         column = column.child(kit::help(crate::world::stories::SECTION_HELP));
@@ -842,7 +861,9 @@ fn text_editor(
             .flatten()
     });
     let warning = failed
-        .map(|words| kit::Message::new(kit::Tone::Error, words).small())
+        .filter(|_| !root.has_draft_warning(campaign_id, id))
+        .map(|words| kit::Message::new(kit::Tone::Error, words).small()
+            .action(SplatRoot::retry_text(host.id("world-text-retry"), campaign_id, id, cx)))
         .or_else(|| {
             missing.then(|| {
                 kit::Message::new(
@@ -858,6 +879,7 @@ fn text_editor(
     kit::v_flex()
         .gap(theme::S)
         .w_full()
+        .children(warning)
         .child(kit::markdown::select::editor())
         .child(
             div()
@@ -875,7 +897,6 @@ fn text_editor(
                 .child(editor),
         )
         .child(kit::markdown::select::end())
-        .children(warning)
         .into_any_element()
 }
 
@@ -947,6 +968,7 @@ fn title_line(
     item: &Item,
     index: &ContentIndex,
     campaign: &Campaign,
+    file: Option<crate::world::model::FileLineFacts>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
@@ -1014,8 +1036,22 @@ fn title_line(
             actions.extend(super::stories::for_note(&shared, at, host, cx));
         }
     }
+    let files = file.map(|line| {
+        let path = campaign.path.join(&line.path);
+        [
+            kit::MenuItem::new(crate::design::outcome::EDIT_IN_OBSIDIAN)
+                .detail(line.path)
+                .on_click(cx.listener({
+                    let path = path.clone();
+                    move |root, _, _, cx| root.open_file(&kit::OpenFile::Edit(path.clone()), cx)
+                })),
+            kit::MenuItem::new(crate::design::outcome::SHOW_FILE).on_click(cx.listener(
+                move |root, _, _, cx| root.open_file(&kit::OpenFile::Show(path.clone()), cx),
+            )),
+        ]
+    });
     if host == Host::World {
-        actions.extend(super::files::title_menu(root, id, cx));
+        actions.extend(super::files::title_menu(root, id, files, cx));
         if root.pages.world.hide_connections && has_connections(root, item, index) {
             actions.push(
                 kit::Button::quiet("world-show-connections", "Show connections")
@@ -1026,6 +1062,17 @@ fn title_line(
                     .into_any_element(),
             );
         }
+    } else if let Some([edit, show]) = files {
+        actions.push(
+            kit::MenuButton::more(
+                host.id(("world-file-menu", id.as_u128() as u64)),
+                host.id("world-file-more"),
+                &item.entry.name,
+            )
+            .item(edit)
+            .item(show)
+            .into_any_element(),
+        );
     }
     kit::v_flex()
         .w_full()
@@ -1151,6 +1198,15 @@ fn log_field(
             .max_w(theme::READER_MEASURE)
             .when_some(view.reminder, |line, words| {
                 line.child(kit::secondary_text(format!("DM only · {words}")).w_full())
+            })
+            .when_some(view.use_current, |line, label| {
+                line.child(kit::button::line([kit::Button::quiet(
+                    host.id("world-log-now"),
+                    label,
+                )
+                .on_click(kit::clicked(cx, move |root| {
+                    host.reader(root).use_current_stamp(campaign_id, id)
+                }))]))
             })
             .when_some(view.stamp, |line, stamp| {
                 line.child(kit::secondary_text(stamp))
@@ -1339,6 +1395,7 @@ fn values(
     let id = item.entry.id;
     let reader = &mut host.reader(root);
     let rows = reader.value_rows(item, index);
+    let editing = reader.inline_field().map(InlineField::key);
     // One Change column (AI1): `L` after the widest value, which wraps in the column when it is
     // wider than the reader's value room.
     let picker_key = reader.picker_view().map(|view| view.key);
@@ -1359,6 +1416,17 @@ fn values(
     let mut add_picker = false;
     let writable = crate::world::edit::editable(item, index);
     for (key, label, blocked, unset, value) in rows {
+        if editing == Some(key) {
+            column = column.child(inline_field(
+                root,
+                host,
+                item,
+                host.inline_focused(window),
+                window,
+                cx,
+            ));
+            continue;
+        }
         let change = move |cx: &mut Context<SplatRoot>| {
             on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, _| {
                 reader.press_change(key, item);
@@ -1368,10 +1436,16 @@ fn values(
         let story_status = key == "status" && crate::world::stories::is_story(item);
         if writable && unset {
             add_picker |= picker_key == Some(key);
-            if !matches!(
-                key,
-                "creature" | "in" | "home" | "part_of" | "status" | "when" | "until"
-            ) {
+            // Keep the NPC's combat and group shortcuts. A story needs its
+            // stage, and an event needs its dates. Other additions share one menu.
+            let kind = crate::world::world_type(&item.entry);
+            let quick = match key {
+                "status" | "when" | "until" | "creature" => true,
+                "home" | "part_of" => kind == crate::world::WorldType::NPC,
+                "in" => kind != crate::world::WorldType::STORYLINE,
+                _ => false,
+            };
+            if !quick {
                 fields.push(
                     kit::MenuItem::new(label)
                         .blocked(blocked)
@@ -1449,8 +1523,6 @@ fn values(
             column = column.child(picker(root, host, item, index, window, cx));
         }
     }
-    let focused = host.inline_focused(window);
-    column = column.child(inline_field(root, host, item, focused, window, cx));
     if !fields.is_empty() {
         let mut menu = kit::MenuButton::new(
             host.id("world-fields"),
@@ -1612,8 +1684,13 @@ fn missing(name: &str, window: &Window) -> (gpui::Pixels, AnyElement) {
 
 /// Both readers use the same label column.
 pub(super) fn value_label(label: &str) -> gpui::Div {
+    let label = match label {
+        "Disposition toward party" => "Disposition",
+        _ => label,
+    };
     div()
         .w(px(LABEL_COLUMN))
+        .pr(theme::S)
         .flex_none()
         .child(kit::secondary_text(label.to_owned()))
 }
@@ -1783,7 +1860,7 @@ fn picker(
     }
     part = match key {
         "in" | "home" => part.create("Create location"),
-        "part_of" => part.create("Create faction"),
+        "part_of" => part.create("Create organization"),
         _ => part,
     };
     let part = part.on_pick(move |root, pick, _, cx| {
@@ -1802,7 +1879,7 @@ fn picker(
             kit::Pick::Create(words) if matches!(key, "in" | "home") => {
                 PickAct::CreateLocation(words.to_string())
             }
-            kit::Pick::Create(words) => PickAct::CreateFaction(words.to_string()),
+            kit::Pick::Create(words) => PickAct::CreateOrganization(words.to_string()),
         };
         let item = &index.items[at];
         let reader = host.reader(root);
@@ -2053,6 +2130,43 @@ fn inline_field(
                 host.reader(root).close_inline(id)
             }))
     };
+    let relationship = (key == InlineField::Relationships).then(|| {
+        kit::Picker::new(
+            host.id(("world-relation", id.as_u128() as u64)),
+            "Link a note",
+            ValueChoices {
+                key: key.key(),
+                leave_out: vec![id],
+            },
+            cx,
+        )
+        .search_name("Find a related note")
+        .placeholder("Link a note")
+        .on_pick(move |root, pick, _, cx| {
+            let Some((_, index)) = super::world(root) else {
+                return kit::Answer::Took;
+            };
+            let kit::Pick::Row(to) = pick else {
+                return kit::Answer::Took;
+            };
+            let Some(at) = index.position(to) else {
+                return kit::Answer::Took;
+            };
+            let reader = host.reader(root);
+            if reader.showing() != Some(id) || reader.inline_field() != Some(key) {
+                return kit::Answer::Took;
+            }
+            let Some(words) = crate::world::add_relationship(
+                reader.inline_words().unwrap_or_default(),
+                &index.link_to(at),
+            ) else {
+                return kit::Answer::Refused("Type a role before choosing a note.".into());
+            };
+            reader.set_inline_text(&words);
+            cx.notify();
+            kit::Answer::Took
+        })
+    });
     let field = kit::TextField::new(host.id((input_id, id.as_u128() as u64)), words)
         .name(label)
         .placeholder(example)
@@ -2097,6 +2211,7 @@ fn inline_field(
                 .min_w_0()
                 .child(field),
         )
+        .children(relationship)
         .child(kit::button::form_actions(cancel, save).pl(theme::L))
         .when_some(error, |row, error| {
             row.child(
@@ -2683,6 +2798,7 @@ fn note_questions(
     page: &crate::world::page::WorldPage,
     index: &ContentIndex,
     at: usize,
+    focus: &mut bool,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::QuietSection> {
     let questions = page.checks()?.questions.on(at);
@@ -2699,10 +2815,10 @@ fn note_questions(
     for (row, question) in questions.iter().take(8).enumerate() {
         let words = kit::body_text(question.words.clone());
         section = section.child(super::panes::question_row(
-            page, index, question, row, words, cx,
+            page, index, question, row, words, focus, cx,
         ));
     }
-    if questions.len() > 8 || page.answer().is_some() {
+    if questions.len() > 8 || page.unfinished_answers().next().is_some() {
         section = section.child(kit::button::line([kit::Button::quiet(
             "world-see-questions",
             "All questions",
@@ -2886,9 +3002,8 @@ fn related(
             }
         }
     }
-    if host == Host::World
-        && (item.entry.kind == "world" || item.is_world_note())
-        && let Some(threads) = super::threads::render(root, item, index, cx)
+    if (item.entry.kind == "world" || item.is_world_note())
+        && let Some(threads) = super::threads::render(root, host, item, index, cx)
     {
         column = column.child(threads);
     }

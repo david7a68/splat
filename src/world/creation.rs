@@ -373,16 +373,19 @@ impl Target {
             ));
         }
         if let Some(first) = links.first() {
-            if links.len() == 1 {
-                return Err(linked_by(first).into());
-            }
-            return Err(Refusal {
-                reason: format!(
+            let reason = if links.len() == 1 {
+                linked_by(first)
+            } else {
+                format!(
                     "{} files link to {}. Remove those links first, starting with {first}.",
                     links.len(),
                     self.path
-                ),
+                )
+            };
+            return Err(Refusal {
+                reason,
                 links: Some(links.into_iter().collect::<Vec<_>>().join("\n").into()),
+                offset: 0,
             });
         }
         Ok(Checked {
@@ -396,6 +399,7 @@ impl Target {
 pub(super) struct Refusal {
     pub reason: String,
     pub links: Option<Arc<str>>,
+    pub offset: usize,
 }
 
 impl From<String> for Refusal {
@@ -403,6 +407,7 @@ impl From<String> for Refusal {
         Self {
             reason,
             links: None,
+            offset: 0,
         }
     }
 }

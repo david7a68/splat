@@ -24,6 +24,8 @@ struct SavedLog {
     words: String,
     #[serde(rename = "scene")]
     source: LogSource,
+    stamp: Option<super::LogStamp>,
+    from: Option<Uuid>,
     check: Option<LogCheck>,
 }
 
@@ -132,6 +134,8 @@ impl Reader {
                     name,
                     words,
                     source,
+                    stamp,
+                    from,
                     check,
                 },
             ) in saved.logs
@@ -152,6 +156,8 @@ impl Reader {
                     open.field.words = words;
                     open.name = name;
                     open.source = source;
+                    open.stamp = stamp;
+                    open.from = from;
                     open.check = check;
                 }
             }
@@ -204,6 +210,8 @@ impl Reader {
                     name: open.name.clone(),
                     words: open.field.words.clone(),
                     source: open.source.clone(),
+                    stamp: open.stamp.clone(),
+                    from: open.from,
                     check: open.check.clone(),
                 },
             );

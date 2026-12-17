@@ -88,7 +88,7 @@ impl InlineField {
         if matches!(self, Self::Tags | Self::Aliases | Self::Relationships) {
             return splat::content::formats::one_or_many(value)
                 .into_iter()
-                .map(|word| word.replace('\\', "\\\\").replace(';', "\\;"))
+                .map(escape_item)
                 .collect::<Vec<_>>()
                 .join("; ");
         }
@@ -124,6 +124,18 @@ impl InlineField {
     pub(super) fn unread(self, entry: &Entry) -> Option<&str> {
         unread_field(entry, self.key())
     }
+}
+
+fn escape_item(words: &str) -> String {
+    words.replace('\\', "\\\\").replace(';', "\\;")
+}
+
+/// Complete the last role with a picker link. Leave the next role ready to type.
+pub fn add_relationship(words: &str, link: &str) -> Option<String> {
+    let words = words.trim_end();
+    let completed = format!("{words} {}; ", escape_item(link));
+    named_relationship(list_items(&completed).last()?)?;
+    Some(completed)
 }
 
 // Preserve a literal semicolon in an existing alias or a link's file name.

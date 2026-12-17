@@ -91,6 +91,7 @@ pub(super) fn commands(
 pub(super) fn title_menu(
     root: &SplatRoot,
     id: uuid::Uuid,
+    files: Option<[kit::MenuItem; 2]>,
     cx: &Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let commands = choices(root, id)?;
@@ -101,10 +102,23 @@ pub(super) fn title_menu(
         &commands[0].note.name,
     )
     .item(
+        kit::MenuItem::new("Copy link").on_click(cx.listener(move |root, _, window, cx| {
+            super::list::copy_link(root, id, window, cx);
+        })),
+    )
+    .item(
+        kit::MenuItem::new("Open in Lookup").on_click(kit::clicked(cx, move |root| {
+            root.app.open_in_lookup(id);
+        })),
+    )
+    .item(
         kit::MenuItem::new("Add to canvas")
             .detail(add.destination().to_owned())
             .on_click(kit::clicked(cx, move |root| add.press(root))),
     );
+    if let Some([edit, show]) = files {
+        menu = menu.item(edit).item(show);
+    }
     for command in commands {
         let mut item = kit::MenuItem::new(command.label).blocked(command.reason);
         if command.action == kit::RowAction::Delete {

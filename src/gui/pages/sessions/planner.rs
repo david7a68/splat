@@ -890,10 +890,13 @@ pub(crate) fn live_section(
     })?;
     let body = model.headings.as_slice()[at].lines.end..model.headings.section_end(at);
     let reminder = root.app.lookup.index().and_then(|index| {
-        root.pages
-            .world
-            .scene
-            .live(&index, model.revision, at, model.section(at), cx)
+        root.pages.world.scene.live(
+            &index,
+            model.revision,
+            model.scene(at),
+            model.section(at),
+            cx,
+        )
     });
     Ok(LiveSection {
         scene: model.scene(at),
