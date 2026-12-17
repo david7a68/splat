@@ -313,7 +313,7 @@ impl Card for Generated {
 pub struct OpenCard<T> {
     current: T,
     #[serde(skip)]
-    before: Option<T>,
+    before: Option<Box<T>>,
 }
 
 impl<T: Card> OpenCard<T> {
@@ -332,7 +332,7 @@ impl<T: Card> OpenCard<T> {
     pub fn map<U>(self, convert: impl Fn(T) -> U) -> OpenCard<U> {
         OpenCard {
             current: convert(self.current),
-            before: self.before.map(convert),
+            before: self.before.map(|prior| Box::new(convert(*prior))),
         }
     }
 
@@ -361,7 +361,7 @@ impl<T: Card> OpenCard<T> {
             Reroll::Part(part) => next.npc_mut().apply(Move::Reroll(part), &tables, random)?,
         }
         next.set_tables(tables);
-        self.before = Some(std::mem::replace(&mut self.current, next));
+        self.before = Some(Box::new(std::mem::replace(&mut self.current, next)));
         Ok(())
     }
 
@@ -373,7 +373,7 @@ impl<T: Card> OpenCard<T> {
         let Some(before) = self.before.take() else {
             return false;
         };
-        self.current = before;
+        self.current = *before;
         true
     }
 
