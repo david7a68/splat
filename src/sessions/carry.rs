@@ -8,7 +8,7 @@ use crate::{
     content_workspace::patch_fields,
     design::{self},
     sessions::{
-        ActFault, Headings, Kind, Note, NoteUndo, body_of, headings, list_recordings,
+        ActFault, Headings, Kind, Note, NoteUndo, PlanLine, body_of, headings, list_recordings,
         properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
@@ -258,22 +258,9 @@ fn to_come(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let source: Vec<_> = found.body().lines().collect();
-    let mut next = 0;
+    let mut copied_until = 0;
     for entry in crate::sessions::plan_entries_in(found) {
-        if entry.at < next {
-            continue;
-        }
-        let (line, task) = match &entry.line {
-            crate::sessions::PlanLine::Task(task) => (task.line.as_str(), Some(task.done)),
-            // A line that is no task is carried only for its links.
-            crate::sessions::PlanLine::Links(_) => match entry.links.first() {
-                Some(link) => (link.words.as_str(), None),
-                None => continue,
-            },
-        };
-        if task.is_some() {
-            next = crate::sessions::item_end(&source, entry.at);
-        }
+        // Count every fight in plan order, even inside a scene copied whole.
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -284,14 +271,20 @@ fn to_come(
             }
             waiting
         } else {
-            task.is_some_and(|done| !done)
+            matches!(&entry.line, PlanLine::Task(task) if !task.done)
         };
-        if keep {
-            lines.push(if task.is_some() {
-                ticked(&source[entry.at..next].join("\n"), false)
-            } else {
-                line.to_owned()
-            });
+        if !keep || entry.at < copied_until {
+            continue;
+        }
+        match entry.line {
+            PlanLine::Task(_) => {
+                copied_until = crate::sessions::item_end(&source, entry.at);
+                lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
+            }
+            // A link without its parent must not join the preceding scene.
+            PlanLine::Links(_) => {
+                lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
+            }
         }
     }
     lines
@@ -1866,8 +1859,14 @@ mod tests {
                 pending(&finished, BTreeMap::new()),
                 pending(&format!("{finished}\n{later}"), once.clone()),
                 pending(&format!("{open}\n{later}"), once),
+                pending(&open, BTreeMap::new()),
             ],
-            [vec![ford], vec![later], vec![open.as_str(), later]],
+            [
+                vec![ford],
+                vec![later],
+                vec![open.as_str(), later],
+                vec![open.as_str()]
+            ],
             "carry a waiting fight without its finished scene and count each play in note order"
         );
         // The played fight stays out; the paused one carries, and keeps its `Resume`.
