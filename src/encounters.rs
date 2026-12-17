@@ -3995,6 +3995,7 @@ pub enum FooterPress {
     UndoEditor,
     ChooseFolder,
     ReplaceMissing(Uuid),
+    EditHouseRule,
     /// The Undo of a group draft's member result (`member_results`).
     UndoMember,
     /// The Undo of a copied note's separation (`separations`).
@@ -7327,6 +7328,7 @@ impl Encounters {
             FooterPress::UndoEditor => self.undo_editor(ticket),
             // The run folder's own choices (`folder_press`).
             FooterPress::ChooseFolder
+            | FooterPress::EditHouseRule
             | FooterPress::ReplaceMissing(_)
             | FooterPress::MoveRuns
             | FooterPress::SaveWithoutMoving
@@ -8442,7 +8444,12 @@ impl Encounters {
             .map_or_else(String::new, |made| made.entry.name.clone());
         let mut notice = Notice::new(crate::sentence!("Made {} and put it in play.", name));
         if let (Some(made), Some(active)) = (&self.made_rule, &self.active) {
-            notice = notice.file(FileLine::new(&active.path, made.file_name()).edit().show());
+            notice = notice
+                .choice(design::outcome::Choice::new(
+                    design::outcome::MessageChoice::Choice("Edit rule"),
+                    FooterPress::EditHouseRule,
+                ))
+                .file(FileLine::new(&active.path, made.file_name()).edit().show());
         }
         KeptOutcome::Notice(
             notice,

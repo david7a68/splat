@@ -51,10 +51,7 @@ pub(super) fn render(
     let handler = || {
         let press_active = active.clone();
         kit::messages::handler(cx, move |root, press, _, cx| {
-            let SplatRoot { app, ctx, .. } = root;
-            app.encounters
-                .run_settings_press(ctx, &press_active, &app.campaigns, press);
-            cx.notify();
+            super::super::trackers::rule_press(root, &press_active, press, cx);
         })
     };
     let footer = kit::messages::lines("run-settings-footer", &scope, lines, handler());

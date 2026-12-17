@@ -164,6 +164,27 @@ pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
             out.push((Some(mark.note), format!("{}: {error}", mark.key)));
         }
     }
+    for ((key, line), count) in &state.missing_lines {
+        let note = rules
+            .trackers
+            .iter()
+            .find(|tracker| tracker.key == *key)
+            .map(|t| t.note);
+        let place = place_name(rules, key, line.as_deref());
+        let missing = if line.is_some() {
+            "no longer has this name"
+        } else {
+            "now needs a name"
+        };
+        out.push((
+            note,
+            format!(
+                "{place} {missing}. Splat did not count {} in {}.",
+                design::count(*count, "entry", "entries"),
+                ledger::FILE
+            ),
+        ));
+    }
     for (key, count) in &state.unknown {
         let (names, are) = if *count == 1 {
             ("names", "It is")
@@ -233,9 +254,15 @@ impl Trackers {
 }
 
 impl Trackers {
+    /// An unstamped change is not part of an active session. Its menu can
+    /// preview a deletion even if a newer change is first in the Undo order.
+    fn played_entry(&self, entry: &Entry) -> bool {
+        self.played.is_some() && entry.session == self.played
+    }
+
     /// Work this out for the open menu only, once per ledger revision.
     pub fn deletion(&self, row: &Row) -> Option<Deletion> {
-        if row.entry.session == self.played {
+        if self.played_entry(&row.entry) {
             return None;
         }
         Some(self.preview(self.history_owner()?, row.note, &row.entry))
@@ -384,8 +411,7 @@ impl Trackers {
     /// The menu can outlive a session or campaign switch. A change in the played session
     /// belongs to Undo in Trackers, even when a menu used to allow Delete.
     pub fn remove_shown(&mut self, shown: &Deletion) {
-        if self.history_owner().as_ref() != Some(&shown.owner) || shown.drawn.session == self.played
-        {
+        if self.history_owner().as_ref() != Some(&shown.owner) || self.played_entry(&shown.drawn) {
             return;
         }
         self.remove_entries(shown);

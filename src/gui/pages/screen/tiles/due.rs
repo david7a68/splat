@@ -45,7 +45,7 @@ pub(crate) struct DueList {
     room: (Pixels, Pixels),
     list: RowList,
     layouts: Vec<Layout>,
-    paused: bool,
+    warning: Option<&'static str>,
     owns_newest: bool,
 }
 
@@ -104,8 +104,16 @@ fn list(
     }
     memo.get_or(revision, || {
         let rows = crate::trackers::view::due_rows(trackers);
-        let paused = trackers.state.clock_not_read.is_some();
-        let warning = paused.then(|| {
+        let warning = match (
+            trackers.state.clock_not_read.is_some(),
+            trackers.due_incomplete(),
+        ) {
+            (false, false) => None,
+            (true, false) => Some("Day notices paused"),
+            (false, true) => Some("Some notices may be missing"),
+            (true, true) => Some("Check rules and day count"),
+        };
+        let alert = warning.map(|_| {
             (
                 "clock".to_owned(),
                 RowParts {
@@ -119,7 +127,7 @@ fn list(
             .iter()
             .map(|row| Layout::fit(room, row, window))
             .collect::<Vec<_>>();
-        let list = RowList::inside(warning.into_iter().chain(rows.iter().zip(&layouts).map(
+        let list = RowList::inside(alert.into_iter().chain(rows.iter().zip(&layouts).map(
             |(row, layout)| {
                 (
                     row_key(&row.notice.id),
@@ -134,7 +142,7 @@ fn list(
             room: size,
             list,
             layouts,
-            paused,
+            warning,
             owns_newest,
         })
     })
@@ -226,7 +234,7 @@ pub(super) fn view(
         });
     }
     let list = list(root, room, window, cx);
-    if list.rows.is_empty() && !list.paused {
+    if list.rows.is_empty() && list.warning.is_none() {
         return View::body(Body::Empty {
             words: NOTHING_DUE.into(),
             action: None,
@@ -241,17 +249,18 @@ pub(super) fn view(
         list.list.clone(),
         S + Density::Read.control() + Type::Body.line_px(),
         move |root, at, controls, window, cx| {
-            let Some(index) = at.checked_sub(usize::from(list.paused)) else {
+            let Some(index) = at.checked_sub(usize::from(list.warning.is_some())) else {
+                let warning = list.warning.unwrap_or_default();
                 let open: tile::RowAct = Rc::new(move |root, _, cx| {
                     crate::gui::pages::trackers::show(root, None);
                     cx.notify();
                 });
                 return RowContent {
-                    name: "Day notices paused".into(),
+                    name: warning.into(),
                     hover: root.app.trackers.state.clock_not_read.clone(),
                     content: kit::v_flex()
                         .w_full()
-                        .child(kit::body_text("Day notices paused"))
+                        .child(kit::body_text(warning))
                         .children(controls.link("Open Trackers", None, open.clone(), cx))
                         .into_any_element(),
                     act: open,
@@ -372,10 +381,10 @@ fn row(
                 act: dismiss.clone(),
             });
         }
-        if due.notice.days.len() > 1 {
+        if let Some(label) = &parts.dismiss_series {
             let (all, by) = (due.notice.clone(), from.clone());
             choices.push(tile::MenuChoice {
-                label: "Dismiss all".to_owned(),
+                label: label.clone(),
                 blocked: None,
                 rule_before: false,
                 act: Rc::new(move |root, _, cx| {

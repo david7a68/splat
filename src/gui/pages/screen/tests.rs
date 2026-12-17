@@ -8312,6 +8312,36 @@ fn prepare_trackers_screen(shell: &mut Shell) {
     write_screen(shell, &tracker_tiles());
 }
 
+/// The dialog keeps the available choices still beside the assigned keys.
+#[test]
+fn tracker_choices_layout() {
+    let sizes = crate::gui::harness::layout(
+        "screen-tracker-choices",
+        Seed::Campaign,
+        |shell| {
+            prepare_trackers_screen(shell);
+            shell.press("alt-5");
+            shell.click_through(&[
+                "Change actions…",
+                "Enter room · Elapsed race time",
+                "Cistern or Sands · Elapsed race time",
+                "Reach Kitchens seal · Elapsed race time",
+            ]);
+        },
+        |shell| {
+            let save = shell.expect_unclipped("Save actions");
+            shell.expect_unclipped("Move key 3 up");
+            let reach = shell.expect_unclipped("Reach Kitchens seal · Elapsed race time");
+            save.top() - reach.bottom()
+        },
+    );
+    assert!(sizes.minimum < sizes.compact && sizes.compact <= sizes.desktop);
+    assert_eq!(
+        sizes.desktop, sizes.full_4k,
+        "all choices fit at desktop height"
+    );
+}
+
 /// The tile and the panel share one result, including the Timeline action.
 /// A wider or taller window leaves more room for the grid beside Trackers.
 #[test]
@@ -8368,10 +8398,10 @@ fn tracker_result_layout() {
             shell.click("Add to Timeline");
             assert_eq!(events(shell), before + 1);
             assert!(shell.read_app(|app| {
-                app.timeline
-                    .events()
-                    .iter()
-                    .any(|event| event.title.starts_with("Cistern or Sands"))
+                app.timeline.events().iter().any(|event| {
+                    event.title.starts_with("Cistern or Sands")
+                        && event.notes == "Elapsed race time changed to 20. Bell is due."
+                })
             }));
             shell.expect_unclipped("Show event");
             shell.expect_unclipped("Show notice");
@@ -8420,6 +8450,10 @@ fn tracker_result_layout() {
             let size = shell.size();
             let suffix = dims((f32::from(size.width), f32::from(size.height)));
             shell.capture(&format!("screen-tracker-result__short-notice__{suffix}"));
+            crate::gui::pages::trackers::tests::check_later_roll(
+                shell,
+                &format!("screen-tracker-result__review__{suffix}"),
+            );
             shell.click("Add to Timeline");
             let event = shell.read_app(|app| app.trackers.added.as_ref().unwrap().event.clone());
             shell.click("Show event");
@@ -8584,6 +8618,14 @@ fn the_due_tile_is_the_trackers_due_list() {
         crate::gui::pages::trackers::tests::expect_focus(&mut shell, "Roll Rival Track");
         shell.click("Crowd Favor +1");
         assert!(words_in(&mut shell, "due").contains("Done applies no changes"));
+        click_in(&mut shell, "due", "Done: Bell");
+        shell.click("Undo: Bell done");
+        assert!(
+            words_in(&mut shell, "due").contains("Done applies no changes"),
+            "Undo Done reticked a rejected change"
+        );
+        shell.click(Query::under("trackers-scroll", "Done: Bell"));
+        shell.click("Undo: Bell done");
         shell.click("Crowd Favor +1");
         assert!(words_in(&mut shell, "due").contains("Done applies Crowd Favor +1"));
         shell.press("ctrl-t");
@@ -8830,8 +8872,14 @@ fn the_due_tile_is_the_trackers_due_list() {
         });
         assert_eq!(shell.due_count(), 2);
         shell.press("alt-2 down shift-f10");
-        shell.click("Dismiss all");
-        assert_eq!(shell.due_count(), 1, "Dismiss all keeps the value notice");
+        shell.expect_unclipped("Dismiss 2 days of Market");
+        shell.capture(&format!("screen-due-series__menu__{suffix}"));
+        shell.click("Dismiss 2 days of Market");
+        assert_eq!(
+            shell.due_count(),
+            1,
+            "dismissing Market keeps the value notice"
+        );
         let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
         fs::write(ledger, "---\ntrackers_version: [\n---\n").unwrap();
         shell.update_and_notify(|root| root.app.trackers.read_disk());
@@ -8869,8 +8917,12 @@ fn trackers_in_the_lookup_tile() {
         shell.click("Cistern or Sands");
         shell.click("Show notice");
         expect_focus(&mut shell, "Roll Rival Track");
-        shell.press("enter");
-        shell.click("Take seal: Party");
+        crate::gui::pages::trackers::tests::check_later_roll(
+            &mut shell,
+            &format!("screen-trackers__07a-review__{suffix}"),
+        );
+        shell.click("Roll Rival Track");
+        crate::gui::pages::trackers::tests::press_in_view(&mut shell, "Take seal: Party");
         shell.click("Show notice");
         expect_focus(&mut shell, "Done: First seal for Party");
         shell.click("id:nav-trackers");
@@ -9080,6 +9132,26 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "Tab moves to a button in the tile"
         );
         shell.capture(&format!("screen-quick__01-focused-result__{suffix}"));
+        if window == SIZES[0] {
+            crate::gui::pages::trackers::tests::press_in_view(
+                &mut shell,
+                "id:trackers-action-race_clock--0-4",
+            );
+            shell.type_text("7");
+            shell.press("ctrl-t alt-1 1");
+            assert_eq!(
+                race_clock(&mut shell),
+                20,
+                "a hidden field must keep shortcuts paused"
+            );
+            click_in(&mut shell, "quick", "Return to amount");
+            shell.press("escape");
+            assert!(
+                !shell.read_app(|app| app.trackers.asking_open()),
+                "cancel the resumed amount"
+            );
+            shell.press("alt-1");
+        }
         // Action 3 asks for an amount: its field opens in its place with the keyboard, in this
         // tile only; Trackers beside it draws its button. A digit typed there is the field's,
         // never action 2's press.
@@ -9390,10 +9462,19 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // that order, and the page's Undo puts the file back.
         shell.click("Change actions…");
         shell.capture(&format!("screen-quick__04-settings__{suffix}"));
-        shell.click_through(&[
-            "Reach Kitchens seal · Elapsed race time",
-            "Enter room · Elapsed race time",
-        ]);
+        let reach = "Reach Kitchens seal · Elapsed race time";
+        let enter = "Enter room · Elapsed race time";
+        let previous = shell.expect_unclipped(reach);
+        shell.click(reach);
+        shell.press("tab space");
+        shell.click(enter);
+        assert_eq!(
+            shell.expect_unclipped(reach),
+            previous,
+            "ticking adjacent actions moved the list"
+        );
+        shell.capture(&format!("screen-quick__04a-ordered__{suffix}"));
+        shell.click("Alcove rest · Elapsed race time");
         shell.click("Move key 2 up");
         shell.expect_unclipped("Move key 1 down");
         shell.click("Move key 1 down");
@@ -9512,13 +9593,15 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         let enter = "Enter room · Elapsed race time";
         let reach = "Reach Kitchens seal · Elapsed race time";
         assert!(
-            shell.expect_unclipped("Move key 9 up").top() < shell.expect_unclipped(reach).top()
+            shell.expect_unclipped("Move key 9 up").left() > shell.expect_unclipped(reach).right(),
+            "the ordered keys are beside the checkboxes"
         );
         let first = shell.expect_unclipped(enter);
         shell.click("Move key 1 down");
-        assert!(
-            shell.expect_unclipped(enter).top() > first.top(),
-            "the row moved with its digit"
+        assert_eq!(
+            shell.expect_unclipped(enter),
+            first,
+            "a swap must leave the checkbox in place"
         );
         let chosen = shell.read(|root| {
             let Some(super::settings::DraftRef::QuickActions(draft)) = super::settings::draft(root)

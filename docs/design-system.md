@@ -2434,23 +2434,25 @@ A tracker or action match shows the whole group. Escape clears the filter and ke
 `Lookup` (Ctrl+K) selects the previous global search. The panel heading has `Back` when Lookup
 holds an entry and `Close Trackers panel`.
 The Lookup tile has its own heading and no Close. Use a single scroll area. Ctrl+T restores
-its position and the last tracker control. Focus the search when that control is gone.
+its position and the last tracker control. Focus the search when that control is gone. When there is no campaign or no rule in play, focus the setup action.
 Show `Due N` above the notices. Leave `S` above the first heading. Show pinned trackers
 first in note order. Use `Pinned` and `More trackers N` only when both groups exist and
 the filter is empty. Start both open. Keep an invalid tracker in place with its name and
-warning. Name the note, the field and what it accepts. Under `Coming up`, give each day
-mark without a current notice its next known day and History. Use `Day marks` when a next day
-is unavailable. Name a note with no members and
+warning. Name the note, the field and what it accepts. Offer `Open note`.
+Under `Coming up`, show upcoming day marks with the next known day and History.
+Under `Finished`, keep each resolved single date with its day, outcome and History
+even after a rewind. Use `Day marks` for dates with no known next day. Name a note with no members and
 offer `Open note`. With no campaign open, offer `Add campaign` or `Choose a campaign`.
 
 **Due notices.** Start with the notice's words. Give each table its own `Roll <heading>` button
 (secondary, `icons::DICE`, `Read`). A blocked roll keeps its reason beside it in muted `Small`,
 wrapping as needed. List its results below it in Body, indented by `L`. Match by table key even when
 headings coincide. For repeated headings, use the table’s position and dice, such as
-`Roll Encounters (2, 1d8)`. Show the names it rolls for below. Keep results for a removed
+`Roll Encounters (2, 1d8)`. Show the names it rolls for below. For every named table,
+show the next name and the number rolled until all names have a result. Keep results for a removed
 table after the other rolls. Tick proposed changes by default. Finish with quiet `Done`.
 Offer `Dismiss` only for a notice with proposed changes. Explain that it ends the notice
-without applying the changes.
+without applying the changes. Undo of either choice restores the ticks.
 
 A jump from the rail, `Show notice` or a Due row uses the active Lookup tile in Play. Otherwise the panel
 takes the place of Notes. Leave Arrange alone. Scroll the first available roll fully into view and
@@ -2461,7 +2463,7 @@ notice when another row goes away.
 Keep a day mark’s name and History above its instructions when due (`Day 32: …`). Group days
 due for the same mark in one row. The quiet `Done` action names the oldest day (`Done: Day 32`).
 Distinguish notices with the same name by threshold and tracker in both the row and the action’s name.
-The menu adds `Dismiss all`. A notice is due when the value reaches or passes its mark. When a later change takes the
+For several days the menu names the count and series, such as `Dismiss 2 days of Market`. A notice is due when the value reaches or passes its mark. When a later change takes the
 value back below the mark and no entry anywhere in the ledger names the notice (no roll, `Done` or `Dismiss`), the
 notice ends, and the result line of that act (a press, or a `Done` whose ticked change did it) adds `<name> is no
 longer due.` Nothing is written for that; Undo of the change brings the notice back. A notice with a roll on it
@@ -2483,7 +2485,8 @@ width. For fixed actions with the same label, append what each does, such as `Ti
 If repeated names would give two amount fields one owner, show the first and explain
 the problem beside it.
 
-In Trackers and the Quick actions tile, end an action that asks for an amount with `…`.
+In Trackers and the Quick actions tile, list the effects of an action with several changes
+in its hint and in the tile settings. End an action that asks for an amount with `…`.
 Reserve the width of its name, `S` and the `Amount` field. Keep the name beside the field
 while typing. Shorten the name as needed. Show `Enter` inside a number field.
 Enter applies the number. Invalid input keeps the typed words and shows a warning below
@@ -2500,13 +2503,16 @@ under a hairline while the scroll area fills the panel: the last act of the sess
 (`Seals for Party changed to 1. First seal for Party is due.`; two notices with one name say their marks, `Bell at
 20 and Bell at 40 are due.`; an act on a notice says what happened: `Bell is done.`, `Rolled 5 on Rival Track for Old
 Guard: Moves one room on.`), then `Undo: <label>` (its words at the message's words, its icon in the
-message's icon column), which names the act.
+message's icon column), which names the act. If Undo would also remove later entries,
+show their count in the label. On press name each result and its session, with `Cancel`
+first and `Undo together` second. Use this same review in the DM screen footer.
 A value change offers `Show notice` beside Undo while any notice it raised is still due. This includes
 earlier typed values with their own Undo. Check the result and the session being played again on
 press, then jump to the first such notice. The jump records nothing. `Done` also reports
 the values it changed and links to any new notice. Reserve the shortcut's width while a
 field owns Ctrl+Z. In a narrow panel put `Add to Timeline` in the result menu when it
-would wrap. The action makes a Major event with the act's label and line in its title.
+would wrap. The action makes a Major event with the act's label and line in its title
+and its result in Notes.
 Keep the tracker result and its `Show notice` link. Add `Added to the Timeline.` with `Show event`
 and `Undo add`. Explain that the DM can undo the tracker change after undoing the addition.
 When an amount is invalid or an action fails, introduce the previous result with `Last change:`.
@@ -2518,15 +2524,19 @@ when another session is played by the time it is written, it records nothing and
 <action>. The session being played changed. Press it again to record it for this session.` The result line
 is drawn before anything else of the view, so these words stay in view when the row pressed went away. Nothing
 waits after a failed save: the DM presses again, and a number typed for `add: ask` stays in its field. When
-`Campaign.md` or a house rule note in play cannot be read, the view names the file and shows no tracker (`PagePlaceholder`; for `Trackers.md`, with `Try again` and the link `Show file` on one line under the words). Show warnings below invalid tracker names.
-At the end of the list, report missing notes, unusable day marks, uncounted ledger entries
-and values below their minimum. With no house rule note in play the view is the empty state
+`Campaign.md` or `Trackers.md` cannot be read, name the file and show no tracker
+(`PagePlaceholder`, with `Try again` and `Show file` for `Trackers.md`). When one rule
+cannot be read, keep independent rules available. Flag incomplete counts in the rail,
+the Due tile and Trackers. At the end of the list, report missing notes, unusable day
+marks, uncounted entries including names missing from a tracker, and values below
+their minimum. Link back to the rule when known. With no house rule note in play the view is the empty state
 (`empty_state`, the bell): `No house rules in play`, `Turn one on to see its trackers here.` and one bordered button
 (`Action::secondary`) that `trackers::view::house_rule_step` chooses, the one function for both places: with house
 rule notes, `Campaign → Rules and runs`, which shows that tab; with none, `Make a house rule note`, which writes
 `House rules.md` (or the first free `House rules N.md`) at the campaign's top with an invented example tracker and puts it
 in play: one write of the new note and of `splat_in_play` in `Campaign.md`, and nothing else. Keep the page in place. Show `Made House rules and put it in play.`
-with the note's file and `Undo add house rule note` in the panel or in Rules and runs. The
+with the note's file, `Edit rule` to open the source in Library and
+`Undo add house rule note` in the panel or in Rules and runs. The
 Undo puts back both files' bytes, or refuses when one changed. The result ends at its Undo, at the next made note and
 at another campaign. It waits while Rules and runs has unsaved changes, and for the same reasons as Save (an open
 encounter draft, an open run): one function (`settings_wait`) answers both. The rail then says nothing about trackers. In Campaign → Rules and runs, **House
@@ -2557,6 +2567,7 @@ Show the action and the affected values before deletion. For a group, name the t
 of changes, including any dependent entries. Check that the same changes still apply on press.
 Each row has the menu to keep the values in one column. During play, the current session's entries
 disable deletion and say `Use Undo in Trackers for a change of this session.`
+Rows marked `No session` allow the usual deletion preview.
 Only the rows inside the reader's clip are laid out and drawn. A row's words that do not fit end at a whole word with `…` (`words_that_fit`), whole on hover and to assistive technology, fitted once for each change of the trackers and of the row's room. Deletion takes the entry, the others of its press, and the entries of the notices
 it raised, and the reader's footer names the line and the change that went, so two rows with one label differ:
 `Deleted “Take seal: Keyring +1”.` (a tracker without lines gives its name, a notice's press its label, `Deleted “End
@@ -7206,9 +7217,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
 ### Quick-action tile and Due tile
 
 - **Quick actions.** The tile shows the quick actions chosen in its settings (a checkbox for each quick
-  action in play). Put the chosen actions first in key order, then the rest in tracker
-  order. Each ticked box shows its digit and Move up and Move down
-  controls. Moving an action swaps its digit with the adjacent action. The buttons wrap in key
+  action in play). Keep the checkboxes in tracker order during selection. Show the chosen
+  actions separately in key order with their digits and Move up and Move down controls. Moving an action swaps its digit with the adjacent action. The buttons wrap in key
   order. If two selected actions have the same label on different trackers, include the tracker
   name in both buttons, hints and amount prompts. In narrow tiles shorten the heading to
   `Actions` or `Quick` and reduce the padding before cutting the label. Each chosen action resolves by one function
@@ -7222,7 +7232,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   The digits 1 to 9 press action N while the tile has the keyboard, and
   then each button shows its digit, muted, before its words (faint at other times, so no button
   moves); a digit typed in a field is the field’s, and
-  while an amount field is open in any view no digit presses anything. A chosen action no longer in play
+  while an amount field is open in any view no digit presses anything. Keep the digits
+  faint, say `Number keys paused` and offer `Return to amount` for a hidden Trackers field. A chosen action no longer in play
   keeps its place as its name with `(not in play)`, in muted `Body` and not a button, and its digit does
   nothing; the later actions keep their digits. One whose label now names two actions says
   `(more than one action has this name)` and presses neither. With none chosen, show
@@ -7244,7 +7255,7 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   notice in Trackers. When a checked change would be cut, replace `Done` with
   `Review` to see the full list in Trackers. Only `Done` applies changes. Put `Dismiss` inside the ring
   when checks are proposed. In a narrow tile use the row menu. Delete does the same.
-  Put `Dismiss all` in the menu for grouped days. Show `Day notices paused` with an
+  Name the count and series in the grouped dismissal menu as in Trackers. Show `Day notices paused` with an
   `Open Trackers` link when the clock is unavailable. Keep working value notices.
   With nothing due and no fault show `Nothing is due`. Both tiles point to Trackers
   for repair when the ledger or rules cannot be read.

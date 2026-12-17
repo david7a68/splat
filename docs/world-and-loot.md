@@ -196,8 +196,8 @@ that journey. If a result links an encounter, you can add it to the plan.
 
 1. Open **Trackers** (Ctrl+T). With no house rule note, select **Make a house
    rule note**. Splat writes `House rules.md` with an example tracker and puts
-   it in play. Rules and runs shows the result, with **Undo** and the note's
-   file. Open the note and change the example to your own trackers.
+   it in play. Select **Edit rule** on the result to change the example in
+   Library. Save the note and press Ctrl+T to return to Trackers.
 2. Or write the note yourself: a `rule` note with
    `implementation: splat:house_rules`, its trackers in a
    `splat:yaml path=splat_members` block. In **Campaign → Rules and runs**,
@@ -209,19 +209,22 @@ that journey. If a result links an encounter, you can add it to the plan.
 Use the quick actions to change a tracker. To set a value directly, select the
 value, type the number and press Enter. A tracker with `per` has one line
 per name. A value that crosses a mark raises a **Due** notice. Review the
-suggested rolls and changes. Select **Done** to apply the checked changes or
-**Dismiss** from the menu. [Example house-rule note](design/world-examples/heralds-tournament.md)
+suggested rolls and changes. For a table with several names, Trackers shows
+who rolls next and how many rolls you made. Select **Done** to apply the checked
+changes or **Dismiss** from the menu to skip them. Undo restores your choices. [Example house-rule note](design/world-examples/heralds-tournament.md)
 
 Day marks use the Timeline clock. In `day_marks`, `at: 721` means the start of
 Day 721. `every: 30, from: 2` means Day 32, Day 62 and so on. If several days
-are due, **Next** handles the oldest. **Dismiss all** clears the row. Splat
-pauses day notices if it cannot read the Timeline or if its file has changed
+are due, **Done** names the oldest day and handles that day only.
+**Dismiss 2 days of Market**, for example, clears both Market reminders.
+Single dates move to **Finished** with the day and outcome. Splat pauses day notices if it cannot read the Timeline or if its file has changed
 during an unsaved edit.
 
 Tracker actions save to `Trackers.md`. Select **Add to Timeline** on the latest
-result in Trackers or on the DM screen to record it as a Major event.
-Use **Undo** to reverse the latest action
-in the session, even after restarting. To remove an older action, open the
+result in Trackers or on the DM screen to record it as a Major event. You
+can edit the result in the event's Notes. Use **Undo** to reverse the latest
+action in the session, even after restarting. If that would also remove later
+rolls or changes, review them by session and select **Cancel** or **Undo together**. To remove an older action, open the
 tracker's history in its house-rule note. If a later notice depends on the old
 action, remove the dependent entry first. If a save fails, resolve the error
 before trying again.
