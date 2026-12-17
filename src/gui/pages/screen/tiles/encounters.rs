@@ -74,7 +74,11 @@ pub(super) fn view(
         }
     };
     let list = rows_of(root, &room.key, &coming, cx);
-    let run = root.app.encounters.run().map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
+    let run = root
+        .app
+        .encounters
+        .run()
+        .map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
     let key = room.key.clone();
     // All rows use the same placement, even when a shorter verb would fit.
     let below = room.narrow()
@@ -365,7 +369,9 @@ fn line(row: &ComingRow, run: Option<OpenRun>) -> Line {
         },
         ComingRow::Fight(row) => {
             let act = match (&row.saved, row.running) {
-                (_, true) => Act::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label)),
+                (_, true) => {
+                    Act::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label))
+                }
                 (Some(saved), false) => Act::Resume(saved.path.clone()),
                 (None, false) => Act::Start(row.path.clone()),
             };

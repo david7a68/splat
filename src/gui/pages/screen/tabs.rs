@@ -134,7 +134,7 @@ pub(super) fn add(
 }
 
 pub(super) fn tab_actions(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     key: &TabKey,
     name: &str,
     tabs: &Tabs,
@@ -225,6 +225,14 @@ pub(super) fn tab_actions(
                     act(root, &target, OnTab::Move(direction), window, cx);
                 })),
         );
+    }
+    if !super::rehearsing(root)
+        && matches!(
+            root.app.screen.tab(key).map(|tab| tab.kind()),
+            Some(Kind::Party)
+        )
+    {
+        menu = super::tiles::party::rest_menu(menu, root, key, cx);
     }
     use super::settings::{self, SettingsKind};
     if let Some(kind) = root

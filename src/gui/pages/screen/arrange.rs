@@ -523,14 +523,21 @@ pub(super) fn band(
             .keep_row_height(screen::RowHeight::new(*value));
     }));
     let narrow = grid_width < theme::LIST_MEASURE;
-    let automatic = kit::Button::quiet("screen-row-auto", if narrow { "Auto" } else { "Automatic" })
-        .name("Automatic")
-        .density(Density::Read)
-        .selected(root.app.screen_kept.row_height.is_none())
-        .hint("Fit row height to the window for all campaigns on this computer")
-        .on_click(kit::clicked(cx, |root| root.app.screen_kept.row_height = None));
+    let automatic =
+        kit::Button::quiet("screen-row-auto", if narrow { "Auto" } else { "Automatic" })
+            .name("Automatic")
+            .density(Density::Read)
+            .selected(root.app.screen_kept.row_height.is_none())
+            .hint("Fit row height to the window for all campaigns on this computer")
+            .on_click(kit::clicked(cx, |root| {
+                root.app.screen_kept.row_height = None
+            }));
     let done = kit::Button::primary("screen-arrange-done", "Done");
-    let done = if grid_width < px(screen::MIN_GRID_WIDTH) { done } else { done.key("Enter") };
+    let done = if grid_width < px(screen::MIN_GRID_WIDTH) {
+        done
+    } else {
+        done.key("Enter")
+    };
     let done = done
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
@@ -538,7 +545,8 @@ pub(super) fn band(
     // Keep Ctrl+Tab in this scope even when the names move into the grid menu.
     let fixed = add_grid.width(window)
         + add_width
-        + automatic.width(window) + S
+        + automatic.width(window)
+        + S
         + done.width(window)
         + kit::IconButton::SIZE * 3.0
         + well

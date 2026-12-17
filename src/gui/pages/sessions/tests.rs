@@ -11404,6 +11404,12 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             "until Resume, new events follow the newest note"
         );
         let resume = shell.expect_unclipped("Resume session");
+        shell.expect_unclipped("Resume fight");
+        shell.expect_unclipped("Play Session 2: The landing");
+        assert!(
+            shell.has_text(|text| text.contains("records events in this session")),
+            "explain the destination before resuming a fight"
+        );
         assert!(shell.shows_text("No session is being played"));
         assert!(!shell.has_text(|text| text.contains("Watch the hill.")));
         shell.capture(&format!("resume-play__01-offer__{dims}"));
@@ -12302,6 +12308,12 @@ fn storylines_from_a_session_task_and_at_the_table() {
         }
         shell.expect_bounds("Log and clear", "the live prompt opens the Log in Lookup");
         shell.insert_text("The seal is intact.");
+        let tile = shell.expect_bounds("tile Current section", "the scene stays beside Lookup");
+        let heading = shell.expect_unclipped("Current scene · Garden");
+        assert!(
+            tile.contains(&heading.center()),
+            "show Garden by the passage while Lookup shows The seal"
+        );
         shell.capture(&format!("story-prep__03-lookup__{width}x{height}"));
         shell.press("escape");
         shell.expect_unclipped("Discard Log line");

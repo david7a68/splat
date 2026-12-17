@@ -63,6 +63,8 @@ pub struct Source {
     pub icon: &'static str,
     pub word: String,
     pub short: &'static str,
+    /// Between the full source and its shortest form, keep the sheet age.
+    pub compact: Option<String>,
     pub color: Color,
 }
 

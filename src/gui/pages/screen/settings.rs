@@ -383,7 +383,14 @@ pub(super) fn add_quick(
         return;
     };
     let id = TileId(crate::hermetic::new_uuid().to_string());
-    show(root, Field::NewQuick(grid.grid().clone()), "Quick actions".into(), Draft::NewQuick {pending, id}, window, cx);
+    show(
+        root,
+        Field::NewQuick(grid.grid().clone()),
+        "Quick actions".into(),
+        Draft::NewQuick { pending, id },
+        window,
+        cx,
+    );
     cx.notify();
 }
 
@@ -856,7 +863,9 @@ fn save(
             let kind = Kind::QuickActions(pending.draft().settings());
             let Some(grid) = pending.was() else { return };
             let tile = Tile::new(id.clone(), grid.first_free(kind.spec().default), kind);
-            root.app.screen.commit_pending(pending, OnGrid::AddTile(tile))
+            root.app
+                .screen
+                .commit_pending(pending, OnGrid::AddTile(tile))
         }
         (Draft::QuickActions(draft), None, _) => {
             let settings = draft.draft().settings();
