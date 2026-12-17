@@ -1492,7 +1492,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
             shell.expect_unclipped(choice);
         }
         shell.expect_no_target("Switch and record", "a fight is still running");
-        assert!(shell.has_text(|text| text.contains("table.mic")));
+        assert!(shell.has_text(|text| text.contains("Table microphone")));
         assert!(shell.has_text(|text| text.contains("Ferry")));
         assert!(shell.has_text(|text| text.contains("Tower")));
         let note = shell.expect_unclipped("Note text");
@@ -1672,6 +1672,30 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     }));
     shell.press("enter");
     assert!(!shell.read_app(|app| app.sessions.recording()));
+    shell.click_through(&["Record", "Change input"]);
+    shell.press("enter");
+    shell.click("Desk microphone");
+    shell.press("ctrl-s");
+    shell.click("id:nav-Session");
+    assert!(
+        shell.has_text(|words| words.contains("Desk microphone"))
+            && !shell.read_app(|app| app.sessions.recording()),
+        "the chosen input returns to consent"
+    );
+    shell.click("Record active session");
+    shell.update(|root, _, cx| root.show_page(crate::Page::Run, cx));
+    shell.click("Ember Cultist");
+    shell.type_text("1");
+    shell.press("ctrl-shift-r");
+    shell.type_text("2");
+    assert!(
+        shell.page() == crate::Page::Run
+            && shell.read_run(|run| run.amount() == "12")
+            && !shell.read_app(|app| app.sessions.recording()),
+        "Stop leaves the fight and its field in place"
+    );
+    shell.press("escape");
+    shell.click("Session");
     shell.click_through(&["Record", "Pause fight"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
@@ -1714,21 +1738,38 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                 root.app.processing.simulate_keys();
             });
             shell.choose_menu("Left panel view", "Recordings");
-            for _ in 0..2 {
+            // Two matching uploads, one partial audio upload and one text-only continuation.
+            for _ in 0..4 {
                 shell.click_through(&["Record", "Start recording", "Stop recording"]);
             }
             let files = shell.update_app(|app| {
                 app.sessions
                     .gv_recording_rows(&app.processing, &app.timeline)
                     .into_iter()
-                    .map(|row| row.name)
+                    .map(|row| (row.name, row.path))
                     .collect::<Vec<_>>()
             });
-            assert_eq!(files.len(), 2);
+            assert_eq!(files.len(), 4);
+            for (index, parts) in [(2, 3), (3, 1)] {
+                std::fs::write(
+                    crate::processing::transcript_path(&files[index].1),
+                    format!("---\ntranscript_parts_done: 1\ntranscript_parts: {parts}\n---\n\nA rider arrived at the ford."),
+                ).unwrap();
+            }
+            shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
             shell.screen_reader();
             let mut disclosures = Vec::new();
-            for name in files {
-                let process = format!("Process: {name}");
+            for (index, (name, _)) in files.iter().enumerate() {
+                let process = if index < 2 {
+                    format!("Process: {name}")
+                } else {
+                    format!("Continue processing: {name}")
+                };
+                let expected = match index {
+                    2 => "parts 2 to 3",
+                    3 => "The audio is not sent again.",
+                    _ => "earlier transcript text",
+                };
                 assert!(
                     (0..80).any(|_| {
                         shell.press("tab");
@@ -1741,14 +1782,15 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                     "Tab reaches {process}"
                 );
                 let button = shell.expect_unclipped(&process);
+                shell.expect_unclipped(&format!("Process time: {name}"));
                 let details = format!("Processing details: {name}");
                 let help = shell.expect_unclipped(&details);
                 assert!(help.top() >= button.bottom());
                 let (words, _) = shell
                     .unique_text(|words, bounds| {
-                        help.contains(&bounds.center()) && words.contains("earlier transcript text")
+                        help.contains(&bounds.center()) && words.contains(expected)
                     })
-                    .expect("the focused file names the earlier text sent with the audio");
+                    .expect("the focused file describes its own upload");
                 assert_eq!(
                     shell.accessible("Button", &process)["description"],
                     words.as_str(),
@@ -1759,7 +1801,7 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                         .texts()
                         .into_iter()
                         .filter(|(text, bounds)| {
-                            text.contains("earlier transcript text") && bounds.intersects(&help)
+                            text.contains(expected) && bounds.intersects(&help)
                         })
                         .count(),
                     1,
@@ -1769,7 +1811,27 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
             }
             assert_eq!(disclosures[0], disclosures[1]);
         },
-        |shell| shell.expect_unclipped("Note text").size.height,
+        |shell| {
+            let height = shell.expect_unclipped("Note text").size.height;
+            let size = shell.size();
+            let size = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            let wav = shell.update_app(|app| {
+                app.sessions
+                    .gv_recording_rows(&app.processing, &app.timeline)
+                    .pop()
+                    .unwrap()
+                    .path
+            });
+            shell.click(&format!("id:preview-{}", wav.display()));
+            shell.capture(&format!("session-recording-disclosures__preview__{size}"));
+            shell.press("escape");
+            shell.click(&format!("id:recording-read-{}-3", wav.display()));
+            shell.click("Find in recording");
+            shell.type_text("ford");
+            shell.expect_unclipped("Recording text");
+            shell.capture(&format!("session-recording-disclosures__reader__{size}"));
+            height
+        },
     );
     assert!(views.minimum < views.narrow && views.compact < views.desktop);
     assert!(views.desktop < views.tall && views.tall <= views.full_4k);
@@ -1808,6 +1870,21 @@ fn session_recording_during_processing() {
                         seconds: 734,
                     });
             });
+            let menu = shell.target_starting("id:recording-menu-button-");
+            shell.click(&menu);
+            shell.expect_unclipped("Open audio");
+            shell.expect_unclipped("Show in folder");
+            let size = shell.size();
+            shell.capture(&format!(
+                "session-recording-during-processing__menu__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.click("Delete…");
+            shell.expect_no_target("Delete recording", "an active job still owns the WAV");
+            if shell.has_target("Open audio") {
+                shell.press("escape");
+            }
             let step = "Processing · Pass 2 of 2: checking the first pass, 12 min";
             assert!(shell.shows_text(step));
             assert_eq!(
@@ -1879,11 +1956,9 @@ fn session_recording_states() {
     }));
     shell.press("enter");
     shell.expect_unclipped("Copy recording folder");
-    assert!(
-        shell.has_text(
-            |text| text.contains("table.mic") && text.contains("until you choose Process")
-        )
-    );
+    assert!(shell.has_text(
+        |text| text.contains("Table microphone") && text.contains("until you choose Process")
+    ));
     assert_eq!(shell.expect_unclipped("Note text"), draft);
     shell.press("escape");
     shell.expect_no_target("Start recording", "Escape closes consent");
@@ -1969,6 +2044,22 @@ fn session_recording_states() {
     assert!(!shell.read_app(|app| app.sessions.recording_saved_shown()));
     shell.expect_unclipped("1 recording");
     assert!(shell.has_text(|text| text.contains(" KB") && !text.contains("· 0 KB")));
+    let directory = crate::sessions::recordings_folder(
+        session_file(&mut shell).parent().unwrap(),
+        shell.selected_session().unwrap(),
+    );
+    let moved = directory.with_extension("away");
+    std::fs::rename(&directory, &moved).unwrap();
+    std::fs::write(&directory, "A file in place of the directory.").unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    let named = shell.has_text(|words| words.contains(&directory.display().to_string()));
+    std::fs::remove_file(&directory).unwrap();
+    std::fs::rename(&moved, &directory).unwrap();
+    shell.click("id:retry-recordings");
+    assert!(
+        named && shell.has_target("1 recording"),
+        "a failed listing names the folder and Retry reads it again"
+    );
     // Step 11: the stopped recording is kept in the session, not processed, and no key is
     // saved yet.
     let shown = |shell: &mut Shell, words: &str| {
@@ -1993,6 +2084,19 @@ fn session_recording_states() {
         "Show recordings",
         "opening Recordings acknowledges the result",
     );
+    let draft = note_words(&mut shell);
+    set_note(
+        &mut shell,
+        "## What happened\n\nA visible unsaved line.\n\n## Secrets and clues\n\nDo not share this.",
+    );
+    shell.click("Preview notes and events");
+    assert!(
+        shell.has_text(|words| words.contains("A visible unsaved line.")
+            && !words.contains("Do not share this.")),
+        "preview uses the unsaved draft and filters private sections"
+    );
+    shell.press("escape");
+    set_note(&mut shell, &draft);
     // The processing finishes (the test build's service writes the summary, the clean transcript
     // and two marked events), and the DM changes the left panel.
     let process = crate::gui::kit::probe::unique_name(|name| name.starts_with("Process:"))
@@ -2142,6 +2246,27 @@ fn session_recording_states() {
         "the reader keeps the DM’s own scroll"
     );
     let scrolled = shell.expect_bounds("Marker line", "the selected line");
+    shell.click_at(scrolled.origin + gpui::point(px(2.), px(2.)));
+    shell.press("ctrl-f");
+    shell.type_text("Before");
+    let first_part = shell.shows_text("1 of 1") && shell.shows_text("Before.");
+    shell.press("ctrl-a");
+    shell.type_text("sentence");
+    let first = shell.shows_text("1 of 2");
+    shell.press("enter");
+    let second_match = shell.shows_text("2 of 2");
+    shell.capture("session-recording__26-find__1200x800");
+    shell.press("shift-enter");
+    let previous = shell.shows_text("1 of 2");
+    shell.press("escape");
+    assert!(
+        first_part
+            && first
+            && second_match
+            && previous
+            && shell.bounds("Marker line") == Some(scrolled),
+        "Find follows both passages and returns to the original marker"
+    );
     let raw = crate::processing::transcript_path(&recording);
     let old_raw = std::fs::read(&raw).unwrap();
     std::fs::write(
@@ -2162,7 +2287,7 @@ fn session_recording_states() {
     );
     std::fs::write(&raw, old_raw).unwrap();
     shell.click("Back to recordings");
-    shell.click("Clean transcript");
+    shell.click("Final transcript");
     assert!(
         shown(&mut shell, "Before."),
         "an ordinary reading starts at its own top"
@@ -2193,13 +2318,24 @@ fn session_recording_states() {
     shell.click("Back to recordings");
     replace(&mut shell, &words(&mill, ford));
     shell.click(&second);
+    assert!(
+        shell.shows_text("00:12:00 · Ford · 1 hour"),
+        "Add names the suggested place and duration"
+    );
     shell.click("Add this event to the Timeline");
     let key = format!(
         "{} 00:12:00 short_rest Camp",
         recording.file_stem().unwrap().to_str().unwrap()
     );
     let event = shell
-        .read(|root| root.app.timeline.event_of_marker(&key).cloned())
+        .read(|root| {
+            root.app
+                .timeline
+                .events()
+                .iter()
+                .find(|event| event.marker == key)
+                .cloned()
+        })
         .expect("the saved marker key");
     assert_eq!(
         (event.place.as_str(), event.duration.as_str()),
@@ -2212,8 +2348,20 @@ fn session_recording_states() {
             .iter()
             .any(|saved| saved.marker == key && saved.place == "Ford")
     );
-    shell.click("Undo add Camp");
     shell.click("Back to recordings");
+    let offers = |shell: &mut Shell| {
+        (
+            shell.has_target("Add to Timeline: Camp (0)"),
+            shell.has_target("Add to Timeline: Camp (1)"),
+        )
+    };
+    let added = offers(&mut shell);
+    shell.click("Undo add Camp");
+    assert_eq!(
+        (added, offers(&mut shell)),
+        ((true, false), (true, true)),
+        "only Ford was added, and Undo brings its own offer back"
+    );
     replace(&mut shell, &original);
     let recap = crate::processing::summary_path(&recording);
     let saved_recap = std::fs::read(&recap).unwrap();
@@ -2249,7 +2397,14 @@ fn session_recording_states() {
         })
         .expect("a recording");
     let menu = format!("id:recording-menu-button-{path}");
+    shell.click_through(&[&menu, "Open audio"]);
+    let opened = shell.read(|root| root.opened_files.last().cloned());
     shell.click_through(&[&menu, "Show in folder"]);
+    assert_eq!(
+        opened,
+        crate::design::outcome::file_url(&recording),
+        "Open audio names this WAV"
+    );
     assert_eq!(
         shell.read(|root| root.opened_files.last().cloned()),
         crate::design::outcome::file_url(&recording)
@@ -2260,7 +2415,7 @@ fn session_recording_states() {
     // the timeline, and the stop's result is gone.
     for name in [
         "Summary",
-        "Clean transcript",
+        "Final transcript",
         "Raw transcript",
         "Events marked in this recording 2",
         "Add to Timeline: Wolves at the bridge (0)",
@@ -2279,9 +2434,10 @@ fn session_recording_states() {
     // The shell's disk has a Trash: the dialog says the files go there, and asks no "for good".
     let texts = shell.texts();
     assert!(
-        texts
-            .iter()
-            .any(|(text, _)| text.contains("its summary to the Trash.")),
+        texts.iter().any(|(text, _)| text.contains("to the Trash."))
+            && texts
+                .iter()
+                .any(|(text, _)| text.contains("review, warning")),
         "the dialog says the recording goes to the Trash: {texts:?}"
     );
     assert!(!shell.has_target("Delete for good"));
@@ -2344,6 +2500,9 @@ fn session_recording_states() {
         "processing a second WAV in the same session keeps the first WAV’s failure"
     );
     let other_menu = format!("id:recording-menu-button-{}", other.display());
+    shell.click(&format!("id:recording-read-{}-0", other.display()));
+    shell.click("Open in Session");
+    shell.expect_unclipped(&menu);
     shell.click_through(&[&other_menu, "Delete…", "Delete recording"]);
     assert!(
         !other.exists() && failed(&mut shell),
@@ -2494,6 +2653,13 @@ fn session_recording_states() {
     let recordings = crate::sessions::list_recordings(outside.path(), session);
     assert_eq!(recordings.len(), 1);
     assert!(recordings[0].path.starts_with(storage));
+    assert!(
+        shell.read_app(|app| {
+            let (_, context) = app.sessions.processing_context(session, &app.timeline);
+            context.contains("Keep this draft.") && !context.contains("Written in Obsidian.")
+        }),
+        "the preview and job keep using the open draft in a conflict"
+    );
     shell.click_through(&["Settings", "Recording and processing"]);
     assert!(shell.has_text(|words| words.contains("Recordings in the session folder")));
 
@@ -2539,6 +2705,10 @@ fn session_recording_states() {
     assert!(shell.has_text(|words| words.contains("stopped saving audio")));
     shell.expect_no_target("Record again", "the session folder is missing");
     assert_eq!(crate::gui::kit::probe::find_all("Stop recording").len(), 1);
+    assert!(
+        !shell.has_text(|words| words.contains("Check the microphone")),
+        "a moved folder needs one repair"
+    );
     shell.capture("session-recording__41-folder-stalled__1200x800");
     stop_with_keyboard(&mut shell);
     assert!(!shell.read_app(|app| app.sessions.recording()));
@@ -2823,6 +2993,15 @@ fn recording_banner_priority() {
                 .to_owned(),
         ));
     });
+    let first_pass = crate::processing::cleaned_path(&failed);
+    std::fs::write(&first_pass, "The corrected name is Millie.").unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    shell.click("First pass (unchecked)");
+    assert!(
+        shell.has_text(|words| words.contains("The corrected name is Millie.")),
+        "the reader shows the saved first pass that Continue sends"
+    );
+    shell.click("Back to recordings");
     // ...then the DM records another session and leaves it unprocessed.
     new_session(&mut shell, "Unprocessed recording");
     record(&mut shell);
@@ -2834,6 +3013,13 @@ fn recording_banner_priority() {
         "the open session has its unprocessed recording"
     );
     shell.expect_primary("Process");
+    shell.click("id:retry-preview-0");
+    assert!(
+        shell.has_text(|words| words.contains("Session 1: Failed processing")
+            && words.contains("Events the DM already recorded")),
+        "retry previews the saved note of the failed recording"
+    );
+    shell.press("escape");
     shell.capture("recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800");
     // The banner owns the earlier recording's complete transcript. The row below
     // it has fresh audio. Changing the saved service must update both disclosures.
@@ -2866,6 +3052,10 @@ fn recording_banner_priority() {
         "the blocked retry did not start"
     );
     shell.capture("recording-banner-priority__02-settings-blocked__1200x800");
+    assert!(
+        !shell.has_text(|words| words.contains("Wait, then choose")),
+        "a missing key replaces stale wait advice"
+    );
     shell.click("id:retry-settings-0");
     let field = shell.expect_unclipped("Transcript and summary API key");
     assert!(
@@ -2874,21 +3064,83 @@ fn recording_banner_priority() {
     shell.click("id:nav-Session");
     shell.update_and_notify(|root| root.app.processing.simulate_keys());
     assert!(shell.has_text(disclosure));
+    // An intact live WAV cannot block an earlier, unrelated upload. A moved one can.
+    shell.click_through(&["Record", "Start recording"]);
+    let live = shell.update_app(|app| {
+        app.sessions
+            .gv_recording_rows(&app.processing, &app.timeline)
+            .into_iter()
+            .find(|row| {
+                matches!(
+                    row.state,
+                    crate::sessions::page::gpui_facade::RecordingState::Live(_)
+                )
+            })
+            .unwrap()
+            .path
+    });
+    let away = live.with_extension("moved");
+    std::fs::rename(&live, &away).unwrap();
+    shell.update_and_notify(|_| {});
+    let blocked = shell.has_text(|words| words.contains("Stop recording first."));
+    std::fs::rename(&away, &live).unwrap();
+    shell.update_and_notify(|_| {});
+    assert!(
+        blocked && !shell.has_text(|words| words.contains("Stop recording first.")),
+        "only a missing live WAV blocks retry on another clip"
+    );
     // Continue processing makes only the results that are not there: a summary the DM wrote
     // while the banner waited stays byte for byte.
     let summary = failed.with_extension("summary.md");
     let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
     std::fs::write(&summary, own).expect("the DM’s summary");
     shell.click("Retry Session 1");
-    assert_ne!(
+    assert_eq!(
         std::fs::read(&transcript).unwrap(),
         before,
-        "the enabled retry ran"
+        "the retry must ask before sending anything"
     );
+    shell.click("Not now");
+    assert!(shell.read_app(|app| app.sessions.recording()));
+    shell.press("ctrl-shift-r");
     assert_eq!(
         std::fs::read_to_string(&summary).ok().as_deref(),
         Some(own),
         "Continue processing keeps the DM’s summary byte for byte"
+    );
+
+    // A cancelled replacement has the same risk, even when the banner is on another page.
+    shell.update_and_notify(|root| {
+        root.app
+            .sessions
+            .simulate_job(crate::processing::Progress::Asking {
+                pass: crate::processing::Pass::Review,
+                seconds: 9,
+            });
+        root.app
+            .sessions
+            .simulate_job_end(Err(crate::processing::CANCELLED.into()));
+    });
+    shell.click("World");
+    assert!(
+        shell.read_app(|app| app
+            .sessions
+            .gv_banner(&app.processing)
+            .unwrap()
+            .messages
+            .iter()
+            .any(
+                |message| matches!(message.tone, crate::design::Tone::Warning)
+                    && message.words.contains("cancelled")
+            )),
+        "cancellation stays a warning outside Recordings"
+    );
+    shell.click("Review replacement…");
+    std::fs::write(&summary, "Changed during confirmation.").unwrap();
+    shell.click("Replace the results");
+    assert_eq!(
+        std::fs::read_to_string(&summary).unwrap(),
+        "Changed during confirmation."
     );
 
     // The processing job outlives its session file. Closing still stops that job.

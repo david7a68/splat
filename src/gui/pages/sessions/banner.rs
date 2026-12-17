@@ -9,7 +9,7 @@ use gpui::{
     Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::BodyRevision;
-use theme::{S, Type, XS};
+use theme::{S, XS};
 
 /// Prepare once per frame. The note can draw in either pane, or neither.
 pub(crate) fn prepare(root: &mut SplatRoot) {
@@ -23,22 +23,6 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let banner = root.pages.sessions.banner.take()?;
-    let other = banner.other.map(|other| {
-        kit::flex_row()
-            .items_baseline()
-            .gap(XS)
-            .child(kit::icon(
-                other.status.icon,
-                Type::Small,
-                theme::color(other.status.icon_color()),
-            ))
-            .child(kit::text(
-                Type::Small,
-                theme::color(other.status.word_color()),
-                other.words,
-            ))
-            .child(kit::secondary_text(other.detail))
-    });
     let copied = root
         .pages
         .sessions
@@ -52,7 +36,7 @@ pub(crate) fn render(
         .enumerate()
         .map(|(at, message)| self::message(at, message, copied, cx))
         .collect::<Vec<_>>();
-    if other.is_none() && messages.is_empty() {
+    if messages.is_empty() {
         return None;
     }
     let most = window.viewport_size().height / 3.0;
@@ -61,11 +45,7 @@ pub(crate) fn render(
             .max_h(most)
             .child(kit::scroll_column(
                 "session-banner",
-                kit::v_flex()
-                    .gap(S)
-                    .py(XS)
-                    .children(other)
-                    .children(messages),
+                kit::v_flex().gap(S).py(XS).children(messages),
             ))
             .into_any_element(),
     )
@@ -93,13 +73,20 @@ fn message(
             act,
         } = choice;
         if let BannerAct::AlertRetry {
+            session,
             destination,
             settings_link,
             ..
         } = &act
         {
-            if !destination.is_empty() {
-                shown = shown.detail(kit::help(destination.clone()));
+            if let Some(destination) = destination {
+                shown = shown.detail(kit::help(destination.clone())).after(
+                    super::recordings::preview_button(
+                        format!("retry-preview-{at}").into(),
+                        *session,
+                        cx,
+                    ),
+                );
             }
             if let Some(link) = settings_link {
                 let link = link.clone();

@@ -23,6 +23,8 @@ actions!(
     [
         /// F1: the Keys panel, open or closed.
         ToggleKeys,
+        /// Ctrl+Shift+R stops capture without moving the keyboard.
+        StopRecording,
         /// Ctrl+Q: close the window through its close path (`SplatRoot::should_close`).
         Quit,
         /// Ctrl+,: Settings.
@@ -52,6 +54,7 @@ kit::key_table::actions! {
              In a note, link the selected words",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
+        StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
         Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
@@ -144,6 +147,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Keys => one(Box::new(ToggleKeys), None),
         AppKey::Lookup => one(Box::new(super::ToggleLookup), None),
         AppKey::Notes => one(Box::new(super::ToggleNotes), None),
+        AppKey::StopRecording => one(Box::new(StopRecording), None),
         AppKey::Rolls => one(Box::new(super::ToggleRolls), None),
         AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
         AppKey::Find => one(Box::new(kit::find::Find), None),
@@ -422,6 +426,18 @@ pub(crate) fn previous_pane(
     cx: &mut Context<SplatRoot>,
 ) {
     step_pane(root, false, window, cx);
+}
+
+pub(crate) fn stop_recording(
+    root: &mut SplatRoot,
+    _: &StopRecording,
+    _: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    if root.app.sessions.recording() {
+        root.app.sessions.gv_stop_recording(&root.ctx);
+        cx.notify();
+    }
 }
 
 /// Ctrl+,: Settings, as the rail's `Settings` shows it.

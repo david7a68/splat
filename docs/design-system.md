@@ -7687,7 +7687,9 @@ Allow one line for the name of another session. Switching play can remove that n
 recording starts. Shorten a long name with an ellipsis. Show the full name on hover
 and when Stop has the keyboard. Keep the microphone detail separate.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
-remind the DM to tell the table and explain that audio stays local until Process. Put the folder
+using the same microphone name as Settings. Remind the DM to tell the table and explain that audio
+stays local until Process. Where the recorder supports it, Change input opens the Settings chooser.
+Returning to Session shows consent again with the saved choice. It never starts capture. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
 Give `Start recording` keyboard focus unless there is a choice of sessions. From another session,
 name both sessions and offer `Record active session` and `Switch and record`. During combat,
@@ -7696,14 +7698,16 @@ pause, wait for the explicit switch. After an automatic stop, Record again asks 
 A successful restart leaves the old stop reason in the file’s history and ends the retry.
 When no recorder or input is available, give the reason on Record and offer `Recording settings`
 in the header. Show the count as `1 recording` or `2 recordings` beside the date.
+Ctrl+Shift+R stops the recorder from any page without moving focus. Stop signals the recorder
+and waits in the background. Show Stopping until the child exits and the file is checked.
+A queued restart says Restarting and offers Cancel restart. The shortcut also cancels a restart.
 While recording, rail status stays visible everywhere and time counts
 audio saved, stopping when saving stops. The rail label, hover and link follow the same file.
 Prefer the live microphone to a background job. Open the list and reveal the file. Use
 Recording, Recording silence or Not saving audio consistently on rail and session. Silence has warning colour
 everywhere after a minute, including the run notice, and no banner. On the session page, only the icon and
-status word use warning colour; detail stays Small and muted. The line for a recording in another session
-does the same for Not saving audio: only its icon and word are red; time and session title stay Small and
-muted. The stall banner says `The recording of “<session>” stopped saving audio. The first <time> are kept.
+status word use warning colour; detail stays Small and muted. The header names the session by Stop even when the DM reads a different session.
+Do not repeat the clock in a lower banner. The stall banner says `The recording of “<session>” stopped saving audio. The first <time> are kept.
 Record again starts a new file.` Rail silence omits time. Hover and accessibility say `Recording silence · 2:14:05 recorded`.
 
 On Session, show the live status, elapsed time and microphone detail once beside Stop recording
@@ -7736,6 +7740,9 @@ After a successful audio deletion, clear only that recording's processing failur
 primary when it can start. Unresolved recording recovery takes priority over processing: Choose an
 input when the input is missing, otherwise Record again. A blocked action never owns primary. Audio removed
 stays visible in results after WAV deletion. Mark surviving results `Files kept` with a warning.
+The delete dialog names the session and clip once. List the audio and results found at confirmation,
+including the first pass, review and warning. Explain permanent deletion where there is no Trash.
+If Splat cannot list recordings, name the folder and offer Retry. Keep visible any clips it could list.
 Lead the deletion result with files kept or missing and the count removed. `Show files` gives
 the complete report. A recording row's sentences (stop, failure, cancel and result
 warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
@@ -7764,13 +7771,16 @@ banner action does not take primary from an enabled row. A blocked banner `Conti
 the alert, as every locked choice does (the bottom banner above). With the audio removed, the banner drops the
 failure's advice to process again, so the words and the blocked control agree.
 While recording consent is open, Start recording owns primary.
-Show what each available Process or Continue processing action sends and where, in muted Small
+Keep the clip time with the action and reveal them together on keyboard focus. Group the speech
+and text destinations on separate lines. Show what each available Process or Continue processing action sends and where, in muted Small
 text at reader measure below that action. Repeat the disclosure even when two files send the same
 data. Use the same words for the visible notice and the action’s accessible description.
 Keep the notice clear of tooltips. Include any non-default port in
 the service address. Say processing can take several minutes and the DM can keep working.
-For Process and retries, name the raw transcript, any saved clean transcript and the recorded
-session’s details sent to the text service. With a complete transcript, say audio is not sent
+For Process and retries, name the raw transcript, any saved unchecked first pass and the recorded
+session’s details sent to the text service. Name the source of the notes. Preview notes and events
+shows the current draft for the selected session or the saved file for another session, with the
+same events and exclusion of Secrets and clues as processing. With a complete transcript, say audio is not sent
 again. Skip the speech service checks and key lookup for this job.
 With a partial transcript, name the remaining audio parts, starting with the first unsent part.
 With no transcript, describe sending the full audio. When the speech model accepts a prompt, disclose
@@ -7783,14 +7793,18 @@ before offering a key field.
 The retry banner shows the destination and data for its own recording. Say `the recorded session’s
 name, notes and events` in processing disclosures because another session can be open. Check the file, current
 service settings and any job in progress for every processing action, including Process again.
-A banner retry also waits for recording to stop. On Process or Continue processing, check that
+Open in Session leaves any reader and reveals the alert’s clip. A retry can process a different
+finished clip during recording while the live file is in place. Keep the failure reason and give
+the next step for the current blocker. When a summary exists, a retry opens the replacement decision
+before sending anything. On Process or Continue processing, check that
 the service and audio still match what the DM saw. If either changes, show the new details and
 wait for another press. Before either service receives anything, check the raw transcript against
 the WAV parts. If counts are invalid, disagree or would change which parts are sent, stop, say
 nothing was sent and explain how to recover.
 
-Align the row menu with the right edge. For a finished clip, `Show in folder` reveals the WAV
-or opens its last folder if it moved. Keep `Process again…` above `Delete…`. Require the complete raw transcript.
+Align the row menu with the right edge. For a finished WAV, Open audio uses the system player.
+Show in folder reveals it or opens its last folder if it moved. Both stay available during processing.
+Delete waits until processing ends. Keep `Process again…` above `Delete…`. Require the complete raw transcript.
 If it is missing or incomplete, explain how to restore it. Recheck on confirmation and never
 send audio to replace results. Process again starts from the raw transcript. Name that transcript,
 the session details and the service in the confirmation.
@@ -7813,7 +7827,9 @@ Row rules span only the combined width. Show the placement below On the Timeline
 If the Timeline file cannot be read, block Add in both the list and the transcript and link to the error.
 
 A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
-or On the Timeline after its words. If the source changed, the line says “The recording changed.” and offers
+or On the Timeline after its words. Show the time, place and duration there. Match events by session,
+recording, time, original title, kind, place and duration so conflicting suggestions stay distinct.
+If the source changed, the line says “The recording changed.” and offers
 no Add. On a first switch between transcripts, match the nearest time. Returning to an unchanged
 view restores its part, marker and scroll position. A separate reading starts at its own place.
 An empty or unreadable file shows its name and Retry. Only a nonempty summary offers Add to notes
@@ -7822,8 +7838,10 @@ or shows In notes.
 The viewer uses compact prose from the first frame so a jump to a marker stays in place.
 The back link, muted date and Add to notes on
 Summary sit above the view choices. Put part number, count and time in one picker between
-Earlier part and Later part arrows. Use one segmented control for Summary, Clean transcript,
-What the check changed and Raw transcript. When tight, replace it with one dropdown naming the current view.
+Earlier part and Later part arrows. Use one segmented control for Summary, Final transcript,
+What the check changed, First pass (unchecked) and Raw transcript.
+Find (Ctrl+F) searches the open text across parts. Enter and Shift+Enter move between matches.
+Escape restores the previous part, marker and scroll position. When tight, replace it with one dropdown naming the current view.
 The Small automatic draft notice scrolls with the text. The row
 states an empty check once: in the warning line, or, while processing again hides that line, as `The check
 returned nothing` beside Raw transcript. Never both. Keep `L` between the row's actions and the events heading.

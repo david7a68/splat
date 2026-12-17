@@ -561,6 +561,7 @@ impl Form {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Made {
     Transcript,
+    First,
     Marked,
     Review,
     Summary,
@@ -570,7 +571,8 @@ impl Made {
     fn word(self) -> &'static str {
         match self {
             Self::Transcript => "Raw transcript",
-            Self::Marked => "Clean transcript",
+            Self::Marked => "Final transcript",
+            Self::First => "First pass (unchecked)",
             Self::Review => "What the check changed",
             Self::Summary => "Summary",
         }
@@ -579,6 +581,7 @@ impl Made {
     fn path(self, recording: &Path) -> PathBuf {
         match self {
             Self::Transcript => processing::transcript_path(recording),
+            Self::First => processing::cleaned_path(recording),
             Self::Marked => processing::marked_path(recording),
             Self::Review => processing::review_path(recording),
             Self::Summary => processing::summary_path(recording),
@@ -695,7 +698,7 @@ fn part_seconds(time: &str) -> Option<u32> {
 /// A text from a recording, read once, one part at a time.
 struct Reading {
     revision: [u8; 32],
-    places: [Option<ReadingPlace>; 4],
+    places: [Option<ReadingPlace>; 5],
     resumed: bool,
     error: Option<String>,
     summary: Option<String>,
@@ -704,6 +707,7 @@ struct Reading {
     name: String,
     made: Made,
     parts: Vec<(String, String)>,
+    full_text: std::sync::Arc<str>,
     part: usize,
     /// A raw transcript that stops early: parts done, and parts in all.
     short_of: Option<(u64, u64)>,
@@ -851,6 +855,7 @@ struct Alert {
 struct Retry {
     path: PathBuf,
     audio: processing::AudioPlan,
+    summary: bool,
     label: String,
 }
 
@@ -858,6 +863,7 @@ impl Retry {
     fn new(path: PathBuf, session: Option<String>) -> Self {
         Self {
             audio: processing::AudioPlan::read(&path),
+            summary: processing::summary_path(&path).exists(),
             label: session.map_or_else(
                 || "Retry earlier session".to_owned(),
                 |session| format!("Retry {session}"),
@@ -1344,6 +1350,7 @@ pub struct Sessions {
     overwrites:
         std::collections::HashMap<PathBuf, design::Results<kept::DraftFile, kept::Overwritten>>,
     recordings: Vec<Recording>,
+    recordings_error: Option<String>,
     live: Option<Live>,
     consent: Consent,
     /// The page's one notice (#597): what the last act or a job said, in its tone, the session
@@ -1592,10 +1599,15 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
 
 const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
 
-fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioPlan) -> String {
+fn recording_destination(
+    settings: &ProcessingSettings,
+    plan: processing::AudioPlan,
+    draft: bool,
+) -> String {
     let llm = processing_llm(settings);
+    let from = if draft { "current draft" } else { "saved file" };
     let review = format!(
-        "{llm} receives the raw transcript, any saved clean transcript and {RECORDED_CONTEXT}."
+        "{llm} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the {from})."
     );
     let audio = match plan {
         processing::AudioPlan::TranscriptOnly => {
@@ -1616,7 +1628,7 @@ fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioP
         String::new()
     };
     format!(
-        "{audio} goes to {} for a transcript.{prompt} {review}",
+        "{audio} goes to {} for a transcript.{prompt}\n{review}",
         processing::host(&config.speech_url)
     )
 }
@@ -2310,6 +2322,7 @@ impl Sessions {
                 .filter_map(|alert| alert.retry.as_mut())
             {
                 retry.audio = processing::AudioPlan::read(&retry.path);
+                retry.summary = processing::summary_path(&retry.path).exists();
             }
             // The live file's length and size change, and it can appear after the first look.
             if self.live.as_ref().map(|live| live.session) == self.selected
@@ -2324,6 +2337,10 @@ impl Sessions {
                 for row in &mut self.recordings {
                     row.audio = processing::AudioPlan::read(&row.path);
                     row.transcript = processing::transcript_path(&row.path).exists();
+                    row.summary = processing::summary_path(&row.path).exists();
+                    row.first = processing::cleaned_path(&row.path).exists();
+                    row.marked = processing::marked_path(&row.path).exists();
+                    row.review = processing::review_path(&row.path).exists();
                 }
             }
             for draft in [&mut self.draft, &mut self.template_draft]
@@ -2404,16 +2421,15 @@ impl Sessions {
     }
 
     fn stalled_elsewhere(&self) -> Option<&Live> {
-        self.live.as_ref().filter(|live| {
-            matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_))
-                && !self.live_row_here(live)
-        })
+        self.live
+            .as_ref()
+            .filter(|live| live.recorder.stalled() && !self.live_row_here(live))
     }
 
     /// Only the current fault offers recovery. A recording's saved stop reason is history.
     fn recording_recovery_row(&self) -> Option<usize> {
         let path = if let Some(live) = &self.live {
-            if !matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_)) {
+            if !live.recorder.stalled() {
                 return None;
             }
             live.recorder.path()
@@ -2429,7 +2445,7 @@ impl Sessions {
         self.recordings.iter().position(|row| {
             !row.summary
                 && self
-                    .processing_blocked(&row.path, row.audio, settings)
+                    .processing_blocked(&row.path, row.audio, row.summary, settings)
                     .is_none()
         })
     }
@@ -2465,8 +2481,13 @@ impl Sessions {
                 self.alerts.iter().enumerate().find(|(_, alert)| {
                     visible(alert)
                         && alert.retry.as_ref().is_some_and(|retry| {
-                            self.retry_blocked(&retry.path, retry.audio, settings)
-                                .is_none()
+                            self.processing_blocked(
+                                &retry.path,
+                                retry.audio,
+                                retry.summary,
+                                settings,
+                            )
+                            .is_none()
                         })
                 })
             })
@@ -2496,11 +2517,10 @@ impl Sessions {
     fn has_banner_notices(&self) -> bool {
         let notes = self.notebook_visible();
         let selected = self.gv_selected_note();
-        (notes && self.other_recording_shown())
-            || (notes
-                && self.notice_arrived()
-                && !self.processed_notice_read_here()
-                && (self.notice_session().is_none() || self.notice_session() == self.selected))
+        (notes
+            && self.notice_arrived()
+            && !self.processed_notice_read_here()
+            && (self.notice_session().is_none() || self.notice_session() == self.selected))
             || (notes && selected.is_some_and(|note| !note.also.is_empty()))
             || (notes && !self.unreadable.is_empty())
             || self.draft.as_ref().is_some_and(Draft::needs_attention)
@@ -2970,9 +2990,9 @@ impl Sessions {
     }
 
     fn refresh_recordings(&mut self) {
-        self.recordings = match (&self.folder, self.selected) {
-            (Some(folder), Some(session)) => list_recordings(folder, session),
-            _ => Vec::new(),
+        (self.recordings, self.recordings_error) = match (&self.folder, self.selected) {
+            (Some(folder), Some(session)) => super::read_recordings(folder, session),
+            _ => Default::default(),
         };
         // The live row has the private file's identity and the proposed recording's name.
         if let Some(live) = &self.live
@@ -3584,7 +3604,13 @@ impl Sessions {
             })
             .or_else(|| self.notice_session().map(|session| (session, None)));
         if let Some((session, path)) = target {
-            self.open(session);
+            self.open_recording(session, path);
+        }
+    }
+
+    fn open_recording(&mut self, session: Uuid, path: Option<PathBuf>) {
+        self.open(session);
+        if self.selected == Some(session) {
             self.reading = None;
             self.set_panel(PanelState::Open(Panel::Recordings));
             self.reveal_recording = path;
@@ -4075,6 +4101,7 @@ impl Sessions {
             return Some(format!("Processing · {}", job.progress.words()));
         }
         if let Some(live) = &self.live
+            && !live.recorder.finishing()
             && *live.recorder.health() == Health::Silent
         {
             return Some(format!(
@@ -4090,6 +4117,15 @@ impl Sessions {
     pub fn recording_status(&self) -> Option<RecordingStatus> {
         let c = colors();
         self.live.as_ref().map(|live| match live.recorder.health() {
+            _ if live.recorder.finishing() => RecordingStatus::one(Status {
+                icon: icons::BUSY,
+                word: if live.recorder.restarting() {
+                    "Restarting"
+                } else {
+                    "Stopping"
+                },
+                color: c.connection.busy,
+            }),
             Health::Stalled | Health::Stopped(_) => RecordingStatus::one(Status {
                 icon: icons::ERROR,
                 word: "Not saving audio",
@@ -4108,7 +4144,7 @@ impl Sessions {
     pub fn run_notice(&self) -> Option<&'static str> {
         self.live
             .as_ref()
-            .filter(|live| *live.recorder.health() == Health::Silent)
+            .filter(|live| !live.recorder.finishing() && *live.recorder.health() == Health::Silent)
             .map(|_| "Recording silence. Check the input in Settings.")
     }
 
@@ -4806,6 +4842,14 @@ impl Sessions {
     }
 
     fn require_idle_recording(&mut self, path: &Path) -> bool {
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|(job, _)| job.recording == path)
+        {
+            self.say(Tone::Warning, "This recording is in use.".to_owned(), None);
+            return false;
+        }
         if self.recorder_may_write(path) {
             self.say(Tone::Warning, "Stop recording first.".to_owned(), None);
             return false;
@@ -4817,6 +4861,7 @@ impl Sessions {
         &self,
         recording: &Path,
         audio: processing::AudioPlan,
+        summary: bool,
         settings: &ProcessingSettings,
     ) -> Option<ProcessBlock> {
         if !recording.exists() {
@@ -4829,22 +4874,13 @@ impl Sessions {
             Some(ProcessBlock::Recording(
                 "One recording is processed at a time.",
             ))
+        } else if summary && audio != processing::AudioPlan::TranscriptOnly {
+            Some(ProcessBlock::Recording(
+                "Restore the complete raw transcript before processing again.",
+            ))
         } else {
             settings.problem(audio).map(ProcessBlock::Settings)
         }
-    }
-
-    fn retry_blocked(
-        &self,
-        path: &Path,
-        audio: processing::AudioPlan,
-        settings: &ProcessingSettings,
-    ) -> Option<ProcessBlock> {
-        self.processing_blocked(path, audio, settings).or_else(|| {
-            self.live
-                .as_ref()
-                .map(|_| ProcessBlock::Recording("Stop recording first."))
-        })
     }
 
     fn clear_retry(&mut self, recording: &Path) {
@@ -4856,21 +4892,8 @@ impl Sessions {
         });
     }
 
-    /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
-    /// Process again dialog; without it the job makes only the results that are not there.
-    fn process_recording(
-        &mut self,
-        ctx: &StateContext,
-        (session, recording): (Uuid, &Path),
-        settings: &ProcessingSettings,
-        book: &Book,
-        approved: processing::AudioPlan,
-        replace: Option<processing::Replace>,
-    ) {
-        if let Some(reason) = self.processing_blocked(recording, approved, settings) {
-            self.say(Tone::Warning, reason.words(), None);
-            return;
-        }
+    /// The preview and the job use exactly the same source, including unsaved notes.
+    pub fn processing_context(&self, session: Uuid, book: &Book) -> (String, String) {
         let note = self
             .notes
             .iter()
@@ -4890,6 +4913,41 @@ impl Sessions {
                 .unwrap_or_default()
         };
         let context = recording_context(&note, &body, &events);
+        (note, context)
+    }
+
+    fn review_replacement(&mut self, session: Uuid, recording: &Path) {
+        self.wants_sessions_page = true;
+        self.open_recording(session, Some(recording.to_owned()));
+        if self.selected == Some(session) {
+            self.refresh_recordings();
+            self.confirm_again = Some(processing::Replace::of(recording));
+        }
+    }
+
+    /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
+    /// Process again dialog; without it the job makes only the results that are not there.
+    fn process_recording(
+        &mut self,
+        ctx: &StateContext,
+        (session, recording): (Uuid, &Path),
+        settings: &ProcessingSettings,
+        book: &Book,
+        approved: processing::AudioPlan,
+        replace: Option<processing::Replace>,
+    ) {
+        let summary = processing::summary_path(recording).exists();
+        if let Some(reason) = self.processing_blocked(recording, approved, summary, settings) {
+            self.say(Tone::Warning, reason.words(), None);
+            return;
+        }
+        // A failed replacement, or a summary synced since the last frame, needs a fresh
+        // decision. Both row and banner reach this point before starting a worker.
+        if replace.is_none() && summary {
+            self.review_replacement(session, recording);
+            return;
+        }
+        let (note, context) = self.processing_context(session, book);
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
         self.processed_session = None;
@@ -4933,16 +4991,6 @@ impl Sessions {
         } else {
             None
         }
-    }
-
-    /// Whether another session's recording state shows in the bottom banner: its recording
-    /// runs, and the banner does not already say that it stopped saving audio (round 27 FE8).
-    fn other_recording_shown(&self) -> bool {
-        self.live
-            .as_ref()
-            .is_some_and(|live| Some(live.session) != self.selected)
-            && self.recording_status().is_some()
-            && self.stalled_elsewhere().is_none()
     }
 
     /// A note's state says it is the note, beside a control about audio.
@@ -5923,6 +5971,7 @@ impl Sessions {
             name: recording.title.clone(),
             made,
             parts,
+            full_text: body.into(),
             part,
             short_of: matches!(made, Made::Transcript)
                 .then(|| processing::transcript_short_of(&recording.path))
@@ -7235,19 +7284,21 @@ mod tests {
         let remaining = recording_destination(
             &settings,
             processing::AudioPlan::Remaining { first: 2, total: 3 },
+            true,
         );
         assert!(remaining.contains("parts 2 to 3"));
         assert!(remaining.contains("up to 500 characters of earlier transcript text"));
         assert!(remaining.contains("api.openai.com"));
-        let text_only = recording_destination(&settings, processing::AudioPlan::TranscriptOnly);
+        let text_only =
+            recording_destination(&settings, processing::AudioPlan::TranscriptOnly, true);
         assert!(
             text_only.contains("The audio is not sent again.")
                 && !text_only.contains("api.openai.com")
         );
-        let all = recording_destination(&settings, processing::AudioPlan::All);
+        let all = recording_destination(&settings, processing::AudioPlan::All, true);
         for notice in [all, remaining, text_only] {
             assert!(
-                notice.contains("the raw transcript, any saved clean transcript"),
+                notice.contains("the raw transcript, any saved first pass (unchecked)"),
                 "each plan discloses both possible transcript inputs: {notice}"
             );
         }
@@ -7282,6 +7333,7 @@ mod tests {
                 private.exists() && !first.exists(),
                 "a slow child still owns its WAV"
             );
+            assert_eq!(sessions.recording_status().unwrap().word, "Restarting");
             sessions.selected = Some(other);
             release.send(()).unwrap();
             let waiting = std::time::Instant::now();
@@ -7300,7 +7352,20 @@ mod tests {
                 .expect("Record again starts after the slow child exits");
             assert_eq!(second.session, session);
             assert!(first.exists() && !private.exists());
+            let release = sessions.live.as_mut().unwrap().recorder.delay_stop();
+            sessions.simulate_recorder_health(Health::Stalled);
+            sessions.gv_banner_act(BannerAct::StalledRecord, &ctx, &settings, &book);
             sessions.gv_stop_recording(&ctx);
+            let stopping = sessions.recording_status().unwrap().word;
+            release.send(()).unwrap();
+            while sessions.recording() && waiting.elapsed() < Duration::from_secs(5) {
+                sessions.poll(&ctx, None, &mut book);
+                std::thread::yield_now();
+            }
+            assert!(
+                stopping == "Stopping" && !sessions.recording(),
+                "cancelling a restart finishes only the current clip"
+            );
             assert_eq!(list_recordings(dir.path(), session).len(), 2);
             assert!(list_recordings(dir.path(), other).is_empty());
         }

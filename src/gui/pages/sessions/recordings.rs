@@ -33,6 +33,56 @@ fn on(
     })
 }
 
+pub(super) fn preview_button(
+    id: ElementId,
+    session: uuid::Uuid,
+    cx: &Context<SplatRoot>,
+) -> kit::Button {
+    kit::Button::quiet(id, "Preview notes and events")
+        .density(Density::Read)
+        .fit()
+        .on_click(kit::clicked(cx, move |root| {
+            let app = &root.app;
+            let (_, words) = app.sessions.processing_context(session, &app.timeline);
+            let source = if app.sessions.selected() == Some(session) {
+                "Current draft and events"
+            } else {
+                "Saved note and events"
+            };
+            root.pages.sessions.recording_preview = Some((source, words.into()));
+        }))
+}
+
+/// A retry can belong to a different session, on any page. Read once on the press.
+pub(crate) fn preview_dialog(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let (source, words) = root.pages.sessions.recording_preview.clone()?;
+    let entity = cx.entity().downgrade();
+    Some(
+        kit::Dialog::new("processing-preview", source)
+            .wide(READER_MEASURE)
+            .child(kit::help(
+                "Processing would send this text now. It leaves out Secrets and clues.",
+            ))
+            .child(kit::body_text(words))
+            .action(
+                kit::Button::secondary("close-processing-preview", "Close preview").on_click(
+                    kit::clicked(cx, |root| root.pages.sessions.recording_preview = None),
+                ),
+            )
+            .on_escape(move |_, cx| {
+                let _ = entity.update(cx, |root, cx| {
+                    root.pages.sessions.recording_preview = None;
+                    cx.notify();
+                });
+            })
+            .present(window, cx),
+    )
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     width: gpui::Pixels,
@@ -61,7 +111,18 @@ pub(super) fn render(
             ))
             .into_any_element();
     }
+    let error = root.app.sessions.gv_recordings_error().map(|words| {
+        kit::Message::new(kit::Tone::Error, words.to_owned()).action(
+            kit::Button::secondary("retry-recordings", "Retry").on_click(kit::clicked(
+                cx,
+                |root| {
+                    root.app.sessions.gv_retry_recordings();
+                },
+            )),
+        )
+    });
     let app = &mut root.app;
+    let session = app.sessions.selected();
     let rows = app
         .sessions
         .gv_recording_rows(&app.processing, &app.timeline);
@@ -73,6 +134,7 @@ pub(super) fn render(
     let rows = rows.into_iter().map(|row| {
         self::row(
             row,
+            session,
             action_width,
             app.timeline.unreadable().is_some(),
             window,
@@ -84,6 +146,7 @@ pub(super) fn render(
         kit::v_flex()
             .max_w(LIST_MEASURE)
             .pr(theme::M)
+            .children(error)
             .children(rows),
     )
     .into_any_element()
@@ -91,6 +154,7 @@ pub(super) fn render(
 
 fn row(
     row: RecordingRow,
+    session: Option<uuid::Uuid>,
     action_width: gpui::Pixels,
     blocked: bool,
     window: &mut Window,
@@ -108,18 +172,29 @@ fn row(
         views,
         process_again,
         delete_blocked,
+        open_audio,
         actions,
         reason_link,
         confirm_again,
         markers,
     } = row;
     let key = path.display().to_string();
+    let preview = |cx: &Context<SplatRoot>| {
+        session.map(|session| preview_button(id(format!("preview-{key}")), session, cx))
+    };
     let mut menu = kit::MenuButton::more(
         id(format!("recording-menu-{key}")),
         id(format!("recording-menu-button-{key}")),
         &title,
     );
-    if delete_blocked.is_none() {
+    if open_audio {
+        let file = kit::OpenFile::Show(path.clone());
+        menu = menu.item(
+            kit::MenuItem::new("Open audio")
+                .on_click(cx.listener(move |root, _, _, cx| root.open_file(&file, cx))),
+        );
+    }
+    if !matches!(state, RecordingState::Live(_)) {
         let audio = path.clone();
         menu = menu.item(kit::MenuItem::new("Show in folder").on_click(cx.listener(
             move |root, _, _, cx| {
@@ -152,7 +227,11 @@ fn row(
             )),
             _ => None,
         })
-        .child(kit::text(Type::Strong, c.text, title).min_w_0().flex_1())
+        .child(
+            kit::text(Type::Strong, c.text, title.clone())
+                .min_w_0()
+                .flex_1(),
+        )
         .child(menu)
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Top)));
     let mut column = kit::v_flex()
@@ -233,7 +312,7 @@ fn row(
                 && choice.blocked.is_none()
             {
                 let help = SharedString::from(format!(
-                    "{words} This can take several minutes. You can keep working."
+                    "{words}\nThis can take several minutes. You can keep working."
                 ));
                 let focus = kit::focus::own_handle(&element_id, window, cx);
                 button = button.inline_help(help.clone()).track(&focus);
@@ -263,10 +342,18 @@ fn row(
         // even when several recordings go to the same service.
         column = if let Some((words, reveal)) = disclosure {
             let help = kit::target(kit::help(words), format!("Processing details: {name}"));
-            column.child(kit::reveal::revealed(
-                kit::v_flex().gap(XS).child(line).child(help),
-                reveal.then_some(kit::reveal::Align::Least),
-            ))
+            column
+                .child(kit::reveal::revealed(
+                    kit::v_flex()
+                        .gap(XS)
+                        .child(line.child(kit::target(
+                            kit::secondary_text(title),
+                            format!("Process time: {name}"),
+                        )))
+                        .child(help),
+                    reveal.then_some(kit::reveal::Align::Least),
+                ))
+                .children(preview(cx))
         } else {
             column.child(line)
         };
@@ -275,6 +362,7 @@ fn row(
         column = column.child(
             div().max_w(READER_MEASURE).child(
                 kit::Message::new(kit::Tone::Info, words)
+                    .detail(div().children(preview(cx)))
                     .action(
                         kit::Button::secondary(id(format!("recording-not-now-{key}")), "Not now")
                             .density(Density::Read)
@@ -454,10 +542,13 @@ fn reading(
         part,
         times,
         body,
+        full_text,
     } = view;
     if opened {
         root.pages.sessions.reading[usize::from(made)] = gpui::ScrollHandle::new();
+        root.pages.sessions.recording_find.leave();
     }
+    let find = root.pages.sessions.recording_find.clone();
     let back = kit::Button::quiet("reading-back", "All recordings")
         .name("Back to recordings")
         .icon(icons::HISTORY_BACK)
@@ -483,7 +574,15 @@ fn reading(
         .flex_wrap()
         .max_w(READER_MEASURE)
         .child(kit::secondary_text(name).min_w_0().flex_grow(1.0))
-        .children(notes);
+        .children(notes)
+        .child(
+            kit::IconButton::new("reading-find", icons::SEARCH, "Find in recording")
+                .hint("Find in recording (Ctrl+F)")
+                .on_click({
+                    let find = find.clone();
+                    move |_, window, cx| find.open(window, cx)
+                }),
+        );
     let chosen = views
         .iter()
         .position(|(index, _)| *index == made)
@@ -565,36 +664,60 @@ fn reading(
                     })),
             )
     });
+    let (scroll, content) = if find.is_open() {
+        let scroll = &root.pages.sessions.found_recording;
+        let text = kit::markdown("recording-search-text", full_text)
+            .compact()
+            .jump_in(scroll)
+            .find(&find);
+        (
+            scroll,
+            div().max_w(READER_MEASURE).child(text).into_any_element(),
+        )
+    } else {
+        (
+            &root.pages.sessions.reading[usize::from(made)],
+            reading_text(
+                made,
+                part,
+                body,
+                marker,
+                opened,
+                root.app.timeline.unreadable().is_some(),
+                cx,
+            ),
+        )
+    };
     kit::tabs::scope(kit::v_flex(), "reading-views")
         .size_full()
+        .relative()
+        .on_action(find.on_find())
+        .child(find.region())
         .gap(XS)
         .child(head)
         .child(tabs)
         .children(short)
         .children(problem)
-        .children(parts)
+        .children(parts.filter(|_| !find.is_open()))
         .child(
             kit::target(div().flex_1().min_h_0(), "Recording text").child(
                 kit::scroll::scroll_column_with(
                     "reading-body",
-                    &root.pages.sessions.reading[usize::from(made)],
+                    scroll,
                     kit::v_flex()
                         .relative()
                         .children(draft)
                         .child(kit::markdown::select::entry(owner, None))
-                        .child(reading_text(
-                            made,
-                            part,
-                            body,
-                            marker,
-                            opened,
-                            root.app.timeline.unreadable().is_some(),
-                            cx,
-                        ))
+                        .child(content)
                         .child(kit::markdown::select::end()),
                 ),
             ),
         )
+        .children(find.is_open().then(|| {
+            kit::FindBar::new("recording-find", &find)
+                .stacked(true)
+                .placeholder("Find in recording")
+        }))
         .into_any_element()
 }
 
@@ -613,6 +736,7 @@ fn reading_text(
     };
     let column = div().w_full().max_w(READER_MEASURE);
     let Some(MarkerLine {
+        facts,
         words,
         after,
         path,
@@ -655,6 +779,7 @@ fn reading_text(
                 .min_w_0()
                 .max_w_full(),
         )
+        .children((!facts.is_empty()).then(|| kit::secondary_text(facts)))
         .child(action)
         .children(needs_repair.then(|| timeline_problem("reading-timeline".into(), cx)))
         .when(opened, |line| {
@@ -680,52 +805,45 @@ pub(super) fn delete_dialog(
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let title = root.app.sessions.gv_confirm_delete()?;
+    let (title, files) = root.app.sessions.gv_confirm_delete()?;
     // The words come from where the files go, as the delete does (`RecordingShown::bin`).
     let (words, confirm) = if root.app.sessions.gv_delete_to_trash() {
         (
-            format!(
-                "This moves the recording of {title}, its transcripts and its summary to the Trash. The Timeline stays as it is."
-            ),
+            "Move these files to the Trash. The Timeline stays as it is.",
             "Delete recording",
         )
     } else {
         (
-            format!(
-                "This disk has no Trash, so this deletes the recording of {title}, its transcripts and its summary for good. You cannot undo this. The Timeline stays as it is."
-            ),
+            "This disk has no Trash. Splat will delete these files for good. You cannot undo this. The Timeline stays as it is.",
             "Delete for good",
         )
     };
     let entity = cx.entity().downgrade();
     Some(
-        kit::Dialog::new(
-            "delete-recording",
-            format!("Delete the recording of “{title}”?"),
-        )
-        .child(kit::body_text(words))
-        .action(
-            kit::Button::destructive("delete-recording-confirm", confirm).on_click(kit::clicked(
-                cx,
-                |root| {
-                    root.app.sessions.gv_delete_recording();
-                },
-            )),
-        )
-        .action(
-            kit::Button::secondary("delete-recording-keep", "Keep the recording").on_click(
-                kit::clicked(cx, |root| {
+        kit::Dialog::new("delete-recording", format!("Delete recording · {title}?"))
+            .child(kit::body_text(words))
+            .child(kit::help(files))
+            .action(
+                kit::Button::destructive("delete-recording-confirm", confirm).on_click(
+                    kit::clicked(cx, |root| {
+                        root.app.sessions.gv_delete_recording();
+                    }),
+                ),
+            )
+            .action(
+                kit::Button::secondary("delete-recording-keep", "Keep the recording").on_click(
+                    kit::clicked(cx, |root| {
+                        root.app.sessions.gv_keep_recording();
+                    }),
+                ),
+            )
+            .on_escape(move |_, cx| {
+                let _ = entity.update(cx, |root, cx| {
                     root.app.sessions.gv_keep_recording();
-                }),
-            ),
-        )
-        .on_escape(move |_, cx| {
-            let _ = entity.update(cx, |root, cx| {
-                root.app.sessions.gv_keep_recording();
-                cx.notify();
-            });
-        })
-        .present(window, cx),
+                    cx.notify();
+                });
+            })
+            .present(window, cx),
     )
 }
 

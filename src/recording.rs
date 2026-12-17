@@ -21,7 +21,6 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// A recorder buffers, so a file can pause briefly without anything being wrong.
 const STALLED_AFTER: Duration = Duration::from_secs(10);
 const STOP_WAIT: Duration = Duration::from_secs(5);
-const STOP_ON_UI_FOR: Duration = Duration::from_millis(500);
 /// A table goes quiet often. Only this long a silence means the input can be wrong.
 const SILENT_AFTER: Duration = Duration::from_secs(60);
 const HEARD_FOR: Duration = Duration::from_secs(5);
@@ -170,10 +169,16 @@ pub fn probe() -> mpsc::Receiver<Probe> {
     let (tx, rx) = mpsc::channel();
     let _ = tx.send(Probe {
         tool: Some(Tool::Simulated),
-        inputs: vec![Input {
-            name: "table.mic".into(),
-            description: "Table microphone".into(),
-        }],
+        inputs: vec![
+            Input {
+                name: "table.mic".into(),
+                description: "Table microphone".into(),
+            },
+            Input {
+                name: "desk.mic".into(),
+                description: "Desk microphone".into(),
+            },
+        ],
     });
     rx
 }
@@ -198,7 +203,7 @@ enum Capture {
         child: Child,
         errors: fs::File,
     },
-    /// The recorder needed more than the half second we can wait on the UI thread.
+    /// The worker owns the child until it finishes writing.
     Finishing {
         worker: std::thread::JoinHandle<()>,
         restart: Option<Restart>,
@@ -207,6 +212,8 @@ enum Capture {
     Done,
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
+    #[cfg(test)]
+    Delayed(mpsc::Receiver<()>),
 }
 
 /// Keep the .wav suffix for the host tools and the recording list. After a crash the
@@ -466,6 +473,20 @@ impl Recorder {
         matches!(self.capture, Capture::Finishing { .. })
     }
 
+    pub(crate) fn stalled(&self) -> bool {
+        !self.finishing() && matches!(self.health(), Health::Stalled | Health::Stopped(_))
+    }
+
+    pub(crate) fn restarting(&self) -> bool {
+        matches!(
+            self.capture,
+            Capture::Finishing {
+                restart: Some(_),
+                ..
+            }
+        )
+    }
+
     pub(crate) fn restart_after_stop(&mut self, next: Option<Restart>) {
         if let Capture::Finishing { restart, .. } = &mut self.capture {
             *restart = next;
@@ -476,12 +497,7 @@ impl Recorder {
     pub(crate) fn delay_stop(&mut self) -> mpsc::Sender<()> {
         assert!(matches!(self.capture, Capture::Simulated));
         let (tx, rx) = mpsc::channel();
-        self.capture = Capture::Finishing {
-            worker: std::thread::spawn(move || {
-                let _ = rx.recv_timeout(STOP_WAIT);
-            }),
-            restart: None,
-        };
+        self.capture = Capture::Delayed(rx);
         tx
     }
 
@@ -503,7 +519,7 @@ impl Recorder {
                 interrupt(&mut child);
                 if wait {
                     reap(child);
-                } else if !exited(&mut child, STOP_ON_UI_FOR) {
+                } else {
                     self.capture = Capture::Finishing {
                         worker: std::thread::spawn(move || reap(child)),
                         restart: None,
@@ -528,6 +544,16 @@ impl Recorder {
             Capture::Done => return None,
             #[cfg(any(test, feature = "test-support"))]
             Capture::Simulated => {}
+            #[cfg(test)]
+            Capture::Delayed(rx) => {
+                self.capture = Capture::Finishing {
+                    worker: std::thread::spawn(move || {
+                        let _ = rx.recv_timeout(STOP_WAIT);
+                    }),
+                    restart: None,
+                };
+                return self.finish(wait);
+            }
         }
         Some(Finished {
             path: self.file.publish(),

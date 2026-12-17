@@ -455,6 +455,17 @@ pub(super) fn record_control(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     match control {
+        RecordControl::Finishing { restart } => kit::h_flex()
+            .gap(S)
+            .min_w_0()
+            .children(record_line(root, window, false, cx))
+            .children(restart.then(|| {
+                kit::Button::secondary("session-cancel-restart", "Cancel restart").on_click(
+                    kit::clicked(cx, |root| {
+                        root.app.sessions.gv_stop_recording(&root.ctx);
+                    }),
+                )
+            })),
         RecordControl::Stop { name } => {
             let live = record_line(root, window, false, cx);
             kit::h_flex().gap(S).min_w_0().children(live).child(
@@ -599,6 +610,23 @@ pub(super) fn record_line(
                         cx.notify();
                     })),
             );
+            if root
+                .app
+                .processing
+                .tool()
+                .is_some_and(|tool| tool.can_choose_input())
+            {
+                message = message.action(
+                    kit::Button::quiet("record-change-input", "Change input")
+                        .density(Density::Read)
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            kit::menu::close_open_popup(window, cx);
+                            root.app.sessions.gv_ask_to_record();
+                            root.app.sessions.gv_choose_recording_input();
+                            cx.notify();
+                        })),
+                );
+            }
             if play_this_one {
                 message = message.action(
                     kit::Button::secondary("record-play-this-one", "Play this one")
