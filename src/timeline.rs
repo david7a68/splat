@@ -3695,18 +3695,19 @@ mod tests {
         let mut book = Book::default();
         let original = fact(RunState::Running);
         book.record_change(None, &original, None, None);
-        let event = book.events[0].id.clone();
-        book.events[0].notes = "DM's account".into();
+        let mut expected = book.events()[0].clone();
+        expected.notes = "DM's account".into();
+        book.edit_event(&expected.id, |event| {
+            event.notes.clone_from(&expected.notes)
+        });
         let copy = RunFact {
             id: Uuid::new_v4(),
             copied_from: Some(original.id),
             ..original.clone()
         };
         book.record_change(Some(&original), &copy, None, None);
-        assert_eq!(book.events.len(), 1);
-        assert_eq!(book.events[0].id, event);
-        assert_eq!(book.events[0].notes, "DM's account");
-        assert_eq!(book.events[0].run, Some(copy.id));
+        expected.run = Some(copy.id);
+        assert_eq!(book.events(), [expected]);
     }
 
     #[test]

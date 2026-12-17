@@ -3406,7 +3406,7 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
     }
     if ["creature", "spell", "item"].contains(&kind) {
         fields.insert("splat_schema".into(), 2.into());
-        let table = content::stat_blocks::render(&fields, kind);
+        let table = content::stat_blocks::render(&fields, kind).expect("fixed starter stats");
         for key in content::stat_blocks::data_roots(kind) {
             fields.remove(*key);
         }

@@ -251,6 +251,17 @@ impl OpenNote {
     }
 }
 
+/// Resolve the open note in the current layout. Keep the catalogue borrow with
+/// the index, including when a save needs to update the catalogue.
+pub(super) fn selection<L: std::ops::Deref<Target = Loaded>>(
+    loaded: Option<L>,
+    open: Option<OpenNote>,
+) -> Option<(L, usize)> {
+    let loaded = loaded?;
+    let at = loaded.at(open?.note)?;
+    Some((loaded, at))
+}
+
 /// A file can change its id, and two files can have the same id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolbarOwner(FileId, Option<Uuid>);
@@ -542,7 +553,7 @@ impl Library {
 
     /// The open note, while the notes keep the layout it was opened in.
     pub fn selected(&self) -> Option<usize> {
-        self.loaded.as_ref()?.at(self.open_note?.note)
+        selection(self.loaded.as_ref(), self.open_note).map(|(_, at)| at)
     }
 
     /// Note `at` of the notes as they are now is the open note (None: no note is open).
@@ -744,23 +755,13 @@ impl Library {
 
     /// An open draft's file that stopped reading: its file and its short cause.
     fn stopped_reading(&self) -> Option<(FileId, String)> {
-        self.disk_change
-            .as_ref()
-            .and_then(DiskChange::fault)
-            .zip(
-                self.selected()
-                    .and_then(|at| self.loaded.as_ref()?.notes.get(at)),
-            )
-            .map(|(fault, note)| {
-                (
-                    Loaded::file_key(note),
-                    format!(
-                        "{}: {}",
-                        self.loaded.as_ref().unwrap().file_label(note),
-                        fault.cause()
-                    ),
-                )
-            })
+        let fault = self.disk_change.as_ref()?.fault()?;
+        let (loaded, at) = selection(self.loaded.as_ref(), self.open_note)?;
+        let note = &loaded.notes[at];
+        Some((
+            Loaded::file_key(note),
+            format!("{}: {}", loaded.file_label(note), fault.cause()),
+        ))
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1084,8 +1085,11 @@ impl Library {
     /// from acting on a newer version after a refresh.
     pub fn delete_version(&self, row: NoteAt) -> Option<design::memo::Revision> {
         let loaded = self.loaded.as_ref()?;
-        let note = &loaded.notes[loaded.at(row)?];
-        (matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && note.owner.editable())
+        Self::deletable_version(&loaded.notes[loaded.at(row)?])
+    }
+
+    fn deletable_version(note: &Note) -> Option<design::memo::Revision> {
+        (matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some())
             .then(|| note.text.revision())
     }
 
@@ -1583,10 +1587,9 @@ impl Library {
 
     /// The heading fix (`Use <name>`) or its Undo, on the draft as it is now.
     fn heading_press(&mut self, fix: bool) {
-        let Some(i) = self.selected() else {
+        let Some(note) = self.open_note() else {
             return;
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         let editable = note.owner.editable();
         let conflict = self.disk_change.is_some();
         let file: FileId = (note.owner.key(), note.path.clone());
@@ -1673,8 +1676,7 @@ impl Library {
     /// The open package manifest's recovery, when it is broken: its package, path and whether
     /// a file is there.
     pub(super) fn recovery(&self) -> Option<(Module, String, bool)> {
-        self.selected()
-            .and_then(|at| self.loaded.as_ref()?.notes.get(at))
+        self.open_note()
             .filter(|note| note.is_manifest() && note.error.is_some())
             .and_then(|note| match &note.owner {
                 Owner::Package(module) => {
@@ -1711,10 +1713,9 @@ impl Library {
 
     /// `Copy <entry> to <package>`: the campaign entry `id` that the open package entry links to.
     fn copy_dependency_of(&mut self, id: Uuid, campaigns: &Campaigns) -> Result<(), String> {
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = selection(self.loaded.as_ref(), self.open_note) else {
             return Ok(());
         };
-        let loaded = self.loaded.as_ref().unwrap();
         let note = &loaded.notes[i];
         if let Some(source) = loaded
             .notes
@@ -1729,8 +1730,9 @@ impl Library {
         Ok(())
     }
 
-    fn open_note(&self) -> Option<&Note> {
-        self.loaded.as_ref()?.notes.get(self.selected()?)
+    pub(super) fn open_note(&self) -> Option<&Note> {
+        let (loaded, i) = selection(self.loaded.as_ref(), self.open_note)?;
+        Some(&loaded.notes[i])
     }
 
     /// The entry the reader shows, by its file: the open note's, none while a form or Edit
@@ -1776,14 +1778,14 @@ impl Library {
         index: Option<&Arc<crate::lookup::ContentIndex>>,
         subtitle: &str,
     ) -> Option<(ReaderView, Vec<FooterLine<LibraryPress>>)> {
-        let i = self.selected()?;
+        let (loaded, i) = selection(self.loaded.as_ref(), self.open_note)?;
+        let note = &loaded.notes[i];
         let draft_words = self.draft.shared();
         let recovery = self.recovery();
         let results = self.reader_results(campaigns);
         let draft_lock = self.draft_lock();
-        let parsed_draft = self.parsed_draft(i);
+        let parsed_draft = self.draft_parse.read(&note.path, &self.draft);
         let parsed: &Result<Entry, String> = &parsed_draft;
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         // The reading as the draft's parse read it: the reader below reads the same one.
         let reading = parsed_draft.reading.as_ref();
         // A file with no entry to read is titled by its file name; the file line names its path.
@@ -1819,12 +1821,8 @@ impl Library {
         if fault.is_some() {
             self.source = false;
         }
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         let conflict = self.disk_change.is_some();
-        let duplicate = self
-            .loaded
-            .as_ref()
-            .unwrap()
+        let duplicate = loaded
             .duplicate_notice(i, draft_lock.clone())
             .map(Notice::into_plain);
         self.just_saved &= !dirty && self.source;
@@ -1832,7 +1830,6 @@ impl Library {
         // never read.
         let stopped_reading = matches!(self.disk_change, Some(DiskChange::Unreadable(_)));
         let about = note.entry.as_ref().is_some_and(|e| e.kind == "package");
-        let loaded = self.loaded.as_ref().unwrap();
         let choices_known = campaigns.active_id().is_some() && loaded.chosen.is_some();
         let mut every_chosen = false;
         // Row 125: a fault on the owner line is typed, from the note's typed state (its file
@@ -1860,7 +1857,6 @@ impl Library {
             }
             Owner::Package(_) if about && !choices_known => "Campaign choices unknown".into(),
             Owner::Package(module) if about => {
-                let loaded = self.loaded.as_ref().unwrap();
                 let entries: Vec<_> = loaded
                     .notes
                     .iter()
@@ -1905,7 +1901,7 @@ impl Library {
         // repair draft, asks Save's own check before the write (parse, identity, ownership):
         // the parse is cached, and the identity index is cached until the notes change.
         let refusal = (note.error.is_some() || dirty)
-            .then(|| self.loaded.as_ref().unwrap().draft_refusal(i, parsed))
+            .then(|| loaded.draft_refusal(i, parsed))
             .flatten();
         // Why Save refuses this draft now. It blocks Save and Ctrl+S, and the state is Invalid.
         let save_refusal = refusal.clone().filter(|_| dirty);
@@ -1929,7 +1925,6 @@ impl Library {
                 Some((line, link.words.clone()))
             });
         let repair_line = repair_line.or(missing_link.as_ref().map(|(line, _)| *line));
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         // A Save that failed on the disk, while this is still the draft it tried to write.
         if let Some(failure) = &self.save_failure {
             #[cfg(any(test, feature = "test-support"))]
@@ -2008,14 +2003,13 @@ impl Library {
                 if !about
                     && choices_known
                     && note.entry.is_some()
-                    && !self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses) =>
+                    && !loaded.in_scope(note, Scope::Uses) =>
             {
                 Some("Choose for this campaign")
             }
             _ => None,
         };
         let owner_name = owner_name.as_str();
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         let d = colors().document;
         // The toolbar (`ReaderToolbar::show`).
         let blocks = self.draft_blocks();
@@ -2070,8 +2064,7 @@ impl Library {
             .as_ref()
             .is_some_and(|entry| entry.kind == "creature")
         {
-            let usable = campaigns.active_id().is_none()
-                || self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses);
+            let usable = campaigns.active_id().is_none() || loaded.in_scope(note, Scope::Uses);
             // Reading the saved file needs no campaign choice. Playing it still does.
             let reason = one_file;
             actions.push((
@@ -2087,10 +2080,7 @@ impl Library {
             false
         };
         // Delete entry, last: an entry the campaign owns. Its result has Undo.
-        if self
-            .delete_version(self.loaded.as_ref().unwrap().note_at(i))
-            .is_some()
-        {
+        if Self::deletable_version(note).is_some() {
             actions.push((
                 "Delete entry",
                 ReaderAct::Delete,
@@ -2238,7 +2228,7 @@ impl Library {
                     LibraryFault::Warning(&sentence)
                 }
                 DiskChange::Missing => {
-                    let names = self.loaded.as_ref().unwrap().dependents(note);
+                    let names = loaded.dependents(note);
                     sentence = if names.is_empty() {
                         DELETED_ON_DISK
                     } else {
@@ -2323,8 +2313,7 @@ impl Library {
             }
             _ => Vec::new(),
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
-        if !self.saved_is_draft(note) {
+        if dirty {
             let _ = self.kept.take_discarded();
         }
         let mut messages = Messages::new();
@@ -2390,7 +2379,7 @@ impl Library {
                 let fault = FaultMessage::new(&LibraryFault::Repair(problem, reason_tone));
                 messages.outcome(match repair {
                     Some((_, path, exists)) => {
-                        fault.choice(recovery_choice(path, *exists, self.draft_lock()))
+                        fault.choice(recovery_choice(path, *exists, draft_lock.clone()))
                     }
                     None => fault,
                 });
@@ -2401,7 +2390,7 @@ impl Library {
             let fix = |line| {
                 Choice::named(
                     crate::choice!("Go to line {}", line),
-                    LibraryPress::EditLine(self.loaded.as_ref().unwrap().note_at(i), line),
+                    LibraryPress::EditLine(loaded.note_at(i), line),
                 )
             };
             if let Some((line, words)) = &missing_link {
@@ -2432,7 +2421,7 @@ impl Library {
                 LibraryPress::CopyDependency(*id),
             );
             messages.outcome(
-                Notice::warning(words.clone()).choice(match self.draft_lock() {
+                Notice::warning(words.clone()).choice(match draft_lock.clone() {
                     Some(reason) => choice.blocked(reason),
                     None => choice,
                 }),
@@ -2441,7 +2430,6 @@ impl Library {
         page_faults(&mut messages, &[self.error.as_ref()]);
         let footer = messages.into_plain();
         let link_choices = if self.link_choices.len() > 1 {
-            let loaded = self.loaded.as_ref().unwrap();
             // Every file with each id, each with its owner: two files with one id are two
             // choices the DM tells apart, never one that opens the first.
             self.link_choices
@@ -2458,7 +2446,6 @@ impl Library {
         } else {
             Vec::new()
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
         Some((
             ReaderView {
                 note: i,
@@ -2490,9 +2477,8 @@ impl Library {
 
     /// The subtitle line the reader starts from: the open note's list line.
     pub fn open_subtitle(&self) -> String {
-        self.selected()
-            .zip(self.loaded.as_ref())
-            .and_then(|(i, loaded)| loaded.subtitles().get(i).cloned())
+        selection(self.loaded.as_ref(), self.open_note)
+            .and_then(|(loaded, i)| loaded.subtitles().get(i).cloned())
             .unwrap_or_default()
     }
 
@@ -2504,8 +2490,9 @@ impl Library {
         if self.source == source {
             return;
         }
-        let error = self.open_note().is_some_and(|note| note.error.is_some());
-        let fault = self.open_note().is_some_and(|note| note.fault.is_some());
+        let note = self.open_note();
+        let error = note.is_some_and(|note| note.error.is_some());
+        let fault = note.is_some_and(|note| note.fault.is_some());
         if fault {
             return;
         }
@@ -2541,10 +2528,10 @@ impl Library {
         if self.form != Form::Closed || self.loading() || self.empty_scope() {
             return false;
         }
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = selection(self.loaded.as_ref(), self.open_note) else {
             return false;
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
+        let note = &loaded.notes[i];
         if !note.owner.editable() || self.disk_change.is_some() {
             return false;
         }
@@ -2553,22 +2540,16 @@ impl Library {
         if !dirty {
             return false;
         }
-        let parsed = self.parsed_draft(i);
-        let note = &self.loaded.as_ref().unwrap().notes[i];
-        self.loaded
-            .as_ref()
-            .unwrap()
-            .draft_refusal(i, &parsed)
-            .is_none()
-            || note.error.is_some()
+        let parsed = self.draft_parse.read(&note.path, &self.draft);
+        loaded.draft_refusal(i, &parsed).is_none() || note.error.is_some()
     }
 
     /// Discard: the saved text comes back, with an Undo.
     pub fn discard(&mut self) {
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = selection(self.loaded.as_ref(), self.open_note) else {
             return;
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
+        let note = &loaded.notes[i];
         Self::discard_draft((&mut self.kept, &mut self.draft, &mut self.error), note);
     }
 
@@ -2698,7 +2679,7 @@ impl Library {
     }
 
     fn overwrite_with_draft(&mut self) {
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = selection(self.loaded.as_mut(), self.open_note) else {
             return;
         };
         let Some(change) = self.disk_change.take() else {
@@ -2706,7 +2687,7 @@ impl Library {
         };
         let file_gone = matches!(change, DiskChange::Missing);
         self.stale |= matches!(change, DiskChange::Moved { .. });
-        self.loaded.as_mut().unwrap().edit(i, |note| {
+        loaded.edit(i, |note| {
             let text = match change {
                 DiskChange::Moved { path, text } => {
                     note.path = path;

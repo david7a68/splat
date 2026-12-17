@@ -103,24 +103,24 @@ impl State {
         note: &crate::lookup::Written,
         notes: crate::design::memo::Revision,
         query: &str,
-    ) -> (&WrittenView, &Found) {
+    ) -> (&gpui::ScrollHandle, &Found) {
         if self
             .written
             .as_ref()
-            .is_none_or(|view| view.place != note.place)
+            .is_some_and(|view| view.place != note.place)
         {
-            self.written = Some(WrittenView {
-                place: note.place.clone(),
-                scroll: super::world::reader::recent(
-                    &mut self.written_scrolls,
-                    note.place.clone(),
-                    32,
-                    gpui::ScrollHandle::new,
-                ),
-                found: Default::default(),
-            });
+            self.written = None;
         }
-        let view = self.written.as_mut().expect("made above");
+        let view = self.written.get_or_insert_with(|| WrittenView {
+            place: note.place.clone(),
+            scroll: super::world::reader::recent(
+                &mut self.written_scrolls,
+                note.place.clone(),
+                32,
+                gpui::ScrollHandle::new,
+            ),
+            found: Default::default(),
+        });
         if view
             .found
             .get(notes)
@@ -128,7 +128,7 @@ impl State {
         {
             view.found.forget();
         }
-        view.found.get_or(notes, || {
+        let found = view.found.get_or(notes, || {
             #[cfg(test)]
             FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
             let visible = note.visible_words();
@@ -159,9 +159,7 @@ impl State {
                 long: note.text.lines().count() > 12,
             }
         });
-        let view = self.written.as_ref().expect("made above");
-        let found = view.found.get(notes).expect("made above");
-        (view, found)
+        (&view.scroll, found)
     }
 }
 

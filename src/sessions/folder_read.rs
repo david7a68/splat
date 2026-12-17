@@ -692,7 +692,7 @@ impl SessionFolder {
 /// A session note's plan lines that can plan a fight (`PlanForm::may_plan`), in their order.
 fn plan_forms(text: &str) -> Arc<[PlanForm]> {
     let body = crate::sessions::body_of(text);
-    crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
+    crate::sessions::plan_entries_in(&crate::sessions::headings(body))
         .iter()
         .map(crate::sessions::PlanEntry::form)
         .filter(PlanForm::may_plan)

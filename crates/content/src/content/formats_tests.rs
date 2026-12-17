@@ -89,7 +89,6 @@ fn written_optional_spell_rows_do_not_repeat_in_reader_prose() {
     assert!(entry.body.contains("| Concentration | No |"));
     assert!(entry.body.contains("| Range Text | Within sight |"));
     let reading = super::stat_blocks::reading_body(&entry, &entry.body);
-    assert!(reading.contains("Keep this spell text."));
     assert!(reading.contains("## Description\n\nKeep this spell text."));
     let described = old.replace(
         "Keep this spell text.",
@@ -703,10 +702,46 @@ fn fmt_f2_edit_uses_the_first_alias_row_and_keeps_duplicate_bytes() {
 #[test]
 fn fmt_f2_malformed_cells_stay_first_alias_wins_and_old_yaml_is_ignored() {
     let (_, new) = creature_pair();
+    for invalid in ["{x: {[a, b]: 1}}", "{x: 1, x: 2}", "{add: [1, .nan]}"] {
+        let row = format!("| HP | = {invalid} |");
+        let formula = new.replace("| Hit Points | 22 (4d8 + 4) |", &row);
+        let entry = Entry::parse("Rook.md", &formula).unwrap();
+        let mut stats = entry.fields["splat_stats"].clone();
+        stats["armor_class"]["value"] = 14.into();
+        let patch = |stats| formats::patch_model(&formula, &[("splat_stats", Some(stats))]);
+        assert_eq!(
+            patch(stats.clone()).unwrap(),
+            formula.replace("| Armor Class | 13 |", "| Armor Class | 14 |")
+        );
+        assert_eq!(
+            entry
+                .flags
+                .iter()
+                .map(|f| (f.kind, formula.lines().nth(f.line - 1)))
+                .collect::<Vec<_>>(),
+            [(
+                super::layout::FlagKind::Unread(super::layout::Field::HitPoints),
+                Some(row.as_str())
+            )]
+        );
+        stats["max_hp"]["derive"] = serde_yaml_ng::from_str("{add: [2, 3]}").unwrap();
+        let repaired = patch(stats.clone()).unwrap();
+        assert_eq!(model(&repaired)["splat_stats"], stats);
+    }
+
+    // An edit can supply a formula without reading it from a cell.
+    let mut stats = model(&new)["splat_stats"].clone();
+    stats["max_hp"] = serde_yaml_ng::from_str("{derive: {x: {[a, b]: 1}}}").unwrap();
+    assert!(
+        formats::patch_model(&new, &[("splat_stats", Some(stats))])
+            .unwrap_err()
+            .contains("Hit Points")
+    );
+
     let bad = new
         .replace(
             "| Hit Points | 22 (4d8 + 4) |",
-            "| Hit Points | about twenty |\n| HP | 999 |",
+            "| HP | about twenty |\n| Hit Points | 999 |",
         )
         .replace("| Dex | 15 | +2 | +4 |", "| Dex | 15 | +9 | nope |")
         .replace("+2 (12)", "+2 (99)")
@@ -750,7 +785,7 @@ fn fmt_f2_malformed_cells_stay_first_alias_wins_and_old_yaml_is_ignored() {
                 .line
                 - 1
         ),
-        Some("| Hit Points | about twenty |")
+        Some("| HP | about twenty |")
     );
 }
 
@@ -1203,7 +1238,7 @@ fn i19_challenge_derives_missing_xp_and_pb_and_flags_explicit_mismatches() {
         } else {
             assert!(entry.flags.is_empty(), "{:?}", entry.flags);
         }
-        let saved = super::stat_blocks::render(&entry.fields, "creature");
+        let saved = super::stat_blocks::render(&entry.fields, "creature").unwrap();
         assert!(saved.contains(&format!("| Challenge | {expected} |")));
     }
 }

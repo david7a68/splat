@@ -1772,23 +1772,20 @@ fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
 /// The lines of words of `body` that start in `range` (`Headings::blocks`): never a heading's
 /// line or a line in a code block.
 fn words_in<'a>(
-    body: &'a str,
-    found: &'a super::Headings,
+    found: &'a super::Headings<'_>,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = &'a str> + 'a {
-    found
-        .blocks(body, range)
-        .filter_map(|block| match block.kind {
-            super::Kind::Words(line) => Some(line),
-            super::Kind::Heading | super::Kind::Code { .. } => None,
-        })
+    found.blocks(range).filter_map(|block| match block.kind {
+        super::Kind::Words(line) => Some(line),
+        super::Kind::Heading | super::Kind::Code { .. } => None,
+    })
 }
 
 /// The prose under a note's `What happened` (`Headings::section`, `words_in`): the session's own
 /// words, as the Last time line and Carry over both read them.
-fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
-    let section = found.section(body, "What happened")?;
-    prose(words_in(body, found, section.words))
+fn written_prose(found: &super::Headings<'_>) -> Option<String> {
+    let section = found.section("What happened")?;
+    prose(words_in(found, section.words))
 }
 
 /// The recap's list of what the DM already recorded in `session`: each event in it, a fight
@@ -1843,7 +1840,7 @@ fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option
     let body = shared.as_ref();
     // The note's headings, read once for every section below.
     let found = super::headings(body);
-    if let Some(words) = written_prose(body, &found) {
+    if let Some(words) = written_prose(&found) {
         return Some(words);
     }
     if let Some(words) = processed() {
@@ -1853,13 +1850,13 @@ fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option
     // note's order beside the blocks.
     let mut skipped: Vec<_> = ["Recap of last time", super::PLAN]
         .into_iter()
-        .flat_map(|name| found.sections(body, name))
+        .flat_map(|name| found.sections(name))
         .map(|section| section.words)
         .collect();
     skipped.sort_by_key(|range| range.start);
     let mut skipped = skipped.into_iter().peekable();
     found
-        .blocks(body, 0..body.len())
+        .blocks(0..body.len())
         .filter(|block| {
             let at = block.lines.start;
             while skipped.peek().is_some_and(|range| range.end <= at) {
@@ -1888,7 +1885,6 @@ pub(super) fn compact_plan_for_reading(
 ) -> String {
     let mut text = body.to_owned();
     if let Some((range, summary)) = compact_plan(
-        body,
         &super::headings(body),
         &plan::targets(fights, groups),
         scenes,
@@ -1902,19 +1898,18 @@ pub(super) fn compact_plan_for_reading(
 /// The exact source range replaced by the plan summary in the note. When
 /// the plan sits beside the note, omit the heading and rows together.
 fn compact_plan(
-    body: &str,
-    headings: &super::Headings,
+    headings: &super::Headings<'_>,
     targets: &plan::Targets,
     scenes: &[&str],
     beside: bool,
 ) -> Option<(std::ops::Range<usize>, Option<String>)> {
-    let found = headings.section(body, super::PLAN)?;
+    let found = headings.section(super::PLAN)?;
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
     // so the plan stays as it is.
     let mut own = false;
     // A line planned from a journey's check ends with its mark, which no reader shows.
     let lines: Vec<_> = headings
-        .blocks(body, found.words.clone())
+        .blocks(found.words.clone())
         .filter_map(|block| match block.kind {
             super::Kind::Words(line) => Some(line),
             super::Kind::Heading | super::Kind::Code { .. } => {
@@ -1980,8 +1975,8 @@ fn compact_plan(
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
 /// is not blank and not a lone list mark or rule. A heading is not.
-fn has_written_text(body: &str, found: &super::Headings, range: std::ops::Range<usize>) -> bool {
-    found.blocks(body, range).any(|block| match block.kind {
+fn has_written_text(found: &super::Headings<'_>, range: std::ops::Range<usize>) -> bool {
+    found.blocks(range).any(|block| match block.kind {
         super::Kind::Words(line) => {
             let line = line.trim();
             !line.is_empty() && !matches!(line, "-" | "*" | "---")
@@ -5792,7 +5787,7 @@ impl Sessions {
         {
             return kept.groups.clone();
         }
-        let names = super::linked_names_in(body, &super::headings(body));
+        let names = super::linked_names_in(&super::headings(body));
         let targets = targets();
         let groups = PlannedGroups::new(Arc::new(
             names
@@ -9061,7 +9056,7 @@ mod tests {
         let notes = format!("## What happened\n{marked}");
         assert_eq!(recap_preview(&notes, none).as_deref(), expected);
         assert_eq!(
-            written_prose(&notes, &crate::sessions::headings(&notes)),
+            written_prose(&crate::sessions::headings(&notes)),
             Some(plain_links(marked))
         );
         // A secret is the DM's: not the next session's `Last time`, not the outside service's.
@@ -9198,7 +9193,6 @@ mod tests {
         let empty = source.replace("We crossed the bridge.", "");
         let read = read_plan(&empty, &fights, &[], true);
         assert!(!has_written_text(
-            &read,
             &super::super::headings(&read),
             0..read.len()
         ));

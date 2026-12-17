@@ -2,6 +2,7 @@
 //! line, insert and summary of a session note uses. The draft's words keep them for their
 //! revision (`NoteBody::headings`).
 use std::ops::Range;
+use std::sync::Arc;
 
 /// The caret of a final Obsidian block ID. When editing just the words, leave
 /// the ID on its block so links to `[[Note#^id]]` still land.
@@ -153,21 +154,37 @@ pub enum Kind<'a> {
     Code { closed: bool },
 }
 
-/// A note's headings, in order: read once from the words they were made from (`headings`), and
-/// asked only with those words. A draft keeps them for its words' revision
-/// (`note_body::NoteBody::headings`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Headings {
+/// A one-off read borrows the note. A cached read shares the snapshot's immutable words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Source<'a> {
+    Borrowed(&'a str),
+    Shared(Arc<str>),
+}
+
+impl Source<'_> {
+    fn words(&self) -> &str {
+        match self {
+            Self::Borrowed(words) => words,
+            Self::Shared(words) => words,
+        }
+    }
+}
+
+/// A draft keeps one parse for each revision, shared by all its views.
+pub type SharedHeadings = Arc<Headings<'static>>;
+
+/// A note's headings in order, with the words their byte ranges refer to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Headings<'a> {
+    source: Source<'a>,
     list: Vec<Heading>,
     /// For each of `list`, where its section ends: the start of the next heading of its level
     /// or higher, or the words' end (`section_end`).
     ends: Vec<usize>,
     /// Each code block, with its fences, at any depth: words in one show as code.
-    pub code: Vec<Range<usize>>,
+    code: Vec<Range<usize>>,
     /// For each of `code`, whether it is closed (`Kind::Code`).
     closed: Vec<bool>,
-    /// The length of the words they were read from: a check that they are asked with them.
-    len: usize,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -190,19 +207,18 @@ pub fn headings_read() -> usize {
     READS.get()
 }
 
-/// The words under the heading `heading` of `body` (whose headings `found` read), line by line
-/// and trimmed: none when there are none. A session's recap and an embed of a note's heading
-/// (`lookup::embed::part`) read a section by it.
-pub fn section_text(body: &str, found: &Headings, heading: &str) -> Option<String> {
-    let words = found.section(body, heading)?.words;
-    let words = body[words].lines().collect::<Vec<_>>().join("\n");
-    let words = words.trim();
-    (!words.is_empty()).then(|| words.to_owned())
-}
-
 /// The headings of `body` (`Heading`). The one reading of a note's headings: every section,
 /// plan line, insert and summary finds its heading here.
-pub fn headings(body: &str) -> Headings {
+pub fn headings(body: &str) -> Headings<'_> {
+    read(Source::Borrowed(body))
+}
+
+pub(crate) fn shared(body: &Arc<str>) -> SharedHeadings {
+    Arc::new(read(Source::Shared(Arc::clone(body))))
+}
+
+fn read(source: Source<'_>) -> Headings<'_> {
+    let body = source.words();
     #[cfg(any(test, feature = "test-support"))]
     READS.with(|reads| reads.set(reads.get() + 1));
     use pulldown_cmark::{CodeBlockKind, Event, Tag};
@@ -261,7 +277,7 @@ pub fn headings(body: &str) -> Headings {
         ends,
         code,
         closed,
-        len: body.len(),
+        source,
     }
 }
 
@@ -348,7 +364,16 @@ fn heading_at(body: &str, level: u8, range: Range<usize>, words: &str) -> Option
     })
 }
 
-impl Headings {
+impl Headings<'_> {
+    /// The words these headings and blocks were read from.
+    pub fn body(&self) -> &str {
+        self.source.words()
+    }
+
+    pub fn code(&self) -> &[Range<usize>] {
+        &self.code
+    }
+
     /// Each heading, in the note's order.
     pub fn iter(&self) -> std::slice::Iter<'_, Heading> {
         self.list.iter()
@@ -385,16 +410,22 @@ impl Headings {
         (after > 0 && self.list[after - 1].lines.contains(&at)).then(|| &self.list[after - 1])
     }
 
-    /// The section under the heading `name` (`Section`), if `body` (the words these headings
-    /// were read from) has one: the first of `sections`.
-    pub fn section(&self, body: &str, name: &str) -> Option<Section> {
-        self.sections(body, name).next()
+    /// The words under `name`, line by line and trimmed. Used by a session's recap and embeds.
+    pub fn section_text(&self, name: &str) -> Option<String> {
+        let words = self.section(name)?.words;
+        let words = self.body()[words].lines().collect::<Vec<_>>().join("\n");
+        let words = words.trim();
+        (!words.is_empty()).then(|| words.to_owned())
+    }
+
+    /// The first section under a heading `name`, if any.
+    pub fn section(&self, name: &str) -> Option<Section> {
+        self.sections(name).next()
     }
 
     /// Every section under a heading `name`, in the note's order: a heading whose key
     /// (`Heading::key`) is the name's (`HeadingKey::of`).
-    pub fn sections<'a>(&'a self, body: &'a str, name: &str) -> impl Iterator<Item = Section> + 'a {
-        debug_assert_eq!(body.len(), self.len, "headings asked with other words");
+    pub fn sections(&self, name: &str) -> impl Iterator<Item = Section> + '_ {
         let name = HeadingKey::of(name);
         self.list
             .iter()
@@ -406,16 +437,12 @@ impl Headings {
             })
     }
 
-    /// The blocks (`Block`) of the lines of `body` (the words these headings were read from)
+    /// The blocks (`Block`) of the lines of the note
     /// that start in `range`, in order: each line of words, each heading, and each code block
     /// as one unit. Every reader of a session note's lines takes them from here, so that no
     /// reader takes a line in a code block for a heading, a task or a link.
-    pub fn blocks<'a>(
-        &'a self,
-        body: &'a str,
-        range: Range<usize>,
-    ) -> impl Iterator<Item = Block<'a>> + 'a {
-        debug_assert_eq!(body.len(), self.len, "headings asked with other words");
+    pub fn blocks(&self, range: Range<usize>) -> impl Iterator<Item = Block<'_>> {
+        let body = self.body();
         #[cfg(any(test, feature = "test-support"))]
         WALKS.with(|walks| walks.set(walks.get() + 1));
         let end = range.end.min(body.len());
@@ -430,7 +457,7 @@ impl Headings {
             let next = line_end(start);
             let (kind, to) = if let Some(heading) = self.heading_holding(start) {
                 (Kind::Heading, heading.lines.end)
-            } else if let Some((code, closed)) = self.code_holding(body, start, next) {
+            } else if let Some((code, closed)) = self.code_holding(start, next) {
                 (Kind::Code { closed }, code)
             } else {
                 (
@@ -453,7 +480,8 @@ impl Headings {
 
     /// The end of the whole lines of the code block that the line `start..next` is in (its
     /// fence, any line of it, or a line whose mark comes before its fence).
-    fn code_holding(&self, body: &str, start: usize, next: usize) -> Option<(usize, bool)> {
+    fn code_holding(&self, start: usize, next: usize) -> Option<(usize, bool)> {
+        let body = self.body();
         // Code blocks do not overlap, and are listed by their start.
         let after = self.code.partition_point(|code| code.start < next);
         let at = after.checked_sub(1)?;
