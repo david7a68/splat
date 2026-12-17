@@ -5804,6 +5804,13 @@ A new paragraph from outside.
     assert_eq!(std::fs::read(&file).unwrap(), changed);
     shell.expect_unclipped("Try again to choose for this campaign");
     std::fs::write(&file, &written).unwrap();
+    let package_files = || {
+        let mut files = Vec::new();
+        notes_in(&package, &mut files);
+        files.sort();
+        files
+    };
+    let saved_files = package_files();
     shell.click("Try again to choose for this campaign");
     shell.expect_no_target(
         "Try again to choose for this campaign",
@@ -5815,6 +5822,10 @@ A new paragraph from outside.
     shell.click("Close");
     loaded(&mut shell);
     assert_eq!(shell.read_app(|app| app.library.total()), before + 1);
+    assert!(
+        package_files() == saved_files,
+        "retrying the campaign choice leaves every package file unchanged"
+    );
     shell.click("Undo copy River Watch to Ashen Marches");
     assert!(!file.exists());
     assert_eq!(
