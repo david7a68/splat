@@ -32,6 +32,55 @@ fn add_from_switcher(shell: &mut Shell) {
     );
 }
 
+#[test]
+fn switcher_and_folder_locks_name_the_available_exit() {
+    use crate::gui::pages::run::test_open::{open_saved, start};
+    let mut shell = Shell::new("settings-fight-lock", Seed::Groups);
+    let check = |shell: &mut Shell, exit: &str| {
+        shell.read_app(|app| {
+            let reason = app.blocked_switch();
+            let folder = crate::campaigns::Campaigns::link_lock(app.blocked_campaign_edit());
+            assert!(
+                reason.is_some_and(|words| words.starts_with(exit))
+                    && folder.is_some_and(|words| words.starts_with(exit)),
+                "expected {exit} in the switcher and folder lock, got {reason:?} and {folder:?}"
+            );
+        });
+    };
+    let original = shell.campaign().id;
+    shell.update_app(|app| {
+        let other = app
+            .campaigns
+            .all()
+            .iter()
+            .find(|c| c.name == crate::fixtures::QUIET_CAMPAIGN)
+            .unwrap()
+            .clone();
+        app.campaigns.start_edit(&other, false);
+        app.campaigns.set_form_name("Quiet Harbor renamed");
+        app.campaigns.commit_form();
+    });
+    start(&mut shell, "Encounters/Shrine of Cinders.md");
+    check(&mut shell, "Close the fight");
+    open_saved(&mut shell, crate::fixtures::RUN);
+    check(&mut shell, "Pause the fight");
+    shell.click("Settings");
+    remote_list(&mut shell);
+    shell.click("Open Quiet Harbor renamed from D&D Beyond");
+    assert_eq!(
+        shell.campaign().id,
+        original,
+        "a linked route respects the fight lock"
+    );
+    shell.click("id:active-campaign");
+    shell.click(crate::gui::harness::Query::menu("Back to fight"));
+    assert_eq!(shell.page(), Page::Run);
+    shell.click("End fight…");
+    shell.type_text("Fled");
+    shell.press("enter");
+    check(&mut shell, "Close the fight");
+}
+
 /// The state the `settings` scenario's campaign steps start from (after the account steps): the
 /// paused run read, the cookie typed, and the account connected and then lost, so the party's sync
 /// stopped and the rail says so.
@@ -104,6 +153,10 @@ fn account_states() {
         shell.expect_unclipped("Paste sign-in cookie"),
         field,
         "pasting keeps the field in place"
+    );
+    assert!(
+        !shell.read_app(|app| app.settings.remember()),
+        "first Enter signs in for this session only"
     );
     shell.press("enter");
     assert!(
@@ -274,7 +327,10 @@ fn edit_details_discard_and_undo() {
     shell.capture("settings__09-edit-campaign__1200x800");
     add_from_switcher(&mut shell);
     shell.type_text("Local draft");
-    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words().0 == "Local draft"
+            && app.campaigns.form_words().1.ends_with("/Local draft"))
+    );
     shell.press("ctrl-a backspace");
     shell.click(&format!("id:campaign-edit-{}", first.id));
     assert!(shell.read_app(|app| app.campaigns.form_unchanged()));
@@ -613,6 +669,22 @@ fn add_the_first_campaign() {
     );
     shell.expect_unclipped("Clear");
     assert!(shell.shows_text("Will create"));
+    shell.click_through(&["Clear", "Undo clear"]);
+    shell.update_app(|app| app.campaigns.set_form_name("Salt Road North"));
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words().1.ends_with("/Salt Road North")),
+        "Undo restores a live folder suggestion"
+    );
+    shell.update_app(|app| {
+        app.campaigns.set_form_name("Salt Road");
+        app.campaigns.set_form_path(future.to_str().unwrap());
+    });
+    shell.click_through(&["Clear", "Undo clear"]);
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words() == ("Salt Road", future.to_str().unwrap()))
+            && !future.exists(),
+        "Undo restores both fields without creating a manual folder"
+    );
     shell.update_app(|app| app.campaigns.set_form_path(""));
     // Lookup stacks the panes and takes focus. Returning to the folder still has its Undo.
     shell.type_in("Folder", "x");
@@ -642,6 +714,7 @@ fn add_the_first_campaign() {
         Some("Salt Road".to_owned())
     );
     assert!(shell.has_target("Build an encounter"));
+    shell.expect_unclipped("New session");
     shell.capture("empty__07-campaign-added__1200x800");
 
     let added = shell.campaign();
@@ -665,6 +738,15 @@ fn add_the_first_campaign() {
     assert!(shell.has_target("Build an encounter"));
     shell.click(&format!("id:campaign-edit-{}", added.id));
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
+    shell.click("id:campaign-details-cancel");
+    crate::gui::pages::sessions::tests::new_session(&mut shell, "Winter court");
+    let session = shell.read_app(|app| app.sessions.gv_selected().unwrap());
+    shell.click_through(&["Settings", "Continue session"]);
+    assert_eq!(
+        shell.read_app(|app| (app.page, app.sessions.gv_selected())),
+        (Page::Sessions, Some(session)),
+        "Continue opens the same session"
+    );
 }
 
 /// A local Add on a work page cannot inherit an unfinished remote link.
@@ -756,9 +838,15 @@ fn a_save_warning_leaves_room_for_the_page() {
             splat_campaign::file_batch::fail_folder_sync(false);
         },
         |shell| {
-            shell
+            let top = shell
                 .expect_unclipped("Dismiss settings save warning")
-                .top()
+                .top();
+            shell.click("Retry save");
+            shell.expect_no_target(
+                "Dismiss settings save warning",
+                "retry confirmed this write",
+            );
+            top
         },
     );
     assert!(
@@ -808,7 +896,7 @@ fn touchpad_sample_layout() {
         "settings-touchpad",
         Seed::Campaign,
         |shell| {
-            shell.click_through(&["Settings", "Touchpad"]);
+            shell.click_through(&["Settings", "App preferences"]);
         },
         |shell| {
             let reload = shell.expect_unclipped("Reload from disk");
@@ -848,7 +936,7 @@ fn recording_instructions_layout() {
             let input = shell.expect_bounds("Recording input", "input chooser");
             let speech = shell.expect_bounds("Speech service", "speech service");
             let summary = shell.expect_bounds("Transcript and summary service", "text service");
-            let first = shell.expect_bounds("First pass: clean and mark", "first editor");
+            let first = shell.expect_unclipped("First pass: clean and mark");
             let second = shell.expect_bounds("Second pass: check and summarize", "second editor");
             assert_eq!(first.size, second.size);
             assert_eq!(input.left(), speech.left());
@@ -887,6 +975,19 @@ fn recording_tab() {
     shell.update_app(|app| app.processing.simulate_recorder_plugged_in());
     shell.click("id:recording-refresh");
     shell.expect_unclipped("Recording input");
+    shell.click_through(&["Recording input", "Table microphone", "Check input"]);
+    assert!(
+        shell.poll_until(200, |shell| shell.shows_text("Heard sound."))
+            && shell.read_app(
+                |app| app.processing.in_use().input.is_none() && !app.processing.recording_now
+            ),
+        "the check hears the selected fixture without saving or recording a session"
+    );
+    shell.click("Discard");
+    assert!(
+        !shell.shows_text("Heard sound."),
+        "the check belonged to the discarded input"
+    );
     shell.click("Campaigns and account");
     shell.update_app(|app| {
         let slot = crate::credentials::KeySlot::Speech;
@@ -1244,7 +1345,18 @@ fn recording_services_fit_the_page() {
                 [KeySlot::Speech, KeySlot::Llm].map(|slot| app.processing.key_view(slot).typing)
             })
         };
+        shell.click("Speech address");
+        shell.press("end");
+        shell.type_text("x");
+        shell.press("escape");
+        assert_eq!(
+            typing(&mut shell),
+            ["speech-fixture", "text-fixture"],
+            "Cancel keeps both pastes"
+        );
         shell.click_through(&["Speech service", "Groq"]);
+        shell.capture(&format!("settings-recording__13-change-service__{w}x{h}"));
+        shell.click("Discard key and change");
         assert_eq!(
             (
                 local_keys,
@@ -1303,6 +1415,8 @@ fn recording_services_fit_the_page() {
         );
         assert!(remove_bounds.size.width < key_width);
         shell.capture(&format!("settings-recording__08-saved-key__{w}x{h}"));
+        shell.click("Speech model needed");
+        shell.expect_unclipped("Speech model");
         shell.type_in("Transcript and summary API key", "second");
         let unsaved = shell.shows_text("Replacement key not saved.")
             && !shell.shows_text("Saved on this computer.");
@@ -1438,6 +1552,7 @@ fn saved_recording_services_layout() {
                 .size
                 .width;
             let rows = shell.whole_rows("saved-service-remove-");
+            assert!(rows > 0, "opening Saved keys reveals the first row");
             assert_eq!(
                 shell.read_app(|app| app.processing.saved_services().len()),
                 20
@@ -1559,7 +1674,7 @@ fn open_import_list(shell: &mut Shell) {
 }
 
 /// Signed in (scenario `signed-in` 02, 03): Add from D&D Beyond lists the account's campaigns, an
-/// added one as Added and the others with Add…, which opens the import form under its row.
+/// added one with its destination and the others with Add…, which opens the import form under its row.
 /// On Link and folder, a D&D Beyond campaign linked to another campaign is a blocked choice
 /// with its reason: choosing it changes nothing.
 #[test]
@@ -1576,13 +1691,13 @@ fn signed_in_remote_list_and_link() {
     drop(local);
     let mut shell = settings("signed-in", Seed::Campaign);
     remote_list(&mut shell);
-    // The added campaign is listed, as Added, with no Add….
+    // A linked campaign names its local destination instead of offering Add….
     assert!(
         shell.read_app(|app| app
             .dndbeyond
             .remotes()
             .find(|remote| remote.name == "The Emberfall Marches")
-            .is_some_and(|remote| app.campaigns.is_added(remote.id))),
+            .is_some_and(|remote| app.campaigns.linked_campaign(remote.id).is_some())),
         "The Emberfall Marches is listed and added"
     );
     assert!(!shell.has_target("Add The Emberfall Marches from D&D Beyond"));
@@ -1610,14 +1725,20 @@ fn signed_in_remote_list_and_link() {
     shell.click("Add Salt Road from D&D Beyond");
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     add_from_switcher(&mut shell);
-    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words().0 == "Local draft"
+            && app.campaigns.form_words().1.ends_with("/Local draft"))
+    );
     shell.click("Add Salt Road from D&D Beyond");
     // Folding a partial import leaves the local Add command and both drafts available.
     shell.click("Add from D&D Beyond");
     shell.expect_unclipped("Add campaign");
     shell.click("Add campaign");
     assert!(shell.read_app(|app| !app.campaigns.import_open()));
-    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words().0 == "Local draft"
+            && app.campaigns.form_words().1.ends_with("/Local draft"))
+    );
     shell.click_through(&["Add from D&D Beyond", "Add Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     // The link picker: a campaign another local campaign links is blocked, with its reason.
@@ -1670,7 +1791,7 @@ fn signed_in_remote_list_and_link() {
             .campaigns
             .active_campaign()
             .and_then(|campaign| campaign.dndbeyond_campaign_id)),
-        Some(salt)
+        Some(salt.clone())
     );
     assert!(shell.read_app(
         |app| app.page == Page::Campaign && app.campaign_tab() == crate::CampaignTab::Link
@@ -1692,6 +1813,38 @@ fn signed_in_remote_list_and_link() {
         "Undo puts back no link"
     );
     assert!(!shell.has_target("Undo link campaign"));
+    // Opening the same folder locally never links it. The import must announce both
+    // operations, even if the current campaign changed before the folder was picked.
+    let folder = open.path.to_string_lossy().into_owned();
+    add_from_switcher(&mut shell);
+    shell.update_app(|app| app.campaigns.set_form_path(&folder));
+    shell.click("Open campaign");
+    assert_eq!(shell.campaign().dndbeyond_campaign_id, None);
+    let other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != open.id)
+            .unwrap()
+            .id
+    });
+    shell.update_app(|app| app.campaigns.choose(Some(other)));
+    open_import_list(&mut shell);
+    shell.click("Add Salt Road from D&D Beyond");
+    shell.update_app(|app| app.campaigns.set_form_path(&folder));
+    shell.capture("signed-in__04-open-link__1200x800");
+    shell.click("Open and link");
+    assert_eq!(shell.campaign().id, open.id);
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_id.as_deref(),
+        Some(salt.as_str())
+    );
+    shell.click("Undo link campaign");
+    assert_eq!(
+        shell.campaign().dndbeyond_campaign_id,
+        None,
+        "Open and link has the link picker’s Undo"
+    );
     // In a short window the import form opens below the fold: Add… brings it into view whole,
     // down to its Cancel, once (R30).
     let height = px(560.0);
@@ -1728,7 +1881,7 @@ fn signed_in_remote_list_and_link() {
     let last = shell.read_app(|app| {
         app.dndbeyond
             .remotes()
-            .filter(|remote| !app.campaigns.is_added(remote.id))
+            .filter(|remote| app.campaigns.linked_campaign(remote.id).is_none())
             .last()
             .map(|remote| remote.name.to_string())
             .expect("a campaign to add")
@@ -1870,7 +2023,7 @@ fn campaign_copy_registered() {
         shell.read_app(|app| app.encounters.draft_name().is_none()),
         "a pending encounter blocks campaign edits"
     );
-    // Undo register returns to the previous campaign, so the details Undo ends here too.
+    // Undo register returns to the previous campaign without spending its details Undo.
     shell.click_through(&["Settings", &edit]);
     shell.replace_in("Campaign name", "Discarded name");
     shell.click("Discard");
@@ -1887,7 +2040,12 @@ fn campaign_copy_registered() {
     );
     assert!(shell.read_app(|app| app.campaigns.all().iter().all(|c| c.id != other.id)));
     assert!(shell.has_target(&format!("Undo remove {}", other.name)));
-    shell.expect_no_target("Undo discard of Campaign details", "Undo changed campaigns");
+    shell.click("Undo discard of Campaign details");
+    assert!(
+        shell.read_app(|app| app.campaigns.form_words().0 == "Discarded name"),
+        "undoing a different registration kept this draft"
+    );
+    shell.click("Discard");
 
     // Register again. Saving the copy's own details spends only the file Undo.
     add_from_switcher(&mut shell);
@@ -1966,6 +2124,11 @@ fn archive_preview_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
+            shell.click("Show 30 days");
+            assert!(
+                shell.poll_until(200, |shell| shell.has_target("Delete for good")),
+                "the younger archives are shown without deleting them"
+            );
             visible
         },
     );

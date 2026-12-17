@@ -1,7 +1,7 @@
 //! The campaign list's and form's acts and reads, free of any toolkit, for the GPUI pages
 //! (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
 use super::{Campaigns, CopyTicket, FormKept, FormOwner, FormReason, folder_preview};
-use crate::design::CreateReasons as _;
+use crate::design::{CreateReasons as _, memo::Revised};
 use crate::persistence::Campaign;
 use uuid::Uuid;
 
@@ -29,6 +29,23 @@ impl Campaigns {
         }
     }
 
+    pub fn details_action(&self, id: Uuid) -> &'static str {
+        if self.held_details.contains_key(&id) {
+            "Resume details"
+        } else {
+            "Edit details"
+        }
+    }
+
+    pub fn details_pending(&self) -> bool {
+        self.details_edits().is_some()
+            || (!self.held_details.is_empty()
+                && self
+                    .all()
+                    .iter()
+                    .any(|c| self.held_details.contains_key(&c.id)))
+    }
+
     /// Only the active campaign's details belong on Link and folder.
     pub fn editing_active(&self) -> bool {
         self.editing()
@@ -45,7 +62,6 @@ impl Campaigns {
     pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
         self.hold_form();
         self.owner = FormOwner::Details(campaign.id);
-        self.end_discard();
         self.focus_name = focus;
         let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
         self.name = name.unwrap_or_else(|| campaign.name.clone());
@@ -114,11 +130,9 @@ impl Campaigns {
     }
 
     pub fn set_form_name(&mut self, words: &str) {
+        self.form_edited();
         self.name = words.to_owned();
-        if matches!(self.owner, FormOwner::Local)
-            && self.all().is_empty()
-            && (self.path.is_empty() || self.suggested_path)
-        {
+        if matches!(self.owner, FormOwner::Local) && (self.path.is_empty() || self.suggested_path) {
             self.suggest_folder();
         }
     }
@@ -128,8 +142,21 @@ impl Campaigns {
             return;
         }
         self.end_copy_offer();
+        self.form_edited();
         self.path = words.to_owned();
         self.inspect_folder();
+    }
+
+    /// Only opening an unlinked folder from an import also changes its link.
+    pub fn open_link(&self) -> Option<&str> {
+        match &self.owner {
+            FormOwner::Import { name, .. }
+                if self.folder.campaign()?.dndbeyond_campaign_id.is_none() =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
     }
 
     pub fn existing_name(&self) -> Option<&str> {
@@ -167,12 +194,42 @@ impl Campaigns {
 
     /// `Cancel`: the form closes; the add form's words come back after an edit.
     pub fn cancel_form(&mut self) {
+        let local = matches!(self.owner, FormOwner::Local)
+            && (!self.name.is_empty() || !self.path.is_empty());
+        let cleared = local.then(|| {
+            Revised::new((
+                std::mem::take(&mut self.name),
+                std::mem::take(&mut self.path),
+                self.suggested_path,
+            ))
+        });
         self.clear_form();
+        if local {
+            self.cleared = cleared;
+        }
+    }
+
+    pub fn clear_ticket(&self) -> Option<crate::design::memo::Revision> {
+        self.cleared.as_ref().map(Revised::revision)
+    }
+
+    pub fn undo_clear(&mut self, ticket: crate::design::memo::Revision) {
+        if matches!(self.owner, FormOwner::Local)
+            && let Some(fields) = self.cleared.take_if(|fields| fields.revision() == ticket)
+        {
+            let (name, path, suggested) = (*fields).clone();
+            self.name = name;
+            self.path = path;
+            self.inspect_folder();
+            self.suggested_path = suggested;
+            self.focus_name = true;
+        }
     }
 
     /// `Discard` in the details form: the saved name and folder come back, and the dropped draft
     /// is a kept result with its Undo.
     pub fn discard_details(&mut self) {
+        self.form_error = None;
         if let Some(saved) = self
             .data
             .campaigns
@@ -189,17 +246,27 @@ impl Campaigns {
         }
     }
 
-    /// An edit of the details form ends the discard's result.
-    pub fn details_edited(&mut self) {
-        if !self.details_unchanged() {
-            self.end_discard();
+    fn form_edited(&mut self) {
+        if self.copy_ticket().is_none() {
+            self.form_error = None;
+        }
+        match self.owner {
+            FormOwner::Details(id) => self
+                .results
+                .owner_changed(&super::FormResult::Discarded(id)),
+            FormOwner::Local => self.cleared = None,
+            FormOwner::Import { .. } => {}
         }
     }
 
-    /// Report a failed Add or Save details in the campaign list.
-    pub fn commit_form(&mut self) {
-        if let Err(error) = self.save_form() {
-            self.error = Some(error);
+    /// A successful “Open and link” returns the prior local campaign for Undo.
+    pub fn commit_form(&mut self) -> Option<Campaign> {
+        match self.save_form() {
+            Ok(link) => link,
+            Err(error) => {
+                self.form_error = Some(error);
+                None
+            }
         }
     }
 
@@ -213,7 +280,7 @@ impl Campaigns {
 
     /// The list's or the form's error.
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.form_error.as_deref().or(self.error.as_deref())
     }
 
     /// `Add as a new campaign`, from the inline error or footer.
@@ -221,7 +288,7 @@ impl Campaigns {
         if let Err(crate::design::results::ByTicket::Failed(error)) =
             self.register_campaign_copy(ticket)
         {
-            self.error = Some(error);
+            self.form_error = Some(error);
         }
     }
 }

@@ -16,7 +16,8 @@ pub enum CampaignAct {
     UndoRemove,
     /// `Undo link campaign` (D&D Beyond's link result: `DndBeyond::undo_link`).
     UndoLink,
-    BuildEncounter,
+    BuildEncounter(Uuid),
+    Session(Uuid),
     RegisterAsNew(CopyTicket),
 }
 
@@ -24,14 +25,10 @@ pub enum CampaignAct {
 /// result's order when its act is done, so the footer puts them newest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FormResult {
-    /// The details draft Discard dropped, of this campaign: its Undo puts it back only into that
-    /// campaign's form. It ends with an edit, Save, Cancel, an Edit details press (any
-    /// campaign's form, from either page), a change of the open campaign, the next Discard (a
-    /// new result), and its Undo.
+    /// Discard belongs to the details it replaced, even while another form is open.
     Discarded(Uuid),
-    /// The campaign just added or the copy just registered. It ends with the next add, a
-    /// change to that campaign, its removal, or the copy's Undo.
-    Added,
+    /// Each copy keeps its own inverse until its files or registration change.
+    Added(Uuid),
     /// This campaign, just removed from Splat: its Undo registers it again at its place. Each
     /// removed campaign keeps its own result; it ends with its Undo, or when the campaign is in
     /// Splat again.
@@ -42,7 +39,7 @@ crate::design::results::result_scope!(FormResult, ());
 
 #[derive(Default)]
 struct FormRows {
-    added: Option<design::results::Position>,
+    added: Vec<design::results::Position>,
     discarded: HashMap<Uuid, design::results::Position>,
     removed: Vec<design::results::Position>,
 }
@@ -75,14 +72,17 @@ enum FormKept {
 enum CopyEvent {
     Written,
     Reload,
-    Details(String),
+    Details(HashMap<Uuid, String>),
 }
 
 impl design::results::Reconcile for FormKept {
     type With = CopyEvent;
 
     fn reconcile(&mut self, event: &CopyEvent) {
-        let Self::CopyRegistered { copy, words, .. } = self else {
+        let Self::CopyRegistered {
+            copy, words, id, ..
+        } = self
+        else {
             return;
         };
         match event {
@@ -92,9 +92,11 @@ impl design::results::Reconcile for FormKept {
             CopyEvent::Reload => {
                 copy.take_if(|copy| !copy.on_disk());
             }
-            CopyEvent::Details(name) => {
-                *words = format!("Added “{name}” as a new campaign.");
-                *copy = None;
+            CopyEvent::Details(changes) => {
+                if let Some(name) = changes.get(id) {
+                    *words = format!("Added “{name}” as a new campaign.");
+                    *copy = None;
+                }
             }
         }
     }
@@ -122,7 +124,7 @@ impl crate::design::results::Kept for FormKept {
     fn owner(&self) -> FormResult {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
-            Self::Added { .. } | Self::CopyRegistered { .. } => FormResult::Added,
+            Self::Added { id, .. } | Self::CopyRegistered { id, .. } => FormResult::Added(*id),
             Self::Removed(removal) => FormResult::Removed(removal.campaign.id),
         }
     }
@@ -216,6 +218,7 @@ pub struct Campaigns {
     /// Positions in registration order. A new catalogue gets a new revision, including on rename.
     module_positions: Revised<HashMap<Uuid, usize>>,
     error: Option<String>,
+    form_error: Option<String>,
     /// A failed switch belongs to the selector until settings are reloaded or saved.
     switch_error: Option<String>,
     manifest_errors: std::collections::BTreeMap<Uuid, String>,
@@ -229,6 +232,8 @@ pub struct Campaigns {
     form_open: bool,
     add_name: String,
     add_path: String,
+    add_suggested: bool,
+    cleared: Option<Revised<(String, String, bool)>>,
     name: String,
     path: String,
     /// The discarded details draft and the add's result, each with the order its act took.
@@ -318,6 +323,7 @@ impl Campaigns {
             module_positions: index_modules(&data.modules),
             data,
             error: None,
+            form_error: None,
             switch_error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
@@ -329,6 +335,8 @@ impl Campaigns {
             form_open: false,
             add_name: String::new(),
             add_path: String::new(),
+            add_suggested: false,
+            cleared: None,
             name: String::new(),
             path: String::new(),
             results: Default::default(),
@@ -443,8 +451,9 @@ impl Campaigns {
     /// Keep the current form's edits before another form takes the name and folder fields.
     fn hold_form(&mut self) {
         self.end_copy_offer();
+        self.form_error = None;
         self.folder = Folder::New;
-        self.suggested_path = false;
+        let suggested = std::mem::take(&mut self.suggested_path);
         match &self.owner {
             FormOwner::Import { id, .. } => {
                 self.imports.insert(
@@ -462,6 +471,7 @@ impl Campaigns {
                 }
             }
             FormOwner::Local => {
+                self.add_suggested = suggested;
                 self.add_name = std::mem::take(&mut self.name);
                 self.add_path = std::mem::take(&mut self.path);
             }
@@ -472,7 +482,6 @@ impl Campaigns {
     /// and the name field taking the keyboard.
     pub fn begin_import(&mut self, id: &str, name: &str) {
         self.hold_form();
-        self.end_discard();
         self.owner = FormOwner::Import {
             id: id.into(),
             name: name.into(),
@@ -534,7 +543,7 @@ impl Campaigns {
     fn end_copy_offer(&mut self) {
         if let Folder::Copy(source) = &self.folder {
             self.folder = Folder::Open((**source).clone());
-            self.error = None;
+            self.form_error = None;
         }
     }
 
@@ -576,7 +585,9 @@ impl Campaigns {
         }
     }
 
-    fn save_form(&mut self) -> Result<(), String> {
+    /// Return the prior campaign only when this press also wrote a new link to
+    /// an existing folder. The account owns that link's result and Undo.
+    fn save_form(&mut self) -> Result<Option<Campaign>, String> {
         self.end_copy_offer();
         let adding = self.editing().is_none();
         if adding && self.folder.campaign().is_none() {
@@ -589,6 +600,10 @@ impl Campaigns {
         if self.editing().is_some() && found.is_none() {
             return Err("Choose the folder containing this campaign’s manifest.".into());
         }
+        let linking = found
+            .as_ref()
+            .filter(|_| self.open_link().is_some())
+            .cloned();
         let mut campaign = found.unwrap_or_else(|| {
             Campaign::local(
                 self.editing().unwrap_or_else(Uuid::new_v4),
@@ -614,7 +629,9 @@ impl Campaigns {
             campaign.dndbeyond_campaign_name = Some(name.clone());
         }
         let mut data = self.data.clone();
-        if let Some(old) = data.campaigns.iter_mut().find(|c| c.id == campaign.id) {
+        let existing = data.campaigns.iter_mut().find(|c| c.id == campaign.id);
+        let reopening = existing.is_some();
+        if let Some(old) = existing {
             if old
                 .path
                 .canonicalize()
@@ -624,7 +641,10 @@ impl Campaigns {
                 if let Folder::Open(source) = &self.folder {
                     self.folder = Folder::Copy(Revised::new(source.clone()));
                 }
-                return Err("This campaign was already added from another folder.".into());
+                return Err(format!(
+                    "This campaign is already in Splat. Adding the copy in {} changes its heading, gives its notes new IDs, updates references and removes its D&D Beyond link. The original stays as it is.",
+                    campaign.path.display()
+                ));
             }
             *old = campaign.clone();
         } else {
@@ -636,20 +656,36 @@ impl Campaigns {
             data.active_campaign_id = Some(campaign.id);
         }
         self.persist(data)?;
-        if adding {
+        if linking.is_some() {
+            self.clear_form();
+            self.form_open = false;
+        } else if adding {
+            let verb = if reopening { "Opened" } else { "Added" };
             self.finish_add(FormKept::Added {
                 id: campaign.id,
-                words: format!("Added “{}”.", self.campaign_label(&campaign)),
+                words: format!("{verb} “{}”.", self.campaign_label(&campaign)),
             });
         } else {
             self.clear_form();
         }
-        Ok(())
+        Ok(linking)
     }
 
     fn finish_add(&mut self, result: FormKept) {
         self.clear_form();
         self.form_open = false;
+        // Opening the same copy twice must not spend its Undo.
+        if let FormKept::Added { id, .. } = &result
+            && self
+                .results
+                .get(&FormResult::Added(*id))
+                .is_some_and(|row| matches!(row.value(), FormKept::CopyRegistered { .. }))
+        {
+            return;
+        }
+        // Plain success has no inverse. Keep only the latest one, plus each copy.
+        self.results
+            .end_unreachable(|entry| !matches!(entry, FormKept::Added { .. }));
         self.results.record(result);
     }
 
@@ -724,7 +760,7 @@ impl Campaigns {
         Ok(())
     }
 
-    fn campaign_label(&self, campaign: &Campaign) -> String {
+    pub fn campaign_label(&self, campaign: &Campaign) -> String {
         self.labeled_campaigns()
             .find(|(c, _)| c.id == campaign.id)
             .map_or_else(|| campaign.name.clone(), |(_, label)| label)
@@ -759,24 +795,29 @@ impl Campaigns {
 
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
-        // Build still opens a registered copy after an edit to its details.
-        if let Some(id) = self.added_id() {
-            let old = self.data.campaigns.iter().find(|c| c.id == id);
-            let new = data.campaigns.iter().find(|c| c.id == id);
-            if old != new {
-                match (old, new) {
-                    (Some(old), Some(new)) if self.copy_registered() && old.path == new.path => {
-                        self.results
-                            .reconcile(&CopyEvent::Details(new.name.clone()));
-                    }
-                    _ => self.results.owner_changed(&FormResult::Added),
-                }
-            }
-        }
-        // A registration from Add, Reload or Undo ends only its own removal.
-        for campaign in &data.campaigns {
-            self.results
-                .owner_changed(&FormResult::Removed(campaign.id));
+        let old: HashMap<_, _> = self.data.campaigns.iter().map(|c| (c.id, c)).collect();
+        let new: HashMap<_, _> = data.campaigns.iter().map(|c| (c.id, c)).collect();
+        self.results.end_unreachable(|entry| match entry {
+            FormKept::Removed(removal) => !new.contains_key(&removal.campaign.id),
+            FormKept::Added { id, .. } => old.get(id) == new.get(id),
+            FormKept::Discarded { campaign: id, .. } => old
+                .get(id)
+                .zip(new.get(id))
+                .is_some_and(|(a, b)| a.name == b.name && a.path == b.path),
+            FormKept::CopyRegistered { id, .. } => old
+                .get(id)
+                .zip(new.get(id))
+                .is_some_and(|(a, b)| a.path == b.path),
+        });
+        // A changed copy can still lead to its encounter builder, without the inverse.
+        let changed: HashMap<_, _> = data
+            .campaigns
+            .iter()
+            .filter(|c| old.get(&c.id).is_some_and(|prior| *prior != *c))
+            .map(|c| (c.id, c.name.clone()))
+            .collect();
+        if !changed.is_empty() {
+            self.results.reconcile(&CopyEvent::Details(changed));
         }
         // Remove and Undo register can take the form's owner out of the list.
         if let Some(id) = self.editing()
@@ -784,9 +825,6 @@ impl Campaigns {
         {
             self.hold_form();
             self.clear_form();
-        } else if data.active_campaign_id != self.data.active_campaign_id {
-            // A failed switch leaves the open campaign and its details Undo intact.
-            self.end_discard();
         }
         if self.data.modules != data.modules {
             self.module_positions = index_modules(&data.modules);
@@ -1198,31 +1236,31 @@ impl Campaigns {
         self.persist(data)
     }
 
-    /// Any campaign in the list, active or not, already links to this one.
-    pub fn is_added(&self, remote_id: &str) -> bool {
-        self.data.campaigns.iter().any(|c| links_to(c, remote_id))
+    pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
+        self.all().iter().find(|c| links_to(c, remote_id))
     }
 
-    pub fn linked_elsewhere(&self, remote_id: &str) -> bool {
-        self.data
-            .campaigns
-            .iter()
-            .any(|c| Some(c.id) != self.data.active_campaign_id && links_to(c, remote_id))
-    }
-
-    /// The discarded details draft ends (see `FormResult::Discarded`), whichever campaign's.
-    fn end_discard(&mut self) {
-        self.results
-            .end_unreachable(|kept| !matches!(kept, FormKept::Discarded { .. }));
+    /// Match numeric remote IDs and disambiguate repeated names once for the entire list.
+    pub fn linked_labels(&self) -> HashMap<u64, (Uuid, String)> {
+        self.labeled_campaigns()
+            .filter_map(|(campaign, label)| {
+                let remote = campaign.dndbeyond_campaign_id.as_deref()?.parse().ok()?;
+                Some((remote, (campaign.id, label)))
+            })
+            .collect()
     }
 
     fn clear_form(&mut self) {
         self.end_copy_offer();
-        self.end_discard();
+        self.form_error = None;
+        if matches!(self.owner, FormOwner::Local) {
+            self.cleared = None;
+        }
         self.owner = FormOwner::Local;
         self.name = std::mem::take(&mut self.add_name);
         self.path = std::mem::take(&mut self.add_path);
         self.inspect_folder();
+        self.suggested_path = std::mem::take(&mut self.add_suggested);
     }
 
     pub fn active_campaign(&self) -> Option<Campaign> {
@@ -1262,7 +1300,17 @@ impl Campaigns {
     }
 
     pub fn settings_warning(&self) -> Option<&str> {
-        self.store.as_ref()?.warning.as_deref()
+        self.store
+            .as_ref()?
+            .warning
+            .as_ref()
+            .map(|(words, _)| words.as_str())
+    }
+
+    pub fn retry_settings_save(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.retry_save(&self.data);
+        }
     }
 
     pub fn dismiss_settings_warning(&mut self) {
@@ -1285,12 +1333,14 @@ impl Campaigns {
 
     /// The Link and folder page's lock, in its own words: a run's lock names what it keeps.
     pub fn link_lock(blocked: Option<&str>) -> Option<&str> {
-        blocked.map(|reason| {
-            if reason == "Close the fight to change campaigns." {
-                "Close the fight to change the folder, the session folder or the link."
-            } else {
-                reason
+        blocked.map(|reason| match reason {
+            PAUSE_TO_SWITCH => {
+                "Pause the fight to change the folder, the session folder or the link."
             }
+            CLOSE_TO_SWITCH => {
+                "Close the fight to change the folder, the session folder or the link."
+            }
+            _ => reason,
         })
     }
 
@@ -1302,9 +1352,7 @@ impl Campaigns {
                     FormKept::Discarded { campaign, .. } => {
                         rows.discarded.insert(*campaign, at);
                     }
-                    FormKept::Added { .. } | FormKept::CopyRegistered { .. } => {
-                        rows.added = Some(at)
-                    }
+                    FormKept::Added { .. } | FormKept::CopyRegistered { .. } => rows.added.push(at),
                     FormKept::Removed(_) => rows.removed.push(at),
                 }
             }
@@ -1312,46 +1360,30 @@ impl Campaigns {
         })
     }
 
-    fn added_result(&self) -> Option<design::results::Shown<'_, FormKept>> {
-        self.results.at_position(self.form_rows().added?)
-    }
-
-    fn added_id(&self) -> Option<Uuid> {
-        match self.added_result()?.value() {
-            FormKept::Added { id, .. } | FormKept::CopyRegistered { id, .. } => Some(*id),
-            FormKept::Discarded { .. } | FormKept::Removed(_) => None,
-        }
-    }
-
-    /// The ledger opens the active campaign. Only its own result may send the DM there.
     fn added_is_active(&self) -> bool {
-        self.added_id()
-            .is_some_and(|id| self.active_id() == Some(id))
+        self.active_id()
+            .is_some_and(|id| self.results.get(&FormResult::Added(id)).is_some())
     }
 
-    /// `Build an encounter` leaves a copy's result with its Undo for the DM's return.
-    fn build_encounter(&mut self) {
-        if !self.added_is_active() {
-            return;
-        }
-        self.wants_encounters = true;
-        if !self.copy_registered() {
-            self.results.owner_changed(&FormResult::Added);
+    fn build_encounter(&mut self, owner: Uuid) {
+        if self.active_id() == Some(owner) && self.added_is_active() {
+            self.wants_encounters = true;
+            self.results.end_unreachable(
+                |entry| !matches!(entry, FormKept::Added { id, .. } if *id == owner),
+            );
         }
     }
 
-    /// The add's or the copy's result words, while the result stands.
+    #[cfg(test)]
     fn added(&self) -> Option<&str> {
-        match self.added_result()?.value() {
+        match self
+            .results
+            .get(&FormResult::Added(self.active_id()?))?
+            .value()
+        {
             FormKept::Added { words, .. } | FormKept::CopyRegistered { words, .. } => Some(words),
             FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
-    }
-
-    /// The registration can still offer Build after its Undo ends.
-    fn copy_registered(&self) -> bool {
-        self.added_result()
-            .is_some_and(|shown| matches!(shown.value(), FormKept::CopyRegistered { .. }))
     }
 
     pub fn end_superseded(&mut self) {
@@ -1392,7 +1424,7 @@ impl Campaigns {
     #[cfg(test)]
     fn added_ticket(&self) -> design::results::Ticket {
         self.results
-            .get(&FormResult::Added)
+            .at_position(self.form_rows().added[0])
             .expect("an add or copy result")
             .ticket_for_caller_test()
     }
@@ -1470,9 +1502,8 @@ impl Campaigns {
 
     /// Round 26: the campaign form's and the campaign list's messages, in the footer of the pane
     /// that shows them (Settings, or Campaign → Link and folder), so none of them moves the form
-    /// or the rows. A discarded details draft with its live Undo first (while its form is open:
-    /// it ends with an edit, Save, Cancel or the next Discard), then a registered copy with
-    /// `Undo add campaign`; then the error and its own recovery; then the plain add result.
+    /// or the rows. Each details form shows its own discard Undo when open. Registered
+    /// copies keep their own Undo even when a different campaign opens.
     /// `list` is true in Settings, where the add results belong.
     /// `blocked` is the page's lock (a run, a recording, an unsaved draft): the footer is outside
     /// the list's lock, so an action here that changes the campaigns takes it too.
@@ -1489,6 +1520,7 @@ impl Campaigns {
         messages: &mut design::outcome::Messages<'f, A>,
         list: bool,
         blocked: Option<&str>,
+        session: &'static str,
     ) {
         use design::outcome::{
             Choice, FaultMessage, KeptOutcome, MessageChoice, Notice, Said, Sentence, UndoStep,
@@ -1511,45 +1543,51 @@ impl Campaigns {
                 )
             }));
         }
-        let mut added = self.added_result().filter(|_| list);
-        let copy = self.copy_registered();
-        // Build an encounter is another choice after the result's words; only Undo is quiet.
-        let build = |result: Said<A>| {
-            if !self.added_is_active() {
-                return result;
-            }
-            result.choice(Choice::new(
-                if self.all().len() == 1 && !self.form_open() {
-                    MessageChoice::Primary("Build an encounter")
-                } else {
-                    MessageChoice::Choice("Build an encounter")
-                },
-                A::from(CampaignAct::BuildEncounter),
-            ))
-        };
-        if let Some(shown) = added.take_if(|_| copy) {
-            // Review round 26: Undo changes the registration and can change the active campaign,
-            // so it waits for what blocks a campaign change, with the reason. The page's lock
-            // comes and goes (a run, a recording, a draft): `locked_when`, so its line keeps its
-            // room while it is open and nothing below moves. Its words come from `blocked_switch`
-            // in `src/lib.rs` as app-owned `&str`; while open, the room is the draft's.
-            let reason = locked
-                .and_then(Sentence::outside)
-                .unwrap_or(splat::sentence!(
-                    "Save or discard your changes to change campaigns."
-                ));
-            let undo =
-                UndoStep::of(Verb::Add, "campaign").pressed_as(A::from(CampaignAct::UndoRegister));
-            let undo = match shown.value() {
-                FormKept::CopyRegistered { copy: None, .. } => {
-                    undo.blocked(crate::content_workspace::UNDO_ENDED_REASON)
-                }
-                _ => undo.locked_when(locked.is_some(), reason),
-            };
-            let words = footer_words(self.added().unwrap_or_default());
-            messages.kept(shown.outcome(frame, |_| build(Said::new(words).undo(undo)).into()));
-        }
         if list {
+            for shown in self.results.visible(frame, &rows.added) {
+                let (id, words, undo) = match shown.value() {
+                    FormKept::Added { id, words } => (*id, words, None),
+                    FormKept::CopyRegistered {
+                        id, words, copy, ..
+                    } => {
+                        let undo = UndoStep::of(Verb::Add, "campaign")
+                            .pressed_as(A::from(CampaignAct::UndoRegister));
+                        let undo = if copy.is_none() {
+                            undo.blocked(crate::content_workspace::UNDO_ENDED_REASON)
+                        } else {
+                            let reason =
+                                locked
+                                    .and_then(Sentence::outside)
+                                    .unwrap_or(splat::sentence!(
+                                        "Save or discard your changes to change campaigns."
+                                    ));
+                            undo.locked_when(locked.is_some(), reason)
+                        };
+                        (*id, words, Some(undo))
+                    }
+                    FormKept::Discarded { .. } | FormKept::Removed(_) => continue,
+                };
+                let mut result = Said::new(footer_words(words));
+                if let Some(undo) = undo {
+                    result = result.undo(undo);
+                }
+                if self.active_id() == Some(id) {
+                    result = result
+                        .choice(Choice::new(
+                            if self.all().len() == 1 && !self.form_open() {
+                                MessageChoice::Primary(session)
+                            } else {
+                                MessageChoice::Choice(session)
+                            },
+                            A::from(CampaignAct::Session(id)),
+                        ))
+                        .choice(Choice::new(
+                            MessageChoice::Choice("Build an encounter"),
+                            A::from(CampaignAct::BuildEncounter(id)),
+                        ));
+                }
+                messages.kept(shown.outcome(frame, |_| result.into()));
+            }
             // Each removed campaign's own line. Its Undo can open the campaign again, so it
             // waits for what blocks a switch. Don't reserve a blank line for each result.
             let reason = locked.map(|why| {
@@ -1585,8 +1623,11 @@ impl Campaigns {
             messages.outcome(FaultMessage::new(&NotDone::words(error)));
         }
         if let Some(error) = &self.error {
+            messages.outcome(FaultMessage::new(&NotDone::words(error)));
+        }
+        if form_shown && let Some(error) = &self.form_error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
-            if form_shown && let Some(ticket) = self.copy_ticket() {
+            if let Some(ticket) = self.copy_ticket() {
                 let reason = locked
                     .or(self.name.trim().is_empty().then_some("Type a name first."))
                     .and_then(Sentence::outside);
@@ -1600,10 +1641,6 @@ impl Campaigns {
                 });
             }
             messages.outcome(fault);
-        }
-        if let Some(shown) = added {
-            let words = footer_words(self.added().unwrap_or_default());
-            messages.kept(shown.outcome(frame, |_| build(Said::new(words)).into()));
         }
     }
 
@@ -1657,8 +1694,8 @@ impl Campaigns {
                 None,
             ) => {}
             // D&D Beyond's result: its host gives it to `DndBeyond::undo_link`.
-            (CampaignAct::UndoLink, _) => {}
-            (CampaignAct::BuildEncounter, _) => self.build_encounter(),
+            (CampaignAct::UndoLink | CampaignAct::Session(_), _) => {}
+            (CampaignAct::BuildEncounter(id), _) => self.build_encounter(id),
             (CampaignAct::RegisterAsNew(ticket), _) => self.register_copy_now(ticket),
         }
     }
@@ -1728,6 +1765,8 @@ crate::create_reasons! {
         Unchanged => "No changes to save.",
     }
 }
+pub const CLOSE_TO_SWITCH: &str = "Close the fight to change campaigns.";
+pub const PAUSE_TO_SWITCH: &str = "Pause the fight to change campaigns.";
 pub const FOLDER_HELP: &str = "Notes, encounters and runs go here. An Obsidian vault folder works.";
 
 /// By number, because a link can be stored with other formatting. An ID that is not a number
@@ -1814,7 +1853,12 @@ mod tests {
             campaigns.copy_ticket().is_none(),
             "Add must first show the newly arrived campaign"
         );
-        assert!(campaigns.save_form().is_err());
+        let warning = campaigns.save_form().unwrap_err();
+        assert!(
+            warning.contains(&copied.display().to_string())
+                && warning.contains("removes its D&D Beyond link"),
+            "copy preflight names the destination and unlinking: {warning}"
+        );
         let old = campaigns.copy_ticket().expect("Open offers a copy");
         campaigns.cancel_form();
         assert!(campaigns.copy_ticket().is_none(), "Cancel ends the offer");
@@ -1852,6 +1896,16 @@ mod tests {
             std::fs::read_to_string(copied.join("Campaign.md")).unwrap(),
             before
         );
+        let broken = copied.join("Broken.md");
+        std::fs::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
+        campaigns.register_copy_now(current);
+        assert!(
+            campaigns.error().is_some_and(|words| {
+                words.contains("Broken.md") && words.contains("campaign")
+            }),
+            "copy repair names the note and the campaign"
+        );
+        std::fs::remove_file(broken).unwrap();
         campaigns.register_campaign_copy(current).unwrap();
         assert_ne!(campaigns.active_campaign().unwrap().id, campaign.id);
         assert_eq!(campaigns.active_campaign().unwrap().name, "New campaign");
@@ -1867,7 +1921,7 @@ mod tests {
             copy: Some(copy), ..
         } = campaigns
             .results
-            .get(&FormResult::Added)
+            .get(&FormResult::Added(campaigns.active_id().unwrap()))
             .expect("the copy's result")
             .value()
         else {
@@ -1892,8 +1946,7 @@ mod tests {
 
     /// SD2: the copy's registration result is named, and its Undo follows it: the Undo's data
     /// lives in the result (`FormKept::CopyRegistered`). Build an encounter leaves it; Undo ends
-    /// it; a later result replaces it, so Undo never follows another result. A plain add's
-    /// result still ends with Build an encounter.
+    /// it. Another campaign keeps its own result. A plain add's result ends with Build.
     #[test]
     fn iter20_e_sd2_register_campaign_undo_follows_its_named_result() {
         let temp = tempfile::tempdir().unwrap();
@@ -1923,7 +1976,7 @@ mod tests {
         let result = "Added “Copy of Original” as a new campaign (a copy of a folder Splat knows). Its D&D Beyond link is off.";
         assert_eq!(campaigns.added(), Some(result), "SD2-named");
 
-        campaigns.build_encounter();
+        campaigns.build_encounter(campaigns.active_id().unwrap());
         assert!(campaigns.wants_encounters);
         assert_eq!(campaigns.added(), Some(result), "SD2-build-keeps-result");
 
@@ -1964,15 +2017,25 @@ mod tests {
             "Undo puts the copy's own file back"
         );
 
-        // Another result replaces the registration result and ends its Undo.
+        // An unrelated Add keeps this copy's inverse.
         register(&mut campaigns);
+        let ticket = campaigns.added_ticket();
+        campaigns.set_form_path(&copied.to_string_lossy());
+        campaigns.save_form().unwrap();
         campaigns.name = "Third".into();
         campaigns.path = third.to_string_lossy().into_owned();
         campaigns.save_form().unwrap();
+        campaigns
+            .undo_campaign_copy(ticket)
+            .expect("A retained its own Undo after Add B");
         assert_eq!(campaigns.added(), Some("Added “Third”."));
+        assert_eq!(
+            std::fs::read_to_string(copied.join("Campaign.md")).unwrap(),
+            manifest
+        );
 
         // A plain add has no Undo: Build an encounter ends its result, as before.
-        campaigns.build_encounter();
+        campaigns.build_encounter(campaigns.active_id().unwrap());
         assert!(campaigns.added().is_none());
     }
 
@@ -2251,6 +2314,46 @@ mod tests {
     }
 
     #[test]
+    fn resume_both_campaign_details_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut campaigns = Campaigns::at(path.clone());
+        for name in ["North", "South"] {
+            campaigns.set_form_name(name);
+            campaigns.set_form_path(&dir.path().join(name).to_string_lossy());
+            campaigns.save_form().unwrap();
+        }
+        let owners = campaigns.all().to_vec();
+        let mut drafts = splat_content::recovery::Drafts::new(None);
+        for campaign in &owners {
+            campaigns.start_edit(campaign, false);
+            campaigns.set_form_name(&format!("{} draft", campaign.name));
+        }
+        campaigns.recover(&mut drafts, &Default::default());
+        drafts.restart();
+        let mut campaigns = Campaigns::open_at(path);
+        campaigns.recover(&mut drafts, &Default::default());
+        campaigns.focus_add();
+        assert!(
+            campaigns.details_pending(),
+            "held edits still light the rail"
+        );
+        for campaign in &owners {
+            assert_eq!(campaigns.details_action(campaign.id), "Resume details");
+            campaigns.start_edit(campaign, false);
+            assert_eq!(campaigns.name, format!("{} draft", campaign.name));
+            campaigns.set_form_path(&dir.path().to_string_lossy());
+            campaigns.commit_form();
+            assert!(campaigns.error().is_some(), "a missing manifest stops Save");
+            campaigns.cancel_form();
+            assert!(
+                campaigns.error().is_none(),
+                "the next form owns its own error"
+            );
+        }
+    }
+
+    #[test]
     fn one_to_one_links_replace_and_unlink_without_changing_other_campaigns() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
@@ -2270,10 +2373,9 @@ mod tests {
         campaigns.select(Some(first));
         campaigns.link(Some("12".into())).unwrap();
         campaigns.select(Some(second));
-        assert!(campaigns.linked_elsewhere("12"));
-        // Not a number: it links to nothing, even with a campaign that has no link.
-        assert!(!campaigns.linked_elsewhere("not-a-number"));
-        assert!(!campaigns.is_added("not-a-number"));
+        assert_eq!(campaigns.linked_campaign("12").map(|c| c.id), Some(first));
+        // A malformed ID cannot match a campaign with no link.
+        assert!(campaigns.linked_campaign("not-a-number").is_none());
         assert!(campaigns.link(Some("12".into())).is_err());
         assert!(
             campaigns
@@ -2364,7 +2466,7 @@ mod tests {
         let lines = |campaigns: &Campaigns, dndbeyond: &crate::dndbeyond::DndBeyond| {
             let frame = design::outcome::PaneFrame::new();
             let mut messages = design::outcome::Messages::<CampaignAct>::new();
-            campaigns.footer_messages(&frame, &mut messages, false, None);
+            campaigns.footer_messages(&frame, &mut messages, false, None, "New session");
             let open = campaigns.active_campaign().map(|campaign| campaign.id);
             dndbeyond.footer_messages(&frame, &mut messages, open);
             messages.into_plain()
@@ -2422,9 +2524,7 @@ mod tests {
         let a = campaigns.active_campaign().unwrap();
         campaigns.start_edit(&a, true);
         campaigns.set_form_name("Campaign A");
-        campaigns.details_edited();
         campaigns.set_form_path(&format!("{a_folder}-a"));
-        campaigns.details_edited();
         campaigns.discard_details();
         // Unrelated B: A's link changes (a result of its own). Undo of A then puts A's draft
         // back into A's form, and B's change and its result stay.
@@ -2487,12 +2587,16 @@ mod tests {
             "A's discarded draft offers its Undo in B's form (name {:?})",
             campaigns.name
         );
-        // Back in A: the draft ended with the change; A's form shows A's saved details.
+        // Back in A, the form shows its saved details and its own Undo.
         campaigns.select(Some(second));
         dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         campaigns.start_edit(&campaigns.active_campaign().unwrap(), true);
-        assert!(!shows(&campaigns, &dndbeyond, UNDO));
-        assert_eq!(campaigns.name, "Campaign");
+        let undo = lines(&campaigns, &dndbeyond)
+            .iter()
+            .find_map(|line| line.press_undo())
+            .expect("A retained its discard across B");
+        campaigns.footer_act(undo);
+        assert_eq!(campaigns.name, "Campaign A");
     }
     #[test]
     fn unregistering_remembers_legacy_names_and_finding_a_folder_restores_one_registration() {

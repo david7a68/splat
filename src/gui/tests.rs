@@ -1344,7 +1344,14 @@ fn the_switcher_changes_the_campaign() {
     assert!(shell.has_target(undo));
     shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
     assert_eq!(shell.campaign().id, destination);
-    shell.expect_no_target(undo, "changing campaigns ends the details Undo");
+    shell.click(undo);
+    assert!(
+        shell.read_app(|app| app.campaigns.editing() == Some(original)
+            && app.campaigns.form_words().0 == "Second draft"
+            && app.campaigns.active_id() == Some(destination)),
+        "Undo restores Quiet Harbor's details and leaves Emberfall open"
+    );
+    shell.click("Discard");
     data.active_campaign_id = Some(destination);
     assert_eq!(
         serde_json::from_slice::<crate::persistence::UserData>(&std::fs::read(&settings).unwrap())

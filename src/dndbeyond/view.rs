@@ -124,10 +124,7 @@ impl DndBeyond {
 
     /// The link's choices: `Not linked`, a saved link the list does not hold, then each remote
     /// campaign, with the reason one already linked elsewhere waits.
-    pub fn link_choices(
-        &self,
-        local: &Campaigns,
-    ) -> Vec<(Option<String>, String, Option<&'static str>)> {
+    pub fn link_choices(&self, local: &Campaigns) -> Vec<(Option<String>, String, Option<String>)> {
         let Some(campaign) = local.active_campaign() else {
             return Vec::new();
         };
@@ -143,13 +140,31 @@ impl DndBeyond {
                 .unwrap_or_else(|| format!("Campaign {id}"));
             choices.push((Some(id.clone()), name, None));
         }
+        let linked = local.linked_labels();
         for (remote, label) in self.labeled_remotes() {
-            let lock = local
-                .linked_elsewhere(remote.id)
-                .then_some("Already linked to another campaign.");
+            let lock = remote
+                .id
+                .parse::<u64>()
+                .ok()
+                .and_then(|id| linked.get(&id))
+                .filter(|(owner, _)| *owner != campaign.id)
+                .map(|(_, name)| format!("Already linked to “{name}”. Open it in Settings."));
             choices.push((Some(remote.id.to_owned()), label, lock));
         }
         choices
+    }
+
+    /// The import form can open a different campaign in the same write as its link.
+    pub fn record_link(&mut self, campaign: &crate::persistence::Campaign, saved: Option<String>) {
+        self.open = Some(campaign.id);
+        self.requested_visible_link = None;
+        self.message.record(SavedLink {
+            campaign: campaign.id,
+            before: campaign.dndbeyond_campaign_id.clone(),
+            before_name: campaign.dndbeyond_campaign_name.clone(),
+            saved,
+        });
+        self.error = None;
     }
 
     /// The DM chose a link (or `Not linked`).
@@ -162,14 +177,7 @@ impl DndBeyond {
         }
         match local.link(selected.clone()) {
             Ok(()) => {
-                self.requested_visible_link = None;
-                self.message.record(SavedLink {
-                    campaign: campaign.id,
-                    before: campaign.dndbeyond_campaign_id.clone(),
-                    before_name: campaign.dndbeyond_campaign_name.clone(),
-                    saved: selected.clone(),
-                });
-                self.error = None;
+                self.record_link(&campaign, selected.clone());
                 if let Some(remote) = self
                     .campaigns
                     .iter()

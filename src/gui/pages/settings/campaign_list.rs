@@ -150,13 +150,16 @@ pub(super) fn list(
         if editing != Some(campaign_id) {
             let edited = campaign.clone();
             actions = actions.child(
-                Button::quiet(id("campaign-edit", campaign_id), "Edit details")
-                    .opens_form()
-                    .density(Density::Read)
-                    .blocked(unwritable)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.campaigns.start_edit(&edited, true);
-                    })),
+                Button::quiet(
+                    id("campaign-edit", campaign_id),
+                    root.app.campaigns.details_action(campaign_id),
+                )
+                .opens_form()
+                .density(Density::Read)
+                .blocked(unwritable)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.campaigns.start_edit(&edited, true);
+                })),
             );
         }
         let more =
@@ -317,7 +320,9 @@ pub(crate) fn add_form(
             commit(root);
             cx.notify();
         }));
-    let label = if existing.is_some() {
+    let label = if campaigns.open_link().is_some() {
+        "Open and link"
+    } else if existing.is_some() {
         "Open campaign"
     } else {
         "Add campaign"
@@ -364,17 +369,44 @@ pub(crate) fn add_form(
         })
     };
     let actions = kit::button::form_with_hint(exit, hint, create).w_full();
-    campaign_form(actions, name_field, folder)
-        .children(
-            existing
-                .filter(|_| campaigns.copy_ticket().is_none())
-                .map(|name| {
-                    kit::help(format!(
-                        "Campaign.md names this campaign {name}. Rename it later with Edit details."
-                    ))
-                }),
+    let form =
+        campaign_form(actions, name_field, folder).child(kit::help(crate::campaigns::FOLDER_HELP));
+    let form = if let Some(ticket) = campaigns
+        .clear_ticket()
+        .filter(|_| !campaigns.import_open())
+    {
+        let scope = kit::UndoScope::new("local-campaign-add");
+        scope.surface(form).child(
+            Message::new(Tone::Info, "Cleared the campaign name and folder.").action(
+                kit::Undo::new(
+                    &scope,
+                    None,
+                    Button::quiet("campaign-undo-clear", "Undo clear"),
+                    super::act(cx, move |root, _, cx| {
+                        root.app.campaigns.undo_clear(ticket);
+                        cx.notify();
+                    }),
+                ),
+            ),
         )
-        .into_any_element()
+    } else {
+        form
+    };
+    form.children(
+        existing
+            .filter(|_| campaigns.copy_ticket().is_none())
+            .map(|name| {
+                kit::help(match campaigns.open_link() {
+                    Some(remote) => {
+                        format!("Open “{name}” and link it to “{remote}” on D&D Beyond.")
+                    }
+                    None => format!(
+                        "Campaign.md names this campaign {name}. Rename it later with Edit details."
+                    ),
+                })
+            }),
+    )
+    .into_any_element()
 }
 
 /// Add, import and details have the same fields and action order. Only details
@@ -387,7 +419,6 @@ fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui:
         .child(kit::v_flex().pb(S).child(actions))
         .child(kit::field("Campaign name", None, None, name_field).pb(S))
         .child(kit::field("Folder", None, None, folder).pb(XS))
-        .child(kit::help(crate::campaigns::FOLDER_HELP))
 }
 
 /// The lock of the campaign list's acts (`Campaigns::list_lock`): a blocked campaign change, or
@@ -420,9 +451,13 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> Option<crate::SettingsForm> {
                 .into_iter()
                 .chain([SessionFolder])
                 .chain(crate::CombatFolder::ALL.map(CombatFolder));
-            root.pages
-                .save
-                .owner(forms.map(|form| (form, form.unsaved(&root.app))))
+            root.pages.save.owner(forms.map(|form| {
+                let changed = match form {
+                    CampaignDetails => !campaigns.form_unchanged(),
+                    _ => form.unsaved(&root.app),
+                };
+                (form, changed)
+            }))
         }
         _ => None,
     }
@@ -465,8 +500,17 @@ fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
     }
-    if editing_in_place(root) || root.can_leave_campaign() {
-        root.app.campaigns.commit_form();
+    if (editing_in_place(root) || root.can_leave_campaign())
+        && let Some(before) = root.app.campaigns.commit_form()
+    {
+        let saved = root
+            .app
+            .campaigns
+            .active_campaign()
+            .and_then(|c| c.dndbeyond_campaign_id);
+        root.app.dndbeyond.record_link(&before, saved);
+        root.app
+            .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Link));
     }
 }
 
@@ -485,13 +529,11 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         .focus(focus)
         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_name(words);
-            root.app.campaigns.details_edited();
         }));
     let folder_field = TextField::new(id("campaign_folder", editing), path.to_owned())
         .name("Folder")
         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_path(words);
-            root.app.campaigns.details_edited();
         }));
     let mut state = crate::design::DraftState::new(
         crate::design::save_row::DraftOrigin::Saved,
@@ -525,10 +567,12 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
                 root.app.campaigns.browse_folder();
-                root.app.campaigns.details_edited();
             }))
     });
     campaign_form(save, name_field, folder)
+        .child(kit::help(
+            "If you moved this campaign, choose the folder that now contains its Campaign.md file.",
+        ))
         .key_context(crate::gui::pages::save::scope(
             crate::SettingsForm::CampaignDetails,
         ))
@@ -571,7 +615,6 @@ fn import(
 ) -> AnyElement {
     let c = colors();
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
-        .blocked(unwritable)
         .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.import_open = Some(*open);
         }));
@@ -628,8 +671,9 @@ fn import(
         .campaigns
         .active_campaign()
         .filter(|campaign| campaign.dndbeyond_campaign_id.is_none());
+    let linked = root.app.campaigns.linked_labels();
     for (at, (remote_id, remote_name, name)) in remotes.into_iter().enumerate() {
-        let added = root.app.campaigns.is_added(&remote_id);
+        let added = remote_id.parse::<u64>().ok().and_then(|id| linked.get(&id));
         let importing = root.app.campaigns.importing(&remote_id);
         let mut row = kit::h_flex().gap(L).min_h(Density::Read.control()).child(
             div()
@@ -640,8 +684,40 @@ fn import(
                 .child(kit::text::one_line(Type::Strong, c.text, name.clone()))
                 .with_tooltip(name.clone()),
         );
-        if added {
-            row = row.child(kit::status(&Status::new(icons::OK, "Added", c.muted)));
+        if let Some((owner, label)) = added {
+            let owner = *owner;
+            let current = root.app.campaigns.active_id() == Some(owner);
+            row = row.child(
+                kit::h_flex()
+                    .min_w_0()
+                    .gap(XS)
+                    .child(kit::icon(icons::LINK, Type::Small, c.muted))
+                    .child(kit::text::one_line(Type::Small, c.text, label.clone()).min_w_0())
+                    .child(
+                        Button::quiet(("ddb-open", at), if current { "Current" } else { "Open" })
+                            .name(format!("Open {label} from D&D Beyond"))
+                            .hint(format!("Open “{label}” in Link and folder"))
+                            .blocked(unwritable.filter(|_| !current))
+                            .on_click(cx.listener(move |root, _, _, cx| {
+                                if root.app.campaigns.linked_campaign(&remote_id).map(|c| c.id)
+                                    != Some(owner)
+                                {
+                                    return;
+                                }
+                                if root.app.campaigns.active_id() != Some(owner)
+                                    && list_lock(root).is_none()
+                                    && root.can_leave_campaign()
+                                {
+                                    root.app.campaigns.open_campaign(owner);
+                                }
+                                if root.app.campaigns.active_id() == Some(owner) {
+                                    root.app.set_campaign_tab(crate::CampaignTab::Link);
+                                    root.show_page(crate::Page::Campaign, cx);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
         } else if !importing {
             if let Some(local) = &unlinked {
                 let remote = remote_id.clone();

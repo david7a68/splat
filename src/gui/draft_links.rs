@@ -19,6 +19,12 @@ pub(in crate::gui) fn switch_drafts(
     use RailAction::Resume;
     let app = &root.app;
     let mut entries = Vec::new();
+    if app.encounters.has_run() {
+        entries.push(
+            kit::MenuItem::new(crate::encounters::BACK_TO_FIGHT)
+                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Run, cx))),
+        );
+    }
     let resume = |label: String, action: RailAction| {
         kit::MenuItem::new(format!("Resume {label}")).on_click(cx.listener(
             move |root, _, _, cx| {

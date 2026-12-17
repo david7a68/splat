@@ -1549,7 +1549,7 @@ that it follows (`Links now say “<name>”.` with `Undo link update`, after th
 `Undo heading change`, `Encounters now use the copy.` with `Undo source change`, `The stat
 block now says Hit Points 24.` with `Undo stat change`, and `<name> is registered as a new campaign. Its D&D
 Beyond link is off.` with `Undo add campaign`). Another choice after the result, such as `Build an
-encounter`, does not end the result or its Undo; a later result does. `Undo add campaign` takes back
+encounter`, keeps the result and its Undo. A later action on that campaign can end it. `Undo add campaign` takes back
 only that registration: settings changed since, such as a registered package, stay. On reload, a result whose Undo would rewrite files checks
 those files. If one no longer holds what the action wrote, the result and its Undo go away. A result that also
 offers another action stays, and its Undo is blocked with the reason. The change still happened, so the
@@ -2934,8 +2934,9 @@ The heading rows have one
 form (`HeadingRow`): the heading, its note (a state) on the same line, and its action at the right edge, one
 control high. The session folder's warning, its save error and its move result are its block's messages (the
 typed `Row` place), so the first typed letter, a refusal or a move never moves the save row or its field; they
-may move the blocks below. The link's and the details form's messages stay in the pane's footer. While a run locks the page, its sentence (`Close the fight to change the folder, the session folder or the
-link.`) is the tab's first line, above the first block, said once; each locked control keeps it on hover and in its
+may move the blocks below. The link's and the details form's messages stay in the pane's footer. While a run locks the page, show the available exit once above the first block.
+Use `Pause the fight` during play and `Close the fight` in setup and results.
+The switcher gives the same advice and offers `Back to fight`. On this page, each locked control keeps it on hover and in its
 accessible description. Folder help
 uses `design::help`. The save row's commit place holds
 `Save session folder` in every state: while the current folder keeps files it waits, disabled with its reason, and Move files
@@ -7740,6 +7741,7 @@ A failed Connect says `Connect failed` with the error icon and colour, on the pa
 is only the quiet idle state. Its cause sits in Connect's reason slot, `S` left of Connect, where the DM pressed; it
 wraps there and never moves Connect. While the cookie field is empty, the slot says `Paste your sign-in cookie
 first.` instead.
+Explain the cookie and the storage choice above the field. Leave Remember off on first use.
 Enter submits a filled cookie field. While connecting, keep the disabled form in place with Cancel at
 its right edge. Cancel during automatic or manual sign-in leaves saved sign-ins alone.
 Keep Disconnect available when an earlier sign-in may remain. Connect is primary
@@ -7758,7 +7760,8 @@ remembered on two lines with full hover and accessible text. Settings states rec
 
 Campaigns share one action column within `FORM_WIDTH`. Repeat the switcher’s folder labels for
 duplicate names. When no campaign exists, each page that needs one shows its own local Add form.
-Keep a pending D&D Beyond import separate. Propose a folder in Documents for the first campaign.
+Keep a pending D&D Beyond import separate. Propose a folder in Documents for the first campaign and beside it for later campaigns.
+Follow changes to the name until the DM chooses a folder or edits the path.
 At first launch, focus Campaign name and explain that a name creates a campaign and Browse opens one.
 Mark the open campaign `Current`. Other rows offer `Open`.
 With existing campaigns and none open, `Open a campaign` opens the switcher on the current page.
@@ -7767,9 +7770,13 @@ Use one layout for Add, import and Edit details. Put the action row above the fu
 Campaign name and Folder rows. Keep Browse… beside Folder. On Add or import, put Cancel
 at the left, the reason or proposed folder beside it and Add campaign at the right.
 Campaign add forms close on success. On first launch
-offer Clear after any input. For an existing campaign, show the name in `Campaign.md` and offer
+offer Clear after any input. Undo clear restores both fields and any live suggestion until
+the next edit or submission. It creates no folder. For an existing campaign, show the name in `Campaign.md` and offer
 to open it. Keep `Will create` in view and shorten only the start of a long folder path.
-For a copy, keep `Add as a new campaign` available while the DM types the name. Check the folder
+When an import would link an existing folder, name both campaigns and offer `Open and link`.
+Show the result and Undo on Link and folder. For a copy, explain which folder will change, the
+new heading and IDs, the updated references and the removal of the link before registration.
+Keep `Add as a new campaign` available while the DM types the name. Check the folder
 again on that press. A different path ends the offer. For an existing campaign, enable
 Open campaign even with the name field empty. Edit details focuses and reveals the name field. Keep `Add campaign` available when `Add from D&D Beyond` is collapsed.
 The command opens the local form and focuses Name. Keep any unfinished import.
@@ -7777,9 +7784,10 @@ In the stacked layout, when signed out with existing campaigns, follow
 the open add form with `To import from D&D Beyond, connect your account first.` At first launch
 the account's own invitation follows the form, so omit the extra hint.
 Keep name and folder edits separately for each campaign, even when Add, import or another campaign
-uses the form. To resume, even after a restart, choose `Edit details…` for that campaign in
+uses the form. Keep the rail marker while any registered campaign has edits. To resume, even after a restart, choose `Resume details…` for that campaign in
 Settings → Campaigns and account. Restore only the changed fields over the latest saved details. Save and
-Discard clear only that campaign's edits.
+Discard clear only that campaign's edits. Ask for the existing Campaign.md folder when moving
+a campaign. A folder error ends with its form. Global read errors stay visible.
 The edit form uses a save row with Cancel or Discard at the left and Save details at the right.
 An unchanged form blocks Save details with `No changes to save.`
 One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
@@ -7790,12 +7798,12 @@ On Campaign, follow the [Link and folder](#link-and-folder) rule.
 Details hides Edit details. Above the fields, put state and Discard at the left and Save details
 at the right. Discard restores saved details with Undo discard. Clean forms use Cancel. In the wide layout
 each pane keeps its own footer, `S` below its content, so a result stands under the
-column that owns it. The campaigns' footer holds the discard result with its live Undo first (while the form is
-open), then a registered copy with `Undo add campaign` (disabled with the reason while a run, a recording or an
-unsaved draft blocks a campaign change, as the list is), then the error (Save's error with its own recovery, the
-D&D Beyond list's error), then the add result. Offer `Build an encounter` only while the added
-campaign or registered copy is open. Start a new encounter in the editor when it is available.
-Switching campaigns leaves the copy’s Undo in place. `Remove from Splat` acts immediately and leaves
+column that owns it. Show each details draft's Undo when its form is open, until the next edit
+or a change to its saved name or folder. Each registered copy keeps its own `Undo add campaign`.
+Opening or adding another campaign preserves both results. Apply the list's switch lock to registration
+Undo. When the added campaign is open, offer `New session` or `Continue session` alongside
+`Build an encounter`. When a session cannot open directly, offer `Open Session`.
+`Remove from Splat` acts immediately and leaves
 `Removed <name>. Folder kept.` with `Undo remove <name>` (locked as Undo add campaign is), one
 result for each removed campaign. Show the reason only while Undo is locked.
 Adding that campaign again ends its removal result.
@@ -7806,7 +7814,8 @@ Splat's own later saves, only that campaign's entry goes back in. A settings fil
 folder or `Campaign.md` that is gone, refuse with the reason, and the Undo stays. The campaign link's result is not
 here: it belongs to Link and folder. The account's footer holds restore and worker errors. One column's result never moves the
 other column. In the stacked layout, show each group’s results directly under that group. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
-Add or Added sits in one column, `L` after the widest remote name. While the open campaign has no link, each row
+action column starts `L` after the widest remote name. Linked rows name the local campaign and
+offer Open, with the switcher's lock when it would change campaigns. The picker names the same destination. While the open campaign has no link, each row
 not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
 where the link's result `Campaign link saved.` stands with `Undo link campaign`. Undo puts the campaign's earlier
 link back while the campaign still has the one saved; otherwise it refuses with the reason. The link goes to the
@@ -7814,7 +7823,8 @@ campaign open at the press, and only while that campaign still has no link. Impo
 chosen row with a new sibling folder filled in. Keep the campaign name in its field and omit a repeated
 heading and the open row’s Add action. Distinguish duplicate remote names with the DM’s name or,
 when that does not distinguish them, the campaign ID. Show the same labels in the link picker. Reload from disk names the local reload
-action.
+action. A settings write that could not confirm the folder change offers `Retry save`. Check the
+saved settings first, then retry only the folder sync.
 
 In Settings, the campaign list checks archive dates in the background on entry, on reload,
 when registrations change and after a clean-up. Keep the link status on one fixed-height line.
@@ -7833,6 +7843,7 @@ errors first. Group the filenames under their relative folder, repeating the fol
 start of a new page. Keep the warning close to the delete action. Give the number going to
 the Trash or being deleted for good across all pages. When both apply, mark each file with
 its destination. `Keep the archives` has the keyboard. With no matches there is no delete action.
+Put the next useful age and its Show action directly below the summary.
 Until Close or Escape, show the number moved to Trash, the number deleted for good and any faults.
 
 ### Recording services
@@ -7841,7 +7852,11 @@ Keep the save row (`Save settings` and `Discard`) above the privacy reminder and
 with `XS` above and between them. Align Save with the widest service and instructions layout.
 A hairline separates them from Recording. Align the form and footer with Campaigns.
 Scan for inputs on entry. Offer `Refresh` beside Recording and put input help under its chooser.
-A missing recorder gets an explanation under Recording.
+A missing recorder gets an explanation under Recording. `Check input` listens locally for two
+seconds on the selected input without saving settings or audio. Changing the input ends its result.
+When saved settings lack a required address or model, link to the first missing field beside the
+privacy reminder. Leave `S` clear on the right for the page scrollbar. Opening instructions or
+Saved keys brings the opening lines into view once.
 Remember the address and model of each service while switching choices in an edit. Keep keys separate.
 Pair Speech service with Transcript and summary. Align the pair with the header. Each column is
 340–560 px wide. Stack each pair in the same order when both columns and an `XL` gap no longer
@@ -7886,7 +7901,8 @@ Show inactive keys with their purpose, service and address in `Saved keys`. Neve
 Offer removal once per key, below the current key's state or in the list. Name the purpose and service in each accessible
 action. Confirm removal with the service and key name. Give `Keep the key` the keyboard first.
 
-Changing the service or address clears that input and its edit history. Ask before Discard drops pasted keys.
+Before changing a service or address with a pasted key, ask to discard that paste.
+Focus `Keep the key`. Only confirmation clears that input and its edit history. Ask before Discard drops pasted keys.
 Focus `Keep the changes` in that question.
 Discard leaves saved and temporary keys alone. Undo cannot restore a paste. While a save or removal is
 pending, show which action is in progress.
@@ -7898,6 +7914,7 @@ even after the DM has switched services.
 
 ### Touchpad
 
+The Settings header's `App preferences` action opens and reveals Touchpad.
 On Campaigns and account, put a Touchpad section under About Splat. Keep the sample available while
 the section is open so the DM can move the pointer from the control to the sample.
 Scrolling speed is a dropdown with 1×, 2×, 4×, 8× and 12×,

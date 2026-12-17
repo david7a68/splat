@@ -243,6 +243,17 @@ fn count(n: usize) -> String {
     }
 }
 
+fn show_age(root: &mut SplatRoot, id: Uuid, age: usize) {
+    if let Some(review) = &mut root.pages.settings.archives
+        && review.campaign.id == id
+        && matches!(review.step, Step::Reading(_) | Step::Review(_))
+    {
+        review.age = age;
+        review.page = 0;
+        review.step = Step::read(&review.campaign, age, &root.ctx);
+    }
+}
+
 pub(super) fn dialog(
     root: &SplatRoot,
     window: &gpui::Window,
@@ -265,15 +276,8 @@ pub(super) fn dialog(
                 cleanup.age,
             )
             .on_select(cx.listener(move |root, age: &usize, _, cx| {
-                if let Some(review) = &mut root.pages.settings.archives
-                    && review.campaign.id == id
-                    && matches!(review.step, Step::Reading(_) | Step::Review(_))
-                {
-                    review.age = *age;
-                    review.page = 0;
-                    review.step = Step::read(&review.campaign, *age, &root.ctx);
-                    cx.notify();
-                }
+                show_age(root, id, *age);
+                cx.notify();
             }));
             // Keep the dialog and selector mounted across background reads.
             let capacity = cleanup.capacity.clamp(5, per_page);
@@ -363,7 +367,18 @@ pub(super) fn dialog(
             } else if let Some((suggestion, age)) = notice(root, id)
                 && age < cleanup.age
             {
-                frame = frame.child(kit::secondary_text(format!("{suggestion}.")));
+                frame = frame.child(
+                    kit::wrapping_row()
+                        .gap(S)
+                        .child(kit::secondary_text(format!("{suggestion}.")))
+                        .child(
+                            Button::quiet(
+                                "archives-show-younger",
+                                format!("Show {} days", AGES[age]),
+                            )
+                            .on_click(kit::clicked(cx, move |root| show_age(root, id, age))),
+                        ),
+                );
             }
             frame
         }
@@ -450,7 +465,7 @@ fn rows(
     }
     frame = frame.child(heading);
     let mut list = kit::v_flex().flex_none().gap(XS);
-    if preview.is_some() || total == 0 || total > per_page {
+    if total > 0 && (preview.is_some() || total > per_page) {
         // Reserve one line per file and one for the folder, even on a short last page.
         // Wrapped names and additional folders can still take the space they need.
         list = list.min_h((Type::Small.line_px() + XS) * (per_page.min(total.max(5)) + 1) as f32);
