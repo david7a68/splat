@@ -20,7 +20,8 @@
   to keep the text in view. Press Enter or Ctrl+S to save the answer and resolve
   the question. Escape keeps the draft. Each question has its own draft.
 - **Add to Log** keeps the session and day from when you started the line.
-  If either changes, you can choose the current stamp before saving.
+  If the current session or day changes, you can select the new stamp
+  before saving. A line from a scene keeps the session that contains it.
 - Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
   Select **Rename…**, or press F2 on the row. Enter a new
   name and select **Rename** to move the file and update its links. Escape
@@ -28,17 +29,17 @@
   If the name cannot change, the dialog stays open and shows the reason.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
   keeps the note if a link or a draft needs it. Open the linking note from the
-  warning. Use **More files** for the next links or **Copy file list** for all paths. Use **Undo** in the footer to
-  restore a deleted note while Splat is open. Use **Older** and **Newer**
-  to find another deletion.
+  warning. Use **More files** for the next links or **Copy file list** for all
+  paths. Use **Undo** in the footer to restore a deleted note while Splat is
+  open. Use **Older** and **Newer** to find another deletion.
 - Use **Edit in Obsidian** on the file line or under **⋯** on a typed note.
   Splat tries to save your text first. If a file is read-only, Splat keeps your words.
   Make the file writable and select **Retry save**.
 - Change a typed entry where you read it. Use the plus buttons below the
-  existing values to add a place, group or status. An NPC also has buttons
-  for a stat block and home base. Select **Add field** for the other fields
-  for this type. Select **Change** beside a value to edit it. Choosing a result saves that
-  field. **Create location** or **Create organization** saves the link and makes
+  existing values for common fields. On an NPC you can add a place, group,
+  status, stat block or home base. Select **Add field** for the other fields
+  for this type. Select **Change** beside a value to edit it. Choosing a result
+  saves that field. **Create location** or **Create organization** saves the link and makes
   the new note. **Undo** reverses both changes.
 - Select **Change** beside a status. Press Enter or Ctrl+S in that field, or select
   **Save status**. Escape closes an unchanged field and keeps unfinished
