@@ -239,18 +239,40 @@ fn starts_command(words: &str, caret: usize) -> bool {
 fn name_command(before: &str) -> Option<(usize, &str)> {
     let (_, typed) = before.rsplit('\n').next()?.rsplit_once('/')?;
     let start = before.len() - typed.len() - 1;
-    (!typed.is_empty() && starts_command(before, start + 1)).then_some((start, typed))
+    starts_command(before, start + 1).then_some((start, typed))
 }
 
-/// A menu choice has no caret. Only replace a single unambiguous command at
-/// a line end. Otherwise offer the name for copying and leave all words alone.
-fn saved_command(words: &str, definition: &'static WorldDefinition) -> Option<Range<usize>> {
+/// Bind a draft to the command and the words before it on this line.
+fn command_owner(before: &str) -> String {
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    format!("/{line} {}", before.rsplit('\n').next().unwrap_or_default())
+}
+
+fn saved_command(
+    words: &str,
+    definition: &'static WorldDefinition,
+    owner: &str,
+) -> Option<Range<usize>> {
+    if !owner.is_empty() {
+        let (number, prefix) = owner.strip_prefix('/')?.split_once(' ')?;
+        let line = number.parse::<usize>().ok()?.checked_sub(1)?;
+        let start: usize = words.split_inclusive('\n').take(line).map(str::len).sum();
+        let end = start + prefix.len();
+        let before = words.get(..end)?;
+        let (slash, typed) = name_command(before)?;
+        return (command_owner(before) == owner
+            && words[end..].chars().next().is_none_or(char::is_whitespace)
+            && Command::Create(definition).matches(typed))
+        .then_some(slash..end);
+    }
+    // Older drafts did not identify a line. Accept only one unambiguous command.
     let mut end = 0;
     let mut found = None;
     for line in words.split_inclusive('\n') {
         end += line.len();
         let to = end - (line.len() - line.trim_end().len());
         if let Some((start, typed)) = name_command(&words[..to])
+            && !typed.is_empty()
             && Command::Create(definition).matches(typed)
         {
             if found.is_some() {
@@ -289,6 +311,7 @@ pub(crate) struct LinkView {
     found: Cell<(usize, usize)>,
     /// The original spelling, kept while the second search filters types.
     title: String,
+    command_owner: String,
 }
 
 impl LinkView {
@@ -499,12 +522,11 @@ impl PickerSource<LinkView> for Rows {
                     words: command.word().into(),
                     detail: Some(Detail::Words(
                         if let Command::Create(definition) = command
-                            && let Some(name) = view
-                                .links
-                                .as_ref()
-                                .and_then(|links| links.entry_name(definition.kind(), ""))
+                            && let Some(name) = view.links.as_ref().and_then(|links| {
+                                links.entry_name(definition.kind(), &view.command_owner)
+                            })
                         {
-                            format!("Continue “{name}”").into()
+                            format!("Continue “{}”", name.words).into()
                         } else if command == Command::GenerateNpc && view.held_npc().is_some() {
                             "Continue the NPC draft".into()
                         } else if matches!(command, Command::Table(_)) && found.len() > 1 {
@@ -582,7 +604,7 @@ impl PickerSource<LinkView> for Rows {
 /// Where the picker is.
 enum Stage {
     /// A name from the note or the selection's search. Typing now filters types.
-    Types { name: String, shown: Option<String> },
+    Types { shown: Option<String> },
     /// A new title over a slash command or a session task. Only a task becomes the summary.
     Create {
         definition: &'static WorldDefinition,
@@ -702,6 +724,7 @@ struct WrittenLink {
 /// belong to the draft's history, including edits made in other views.
 struct LinkUndo {
     target: MadeFile,
+    section: Option<String>,
     base: BodyRevision,
     range: Range<usize>,
     link: String,
@@ -825,14 +848,16 @@ impl NoteState {
         else {
             return hints;
         };
-        let first = links.partition_point(|range| range.end <= lines.shown.start);
-        for range in &links[first..] {
+        let first = links.partition_point(|(range, _)| range.end <= lines.shown.start);
+        for (range, target) in &links[first..] {
             if range.start >= lines.shown.end {
                 break;
             }
             let visible = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
             lines.each(input, &visible, |bounds| {
                 let at = bounds.origin - self.place.origin;
+                let target = target.clone();
+                let links = self.links.clone();
                 hints.push(
                     div()
                         .id(("note-link-hint", hints.len()))
@@ -841,10 +866,22 @@ impl NoteState {
                         .top(at.y)
                         .w(bounds.size.width)
                         .h(bounds.size.height)
-                        .tooltip(tooltip::line_tip(
-                            "Click to edit. Ctrl+click or Ctrl+Enter to open.".into(),
-                            bounds,
-                        ))
+                        .tooltip(move |window, cx| {
+                            let target = kit::markdown_source::resolve(
+                                target.clone(),
+                                links.from.as_ref(),
+                                cx,
+                            );
+                            let hint = if target
+                                .as_ref()
+                                .is_some_and(|t| field::missing_link(t, &links, cx))
+                            {
+                                "Ctrl+click or Ctrl+Enter to choose a destination."
+                            } else {
+                                "Click to edit. Ctrl+click or Ctrl+Enter to open."
+                            };
+                            tooltip::line_tip(hint.into(), bounds)(window, cx)
+                        })
                         .into_any_element(),
                 );
             });
@@ -863,6 +900,7 @@ impl NoteState {
                     mode: Mode::Notes,
                     found: Cell::new((0, 0)),
                     title: String::new(),
+                    command_owner: String::new(),
                 }));
             }
         }
@@ -923,8 +961,8 @@ impl NoteState {
                 self.note.reveal_caret(cx);
                 self.story_title(words, task, cx)
             }
-            NamePlace::Command(definition) => {
-                let Some(range) = saved_command(words, definition) else {
+            NamePlace::Command(definition, task) => {
+                let Some(range) = saved_command(words, definition, &task) else {
                     return false;
                 };
                 let model = self.note.read();
@@ -946,7 +984,7 @@ impl NoteState {
                     Stage::Create {
                         definition,
                         summary: String::new(),
-                        task: String::new(),
+                        task,
                     },
                     range,
                     context,
@@ -998,9 +1036,10 @@ impl NoteState {
         } else {
             let (start, typed) = name_command(before)?;
             let links = self.links_source(cx)?;
+            let task = command_owner(before);
             let mut drafts = BUILTINS.iter().filter(|definition| {
                 Command::Create(definition).matches(typed)
-                    && links.entry_name(definition.kind(), "").is_some()
+                    && links.entry_name(definition.kind(), &task).is_some()
             });
             let definition = drafts.next()?;
             let stage = if drafts.next().is_some() {
@@ -1009,7 +1048,7 @@ impl NoteState {
                 Stage::Create {
                     definition,
                     summary: String::new(),
-                    task: String::new(),
+                    task,
                 }
             };
             (stage, start)
@@ -1161,6 +1200,7 @@ impl NoteState {
             focus: cx.focus_handle(),
         };
         let list = self.links_list(&stage, picker.clone(), cx);
+        let mut restored = None;
         if let Stage::Create {
             definition, task, ..
         } = &stage
@@ -1169,17 +1209,18 @@ impl NoteState {
                 .links_source(cx)
                 .and_then(|links| links.entry_name(definition.kind(), task))
         {
-            list.set_words(&name, cx);
+            list.set_words(&name.words, cx);
+            restored = Some(name.place);
         }
         let place = matches!(stage, Stage::Create { .. } | Stage::Types { .. }).then(|| {
             let repair =
                 self.links_state.open.as_ref().is_some_and(|open| {
                     matches!(open.stage, Stage::Selection { changing: true, .. })
                 });
-            Rc::new(Cell::new(
+            Rc::new(Cell::new(restored.unwrap_or_else(|| {
                 self.links_source(cx)
-                    .and_then(|links| links.proposed_place(repair, cx)),
-            ))
+                    .and_then(|links| links.proposed_place(repair, cx))
+            })))
         });
         let focus_field = matches!(
             stage,
@@ -1217,12 +1258,10 @@ impl NoteState {
         let view = self.links_state.view.clone()?;
         view.update(cx, |view, _| {
             view.mode = mode;
+            view.command_owner.clear();
             view.local = matches!(stage, Stage::Selection { .. })
                 .then(|| crate::gui::links::anchors(self.note.read().source()));
             view.found.set((0, 0));
-            if let Stage::Types { name, .. } = stage {
-                view.title.clone_from(name);
-            }
         });
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
@@ -1247,7 +1286,7 @@ impl NoteState {
                 window.defer(cx, move |window, cx| {
                     picker.update(cx, |state, cx| state.links_pick(pick, words, window, cx));
                 });
-                super::super::super::picker::Answer::Took
+                super::super::super::picker::Answer::Deferred
             },
             cx,
         );
@@ -1344,7 +1383,7 @@ impl NoteState {
             self.links_close(cx);
             return;
         };
-        open.range = model.stamp(range);
+        open.range = model.stamp(range.clone());
         if typed.starts_with('#')
             && let Some(view) = &self.links_state.view
             && view.read(cx).local.is_none()
@@ -1355,6 +1394,14 @@ impl NoteState {
         if matches!(open.stage, Stage::Link | Stage::Command(_))
             && let Some(list) = &open.list
         {
+            if matches!(open.stage, Stage::Command(_))
+                && let Some(view) = &self.links_state.view
+                && (view.read(cx).command_owner.is_empty() || list.words(cx) != typed)
+            {
+                view.update(cx, |view, _| {
+                    view.command_owner = command_owner(&words[..range.end.get()])
+                });
+            }
             if open.error.is_some() && list.words(cx) != typed {
                 name_changed(&mut open.error);
             }
@@ -1426,16 +1473,19 @@ impl NoteState {
         };
         match pick {
             Pick::Row(LinkKey::ChooseType) => {
-                let name = query.name.to_owned();
-                self.links_restage(Stage::Types { name, shown }, range, cx);
+                if let Some(view) = &self.links_state.view {
+                    view.update(cx, |view, _| query.name.clone_into(&mut view.title));
+                    self.links_restage(Stage::Types { shown }, range, cx);
+                }
             }
             Pick::Row(LinkKey::Type(kind)) => {
-                let Stage::Types { name, shown } = &open.stage else {
+                let (Stage::Types { shown }, Some(view)) = (&open.stage, &self.links_state.view)
+                else {
                     return;
                 };
                 let made = Made::Entry {
                     kind,
-                    name: name.clone(),
+                    name: view.read(cx).title.trim().to_owned(),
                     shown: shown.clone(),
                     place: open.place.as_ref().and_then(|place| place.get()),
                     summary: String::new(),
@@ -1444,6 +1494,9 @@ impl NoteState {
             }
             Pick::Row(LinkKey::Note(key)) => {
                 let result = match open.heading.as_deref() {
+                    Some(heading) if !links.has_section(&key, heading) => Err(format!(
+                        "This note has no #{heading}. Clear it or choose another heading or block."
+                    )),
                     Some(heading) => links.section_link(&key, heading, shown.as_deref(), context),
                     None => links
                         .link(&key, shown.as_deref(), context)
@@ -1471,11 +1524,6 @@ impl NoteState {
                 }
             }
             Pick::Create(name) => {
-                // The hosted picker reset its rows when it handed off the choice.
-                // A refusal must leave the name available for correction.
-                if let Some(list) = &open.list {
-                    list.set_words(&name, cx);
-                }
                 let made = match &open.stage {
                     Stage::Create {
                         definition,
@@ -1500,7 +1548,7 @@ impl NoteState {
                     Stage::Create {
                         definition,
                         summary: String::new(),
-                        task: String::new(),
+                        task: command_owner(&self.note.read().source()[..range.end]),
                     },
                     range,
                     cx,
@@ -1617,7 +1665,8 @@ impl NoteState {
             Ok(new) => new,
             Err(error) => return self.links_error(error, cx),
         };
-        if let Some(heading) = &open.heading {
+        let section = open.heading.clone();
+        if let Some(heading) = &section {
             new.link = match crate::gui::links::with_section(&new.link, heading, open.context) {
                 Ok(link) => link,
                 Err(error) => return self.links_error(error, cx),
@@ -1673,7 +1722,7 @@ impl NoteState {
         match links.make(&new, cx) {
             Ok(made) => {
                 if let Some((kind, task)) = title {
-                    links.set_entry_name(kind, &task, "");
+                    links.set_entry_name(kind, &task, "", None);
                 }
                 self.remember_link(range.end);
                 if let Some(id) = saved {
@@ -1681,6 +1730,7 @@ impl NoteState {
                 }
                 self.links_made(LinkUndo {
                     target: made,
+                    section,
                     base,
                     range,
                     link: new.link,
@@ -2102,6 +2152,7 @@ impl NoteState {
                 };
                 self.links_made(LinkUndo {
                     target: made,
+                    section: None,
                     base,
                     range: at + span.start..at + span.end,
                     link: written[span].to_owned(),
@@ -2489,6 +2540,36 @@ pub(super) fn made_lines(
             None => kit::Message::new(kit::Tone::Success, undo.target.kind.done(name)),
         }
         .small();
+        // Creating a note does not create the passage named in a broken link.
+        let message = if let Some(section) = &undo.section {
+            let editor = state.clone();
+            message.action(
+                kit::Button::quiet(
+                    child(format!("check-section-{serial}")),
+                    format!("Open to check #{section}"),
+                )
+                .density(theme::Density::Read)
+                .on_click(move |_, window, cx| {
+                    let editor = editor.read(cx);
+                    if let Some(MadeLink {
+                        stage: MadeStage::Linked { undo, .. },
+                        ..
+                    }) = editor
+                        .links_state
+                        .made
+                        .iter()
+                        .find(|line| line.serial == serial)
+                        && let Some(target) =
+                            editor.source_link(undo.range.end.saturating_sub(1), cx)
+                    {
+                        let links = editor.links.clone();
+                        field::follow_link(target, &links, window, cx);
+                    }
+                }),
+            )
+        } else {
+            message
+        };
         let undoes = state.clone();
         let label = UndoStep::of(Verb::Add, format!("“{name}”")).label();
         // It may start a line (under the words): its words start at the text edge, and
@@ -2585,12 +2666,53 @@ pub(super) fn layer(
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
-        let (prompt, search) = match state.read(cx).links_state.open.as_ref().map(|o| &o.stage) {
-            Some(Stage::Create { definition, .. }) => (definition.prompt, false),
-            Some(Stage::Types { .. }) => ("Find a type", true),
-            Some(Stage::Selection { changing: true, .. }) => ("Choose existing", true),
+        let editor = state.read(cx);
+        let open = editor.links_state.open.as_ref()?;
+        let (prompt, search) = match &open.stage {
+            Stage::Create { definition, .. } => (definition.prompt, false),
+            Stage::Types { .. } => ("Find a type", true),
+            Stage::Selection { changing: true, .. } => ("Choose existing", true),
             _ => ("Find a note", true),
         };
+        if matches!(open.stage, Stage::Types { .. }) {
+            let view = editor.links_state.view.clone()?;
+            let title = view.read(cx).title.clone();
+            let picker = shown.picker.clone();
+            column = column.child(
+                kit::TextField::new(child("name"), title)
+                    .name("New note name")
+                    .placeholder("Note name…")
+                    .on_change(move |words, _, cx| {
+                        picker.update(cx, |state, cx| {
+                            view.update(cx, |view, cx| {
+                                words.clone_into(&mut view.title);
+                                cx.notify();
+                            });
+                            if let Some(open) = &mut state.links_state.open {
+                                open.error = None;
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        if let Some(heading) = &open.heading {
+            let picker = shown.picker.clone();
+            column = column.child(kit::button::line([kit::Button::quiet(
+                child("clear-heading"),
+                format!("Clear #{heading}"),
+            )
+            .on_click(move |_, _, cx| {
+                picker.update(cx, |state, cx| {
+                    if let Some(open) = &mut state.links_state.open {
+                        open.heading = None;
+                        open.error = None;
+                        open.focus_field = true;
+                    }
+                    cx.notify();
+                })
+            })]));
+        }
         let picker = shown.picker.clone();
         column = column.child(list.hosted_field(
             prompt,
@@ -2605,7 +2727,12 @@ pub(super) fn layer(
                         } = &open.stage
                             && let Some(links) = links
                         {
-                            links.set_entry_name(definition.kind(), task, words);
+                            links.set_entry_name(
+                                definition.kind(),
+                                task,
+                                words,
+                                open.place.as_ref().and_then(|place| place.get()),
+                            );
                         }
                         name_changed(&mut open.error);
                         cx.notify();
@@ -2615,16 +2742,19 @@ pub(super) fn layer(
             cx,
         ));
     }
-    let place = state
-        .read(cx)
-        .links_state
-        .open
-        .as_ref()
-        .and_then(|open| open.place.clone());
+    let open = state.read(cx).links_state.open.as_ref()?;
+    let place = open.place.clone();
+    let entry = match &open.stage {
+        Stage::Create {
+            definition, task, ..
+        } => Some((definition.kind(), task.clone())),
+        _ => None,
+    };
+    let naming = matches!(open.stage, Stage::Types { .. });
     let creating = place.is_some();
     if let Some(place) = place
         && let Some(links) = state.read(cx).links_source(cx)
-        && let Some(menu) = links.place_picker(child("place"), place, cx)
+        && let Some(menu) = links.place_picker(child("place"), place, entry, cx)
     {
         column = column.child(
             crate::gui::kit::h_flex()
@@ -2758,7 +2888,7 @@ pub(super) fn layer(
                     // The card's actions stay put while its fields scroll.
                     .map(|fields| {
                         kit::v_flex()
-                            .gap(XS)
+                            .gap(theme::M)
                             .child(kit::scroll_column(child("npc-fields"), fields).fit())
                     })
                     .child(crate::gui::kit::npc_card::controls(
@@ -2903,7 +3033,14 @@ pub(super) fn layer(
                 let limit = below.filter(|space| *space >= page).unwrap_or(tallest);
                 whole_rows(limit.min(tallest), frame, theme::MIN_TARGET)
             } else if creating {
-                let fields = theme::CONTROL_HEIGHT + theme::Density::Read.control() + XS * 2.;
+                let fields = theme::CONTROL_HEIGHT
+                    + theme::Density::Read.control()
+                    + XS * 2.
+                    + if naming {
+                        theme::CONTROL_HEIGHT + XS
+                    } else {
+                        px(0.)
+                    };
                 whole_rows(tallest, frame + fields, theme::Density::Glance.row())
             } else {
                 tallest

@@ -1056,6 +1056,9 @@ impl FindHandle {
                     "Replaced {done}. Skipped {left} for formatting. {read_only} read only."
                 )
                 .into(),
+                (_, 0) if matches!(open.current, Current::Counted(None)) && self.total() > 0 => {
+                    format!("{} left. Next starts over.", self.total()).into()
+                }
                 (_, 0) => format!("Replaced {done}").into(),
                 (0, 1) => "Not replaced: it crosses formatting".into(),
                 (done, left) => format!("Replaced {done}; {left} left (formatting)").into(),

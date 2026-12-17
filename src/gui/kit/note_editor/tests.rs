@@ -136,6 +136,10 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
+    fn has_section(&self, _: &super::NoteKey, heading: &str) -> bool {
+        heading == "Road"
+    }
+
     fn check_host(
         &self,
         _: super::BodyRevision,
@@ -12155,6 +12159,36 @@ fn note_link_and_selection_menus() {
             assert!(shell.shows_text(command), "{command} is in F1");
         }
         shell.capture(&format!("note-actions__06-keys__{width}x1080"));
+        shell.press("escape");
+        pair.reset_note_at(&mut shell, "See [[Nowhere]].", 8);
+        let missing = line(&mut shell, 8).center();
+        hover(&mut shell, missing);
+        assert!(
+            shell.shows_text("Ctrl+click or Ctrl+Enter to choose a destination."),
+            "a missing link offers repair on hover"
+        );
+        let key = shell.update(|_, _, cx| gpui::Modifiers::secondary_key(cx));
+        shell.click_at_with(missing, key);
+        shell.expect_unclipped("Choose existing");
+        shell.press("escape shift-f10");
+        shell.expect_no_target("Follow link", "a missing target cannot be followed");
+        shell.press("escape ctrl-enter");
+        shell.expect_unclipped("Choose existing");
+        shell.press("escape");
+        std::fs::write(shell.campaign().path.join("Nowhere.md"), "# Nowhere\n").unwrap();
+        shell.reload_index(None);
+        hover(&mut shell, missing);
+        assert!(
+            shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
+            "indexing restores the open hint"
+        );
+        shell.press("shift-f10");
+        shell.expect_unclipped("Follow link");
+        shell.press("escape ctrl-enter");
+        assert!(shell.lookup_open(), "Ctrl+Enter follows the indexed note");
+        shell.press("escape");
+        shell.click_at_with(missing, key);
+        assert!(shell.lookup_open(), "Ctrl+click follows the indexed note");
     }
 }
 

@@ -19,7 +19,7 @@ pub(super) struct State {
     /// Each reference keeps its own place, also across drafts.
     scrolls: HashMap<Owner, ScrollHandle>,
     body: Comparison,
-    search: Option<(Owner, kit::FindHandle)>,
+    search: HashMap<Owner, kit::FindHandle>,
 }
 
 pub(super) struct Choices {
@@ -223,7 +223,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 if let Some(term) = root.app.sessions.gv_body_term(id, query) {
                     let find = kit::FindHandle::default();
                     find.excerpt(&term, 0, window, cx);
-                    state.search = Some(((owner.0, id), find));
+                    state.search.insert((owner.0, id), find);
                 }
             }
             kit::Answer::Took
@@ -272,9 +272,8 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                                     .sessions
                                     .comparison
                                     .search
-                                    .as_ref()
-                                    .filter(|(target, _)| *target == (owner.0, id))
-                                    .and_then(|(_, find)| find.current_source());
+                                    .get(&(owner.0, id))
+                                    .and_then(kit::FindHandle::current_source);
                                 super::choose_draft(root, id);
                                 let sessions = &mut root.app.sessions;
                                 if let Some(at) = at
@@ -291,10 +290,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let state = &mut root.pages.sessions.comparison;
     let target = (owner.0, note.id);
     let scroll = state.scrolls.entry(target).or_default().clone();
-    let (_, find) = match &mut state.search {
-        Some(entry) if entry.0 == target => entry,
-        search => search.insert((target, kit::FindHandle::default())),
-    };
+    let find = state.search.entry(target).or_default();
     let body = match compared {
         Some(text) if text.is_empty() => {
             kit::secondary_text("Nothing written yet.").into_any_element()

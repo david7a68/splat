@@ -3866,6 +3866,10 @@ impl NoteHandle {
         self.0.read(cx).read()
     }
 
+    pub(crate) fn search(&self, cx: &App) -> crate::gui::kit::FindHandle {
+        self.0.read(cx).search.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn folds(&self, cx: &App) -> splat_content_ui::note_editor::folds::FoldOwner {
         self.0.read(cx).fold_owner()

@@ -299,6 +299,8 @@ pub enum Pick<K> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Took,
+    /// A hosted list stays intact until its owner completes the deferred action.
+    Deferred,
     Refused(SharedString),
 }
 
@@ -1020,6 +1022,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
             answer
         });
         match answer {
+            Answer::Deferred => {}
             Answer::Took => self.state.update(cx, |state, _| {
                 state.was_open = false;
                 state.close();

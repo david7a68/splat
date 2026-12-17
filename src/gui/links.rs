@@ -15,7 +15,7 @@ use crate::lookup::{ContentIndex, card::Destination};
 use crate::timeline::EventNames;
 use crate::world::{UnmakeError, WorldType};
 use gpui::{App, Context, ParentElement as _, WeakEntity, Window};
-use kit::note_editor::{NamePlace, NpcAction, NpcCard};
+use kit::note_editor::{EntryName, NamePlace, NpcAction, NpcCard};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
@@ -47,7 +47,7 @@ type NameKey = (Host, WorldType, String);
 #[derive(Clone, Default)]
 struct Drafts {
     cards: Rc<RefCell<BTreeMap<Host, Card>>>,
-    names: Rc<RefCell<BTreeMap<NameKey, String>>>,
+    names: Rc<RefCell<BTreeMap<NameKey, EntryName>>>,
     request: Rc<RefCell<Option<NameRequest>>>,
 }
 
@@ -90,13 +90,17 @@ impl EditorDrafts {
         let names = local.names.borrow();
         npcs.chain(names.iter().map(|((host, kind, task), name)| {
             let prompt = kind.definition().map_or("Note name", |def| def.prompt);
-            let mut label = format!("{prompt} · {name}");
+            let mut label = format!("{prompt} · {}", name.words);
             if let Some((prior, line)) = task_line(task) {
                 let text = line.split_once("] ").map_or(line, |(_, text)| text);
                 label.push_str(&format!(" · {}", text.replace('\n', " ")));
                 if prior > 0 {
                     label.push_str(&format!(" ({})", prior.saturating_add(1)));
                 }
+            } else if let Some((line, _)) =
+                task.strip_prefix('/').and_then(|key| key.split_once(' '))
+            {
+                label.push_str(&format!(" · Line {line}"));
             } else if !task.is_empty() {
                 label.push_str(&format!(" · {task}"));
             }
@@ -122,11 +126,21 @@ impl EditorDrafts {
             return;
         };
         let local = self.0.entry(campaign).or_default();
+        // Upgrade title-only recovery entries on the next collection.
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Entry(EntryName),
+            Title(String),
+        }
         let (claim, saved) = drafts
-            .claim::<Vec<(NameKey, String)>>(&self.1, splat_content::recovery::Kind::ENTRY_NAMES);
+            .claim::<Vec<(NameKey, Saved)>>(&self.1, splat_content::recovery::Kind::ENTRY_NAMES);
         let mut names = local.names.borrow_mut();
         for (key, value) in saved.into_iter().flatten() {
-            names.entry(key).or_insert(value);
+            names.entry(key).or_insert_with(|| match value {
+                Saved::Entry(entry) => entry,
+                Saved::Title(words) => EntryName { words, place: None },
+            });
         }
         claim.changes(drafts, !names.is_empty(), || {
             names.iter().collect::<Vec<_>>()
@@ -179,7 +193,7 @@ pub(super) fn saved_name(
             return None;
         }
         NameRequest::Copy(key, copied) => (
-            local.names.borrow().get(key)?.clone(),
+            local.names.borrow().get(key)?.words.clone(),
             copied.as_ref().and_then(kit::Copied::owner).is_some(),
         ),
     };
@@ -882,6 +896,23 @@ impl kit::LinkSource for CampaignLinks {
         ))
     }
 
+    fn has_section(&self, key: &NoteKey, heading: &str) -> bool {
+        use splat_content_ui::note_draft::headings::LinkHeading;
+        let NoteKey::File { id, path } = key else {
+            return false;
+        };
+        let Some(index) = self.index() else {
+            return false;
+        };
+        let Some(at) = index.at_file(*id, path) else {
+            return false;
+        };
+        let wanted = LinkHeading::of_link(heading);
+        anchors(&index.items[at].entry.body)
+            .iter()
+            .any(|name| LinkHeading::of_link(name) == wanted)
+    }
+
     fn section_link(
         &self,
         key: &NoteKey,
@@ -1196,8 +1227,9 @@ impl kit::LinkSource for CampaignLinks {
         if owner != host || !drafts.names.borrow().contains_key(key) {
             return;
         }
-        let place = if task.is_empty() {
-            kind.definition().map(NamePlace::Command)
+        let place = if task.is_empty() || task.starts_with('/') {
+            kind.definition()
+                .map(|def| NamePlace::Command(def, task.clone()))
         } else if *kind == WorldType::STORYLINE {
             crate::sessions::StoryTask::saved(&snapshot.headings(), task).map(NamePlace::Storyline)
         } else {
@@ -1208,7 +1240,7 @@ impl kit::LinkSource for CampaignLinks {
         }
     }
 
-    fn entry_name(&self, kind: WorldType, task: &str) -> Option<String> {
+    fn entry_name(&self, kind: WorldType, task: &str) -> Option<EntryName> {
         let (host, drafts) = self.owner.as_ref()?;
         drafts
             .names
@@ -1217,7 +1249,7 @@ impl kit::LinkSource for CampaignLinks {
             .cloned()
     }
 
-    fn set_entry_name(&self, kind: WorldType, task: &str, words: &str) {
+    fn set_entry_name(&self, kind: WorldType, task: &str, words: &str, place: Option<Uuid>) {
         let Some((host, drafts)) = &self.owner else {
             return;
         };
@@ -1226,7 +1258,13 @@ impl kit::LinkSource for CampaignLinks {
         if words.is_empty() {
             names.remove(&key);
         } else {
-            names.insert(key, words.to_owned());
+            names.insert(
+                key,
+                EntryName {
+                    words: words.to_owned(),
+                    place,
+                },
+            );
         }
     }
 
@@ -1300,9 +1338,14 @@ impl kit::LinkSource for CampaignLinks {
         &self,
         id: gpui::ElementId,
         place: Rc<std::cell::Cell<Option<Uuid>>>,
+        entry: Option<(WorldType, String)>,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
         let index = self.index()?;
+        let saved = entry.and_then(|(kind, task)| {
+            let (host, drafts) = self.owner.as_ref()?;
+            Some((drafts.names.clone(), (host.clone(), kind, task)))
+        });
         self.root
             .update(cx, |_, cx| {
                 kit::world_type::place(
@@ -1311,7 +1354,14 @@ impl kit::LinkSource for CampaignLinks {
                     &index,
                     super::pages::world::reader::place_choices(Uuid::nil()),
                     cx,
-                    move |_, picked| place.set(picked),
+                    move |_, picked| {
+                        place.set(picked);
+                        if let Some((names, key)) = &saved
+                            && let Some(entry) = names.borrow_mut().get_mut(key)
+                        {
+                            entry.place = picked;
+                        }
+                    },
                 )
             })
             .ok()

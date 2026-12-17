@@ -796,6 +796,38 @@ fn read_draws_obsidian_constructs() {
         shell.press("ctrl-enter");
         assert!(!shell.lookup_open(), "no fallback for a missing sibling");
         assert_eq!(note_words(&mut shell), relative);
+        if width == 960. {
+            shell.press("escape");
+            shell.in_window(|window, cx| {
+                if editor.is_source(cx) {
+                    editor.toggle_source(window, cx);
+                }
+            });
+            let table = "| Guard | First watch | Second watch | Third watch | Fourth watch | Fifth watch | Sixth watch | Seventh watch | Eighth watch | Ninth watch |\n\
+                         | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n\
+                         | Mira | Early-slot | West-gate | Northern-shore | Riverbank | Mill-road | Outer-post | Far-bridge | Dock-street | Late-slot |";
+            std::fs::write(folder.join("Watches.md"), format!("# Watches\n\n{table}\n")).unwrap();
+            shell.reload_index(None);
+            for (host, grid) in [("editor", table), ("embed", "![[Watches]]")] {
+                set_note(&mut shell, &format!("At dusk.\n\n{grid}"));
+                focus(&mut shell, 0);
+                shell.press("ctrl-f ctrl-a");
+                shell.type_text("slot");
+                shell.press("enter");
+                shell.capture(&format!("session-find__table-{host}__960x1080"));
+                assert!(
+                    shell.text_bounds(|word| word == "Late-slot").is_some(),
+                    "Find reveals the late watch in the {host}: {:?}",
+                    shell.texts()
+                );
+                shell.press("shift-enter");
+                assert!(
+                    shell.text_bounds(|word| word == "Early-slot").is_some(),
+                    "Previous reveals the early watch in the {host}"
+                );
+                shell.press("escape");
+            }
+        }
 
         let own = "See [[#What happened]].\n\n## What happened\n\nWe crossed the river.";
         set_note(&mut shell, own);
@@ -8195,6 +8227,84 @@ fn interrupted_entry_names() {
         shell.has_target("Copy name"),
         "an ambiguous title stays available for copying"
     );
+    shell.press("escape");
+    world_entry(&dir, "Locations/Gate.md", "Gate", "location", "");
+    shell.reload_index(None);
+    set_note(&mut shell, "First ");
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("/");
+    shell.click_starting("Create location · ");
+    shell.type_text("Half tide");
+    shell.press("escape ctrl-k");
+    assert!(
+        shell.has_text(|line| line.contains("Half tide")),
+        "Ctrl+K resumes a bare slash"
+    );
+    shell.click("Place for new note");
+    shell.type_text("Gate");
+    shell.press("enter");
+    shell.click("Place for new note");
+    shell.click("Clear place");
+    shell.press("escape");
+    shell.click("Note text");
+    shell.press("ctrl-end enter");
+    shell.type_text("/loc");
+    shell.press("enter");
+    assert!(
+        !shell.has_text(|line| line.contains("Half tide")),
+        "a second location starts empty"
+    );
+    shell.type_text("High tide");
+    shell.click("Place for new note");
+    shell.type_text("Gate");
+    shell.press("enter escape");
+    checkpoint(&mut shell);
+    let mut shell = shell.restart("entry-names", crate::gui::harness::Exit::Crash);
+    shell.click("Session");
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Location name · Half tide · ");
+    assert!(
+        shell.has_target("Location name"),
+        "the menu recognises the first slash after a restart"
+    );
+    shell.press("enter");
+    let half = std::fs::read_to_string(dir.join("Locations/Half tide.md")).unwrap();
+    assert!(
+        !half.contains("splat_in:"),
+        "a cleared place stays empty after restart"
+    );
+    let gate = dir.join("Locations/Gate.md");
+    let moved = dir.join("Locations/Moved.md");
+    shell.click("Note text");
+    shell.press("ctrl-end ctrl-k");
+    let file = dir.join("Locations/High tide.md");
+    assert!(
+        !file.exists(),
+        "opening a saved command never creates the note"
+    );
+    std::fs::rename(&gate, &moved).unwrap();
+    shell.press("enter");
+    assert!(!file.exists(), "a moved place blocks creation");
+    std::fs::rename(moved, gate).unwrap();
+    shell.press("enter");
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.starts_with("splat_in:") && line.contains("Gate")),
+        "the second title keeps Gate through a restart"
+    );
+    shell.press("ctrl-end enter");
+    shell.type_text("/");
+    // A bare slash opens without a selected row. Step through Link and NPC to Location.
+    shell.press("down down down enter");
+    shell.type_text("Low tide");
+    shell.press("escape ctrl-k");
+    assert!(
+        shell.has_target("Location name"),
+        "arrows resume the chosen kind"
+    );
 }
 
 /// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it
@@ -9051,9 +9161,6 @@ fn inline_world_types() {
         expect_draft_picker(&mut shell);
         frames.push(shell.expect_unclipped("Note text"));
         shell.capture(&format!("session-inline-link__02-types__{w}x{h}"));
-        if w != 1200. {
-            continue;
-        }
         shell.click("Place for new note");
         shell.type_text("Gate");
         shell.press("enter");
@@ -9100,10 +9207,41 @@ fn inline_world_types() {
 
         shell.type_text(" about them");
         shell.press("shift-left shift-left shift-left shift-left ctrl-k");
-        shell.replace_in("Find a note", "River Guard");
+        shell.replace_in("Find a note", "River Ward");
         shell.click("Create by type…");
-        shell.type_text("faction");
+        shell.click("Place for new note");
+        shell.type_text("Gate");
         shell.press("enter");
+        shell.click("Find a type");
+        shell.type_text("faction");
+        std::fs::write(dir.join("Groups/River Ward.md"), "Outside").unwrap();
+        shell.press("enter");
+        shell.capture(&format!("session-inline-link__collision__{w}x{h}"));
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(
+            shell.clipboard_text().as_deref(),
+            Some("faction"),
+            "a collision keeps the type filter"
+        );
+        shell.replace_in("New note name", "River Guard");
+        let gate = dir.join("Locations/Gate.md");
+        let moved = dir.join("Locations/Moved.md");
+        std::fs::rename(&gate, &moved).unwrap();
+        shell.click("Find a type");
+        shell.press("enter");
+        assert_eq!(
+            note_words(&mut shell),
+            "Ask [[Nerava]] about them",
+            "a failed write restores the selection"
+        );
+        std::fs::rename(moved, gate).unwrap();
+        shell.press("enter");
+        assert!(
+            std::fs::read_to_string(dir.join("Groups/River Guard.md"))
+                .unwrap()
+                .contains("splat_in:"),
+            "retry keeps the chosen place"
+        );
         assert_eq!(
             note_words(&mut shell),
             "Ask [[Nerava]] about [[River Guard|them]]"
@@ -9112,6 +9250,51 @@ fn inline_world_types() {
             std::fs::read_to_string(dir.join("Groups/River Guard.md"))
                 .unwrap()
                 .contains("splat_type: faction")
+        );
+
+        std::fs::write(dir.join("Flint.md"), "# Flint\n\n## Road\n").unwrap();
+        std::fs::write(dir.join("Dust.md"), "# Dust\n\n## Road\n").unwrap();
+        std::fs::write(dir.join("Ember.md"), "# Ember\n\n## Lake\n").unwrap();
+        shell.reload_index(None);
+        let original = "See [[Dust#Road|the trail]].";
+        set_note(&mut shell, original);
+        shell.click("Note text");
+        shell.press("ctrl-end left left left left ctrl-k");
+        shell.replace_in("Choose existing", "Ember");
+        shell.press("enter");
+        assert!(
+            shell.has_text(|w| w.contains("has no #Road")),
+            "a missing heading is visible"
+        );
+        shell.capture(&format!("session-inline-link__missing__{w}x{h}"));
+        shell.click("Clear #Road");
+        shell.press("enter");
+        assert_eq!(
+            note_words(&mut shell),
+            "See [[Ember|the trail]].",
+            "clear the heading and keep the label"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            original,
+            "Undo restores the original destination"
+        );
+        shell.press("ctrl-k");
+        shell.replace_in("Choose existing", "Flint");
+        shell.press("enter");
+        assert_eq!(
+            note_words(&mut shell),
+            "See [[Flint#Road|the trail]].",
+            "retain an existing passage and label"
+        );
+        shell.press("ctrl-z ctrl-k");
+        shell.replace_in("Choose existing", "Ember#Lake");
+        shell.press("enter");
+        assert_eq!(
+            note_words(&mut shell),
+            "See [[Ember#Lake|the trail]].",
+            "choose a different passage"
         );
     }
     assert!(frames[1].size.height > frames[0].size.height);
@@ -10733,6 +10916,8 @@ fn npc_in_a_split_draft() {
             // The last field must remain reachable when the fields scroll.
             shell.press("tab tab tab tab tab tab tab");
             shell.expect_unclipped("NPC want");
+            shell.press("shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab");
+            shell.expect_unclipped("NPC name");
             card
         },
     );
@@ -11022,6 +11207,10 @@ fn a_template_field_keeps_its_own_text_history() {
         words(&mut shell),
         "North Gate",
         "Replace stops after the last match"
+    );
+    assert!(
+        shell.shows_text("1 left. Next starts over."),
+        "the new Gate needs an explicit wrap"
     );
     shell.click("Next match");
     shell.click("Replace");
@@ -12131,6 +12320,18 @@ fn editor_find_and_cell_menu_layout() {
                 shell.expect_unclipped(option);
             }
             shell.capture(&format!("editor-find-and-fold__options__{dims}"));
+            shell.click("Whole word");
+            shell.click("Previous match");
+            assert!(shell.shows_text("40 of 40"), "the last Lantern is selected");
+            shell.click("Find options");
+            shell.capture(&format!("editor-find-and-fold__last__{dims}"));
+            let menu = crate::gui::kit::probe::layout::menu_bounds().expect("Find options");
+            let editor = note_handle(shell);
+            let scroll = shell.inspect(|cx| editor.scroll(cx).bounds());
+            assert!(
+                menu.right() <= scroll.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+                "Find options cross the scroll lane at the last match: {menu:?} in {scroll:?}"
+            );
             shell.press("escape escape");
             shell.click("Note text");
             shell.press("ctrl-home ctrl-shift-[");
@@ -12160,6 +12361,14 @@ fn editor_find_and_cell_menu_layout() {
             shell.click_at(cell.center());
             shell.press("shift-f10");
             shell.expect_unclipped("bridge");
+            let clipboard_first = |shell: &mut Shell| {
+                shell.expect_unclipped("Cut").top()
+                    < shell.expect_unclipped("Insert row above").top()
+            };
+            assert!(
+                clipboard_first(shell),
+                "clipboard before table actions after suggestions"
+            );
             shell.expect_unclipped("Cut");
             shell.expect_unclipped("Paste");
             shell.capture(&format!("editor-find-and-fold__cell-menu__{dims}"));
@@ -12167,7 +12376,18 @@ fn editor_find_and_cell_menu_layout() {
             shell.expect_unclipped("Edit table as source");
             shell.expect_unclipped("Paste");
             shell.expect_unclipped("Select all");
-            shell.press("escape");
+            // Correct the same cell with the first suggestion and reopen the menu.
+            shell.press("escape shift-f10 enter shift-f10");
+            assert!(
+                note_words(shell).contains("| bridge |"),
+                "the suggestion fixes the cell"
+            );
+            assert!(
+                clipboard_first(shell),
+                "clipboard before table actions for a known word"
+            );
+            shell.capture(&format!("editor-find-and-fold__correct__{dims}"));
+            shell.press("end escape");
             set_note(shell, "At dusk.\n\n");
             shell.click("Note text");
             shell.press("ctrl-end");
@@ -12424,6 +12644,21 @@ fn find_in_the_note() {
     let original = note_words(&mut shell);
     shell.press("ctrl-h");
     shell.type_in("Replace with", "Lamp");
+    shell.click("id:last-time-link");
+    shell.press("alt-left");
+    shell.capture("session-find__return__960x1080");
+    shell.click("Replace with");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Lamp"),
+        "Back restores the replacement words"
+    );
+    assert_eq!(
+        note_words(&mut shell),
+        original,
+        "Back never submits Replace"
+    );
     shell.press("enter");
     assert_eq!(
         note_words(&mut shell).matches("Lamp line").count(),
@@ -12459,7 +12694,7 @@ fn find_in_the_note() {
     );
     // A replace is made from the matches drawn, on the words they were drawn on: a second
     // Enter before the next frame is refused whole, as is Replace all after a typed letter.
-    let find = shell.read(|root| root.pages.sessions.note.page_find());
+    let find = shell.update(|root, _, cx| page_note_handle(root).search(cx));
     shell.press("ctrl-h");
     shell.replace_in("Replace with", "Lanterns");
     let twice = find.clone();
@@ -12889,7 +13124,11 @@ fn find_in_the_note() {
         shell.choose_menu("Find options", "Whole word");
         assert!(painted(&mut shell, "2 of 2"), "keep the selected Gate");
         shell.replace_in("Replace with", "Tower");
-        shell.press("enter");
+        shell.press("enter enter");
+        assert!(
+            shell.shows_text("1 left. Next starts over."),
+            "the earlier Gate needs an explicit wrap: {between:?}"
+        );
         assert_eq!(note_words(&mut shell), format!("Gate{between}Tower"));
         shell.press("escape ctrl-z");
         assert_eq!(note_words(&mut shell), gates);
@@ -13041,7 +13280,7 @@ fn find_in_the_note() {
         shell.bounds("Note text").is_some() && shell.bounds("Find").is_none(),
         "the other note is in Write, with its own bar, closed"
     );
-    let theirs_find = shell.read(|root| root.pages.sessions.note.page_find());
+    let theirs_find = shell.update(|root, _, cx| page_note_handle(root).search(cx));
     // Enter in the find field, then in Replace with.
     shell.in_window(move |window, cx| {
         theirs_find.go(true, window);
@@ -14770,6 +15009,13 @@ fn notebook_navigation() {
             "Find searches the compared session"
         );
         shell.expect_no_target("Replace", "the comparison is read-only");
+        shell.click("Newer session");
+        shell.press("alt-pageup");
+        assert!(
+            shell.shows_text("1 of 1"),
+            "returning to Reeds restores its search"
+        );
+        shell.click("Find");
         shell.press("escape");
         shell.click("Newer session");
         let start = shell

@@ -2154,6 +2154,15 @@ impl RenderOnce for Markdown {
         let draw = Rc::new(Draw {
             #[cfg(test)]
             checking_text: Default::default(),
+            reveal_cell: marks.as_ref().and_then(|marks| {
+                let hit = marks.found.get(marks.current?)?;
+                match hit.place {
+                    found::Place::Cell { row, position } if marks.reveal => {
+                        Some((hit.block, row, position))
+                    }
+                    _ => None,
+                }
+            }),
             table_editor: self.table_editor,
             spelling: self.spelling,
             id: self.id.clone(),
@@ -2931,6 +2940,7 @@ fn look_runs(looks: &[(std::ops::Range<usize>, parse::Look)]) -> Vec<TextRun> {
 
 /// What drawing a document's blocks needs.
 struct Draw {
+    reveal_cell: Option<(usize, usize, usize)>,
     /// Present only while laying out the rows for the independent height check.
     #[cfg(test)]
     checking_text: std::cell::RefCell<Option<Vec<gpui::TextLayout>>>,

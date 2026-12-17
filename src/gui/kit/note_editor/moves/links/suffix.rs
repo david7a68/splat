@@ -37,11 +37,13 @@ pub(super) fn query<'a>(words: &'a str, links: Option<&NoteLinks>) -> LinkText<'
 pub(crate) struct Section {
     pub(super) file: Option<NoteKey>,
     pub(super) anchor: String,
+    repeated: bool,
 }
 
 impl Section {
     pub(super) fn row(&self) -> PickerRow<LinkKey> {
         let detail = match &self.file {
+            _ if self.repeated => Detail::Words("First match. Use a block ID for others.".into()),
             Some(NoteKey::File { path, .. }) => Detail::Path(path.clone()),
             _ => Detail::Words("This note".into()),
         };
@@ -65,13 +67,22 @@ pub(super) fn sections(view: &LinkView, typed: LinkText<'_>) -> Option<Found> {
         other = found;
         (Some(key), &other)
     };
+    use splat_content_ui::note_draft::headings::LinkHeading;
+    let mut seen = std::collections::HashMap::new();
+    for anchor in anchors {
+        seen.entry(LinkHeading::of_link(anchor))
+            .and_modify(|repeated| *repeated = true)
+            .or_insert(false);
+    }
     let mut candidates: Vec<_> = anchors
         .iter()
         .filter_map(|anchor| {
+            let repeated = seen.remove(&LinkHeading::of_link(anchor))?;
             let lower = anchor.to_lowercase();
-            lower
-                .contains(part)
-                .then_some(((lower != part, !lower.starts_with(part)), anchor))
+            lower.contains(part).then_some((
+                (lower != part, !lower.starts_with(part)),
+                (anchor, repeated),
+            ))
         })
         .collect();
     candidates.sort_by_key(|(rank, _)| *rank);
@@ -81,7 +92,8 @@ pub(super) fn sections(view: &LinkView, typed: LinkText<'_>) -> Option<Found> {
         candidates
             .into_iter()
             .take(BEST)
-            .map(|(_, anchor)| Section {
+            .map(|(_, (anchor, repeated))| Section {
+                repeated,
                 file: file.clone(),
                 anchor: anchor.clone(),
             })

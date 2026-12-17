@@ -56,11 +56,16 @@ impl Default for Samples {
         let notes = (0..96).map(|at| {
             let place = PLACES[at % PLACES.len()];
             let next = PLACES[(at + 1) % PLACES.len()];
+            let watches = if at == 1 {
+                "\n\n| Guard | First watch | Second watch | Third watch | Fourth watch | Fifth watch | Sixth watch | Seventh watch | Eighth watch | Ninth watch |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| Mira | Gate | West bank | Ford | Inn | Stables | Manor | Tower | Market | Wharf |"
+            } else {
+                ""
+            };
             Note {
                 place,
                 title: format!("Session {} · {place}", at + 1),
                 words: format!(
-                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.",
+                    "## {place}\n\nMira found a **silver key** in the ferryman’s coat. The seal on its bow is [[#Next time|a clue]].\n\n## Next time\n\n- Ask who sent the letter.\n- Follow the tracks to {next}.{watches}",
                 ).into(),
             }
         }).collect::<Vec<_>>();

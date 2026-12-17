@@ -1723,6 +1723,7 @@ fn world_missing_link_repair() {
     shell.click("Create “Places/Old Ford” · Places/Old Ford.md");
     shell.settle();
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Old Ford\n");
+    shell.expect_unclipped("Open to check #^ford");
     shell.press("ctrl-s");
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -2685,6 +2686,7 @@ fn inline_world_fields_layout() {
                 shell.click("Watch.png");
                 let image = crate::gui::kit::markdown::FULL_SIZE;
                 let fit = shell.expect_unclipped(image);
+                shell.capture(&format!("{scenario}__fit__{w}x{h}"));
                 shell.click("Zoom in");
                 let zoom = shell.expect_bounds(image, "the emblem stays open").size;
                 shell.capture(&format!("{scenario}__emblem__{w}x{h}"));
@@ -5663,6 +5665,28 @@ fn repeated_and_missing_headings() {
         after > px(-500.0),
         "a later typed Ford heading does not take the ended request: {after:?}"
     );
+    for query in ["[[Fern#Camp", "[[#Camp"] {
+        shell.press("ctrl-end enter");
+        shell.type_text(query);
+        let count = shell.update(move |root, window, cx| {
+            root.pages
+                .world
+                .jump
+                .editor(campaign, id, window, cx)
+                .link_rows(cx)
+        });
+        assert_eq!(count, Some(1), "only the first Camp is linkable: {query}");
+        if query == "[[#Camp" {
+            shell.click_starting("#Camp · ");
+        } else {
+            shell.press("enter");
+        }
+        shell.press("ctrl-enter");
+        assert!(
+            offset(&mut shell) > px(-500.),
+            "the chosen Camp opens at the first heading: {query}"
+        );
+    }
 }
 
 /// A link to a heading inside a quote, inside a list item, and to a heading with inline marks

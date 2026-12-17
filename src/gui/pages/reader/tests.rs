@@ -1041,9 +1041,21 @@ fn inspect_a_map() {
     open(&mut shell);
     let picture = |shell: &mut Shell| shell.expect_bounds(full, "the viewer remains open");
     let fit = picture(&mut shell);
+    shell.click("Zoom out");
+    shell.press("-");
+    shell.scroll(
+        fit.center(),
+        gpui::ScrollDelta::Lines(gpui::point(0., -1.)),
+        Default::default(),
+    );
+    assert_eq!(picture(&mut shell), fit, "Fit is the smallest map");
     shell.click("100%");
     let actual = picture(&mut shell);
     shell.capture("reader-map__actual__960x640");
+    assert!(
+        shell.shows_text("Wheel to zoom · Drag or use arrows to pan"),
+        "the full map can pan"
+    );
     shell.press("right");
     let right = picture(&mut shell);
     let by = gpui::point(px(60.), px(70.));
@@ -1066,6 +1078,18 @@ fn inspect_a_map() {
         ),
         (px(3200.), true, by, true, fit),
         "100%, arrows, drag, wheel and return"
+    );
+    shell.press("1 = = = = = = = = = = =");
+    shell.click("Zoom in");
+    shell.scroll(
+        fit.center(),
+        gpui::ScrollDelta::Lines(gpui::point(0., 1.)),
+        Default::default(),
+    );
+    assert_eq!(
+        picture(&mut shell).size.width,
+        actual.size.width * 8.,
+        "stop at 800% on every zoom path"
     );
 }
 
@@ -1160,6 +1184,10 @@ fn a_figure_opens_full_size() {
         "a small picture keeps its own size"
     );
     shell.capture("markdown-figures__01-figure-full-size__1200x800");
+    assert!(
+        shell.shows_text("Wheel to zoom"),
+        "no pan hint for a small figure"
+    );
     // The picture covers the note: its words are not seen while it is open.
     let seen = |shell: &mut Shell| shell.has_text(|words| words.contains("to lift the gate"));
     assert!(!seen(&mut shell), "the viewer covers the note's words");
@@ -1468,6 +1496,40 @@ Read the row for your class level. A slot is spent when you cast a spell of that
                 column.offset().y,
                 down,
                 "{name}: the note stays at the table's end"
+            );
+        }
+        if window == (960., 640.) {
+            let find = kit::FindHandle::default();
+            let reader = find.clone();
+            show_scrolled(&mut shell, width, move |column| {
+                kit::Markdown::new(
+                    "search-table",
+                    TABLE.replace("Memorize Spell", "First-slot"),
+                )
+                .jump_in(column)
+                .find(&reader)
+                .wide_tables()
+                .into_any_element()
+            });
+            shell.in_window(|window, cx| find.excerpt("slot", 1, window, cx));
+            shell.settle();
+            assert!(
+                shell.text_bounds(|w| w == "Ninth-slot").is_some(),
+                "Find reveals the late column"
+            );
+            shell.capture("reader-tables__found__960x640");
+            shell.in_window(|window, _| find.go(false, window));
+            shell.settle();
+            let early = line(&mut shell, "First-slot");
+            shell.scroll(
+                early.center(),
+                gpui::ScrollDelta::Lines(gpui::point(-1000., 0.)),
+                gpui::Modifiers::shift(),
+            );
+            shell.settle();
+            assert!(
+                shell.text_bounds(|w| w == "Ninth-slot").is_some(),
+                "manual scrolling still works after Find"
             );
         }
         // A narrow reader can also sit inside a wide window.

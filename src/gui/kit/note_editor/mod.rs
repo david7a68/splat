@@ -68,8 +68,8 @@ mod moves;
 #[cfg(test)]
 pub(crate) mod tests;
 pub use link_source::{
-    Attached, BEST, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote, NoteKey,
-    NoteLink, NoteLinks, NpcAction, NpcCard,
+    Attached, BEST, EntryName, LinkSource, Made, MadeFile, MadeKind, NamePlace, NewImage, NewNote,
+    NoteKey, NoteLink, NoteLinks, NpcAction, NpcCard,
 };
 use moves::NoteState;
 #[cfg(test)]
@@ -965,7 +965,13 @@ impl RenderOnce for NoteEditor {
                         matches!(self.local_bar, SearchBar::Adaptive)
                             && scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH,
                     );
-                column.child(div().w_full().pt(S).child(bar))
+                column
+                    .relative()
+                    .when(scrolls, |column| {
+                        column.child(super::layer::scroll_room_start(frame_inset()))
+                    })
+                    .child(div().w_full().pt(S).child(bar))
+                    .when(scrolls, |column| column.child(super::layer::room_end()))
             })
         } else {
             frame
