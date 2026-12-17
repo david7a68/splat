@@ -12,6 +12,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
+    sync::Arc,
 };
 
 const NEW_FILE: &str =
@@ -520,11 +521,13 @@ pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
         };
         pieces.push(piece, &text[row.range().end..next]);
     }
+    let mut story = Story {
+        pieces,
+        ..Story::default()
+    };
+    story.saved();
     Read {
-        story: Story {
-            pieces,
-            unsaved: HashSet::new(),
-        },
+        story,
         events,
         flags,
         days,
@@ -543,6 +546,8 @@ pub struct Story {
     pieces: Pieces<Event>,
     /// The events with words or a place that the file does not have yet.
     unsaved: HashSet<String>,
+    /// Each event's words in the file.
+    in_file: HashMap<String, Arc<str>>,
 }
 
 impl Default for Story {
@@ -550,6 +555,7 @@ impl Default for Story {
         Self {
             pieces: Pieces::new(NEW_FILE),
             unsaved: HashSet::new(),
+            in_file: HashMap::new(),
         }
     }
 }
@@ -701,21 +707,33 @@ impl Story {
 
     pub fn saved(&mut self) {
         self.unsaved.clear();
+        self.in_file = self.words_by_id();
+    }
+
+    /// An Undo gave the event `id` back its words: it waits for a save only if the file has
+    /// others.
+    pub fn undone(&mut self, id: &str) {
+        let now = self.pieces.items().iter().find(|piece| piece.item.id == id);
+        if now.map(|piece| &piece.words) == self.in_file.get(id) {
+            self.unsaved.remove(id);
+        }
+    }
+
+    fn words_by_id(&self) -> HashMap<String, Arc<str>> {
+        let pieces = self.pieces.items().iter();
+        pieces
+            .map(|piece| (piece.item.id.clone(), piece.words.clone()))
+            .collect()
     }
 
     /// A draft came back over the file's `saved` story: mark what they do not share.
     pub fn compare(&mut self, saved: &Self) {
-        let saved: HashMap<_, _> = saved
-            .pieces
-            .items()
-            .iter()
-            .map(|piece| (&piece.item.id, &piece.words))
-            .collect();
+        self.in_file = saved.in_file.clone();
         self.unsaved = self
             .pieces
             .items()
             .iter()
-            .filter(|piece| saved.get(&piece.item.id) != Some(&&piece.words))
+            .filter(|piece| self.in_file.get(&piece.item.id) != Some(&piece.words))
             .map(|piece| piece.item.id.clone())
             .collect();
     }

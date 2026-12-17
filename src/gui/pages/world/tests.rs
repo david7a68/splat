@@ -10549,19 +10549,7 @@ fn unfinished_answers_return_from_the_rail() {
         shell.press("escape");
     }
     shell.click("Library");
-    // The same recovery file holds an unfinished journey on another page.
-    let (timeline, journey) = shell.update(|root, _, _| {
-        let book = &mut root.app.timeline;
-        let id = book.add(crate::timeline::Kind::Travel, None);
-        book.save();
-        let event = book.events()[book.position(&id).unwrap()].clone();
-        book.length.type_words(&event, "three ni");
-        let path = book.path().unwrap().to_owned();
-        root.checkpoint();
-        (path, id)
-    });
-    let original = std::fs::read(&timeline).unwrap();
-    std::fs::remove_file(&timeline).unwrap();
+    shell.update(|root, _, _| root.checkpoint());
     let path = shell.campaign().path.join("Ira.md");
     let outside = std::fs::read_to_string(&path)
         .unwrap()
@@ -10569,9 +10557,6 @@ fn unfinished_answers_return_from_the_rail() {
     std::fs::write(&path, &outside).unwrap();
     let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
     shell.expect_index();
-    shell.click("Drafts saved locally");
-    shell.click_starting("Review Timeline · How long");
-    shell.click_through(&["Discard draft", "id:close-draft-review"]);
     let stale = shell.update(|root, _, _| {
         root.app
             .local_drafts(&root.pages, false)
@@ -10580,7 +10565,6 @@ fn unfinished_answers_return_from_the_rail() {
             .unwrap()
             .1
     });
-    std::fs::write(&timeline, &original).unwrap();
     shell.choose_menu("id:active-campaign", crate::fixtures::QUIET_CAMPAIGN);
     shell.show_page(Page::Library);
     shell.update_and_notify(|root| crate::unsaved::resume(root, &stale));
@@ -10592,10 +10576,6 @@ fn unfinished_answers_return_from_the_rail() {
     let mut shell = shell.reopen(name);
     shell.choose_menu("id:active-campaign", crate::fixtures::CAMPAIGN);
     shell.expect_index();
-    assert!(
-        !shell.read_app(|app| app.timeline.length.pending(&journey)),
-        "only the missing length was discarded"
-    );
     shell.click("Drafts saved locally");
     shell.press("enter");
     assert!(

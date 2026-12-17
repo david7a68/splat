@@ -619,11 +619,13 @@ struct RunUpdate {
 
 /// An edit that could not be saved, for the next start: the whole text, and the file it was
 /// written against. While the file is still that one, the save goes on; else the DM chooses.
-/// A draft that waits for the DM's choice has no base: it waits again.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Draft {
     text: String,
     base: Option<String>,
+    /// It waited for the DM (a conflict, or a file that went), and it waits again.
+    #[serde(default)]
+    waits: bool,
 }
 
 /// The short cause beside an event and the full explanation beside the file's retry.
@@ -707,6 +709,8 @@ enum FileRead {
     #[default]
     Read,
     Unreadable(String),
+    /// A read failed under the DM's edit. The edit waits until the file reads as it was.
+    Unchecked(String),
     /// It was here, and it is gone. Its events stay in memory until the DM chooses.
     Gone(String),
 }
@@ -1149,12 +1153,21 @@ impl Book {
             let stamp = poll.and_then(|now| settled_stamp(&path, now));
             if stamp.is_none() || stamp != self.checked {
                 match self.look(&path) {
-                    (_, true) => self.checked = stamp,
+                    (_, true) => {
+                        self.checked = stamp;
+                        if matches!(self.read, FileRead::Unchecked(_)) {
+                            self.read = FileRead::Read;
+                        }
+                    }
                     // Only the fight's own update waits: it is made again on the new events.
                     (read, false) if !self.unsaved() || self.run.is_some() => {
                         self.load(read, stamp);
                     }
                     (Err(error), false) if error.kind() == io::ErrorKind::NotFound => self.went(),
+                    // The edit waits, unchanged, until the file can be read.
+                    (Err(error), false) => {
+                        self.read = FileRead::Unchecked(FileFault::read(FILE, &error).message());
+                    }
                     _ => {
                         self.read = FileRead::Read;
                         self.edits = Edits::Conflict;
@@ -1448,6 +1461,7 @@ impl Book {
             _ => return None,
         }
         self.touch();
+        self.story.undone(&id);
         if saves {
             self.save();
         }
@@ -1473,13 +1487,13 @@ impl Book {
         if self.baseline.as_deref() == Some(draft.text.as_bytes()) {
             return;
         }
-        let same = draft.base == self.base();
+        let goes_on = !draft.waits && draft.base == self.base();
         self.hold(mine.story, mine.events);
-        if self.baseline.is_none() {
-            // A missing file waits for Save again: Splat starts none by itself.
-            self.went();
-        } else if same {
+        if goes_on {
             self.edits = Edits::Saved.edited();
+        } else if self.baseline.is_none() {
+            // A file that went waits for Save again: Splat starts none by itself.
+            self.went();
         }
     }
 
@@ -1517,7 +1531,8 @@ impl Book {
                 drafts,
                 Draft {
                     text: self.text(),
-                    base: self.base().filter(|_| !self.conflict()),
+                    base: self.base(),
+                    waits: self.conflict() || self.gone(),
                 },
             );
             self.drafted = now;
@@ -1586,6 +1601,7 @@ impl Book {
             }
         }
         self.story.saved();
+        self.read = FileRead::Read;
         self.flags = read.flags;
         self.days_written = read.days;
         self.baseline = Some(text.into_bytes());
@@ -1651,19 +1667,20 @@ impl Book {
         if !self.gone() {
             return;
         }
-        self.read = FileRead::Read;
         // A draft that waited for a file that reads is what the DM keeps.
         if let Some(draft) = self.draft.take() {
             let mine = formats::read(&draft.text, Some(&self.session_links));
             (self.story, self.events) = (mine.story, mine.events);
             self.revision.advance();
         }
-        // It waits until it is written: a failed one stays for the DM's retry.
+        // It waits until it is written: a failed one stays gone, for the DM's retry.
         self.edits = Edits::Saved.edited();
         if let Some(run) = self.run.take() {
-            self.record_update(run);
+            self.apply_run(&run);
         }
-        self.save();
+        self.story.spell(&self.events, &self.session_links);
+        // Only while the file is still missing: one that came back is the DM's to compare.
+        self.write(None, self.text());
     }
 
     /// An edit is waiting for its pause before it saves.
@@ -1943,7 +1960,7 @@ impl Book {
     pub fn unreadable(&self) -> Option<&str> {
         match &self.read {
             FileRead::Read => None,
-            FileRead::Unreadable(why) | FileRead::Gone(why) => Some(why),
+            FileRead::Unreadable(why) | FileRead::Unchecked(why) | FileRead::Gone(why) => Some(why),
         }
     }
 
@@ -2560,7 +2577,11 @@ mod tests {
         };
         book.record_run(&next, None, true);
         book.save();
-        assert!(!book.unsaved(), "{:?}", book.error);
+        let error = &book.error;
+        assert!(
+            !book.unsaved(),
+            "the fight's update saves on the new file: {error:?}"
+        );
         outside[2].result = "Round 4".into();
         assert_eq!(book.events, outside);
         assert!(fs::read_to_string(path).unwrap().contains("Outside prose."));
@@ -3386,13 +3407,10 @@ mod tests {
         let synced = fs::read(&path).unwrap();
         assert_ne!(synced, with_road);
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
+        let shown = book.results.reloaded.get(&book.file());
         assert!(
-            book.results
-                .reloaded
-                .get(&book.file())
-                .unwrap()
-                .refusal()
-                .is_some()
+            shown.is_some_and(|shown| shown.refusal().is_some()),
+            "Undo reload refuses after a change"
         );
         assert!(!book.unsaved());
         assert!(book.read_if_changed());

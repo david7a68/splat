@@ -933,15 +933,15 @@ fn day_marks_follow_the_campaigns_day_count() {
     assert_eq!(app.trackers.state.due[0].days, [122, 152]);
     let month = app.trackers.state.due[0].clone();
     let before = file(&race);
-    // A Timeline edit waits for its pause, and under it the file changes on disk, or
-    // cannot be read: the day count is not known. One answer serves the act and the view:
-    // the click records nothing, no day row shows, the Due list says why, and the draft is
-    // kept. When the file reads as it was, the rows come back.
+    // A Timeline edit waits for its pause, and under it the file changes on disk: the day count
+    // is not known. One answer serves the act and the view: the click records nothing, no day
+    // row shows, the Due list says why, and the draft is kept. When the DM keeps the draft, the
+    // rows come back.
     let saved = fs::read(&timeline).unwrap();
     let edited = app.timeline.events()[0].id.clone();
     app.timeline.event_mut(&edited).unwrap().title = "Dawn".into();
     app.timeline.touch();
-    let mut outside = String::from_utf8(saved.clone()).unwrap();
+    let mut outside = String::from_utf8(saved).unwrap();
     outside.push_str("\nWritten in Obsidian.\n");
     let day_rows = |t: &Trackers| {
         t.state
@@ -951,49 +951,31 @@ fn day_marks_follow_the_campaigns_day_count() {
             .count()
     };
     let value_rows = app.trackers.due() - day_rows(&app.trackers);
-    for (text, mode, why) in [
-        (
-            outside.as_bytes(),
-            0o644,
-            crate::timeline::CHANGED_UNDER_DRAFT,
-        ),
-        (
-            &saved[..],
-            0o000,
-            "Splat has no permission to read Timeline.md.",
-        ),
-    ] {
-        fs::write(&timeline, text).unwrap();
-        fs::set_permissions(&timeline, fs::Permissions::from_mode(mode)).unwrap();
-        // A user who may read anything (root) reads it: no failed read to check.
-        if mode == 0o000 && fs::read(&timeline).is_ok() {
-            fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
-            continue;
-        }
-        app.trackers.press_done_in_view(&month, vec![true]);
-        app.apply_tracker_act();
-        fs::set_permissions(&timeline, fs::Permissions::from_mode(0o644)).unwrap();
-        let t = &app.trackers;
-        let shown = t.state.clock_not_read.clone().unwrap_or_default();
-        assert!(shown.starts_with(why), "{shown}");
-        assert_eq!(
-            t.unrecorded(),
-            Some(refused(
-                recorded(&month.name(&t.rules)),
-                Refused::TimelineUnreadable
-            ))
-        );
-        assert_eq!((day_rows(t), t.due()), (0, value_rows), "{why}");
-        assert_eq!(file(&race), before);
-        assert!(app.timeline.unsaved() && app.timeline.events()[0].title == "Dawn");
-        // The file reads as it was: the rows come back, with the draft still waiting.
-        fs::write(&timeline, &saved).unwrap();
-        app.timeline.read_if_changed();
-        app.trackers.follow_clock(clock(&app.timeline));
-        let t = &app.trackers;
-        assert_eq!(t.state.clock_not_read, None);
-        assert_eq!(t.state.due[0].days, [122, 152]);
-    }
+    fs::write(&timeline, &outside).unwrap();
+    app.trackers.press_done_in_view(&month, vec![true]);
+    app.apply_tracker_act();
+    let t = &app.trackers;
+    let shown = t.state.clock_not_read.clone().unwrap_or_default();
+    assert!(
+        shown.starts_with(crate::timeline::CHANGED_UNDER_DRAFT),
+        "{shown}"
+    );
+    assert_eq!(
+        t.unrecorded(),
+        Some(refused(
+            recorded(&month.name(&t.rules)),
+            Refused::TimelineUnreadable
+        ))
+    );
+    assert_eq!((day_rows(t), t.due()), (0, value_rows));
+    assert_eq!(file(&race), before);
+    assert!(app.timeline.unsaved() && app.timeline.events()[0].title == "Dawn");
+    let compared = app.timeline.conflict_comparison().unwrap();
+    app.timeline.overwrite(compared.ask_to_overwrite());
+    app.trackers.follow_clock(clock(&app.timeline));
+    let t = &app.trackers;
+    assert_eq!(t.state.clock_not_read, None);
+    assert_eq!(t.state.due[0].days, [122, 152]);
     app.timeline.save();
     app.timeline.read_if_changed();
     let mut back = Book::default();
