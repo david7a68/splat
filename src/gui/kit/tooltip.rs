@@ -132,18 +132,14 @@ pub(super) fn line_tip(
 /// (GPUI's tooltip shows on hover only): `element` takes `focus` (else a handle the kit keeps
 /// under `id`) as a Tab stop with `ring`
 /// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
-/// the box (named `box_name`) under it, opening from its `anchor` corner so it stays in the
-/// window. For a control with its own name and a blocked reason, see `button::action`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one call gives each part of the stop"
-)]
+/// the box (named `box_name`) beside its visible part. For a control with its own name and a
+/// blocked reason, see `button::action`.
 pub fn on_focus(
     element: gpui::Stateful<gpui::Div>,
     (id, focus): (gpui::ElementId, Option<&gpui::FocusHandle>),
     ring: super::focus::Ring,
     words: impl Into<SharedString>,
-    (box_name, anchor): (impl Into<SharedString>, gpui::Anchor),
+    box_name: impl Into<SharedString>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
@@ -161,30 +157,23 @@ pub fn on_focus(
         .aria_label(words.clone())
         .with_tooltip(words)
         .when(focused, move |element| {
-            element.relative().child(focus_tip(shown, box_name, anchor))
+            element.relative().child(focus_tip(shown, box_name))
         })
 }
 
 /// The focused row of a list shares the list's Tab stop. Give it the same
 /// tooltip as an independent stop without adding another focus handle.
-pub fn focus_tip(
-    words: SharedString,
-    name: impl Into<SharedString>,
-    anchor: gpui::Anchor,
-) -> gpui::Div {
-    let corner = div().absolute().bottom_0();
-    let corner = match anchor {
-        gpui::Anchor::TopRight | gpui::Anchor::BottomRight => corner.right_0(),
-        _ => corner.left_0(),
-    };
-    corner.child(
-        gpui::deferred(
-            gpui::anchored()
-                .anchor(anchor)
-                .child(super::target(tip_box(words), name)),
+pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
+    let name = name.into();
+    super::layer::focus_tip(move |width, _| {
+        super::target(
+            tip_box(words)
+                .max_w(width.min(TOOLTIP_WIDTH))
+                .whitespace_normal(),
+            name,
         )
-        .with_priority(1),
-    )
+        .into_any_element()
+    })
 }
 
 /// `.with_tooltip(words)` on any element with an id.

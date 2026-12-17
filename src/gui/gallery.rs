@@ -872,7 +872,15 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             kit::h_flex()
                 .gap(theme::S)
                 .mt(L)
-                .child(kit::body_text("Strength"))
+                .child(kit::tooltip::on_focus(
+                    div().id("g-strength-label").min_h(theme::MIN_TARGET).child(kit::body_text("Strength")),
+                    ("g-strength-label".into(), None),
+                    kit::focus::Ring::Border,
+                    "Strength measures physical power.",
+                    "Strength hint",
+                    window,
+                    cx,
+                ))
                 .child(
                     kit::RollNumber::new(
                         "g-strength",

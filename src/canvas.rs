@@ -107,7 +107,7 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
 /// Broken JSON can still contain intact file names. Decode each string with the
 /// JSON reader so escaped separators and Unicode count too. A broken string or
 /// a stray escape leaves the reference uncertain, so keep the note.
-fn may_reference(mut text: &str, file: &str, id: Uuid) -> bool {
+fn may_reference(mut text: &str, file: &str, id: Uuid, linked: impl Fn(&str) -> bool) -> bool {
     loop {
         let (plain, rest) = text.split_at(text.find('"').unwrap_or(text.len()));
         if plain.contains(file)
@@ -125,7 +125,7 @@ fn may_reference(mut text: &str, file: &str, id: Uuid) -> bool {
         let Some(Ok(value)) = strings.next() else {
             return true;
         };
-        if value == file || Uuid::parse_str(&value).ok() == Some(id) {
+        if value == file || Uuid::parse_str(&value).ok() == Some(id) || linked(&value) {
             return true;
         }
         text = &rest[strings.byte_offset()..];
@@ -136,8 +136,7 @@ fn may_reference(mut text: &str, file: &str, id: Uuid) -> bool {
 /// added with this note may go back in the same batch as the note.
 pub(crate) fn check_removal(
     root: &Path,
-    file: &str,
-    id: Uuid,
+    target: &crate::world::creation::Target,
     boards: &[(String, crate::world::Stamp)],
     original: Option<Arc<FileAct>>,
 ) -> Result<Option<Change>, String> {
@@ -146,13 +145,28 @@ pub(crate) fn check_removal(
         let bytes = crate::world::file_fault::read_note(root, path)?;
         let document = match Document::parse(path, &bytes) {
             Ok(document) => document,
-            Err(_) if !may_reference(&bytes, file, id) => continue,
+            Err(_)
+                if !may_reference(&bytes, &target.path, target.id, |words| {
+                    target.linked(path, words)
+                }) =>
+            {
+                continue;
+            }
             Err(why) => return Err(why),
         };
+        // Text cards survive even when Undo takes back its own file card.
+        if document.nodes.iter().any(|node| {
+            node["type"] == "text"
+                && node["text"]
+                    .as_str()
+                    .is_some_and(|words| target.linked(path, words))
+        }) {
+            return Err(format!("{path} links to this note. Remove the link first."));
+        }
         let count = document
             .nodes
             .iter()
-            .filter(|node| references(node, file, id))
+            .filter(|node| references(node, &target.path, target.id))
             .count();
         if count == 0 {
             continue;
@@ -634,7 +648,7 @@ impl Board {
             .iter_mut()
             .find(|e| e["id"] == id && e["fromNode"] == from && e["toNode"] == to)
             .ok_or("The arrow is missing. Copy the label to use it again.")?;
-        if edge["label"] != label {
+        if edge["label"].as_str().unwrap_or_default() != label {
             edge["label"] = label.into();
             self.change(document, Verb::Change, "arrow label")?;
         }
@@ -721,6 +735,43 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_canvas_label_keeps_move() {
+        let root = tempfile::tempdir().unwrap();
+        let mut board = Board::create(root.path(), "Ferry").unwrap();
+        let a = board.add("A.md", None, 0, 0, 240, 280).unwrap();
+        let b = board.add("B.md", None, 300, 0, 240, 280).unwrap();
+        board.connect(&a, &b, "").unwrap();
+        let edge = board.edges()[0].id.clone();
+        for omitted in [false, true] {
+            if omitted {
+                let mut doc = board.layout.document.clone();
+                doc.edges[0].as_object_mut().unwrap().remove("label");
+                outside::write(&board.path, doc.text().unwrap()).unwrap();
+                board.refresh().unwrap();
+            }
+            board.move_card(&a, 50, 50).unwrap();
+            let before = fs::read(&board.path).unwrap();
+            let ticket = board
+                .saved
+                .get(&ThisCanvas)
+                .unwrap()
+                .ticket_for_caller_test();
+            board.label(&edge, &a, &b, "").unwrap();
+            assert_eq!(
+                fs::read(&board.path).unwrap(),
+                before,
+                "blank label is unchanged, omitted = {omitted}"
+            );
+            board.undo(ticket).unwrap();
+            assert_eq!(
+                board.card(&a).unwrap().x,
+                0,
+                "Undo still moves the card, omitted = {omitted}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stale_canvas_cannot_overwrite_an_outside_edit() {
         let root = tempfile::tempdir().unwrap();
         let mut board = Board::create(root.path(), "Vote").unwrap();
@@ -758,11 +809,13 @@ mod tests {
             );
         }
 
-        let id = Uuid::new_v4();
+        let entry = crate::world::note_entry("Places/Élan.md", "Élan", String::new());
+        let id = entry.id;
+        let target = crate::world::creation::Target::for_links(&entry);
         let check = |text: &str| {
             outside::write(&board.path, text).unwrap();
             let boards = stamps(root.path()).unwrap();
-            check_removal(root.path(), "Places/Élan.md", id, &boards, None)
+            check_removal(root.path(), &target, &boards, None)
         };
         let by_id = format!(r#"{{"nodes":[{{"splatNoteId":"{id}"}}"#);
         for (kind, text) in [

@@ -644,7 +644,6 @@ fn card(
         row.child(kit::tooltip::focus_tip(
             words,
             format!("party-member-{}-words", data.id),
-            gpui::Anchor::TopLeft,
         ))
     })
     .into_any_element()

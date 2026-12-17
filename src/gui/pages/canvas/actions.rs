@@ -18,10 +18,9 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(super) struct State {
     query: Revised<String>,
-    place: Option<world::SuggestedPlace>,
+    pub(super) place: Option<world::SuggestedPlace>,
     keys: kit::KeyList,
-    paths: kit::KeptIndex,
-    matches: Rc<Vec<usize>>,
+    matches: Option<Rc<Matches>>,
     shown: bool,
 }
 
@@ -33,7 +32,6 @@ impl State {
     pub(super) fn resume(&mut self, words: String) {
         self.query.set(words);
         self.keys.reset();
-        self.place = None;
         self.refocus();
     }
 
@@ -44,41 +42,30 @@ impl State {
     /// A name has done its job once the card is placed. A filter may
     /// still be useful for the next card on the same board.
     pub(super) fn placed(&mut self) {
+        self.place = None;
         if !Query::parse(self.words()).filtered() {
             *self = Self::default();
         }
     }
 }
 
-/// Rank all eligible files before showing any rows. A match in prose is
-/// useful for reading but cannot select a card on the DM's behalf.
-fn find(index: &ContentIndex, query: &str, name: &str) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
-    let mut rows = if query.is_empty() {
-        index
-            .world_pages()
-            .iter()
-            .copied()
-            .filter(|&at| index.items[at].is_campaign_file())
-            .collect::<Vec<_>>()
-    } else {
-        index
-            .world_groups(&query)
-            .into_values()
-            .flatten()
-            .map(|(at, _)| at)
-            .filter(|&at| index.items[at].is_campaign_file())
-            .collect::<Vec<_>>()
-    };
-    index.sort_positions(&mut rows);
-    if !name.is_empty() {
-        rows.sort_by_cached_key(|&at| {
-            index.items[at]
-                .name_match(name)
-                .map_or(u8::MAX, |(tier, _)| tier)
-        });
+struct Matches {
+    index: std::sync::Arc<ContentIndex>,
+    query: Revision,
+    rows: crate::lookup::FileRows,
+}
+
+impl kit::RowIds for Matches {
+    fn id(&self, row: usize) -> Option<gpui::SharedString> {
+        self.rows.path(&self.index, row).map(Into::into)
     }
-    rows
+
+    fn row_of(&self, path: &str) -> Option<usize> {
+        let at = self
+            .index
+            .campaign_file(self.index.campaign.as_ref()?.id, path)?;
+        self.rows.position(&self.index, at)
+    }
 }
 
 pub(super) fn render(
@@ -97,28 +84,36 @@ pub(super) fn render(
     let focus = !state.shown;
     state.shown = true;
     let name = Query::parse(&state.query).text.to_lowercase();
-    let (paths, changed) = state.paths.made((index.generation(), query), || {
-        let rows = find(&index, &state.query, &name);
-        let paths = rows
-            .iter()
-            .map(|&at| Some(index.items[at].entry.path.clone().into()))
-            .collect();
-        state.matches = Rc::new(rows);
-        paths
-    });
+    let changed = state
+        .matches
+        .as_ref()
+        .is_none_or(|m| m.query != query || m.index.generation() != index.generation());
+    if changed {
+        state.matches = None;
+    }
+    let matches = state
+        .matches
+        .get_or_insert_with(|| {
+            Rc::new(Matches {
+                index: index.clone(),
+                query,
+                rows: index.world_files(&state.query),
+            })
+        })
+        .clone();
     let words = state.query.as_str().to_owned();
-    let matches = state.matches.clone();
     let pick = matches.clone();
+    let paths = matches.clone();
     let source = index.clone();
     let keys = kit::Keys::new(
-        matches.len(),
+        matches.rows.len(),
         5,
         |root: &mut SplatRoot| &mut root.pages.canvas.actions.keys,
         move |root, row, _, cx| {
             if query != root.pages.canvas.actions.query.revision() {
                 return;
             }
-            let entry = &source.items[pick[row]].entry;
+            let entry = &source.items[pick.rows.at(row)].entry;
             if let Some((campaign, now)) = super::super::world::world(root)
                 && now.campaign == source.campaign
                 && now.generation() == source.generation()
@@ -146,7 +141,7 @@ pub(super) fn render(
         },
     )
     .indexed(move |_| paths.clone());
-    let clear = !name.is_empty() && index.unique_first(&matches, &name);
+    let clear = matches.rows.unique(&index);
     if changed {
         // An arriving duplicate invalidates a default, but never overrides
         // a row the DM explicitly chose with the arrows.
@@ -174,7 +169,6 @@ pub(super) fn render(
         |root: &mut SplatRoot, words| {
             let search = &mut root.pages.canvas.actions;
             search.query.set(words.to_owned());
-            search.place = None;
             search.keys.reset();
         },
     )
@@ -199,7 +193,7 @@ pub(super) fn render(
             cx,
         ))
         .children(actions);
-    if matches.is_empty() {
+    if matches.rows.is_empty() {
         if words.trim().is_empty() {
             return content
                 .child(kit::secondary_text(if adding {
@@ -236,7 +230,7 @@ pub(super) fn render(
             let active = rows.active(root);
             range
                 .map(|row| {
-                    let item = &index.items[matches[row]];
+                    let item = &index.items[matches.rows.at(row)];
                     let entry = &item.entry;
                     let placed = matches!(
                         root.pages.canvas.mode,

@@ -193,6 +193,13 @@ impl Target {
             .collect();
         Self {
             locations,
+            ..Self::for_links(entry)
+        }
+    }
+
+    pub(crate) fn for_links(entry: &content::Entry) -> Self {
+        Self {
+            locations: HashSet::new(),
             id: entry.id,
             path: entry.path.clone(),
             targets: UseTarget::of_entry(entry),
@@ -440,8 +447,7 @@ impl<T: AsRef<[Target]>> Checked<T> {
                     offset: 0,
                 });
             }
-            placement =
-                crate::canvas::check_removal(root, &t.path, t.id, &boards, original.clone())?;
+            placement = crate::canvas::check_removal(root, t, &boards, original.clone())?;
         }
         Ok(Self {
             target,
@@ -981,6 +987,36 @@ mod tests {
                 "Undo leaves no broken card. Card removed first = {card_first}"
             );
         }
+    }
+
+    #[test]
+    fn canvas_text_links_survive_creation_undo() {
+        let mut trial = Trial::new(&WorldType::NPC);
+        let path = trial.campaign.path.join("Canvases/Ferry.canvas");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |text: &str| {
+            let bytes =
+                serde_json::json!({"nodes":[{"type":"text","id":"map","text":text}]}).to_string();
+            fs::write(&path, &bytes).unwrap();
+            bytes
+        };
+        for text in ["[[Rook]]", "[Captain](../NPCs/Rook.md)"] {
+            let before = write(text);
+            trial.start();
+            assert_eq!(trial.finish(), None, "text card protects {text}");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                before,
+                "keep text card bytes for {text}"
+            );
+        }
+        write("Example: `[[Rook]]`\n\n```\n[Captain](../NPCs/Rook.md)\n```");
+        trial.start();
+        assert_eq!(
+            trial.finish(),
+            Some(trial.made.id),
+            "examples are not links"
+        );
     }
 
     #[test]

@@ -32,6 +32,7 @@ pub mod filters;
 mod incremental;
 #[path = "lookup/letters.rs"]
 mod letters;
+pub use letters::FileRows;
 #[path = "lookup/short_names.rs"]
 mod short_names;
 
@@ -8148,6 +8149,43 @@ mod tests {
         assert!(crate::matching::DOCUMENTS_TOKENISED.get() - words <= 10);
         assert_eq!(next.mentions_of(place), [119_999]);
         assert_eq!(next.world.len(), 20_001);
+        let before = RANKED.get();
+        for _ in 0..20 {
+            let rows = index.world_files("");
+            assert_eq!(
+                rows.path(&index, 0).as_deref(),
+                Some("Place 0.md"),
+                "first blank key"
+            );
+            assert_eq!(
+                rows.position(&index, 119_999),
+                Some(19_999),
+                "last of 20,000 campaign files"
+            );
+        }
+        let common = index.world_files("p");
+        assert_eq!(common.len(), 19_999, "one row per common title");
+        assert_eq!(
+            common.path(&index, common.len() - 1).as_deref(),
+            Some("Place 19998.md"),
+            "last common key"
+        );
+        assert_eq!(
+            next.world_files("").at(20_000),
+            next.position(place).unwrap(),
+            "new last file"
+        );
+        assert_eq!(
+            RANKED.get(),
+            before,
+            "no full candidate walk for blank or first letter"
+        );
+        let exact = next.world_files("Zorava");
+        assert_eq!(
+            exact.at(0),
+            next.position(place).unwrap(),
+            "the exact title precedes prose"
+        );
         #[cfg(target_os = "linux")]
         {
             let mut buf = [0; 16384];

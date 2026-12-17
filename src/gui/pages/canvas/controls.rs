@@ -1,6 +1,8 @@
 //! Canvas controls stay outside the scroll plane. The same card picker
 //! reveals a hidden card and chooses the far end of a new arrow.
-use super::{Input, Mode, Purpose, State, actions, board, go_to, properties, selected, title};
+use super::{
+    Discarded, Input, Mode, Proposal, Purpose, State, actions, board, properties, selected, title,
+};
 use crate::design::memo::Revision;
 use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::theme::{Density, S, XS};
@@ -133,18 +135,20 @@ fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
         Mode::Form { purpose, .. } => Some(purpose.field()),
         _ => None,
     };
-    // Arrows sort last. At most one entry is the label currently on screen.
+    // Arrows and orphaned names sort last. At most one entry is the label currently on screen.
     let last = state
         .pending
         .keys()
         .rev()
         .find(|key| Some(*key) != editing)?;
-    if !matches!(last, Input::Arrow { .. }) {
-        return None;
-    }
+    let resume = match last {
+        Input::Arrow { .. } => "Resume arrow",
+        Input::RemovedName(..) => "Resume draft",
+        _ => return None,
+    };
     let mut menu = kit::MenuButton::new(
         "canvas-arrows",
-        kit::Button::quiet("canvas-resume", "Resume arrow")
+        kit::Button::quiet("canvas-resume", resume)
             .compact()
             .icon_after(icons::DOWN),
     );
@@ -153,37 +157,27 @@ fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
             if Some(key) == editing {
                 continue;
             }
-            let Input::Arrow {
-                board, from, to, ..
-            } = key
-            else {
-                continue;
+            let detail = match key {
+                Input::Arrow {
+                    board, from, to, ..
+                } => format!(
+                    "{} → {} · {board}",
+                    endpoint(root, board, from),
+                    endpoint(root, board, to)
+                ),
+                Input::RemovedName(name, _) => format!("Name for removed canvas · {name}"),
+                _ => continue,
             };
             let field = key.clone();
-            let detail = format!(
-                "{} → {} · {board}",
-                endpoint(root, board, from),
-                endpoint(root, board, to)
-            );
-            let board = board.clone();
-            let label = if words.is_empty() {
-                "Clear label".to_owned()
-            } else {
-                words.clone()
+            let label = match words.words() {
+                "" => "Clear label".to_owned(),
+                words => words.to_owned(),
             };
             menu = menu.item(
                 kit::MenuItem::keyed(format!("draft-{field:?}"), label)
                     .detail(detail)
                     .on_click(kit::clicked(cx, move |root| {
-                        if root.pages.canvas.names.binary_search(&board).is_ok() {
-                            switch(root, board.clone());
-                        } else {
-                            root.pages.canvas.reset();
-                        }
-                        root.pages.canvas.mode = Mode::Form {
-                            purpose: Purpose::Field(field.clone()),
-                            focus: true,
-                        };
+                        root.pages.canvas.resume(field.clone());
                     })),
             );
         }
@@ -200,7 +194,7 @@ fn submit(root: &mut SplatRoot) {
         } => Some(note.clone()),
         _ => None,
     };
-    match state.submit() {
+    match state.submit(None) {
         Ok(()) => {
             if let Some(note) = note {
                 super::from_world(root, &note);
@@ -228,6 +222,11 @@ fn form(
             };
             (title, "Canvas name", "Create canvas")
         }
+        Input::RemovedName(name, _) => (
+            format!("Name for removed canvas · {name}"),
+            "Canvas name",
+            "Rename",
+        ),
         Input::Rename(name) => (format!("Rename {name}"), "Canvas name", "Rename"),
         Input::Arrow {
             board,
@@ -250,11 +249,22 @@ fn form(
     };
     let missing = field.missing(state);
     let words = field.words(state);
+    let base = field.saved(state);
+    let conflict = field.conflict(state);
+    let can_submit = conflict.is_none() && !missing;
+    let placeholder = if words.is_empty()
+        && (conflict.is_some() || missing)
+        && matches!(field, Input::Arrow { edge: Some(_), .. })
+    {
+        "Clear label"
+    } else {
+        label
+    };
     let enter = cx.weak_entity();
     let leave = cx.weak_entity();
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
-        .placeholder(label)
+        .placeholder(placeholder)
         .focus(focus)
         .focus_selected(focus && (missing || !state.pending.contains_key(&field)))
         .on_change(kit::on_edit(
@@ -263,19 +273,38 @@ fn form(
                 let state = &mut root.pages.canvas;
                 if let Mode::Form { purpose, .. } = &state.mode {
                     let field = purpose.field();
+                    state.active.discarded.owner_changed(field);
+                    let pending = Rc::make_mut(&mut state.pending);
                     if words.is_empty()
-                        && (missing
-                            || matches!(field, Input::Name | Input::Arrow { edge: None, .. }))
+                        && matches!(field, Input::Name | Input::Arrow { edge: None, .. })
+                        && !missing
                     {
-                        Rc::make_mut(&mut state.pending).remove(field);
+                        pending.remove(field);
                     } else {
-                        Rc::make_mut(&mut state.pending).insert(field.clone(), words.to_owned());
+                        let draft = pending.entry(field.clone()).or_insert_with(|| {
+                            if matches!(field, Input::Arrow { edge: Some(_), .. }) {
+                                Proposal::Label {
+                                    words: String::new(),
+                                    base: base.clone(),
+                                }
+                            } else {
+                                Proposal::Words(String::new())
+                            }
+                        });
+                        match draft {
+                            Proposal::Label { words: text, .. } | Proposal::Words(text) => {
+                                words.clone_into(text)
+                            }
+                        }
                     }
                     state.error = None;
                 }
             },
         ))
         .on_enter(move |_, cx| {
+            if !can_submit {
+                return;
+            }
             let _ = enter.update(cx, |root, cx| {
                 submit(root);
                 cx.notify();
@@ -291,21 +320,64 @@ fn form(
         .compact()
         .hint("Keep the draft for next time")
         .on_click(kit::clicked(cx, super::cancel));
-    let ok = kit::Button::primary("canvas-submit", commit)
-        .blocked(missing.then_some("The arrow or one of its cards is missing."))
-        .compact()
-        .on_click(kit::clicked(cx, submit));
-    kit::v_flex()
+    let form = kit::v_flex()
         .gap(XS)
         .flex_none()
-        .child(kit::secondary_text(heading).truncate())
-        .child(input)
-        .children(
-            missing.then(|| {
-                kit::secondary_text("Copy the label to reuse it. Clear it to discard it.")
-            }),
-        )
-        .child(kit::button::inline_form_actions(back, ok))
+        .child(kit::secondary_text(heading.clone()).truncate())
+        .child(input);
+    let discard = move |root: &mut SplatRoot| {
+        let state = &mut root.pages.canvas;
+        if let Some(proposal) = Rc::make_mut(&mut state.pending).remove(&field) {
+            state.active.discarded.record(Discarded {
+                field: field.clone(),
+                proposal,
+                name: heading.clone(),
+            });
+        }
+        super::cancel(root);
+    };
+    if let Some(saved) = conflict {
+        let current = if saved.is_empty() { "No label" } else { &saved };
+        let message = kit::Message::new(kit::Tone::Warning, format!("On disk · {current}"))
+            .small()
+            .draft_choices(
+                ("canvas-keep", "Use mine"),
+                ("canvas-disk", "Use disk"),
+                kit::outcome::DraftRisk::Undo,
+                cx.listener(move |root, choice, _, cx| {
+                    match choice {
+                        crate::design::DraftChoice::Discard => discard(root),
+                        crate::design::DraftChoice::Keep => {
+                            let state = &mut root.pages.canvas;
+                            state.error = state.submit(Some(&saved)).err();
+                        }
+                    }
+                    cx.notify();
+                }),
+            );
+        return form.child(message).child(back).into_any_element();
+    }
+    if missing {
+        return form
+            .child(
+                kit::Message::new(
+                    kit::Tone::Warning,
+                    "Missing from the canvas. Copy or discard this draft.",
+                )
+                .small()
+                .action(back)
+                .action(
+                    kit::Button::destructive("canvas-discard", "Discard draft")
+                        .compact()
+                        .on_click(kit::clicked(cx, discard)),
+                ),
+            )
+            .into_any_element();
+    }
+    let ok = kit::Button::primary("canvas-submit", commit)
+        .compact()
+        .on_click(kit::clicked(cx, submit));
+    form.child(kit::button::inline_form_actions(back, ok))
         .into_any_element()
 }
 
@@ -566,7 +638,9 @@ fn card_controls(
                             .small()
                             .cut()
                             .hint("Show the selected card")
-                            .on_click(kit::clicked(cx, move |root| go_to(root, &key))),
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.pages.canvas.active.viewport.return_to(&key)
+                            })),
                     ),
                 );
             }
@@ -762,15 +836,20 @@ pub(super) fn render(
 
 /// The label is a temporary layer on the board. The board and its normal
 /// toolbar stay put through both steps of drawing an arrow.
-pub(super) fn arrow_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(super) fn arrow_form(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<(AnyElement, String, String)> {
     let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode else {
         return None;
     };
-    let field @ Input::Arrow { .. } = purpose.field().clone() else {
+    let Input::Arrow { from, to, .. } = purpose.field() else {
         return None;
     };
+    let (from, to) = (from.clone(), to.clone());
+    let field = purpose.field().clone();
     let focus = std::mem::take(focus);
-    Some(form(root, field, focus, cx))
+    Some((form(root, field, focus, cx), from, to))
 }
 
 fn undo(
@@ -783,8 +862,14 @@ fn undo(
             return Ok(());
         };
         tab.board.undo(ticket)?;
-        if let Some(tab) = state.active.removed.pop() {
+        if let Some(mut tab) = state.active.removed.pop() {
             let name = tab.board.name().to_owned();
+            if let Some(token) = tab.removed_name.take() {
+                let pending = Rc::make_mut(&mut state.pending);
+                if let Some(proposal) = pending.remove(&Input::RemovedName(name.clone(), token)) {
+                    pending.insert(Input::Rename(name.clone()), proposal);
+                }
+            }
             state.active.open.insert(name.clone(), tab);
             state.switch(Some(name));
         }
@@ -800,6 +885,7 @@ fn undo(
         .as_deref()
         .and_then(|id| super::viewport::neighbour(&tab.board, id, None));
     if tab.board.undo(ticket)? {
+        state.park_name(&before);
         state.reload();
     } else if before != tab.board.name() {
         state.renamed(before);
@@ -830,6 +916,32 @@ pub(super) fn footer(
         );
     }
     let frame = PaneFrame::new();
+    let mut drafts = Messages::new();
+    for shown in state.active.discarded.unscoped(&frame) {
+        drafts.kept(shown.outcome(&frame, |draft| {
+            use crate::design::outcome::{Done, Verb};
+            Done::named(Verb::Discard, &draft.name).undo(()).into()
+        }));
+    }
+    lines.extend(kit::messages::lines(
+        "canvas-discarded",
+        scope,
+        drafts.into_plain(),
+        kit::messages::handler(cx, |root, press, _, cx| {
+            let state = &mut root.pages.canvas;
+            if let Some(ticket) = press.ticket
+                && let Ok((draft, ())) = state.active.discarded.undo_by(ticket, |draft| {
+                    (!state.pending.contains_key(&draft.field))
+                        .then_some(())
+                        .ok_or(())
+                })
+            {
+                Rc::make_mut(&mut state.pending).insert(draft.field.clone(), draft.proposal);
+                state.resume(draft.field);
+                cx.notify();
+            }
+        }),
+    ));
     for (removed, tab) in [(true, state.active.removed.last()), (false, state.tab())] {
         let Some(tab) = tab else { continue };
         if let Some(why) = tab.board.warning() {

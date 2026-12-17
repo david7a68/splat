@@ -138,6 +138,30 @@ impl Layout {
         (Rect::new(at - view.origin, size), destination == Some(at))
     }
 
+    /// Prefer the target, then the source, without moving the plane. Leave
+    /// a card's height for the longer recovery choices at the bottom edge.
+    pub fn label(&self, view: Rect, board: &Board, from: &str, to: &str) -> Rect {
+        let (mut rect, _) = self.picker(view, None);
+        let room = view.inset(S);
+        if let Some(card) = [to, from]
+            .into_iter()
+            .filter_map(|id| board.card(id))
+            .map(|card| self.rect(card))
+            .find(|rect| rect.intersects(&room))
+        {
+            let last = room.bottom_right() - rect.size.into();
+            let left = card.left() - S - rect.size.width;
+            let right = card.right() + S;
+            let x = if right <= last.x || left < room.left() {
+                right
+            } else {
+                left
+            };
+            rect.origin = point(x, card.top()).clamp(&room.origin, &last) - view.origin;
+        }
+        rect
+    }
+
     /// Keep the file's stacking order, with the selected card on top. A card
     /// picked by name must be drawn for the reveal even if it is out of view.
     pub fn visible(

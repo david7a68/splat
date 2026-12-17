@@ -155,7 +155,7 @@ impl Follow {
     /// Tests only: move this follower's clock to the wake it asked for, and say whether it had
     /// asked for one (`Shell::outside_change`): no other part's timer and no sleep.
     #[cfg(test)]
-    pub(super) fn go_to_its_wake(&mut self) -> bool {
+    pub(crate) fn go_to_its_wake(&mut self) -> bool {
         let Some(wake) = self.wake else {
             return false;
         };

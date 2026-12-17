@@ -311,7 +311,7 @@ Read the part's doc comment and its callers. See
 | Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision, exclusions and optional action preview |
 | Choose a World type or parent | [`world_type`](../src/gui/kit/world_type.rs) lists the built-in types, searches campaign types and checks locations | Field or creation action, current choice and destination |
 | Offer another way to create from the same search | [`Picker::create_alternate` or `Hosted::create_alternate`](../src/gui/kit/picker.rs) adds a choice after Create | Label and action for the typed words |
-| Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
+| Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping. Use `tooltip::focus_tip` for a scrolling keyboard selection | When to show the hint |
 | Follow a short form with a reader | [`Pane::fit()`](../src/gui/kit/panes.rs) lets the form shrink to its content and scrolls a long form | Supply the form and the reader below it |
 | Keep a warning with its object | [`PlainLine::key_by_choice`](../src/design/outcome/plain.rs) gives its controls a stable focus key | Use the object and the scope of its action |
 | Show a result with Dismiss | [`Message::dismiss`](../src/gui/kit/outcome.rs) keeps Dismiss beside a simple result | Supply the words and the close icon |
@@ -479,7 +479,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Card preview | `markdown::card(words, width, height, hits, window)` | Use the reader’s source positions for a clickable excerpt. Keep only complete lines, with an ellipsis when more follows. See Crossing in the gallery. |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document, including links in table cells. Use `markdown::image_preview` for a standalone thumbnail. For a read-only passage, keep `markdown::Excerpt::new(document, bytes, scroll)` with the visit and version of the text. Pass it to `.excerpt(Some(&excerpt))` to reveal the passage and mark it briefly. The note editor uses `on_missing_link` to open the picker at the source byte. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
-| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons. Use `tooltip::beside(bounds, words, cx)` to leave the next rows clear and `tooltip::anchored(id, words)` to keep the hint clear of its control. Use `anchored_named(id, words, name)` to check its bounds in tests. The caller decides when to show it. |
+| Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons. Use `tooltip::beside(bounds, words, cx)` to leave the next rows clear and `tooltip::anchored(id, words)` to keep the hint clear of its control. Use `anchored_named(id, words, name)` to check its bounds in tests. A keyboard row uses `focus_tip(words, name)`, or `on_focus` for a separate Tab stop. Its hint follows the visible part of the row and disappears when the whole row scrolls away. The caller decides when to show it. |
 | Target | `kit::named_target(element, role, label)`, `kit::target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers. |
 
 ### Menus, drop-downs and choices
@@ -3174,7 +3174,7 @@ Keep the results scrolling inside the card. Put active filters in its
 Filter menu so they leave room for matches. Preselect only a unique best
 name or alias. For tied names or a match in prose alone, let the DM choose
 a row before Enter can place a card. Keep an interrupted search with its
-board until the DM resumes it, places a card or cancels. Keep filters
+board, including the chosen Place, until the DM resumes it, places a card or cancels. Keep filters
 after placing a card so **Add note** can find the next match. Cancel
 clears the search and its filters.
 
@@ -3218,7 +3218,12 @@ On a title, arrows move the card and Ctrl+Alt+arrows go to a neighbour.
 Holding an arrow previews the move. Release it to save the whole move
 as one action, or press Escape to cancel.
 Press A to choose an arrow target by name. Keep the board still while
-choosing a target and typing the label. Float the label form above the board.
+choosing a target and typing the label. Float the form next to the target,
+or near the source if the target is off screen. Keep the form inside the board.
+Check the visible board on return and while it stays open. If a parked label
+differs from a new version on disk, show both and ask which to use.
+Offer **Discard draft** with Undo for a missing arrow or removed canvas name.
+A proposed name returns with its board on Undo. A new board starts fresh.
 
 Right-click a card or press Shift+F10 or Menu on its title. **Copy note**
 copies the full Markdown behind the preview, including unsaved edits.
@@ -3241,7 +3246,9 @@ card to read its outgoing labels. Edit a label at its arrow. Name both
 ends and the board for a parked label, even if one end is missing.
 Keep the text available for copying. Selecting a card here,
 choosing it in **Cards** or following an arrow label returns to the title
-at reading size. Back and Forward retrace these jumps. A click to select a card
+at reading size. Back and Forward retrace these jumps, including the initial
+view with no selected card. Follow a renamed board and skip removed cards.
+A click to select a card
 leaves history alone. **Open in World** opens that exact file in the World
 reader. Back returns to the card.
 

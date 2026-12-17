@@ -2197,7 +2197,11 @@ pub fn unmake(
     texts: &texts::Texts,
 ) -> Result<Option<String>, UnmakeError> {
     let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
-    crate::canvas::check_removal(&campaign.path, &made.relative, made.id, &boards, None)
+    let entry = splat::content::Entry::parse(&made.relative, made.text())
+        .unwrap_or_else(|_| note_entry(&made.relative, &made.name, String::new()));
+    let mut target = creation::Target::for_links(&entry);
+    target.id = made.id;
+    crate::canvas::check_removal(&campaign.path, &target, &boards, None)
         .map_err(UnmakeError::Retry)?;
     unmake_checked(campaign, made, texts, None)
 }

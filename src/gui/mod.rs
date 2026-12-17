@@ -542,12 +542,16 @@ impl SplatRoot {
                 .and_then(|drafts| drafts.campaign())
         });
         app.campaigns.set_selection_draft(selection_draft);
+        let activated = ctx
+            .get(splat_content_ui::requests::WINDOW_ACTIVATED)
+            .is_some();
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
         app.sync_party(ctx);
         app.sessions.on_page = app.page == Page::Sessions;
         app.sessions.modal = modal;
         // The pages' own polls (their GPUI state follows the app's).
+        pages::canvas::poll(self, activated);
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
