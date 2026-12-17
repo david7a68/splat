@@ -139,6 +139,7 @@ crate::create_reasons! {
     enum FormReason {
         Number => "Enter the session number as a whole number.",
         Date => "Enter a valid date as YYYY-MM-DD.",
+        Unreadable => "Try again or choose another template.",
         TemplateGone => "The chosen template is gone from the folder. Choose another.",
     }
 }
@@ -503,13 +504,12 @@ impl Form {
         if splat_content_ui::note_template::Date::parse(&self.date).is_none() {
             return Err(FormReason::Date);
         }
-        if self.editing.is_none()
-            && !templates.is_empty()
-            && !templates
+        if self.editing.is_none() && !templates.is_empty() {
+            let template = templates
                 .iter()
-                .any(|template| template.name == self.template)
-        {
-            return Err(FormReason::TemplateGone);
+                .find(|template| template.name == self.template)
+                .ok_or(FormReason::TemplateGone)?;
+            template.body.as_ref().map_err(|_| FormReason::Unreadable)?;
         }
         Ok(CheckedForm { form: self, number })
     }
@@ -1203,9 +1203,7 @@ pub struct Sessions {
     /// The last link update: its result and Undo, or why it changed no link, with all of its
     /// state (`kept::LinkUpdate`).
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    /// The plan's results (a scene act, the deleted run), by kind, each with
-    /// its data: the one owner of that data (`kept::PlanMark`).
-    plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
+    deleted_run: design::Results<kept::Page, kept::DeletedRun>,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
@@ -1217,7 +1215,7 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: std::collections::HashMap<Uuid, (usize, String)>,
     show_fight_log: bool,
-    /// One link or summary change per note. Drawing a plan reads only that session's result.
+    /// One plan or summary change per note. Drawing a plan reads only that session's result.
     note_changes: std::collections::HashMap<
         kept::OfSession,
         design::Results<kept::OfSession, kept::NoteChange>,
@@ -1888,6 +1886,7 @@ pub(super) fn compact_plan_for_reading(
         &super::headings(body),
         &plan::targets(fights, groups),
         scenes,
+        0,
         beside,
     ) {
         text.replace_range(range, summary.as_deref().unwrap_or_default());
@@ -1901,6 +1900,7 @@ fn compact_plan(
     headings: &super::Headings<'_>,
     targets: &plan::Targets,
     scenes: &[&str],
+    events: usize,
     beside: bool,
 ) -> Option<(std::ops::Range<usize>, Option<String>)> {
     let found = headings.section(super::PLAN)?;
@@ -1960,6 +1960,7 @@ fn compact_plan(
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
         (scenes.len(), "scene", "scenes"),
+        (events, "event", "events"),
     ]
     .into_iter()
     .filter(|(count, _, _)| *count > 0)
@@ -2647,7 +2648,6 @@ impl Sessions {
                                     true
                                 });
                             }
-                            self.scene_marks_moved(&from, &to);
                             self.carries.moved(&from, &to);
                         }
                     }
@@ -2773,7 +2773,7 @@ impl Sessions {
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
-        self.plan_marks = design::Results::new();
+        self.deleted_run = design::Results::new();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
@@ -3161,12 +3161,10 @@ impl Sessions {
         if self.notes_open && session != self.current() {
             self.notes_open = false;
         }
-        // The plan's scene results are the session's: another session ends them.
+        // Only the view changes. The note keeps its last act and Undo.
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = plan::Scenes::default();
-            self.end_plan_mark(kept::PlanKind::SceneAdded);
-            self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
@@ -5474,7 +5472,10 @@ impl Sessions {
             .templates
             .iter()
             .find(|template| template.name == form.template)
-            .map_or("", |template| template.body.as_str());
+            .map(|template| template.body.as_ref().map(|text| text.source.as_str()))
+            .transpose()
+            .map_err(Clone::clone)?
+            .unwrap_or_default();
         let note = create_note(
             folder,
             &NewNote {
@@ -5519,7 +5520,7 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
-                self.keep_link_edit(kept::LinkEdit::Notes, name, undo);
+                self.keep_note_edit(kept::NoteEdit::Notes, name, undo);
                 self.gv_show_in_note(end);
                 true
             }
@@ -5574,6 +5575,30 @@ impl Sessions {
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
+    /// The shortcut and the rail button always name the same destination.
+    pub fn notes_hint(&mut self) -> String {
+        if self.form.is_some() {
+            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
+        }
+        let Some(id) = self.current() else {
+            return if self.resume_offer().is_some() {
+                "Resume or dismiss the interrupted session before taking notes."
+            } else {
+                "Choose a session to play before taking notes."
+            }
+            .into();
+        };
+        let back = if self.selected.is_some() && self.selected != Some(id) {
+            " Alt+Left goes back."
+        } else {
+            ""
+        };
+        let name = self
+            .gv_note_of(id)
+            .map_or_else(|| "the current session".to_owned(), Note::label);
+        format!("Go to What happened in {name} (Ctrl+J).{back}")
+    }
+
     /// Open or close the note beside the current page. A pending Resume
     /// offer alone never sends the keyboard into the open prep draft.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
@@ -5581,6 +5606,10 @@ impl Sessions {
         self.gv_cancel_note_jump();
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
+            let hint = self.notes_hint();
+            if let Some(form) = &mut self.form {
+                form.error.get_or_insert(hint);
+            }
             return;
         }
         let open = on_this_page || !self.notes_open;
@@ -5589,6 +5618,10 @@ impl Sessions {
         }
         if open {
             let Some(current) = self.current() else {
+                if on_this_page {
+                    let hint = self.notes_hint();
+                    self.say(Tone::Info, hint, self.selected);
+                }
                 return;
             };
             if self.selected != Some(current) {
@@ -5703,8 +5736,8 @@ impl Sessions {
         match crate::sessions::with_shown(result, not_shown) {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
                 self.scenes.reveal_added = Some(draft.revision());
-                self.keep_link_edit(
-                    kept::LinkEdit::Plan,
+                self.keep_note_edit(
+                    kept::NoteEdit::Plan,
                     crate::sessions::plain_links(link),
                     undo,
                 );
@@ -6717,6 +6750,7 @@ impl Sessions {
         if open {
             self.draft = None;
         }
+        self.note_changes.remove(&self.of_session(Some(id)));
         let scene = self.scene_drafts.delete(id, error.is_none());
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {
@@ -6865,7 +6899,11 @@ impl Sessions {
         let Some(folder) = &self.folder else {
             return false;
         };
-        let body = "# Session {{number}}: {{title}}\n\n";
+        let body = if super::world_template(&super::file_safe(name)) {
+            "# {{title}}\n\n"
+        } else {
+            "# Session {{number}}: {{title}}\n\n"
+        };
         match create_template(folder, name, body) {
             Ok(template) => {
                 self.template_error = None;
@@ -6886,7 +6924,10 @@ impl Sessions {
             return;
         };
         let name = self.templates[index].name.clone();
-        match create_template(folder, &name, &self.templates[index].body) {
+        let Ok(text) = &self.templates[index].body else {
+            return;
+        };
+        match create_template(folder, &name, &text.source) {
             Ok(created) => {
                 self.refresh();
                 self.select_template(&created.name);

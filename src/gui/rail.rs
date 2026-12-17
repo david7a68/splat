@@ -491,7 +491,7 @@ fn lower_group(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let app = &root.app;
+    let app = &mut root.app;
     let trackers = app.lookup.on_trackers();
     let due = app.trackers.due();
     let waiting = app.notes_gave_way && app.page != Page::Sessions;
@@ -558,13 +558,13 @@ fn lower_group(
             )
             .waiting(waiting)
             .hint(if app.campaigns.active_id().is_none() {
-                "Open or add a campaign to take notes (Ctrl+J)"
+                "Open or add a campaign to take notes (Ctrl+J)".to_owned()
             } else if app.page == Page::Sessions {
-                "Go to What happened (Ctrl+J)"
+                app.sessions.notes_hint()
             } else if waiting {
-                "Return to Notes (Ctrl+J)"
+                "Return to Notes (Ctrl+J)".to_owned()
             } else {
-                "Open or close this session’s notes beside the page (Ctrl+J)"
+                "Open or close this session’s notes beside the page (Ctrl+J)".to_owned()
             })
             .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
         )

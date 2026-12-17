@@ -3086,8 +3086,7 @@ the reminder still matches and keeps its block ID on the Log entry.
 Under **Open threads**, a story without a task offers to add a link to the session in play.
 
 When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
-the cursor. The DM gives the story a title. The task's words move to the story and a link
-takes their place. The task keeps its checkbox and any block ID that links to the task.
+the cursor. The DM gives the story a title. The story starts with the task’s words. Append a link to the story after those words. Keep the original links, checkbox and any block ID.
 
 ### Connections
 
@@ -5498,7 +5497,10 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
 Let the session draft fill all the space left by the open columns. Keep the gap
 between page columns at `L`. Use only the Lookup splitter between Lookup and the
 draft. Closing Lookup gives that space back to the draft. Keep the draft controls
-within the frame’s width and align the text to the left.
+within the frame’s width and align the text to the left. When two minimum-width
+columns no longer fit, close **All sessions** after a choice or when opening **Plan**.
+Keep its place for Ctrl+\\. Leave a comparison open when the DM asks for one.
+Keep the date field with its actions when the toolbar wraps.
 Keep stored line breaks. Events and recordings follow the column width. Book prose keeps
 `READER_MEASURE`.
 
@@ -5517,7 +5519,9 @@ A saved note is the calm, usual state. `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. The
 `Sections` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
 count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
-its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session). Both are read once
+its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session).
+A jump from either place selects the section for Pin, New section and first Play.
+It leaves the live section alone. Both are read once
 per revision of the words, never on a frame that changes nothing. Keep the button one icon wide.
 
 Last time links the previous session and shows its recap on one line, with the full recap on hover.
@@ -5604,9 +5608,14 @@ Personal notes help. Editors retain it. Keep all four edges of the note frame in
 In an editor that fills its pane, put results for images, links, NPC drafts and spelling
 inside the frame at the foot of the editor. Limit the results to 40% of the frame’s
 height and let longer results scroll separately. Keep the frame and the tools below it in place.
-Notes opens at What happened. With no current session, show **Notes** and **Open Session**
+Notes opens at What happened. On Session, the Ctrl+J hint names the destination
+and gives Alt+Left for the return trip when it changes drafts. Explain when a form or
+an interrupted session stops the jump. With no current session, show **Notes** and **Open Session**
 without a date or save state. In **New session**, put **Title (optional)** first, then
 **Number** and **Date (YYYY-MM-DD)** side by side when they fit. Put **Template** below them.
+Preview the first headings and where typing starts. If a template cannot be read, show
+its file name and **Try again**. Keep the other choices available. An unreadable
+replacement continues to take the place of its built-in.
 Align the fields, file path and actions with the heading in a single column. Above the
 buttons, show the file path or the reason the action must wait. Put quiet **Cancel** before
 **Create session**. Enter in a field submits the form. Escape keeps unfinished fields for
@@ -5624,6 +5633,8 @@ show the new file's path or `Type a name first.` Keep `Cancel` before `Create te
 Once a name is present, use `Discard draft…` and ask before losing it. Escape in the field
 keeps the name for the next **New template**. Enter or Ctrl+S in the form creates the
 template and puts the caret in it.
+For a World type such as NPC, start with `# {{title}}` and describe the title, date
+and time fields that World fills. Session templates also take the number and campaign.
 Built-ins leave one blank line below each heading.
 A campaign template shows the same save state as a session note, **Source** and a quiet
 **Delete** or **Go back to built-in** for a changed built-in. Its note editor fills the column above the footer and
@@ -6022,19 +6033,19 @@ note's order among the fights still to come, also a line that the DM typed befor
 plain list line gets no row. Keep a full 24 px target for a scene checkbox inside the scroll mask.
 Name it `Not done: <words>` or `Done: <words>`. Click or Space changes the task mark.
 Its words are drawn at a plan row title's size, `Type::Body`, at every window size, with
-the Reader's links and emphasis (`markdown_view::show_row_words`), one `XL` line each. A one-line scene's words
+the Reader's links and emphasis (`row_words`), one `XL` line each. A one-line scene's words
 start as far down as a one-line fight title's glyphs, which sit centred in their link's `XL` target, so the
 scene's first line is a fight title's line and its second line sits at a fight row's pitch, measured on the
 painted words; a link opens its entry in Lookup. A done scene's words and links are `muted`, and a
-link keeps its underline. No row changes height for a state. When the words link exactly one World entry, the
-second line gives its kind, status and place
+link keeps its underline. No row changes height for a state. When the words link World entries, the
+second line gives each entry’s kind, status and place
 (`NPC · alive · Ashfall Keep`) in `Type::Small` `muted`; when its words link a name that no entry has any
 more (a name that two entries share is not gone), it says `Not found` in `Type::Small` and the warning tone, as
 Lookup and World say it, where the row has room, so no row changes height with its state: on the second line
 when the entry had one when it was last found; else after the warning mark at the end of the words' own line,
 the words giving up whole words first, with the whole words on hover. The action place is empty until the scene is done; then,
-when its words link exactly one World entry of the campaign, show a quiet
-`Add to Log` before the row menu at every width. Let the words wrap.
+when its words link World entries of the campaign, show a quiet
+`Add to Log` before the row menu at every width. Offer a choice of entries when several take a Log. Let the words wrap.
 It opens Lookup on that entry with
 the Log field open, filled with the scene's words outside its link and selected, so typing replaces them and
 Enter keeps them; a field that already holds typed words keeps them, and the session they came with. The Log
@@ -6043,14 +6054,16 @@ day). The field shows the stamp its Enter writes (one function), and a rename of
 field is open renames both. Once that entry's Log
 holds a line that links this session's note, the entry's facts end with `Logged this session` on every row of
 that entry: a Log line does not say which scene it came from, so it is a fact of the entry, and `Add to Log`
-stays where it was for another line. The menu holds, for a scene that links
-exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
-fight with <name>`), blocked as the editor's is. After any moves, **Edit scene** selects the words in
+stays where it was for another line. The folded **World changes** list shows each
+Log line for the session once, including those for entries outside the plan. Link its owner.
+While no run is open, the menu offers `Start fight` first for each linked NPC or creature,
+blocked as the editor's is. After any moves, **Edit scene** selects the words in
 the draft without the checkbox. **Remove from plan** comes last. Its footer result
-offers `Undo remove <words>`. Plan counts all rows, including completed scenes.
+offers `Undo remove <words>`. Changing sessions keeps this Undo with its note. Plan counts all rows, including completed scenes.
 The plan preview hides
-scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 scenes, in the plan`).
-Scenes fold first, so that the next fight's row and its primary action stay in view. Each row counts as it is
+scenes along with link-only plan lines and counts them with the session’s Timeline events (`1 fight, 2 scenes and 1 event, in the plan`).
+In a mixed plan, scenes fold first to keep the next fight and its primary action in view.
+A plan with only scenes scrolls to the first unfinished scene on opening and never folds them. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. Opening details or a Log leaves the scenes in place.
 A result or the Scene field never changes the fold. Keep the heading at one height.
 When scenes fold, show an `N scenes` fold heading above the Add strip.
@@ -6384,7 +6397,7 @@ recording alerts at its top, and a choice that gains keyboard focus comes whole 
 
 ### Notes panel
 
-Ctrl+J opens the current session's note. On Session it focuses the page editor. Elsewhere it
+Ctrl+J opens the current session’s note. On Session, the Notes hint names that session and gives Alt+Left for a return to a different draft. Escape keeps an open form before a jump. Elsewhere it
 toggles the Notes panel, with the same title, date and save words. The panel shows the note
 from `## What happened` onwards. The editor fills the space between the panel’s gutters at every
 splitter position. **Source** and Ctrl+E switch all blocks in that window.

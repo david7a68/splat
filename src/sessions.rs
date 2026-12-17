@@ -827,14 +827,65 @@ pub struct Template {
     pub name: String,
     /// None for a built-in template, which is read-only until customized.
     pub path: Option<PathBuf>,
-    pub body: String,
+    pub body: Result<TemplateText, String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TemplateText {
+    pub source: String,
+    pub preview: String,
+}
+
+impl TemplateText {
+    /// Read headings once, when the folder changes. The form and the new
+    /// note use the same rule for choosing an empty section.
+    fn new(source: String) -> Self {
+        let body = body_of(&source);
+        let found = headings(body);
+        let start = found
+            .iter()
+            .next()
+            .filter(|h| h.level == 1 && h.words.contains("{{title}}"))
+            .map_or(0, |h| h.lines.end);
+        let prompt = first_prompt(&found, start);
+        let mut sections = found.iter().filter(|h| h.lines.start >= start);
+        let mut names = sections
+            .by_ref()
+            .take(3)
+            .map(|h| h.words.as_str())
+            .collect::<Vec<_>>();
+        if sections.next().is_some() {
+            names.push("…");
+        }
+        let mut preview = if names.len() == 1 && prompt.is_some() {
+            String::new()
+        } else {
+            names.join(" · ")
+        };
+        if !preview.is_empty() {
+            preview.push('\n');
+        }
+        if let Some(heading) = prompt.and_then(|range| found.starting_at(range.start)) {
+            preview.push_str(&format!(
+                "Start under “{}”",
+                found.as_slice()[heading].words
+            ));
+        } else if body[start..].trim().is_empty() {
+            preview.push_str("Start at the end of the note");
+        } else {
+            preview.push_str("Start at the first line of text");
+        }
+        Self { source, preview }
+    }
 }
 
 /// A copy of a template copies its words: counted in tests (layout PR 9b-C), so a frame that
 /// copies one shows in `pane::text_work`.
 impl Clone for Template {
     fn clone(&self) -> Self {
-        crate::design::text_draft::count_copied(self.body.len());
+        crate::design::text_draft::count_copied(
+            self.body.as_ref().map_or(0, |text| text.source.len()),
+        );
         Self {
             name: self.name.clone(),
             path: self.path.clone(),
@@ -861,6 +912,13 @@ pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     ),
 ];
 
+/// World uses the file named after each built-in type.
+pub fn world_template(name: &str) -> bool {
+    crate::world::BUILTINS
+        .iter()
+        .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
+}
+
 /// The campaign's own templates, by name, then the built-in ones it has not replaced.
 /// The store is `note_template`'s, which World's new notes read too.
 pub fn list_templates(folder: &Path) -> Vec<Template> {
@@ -869,7 +927,7 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
         .map(|stored| Template {
             name: stored.name,
             path: Some(stored.path),
-            body: stored.body,
+            body: stored.body.map(TemplateText::new),
         })
         .collect();
     own.sort_by_key(|template| template.name.to_lowercase());
@@ -878,7 +936,7 @@ pub fn list_templates(folder: &Path) -> Vec<Template> {
             own.push(Template {
                 name: name.to_owned(),
                 path: None,
-                body: body.to_owned(),
+                body: Ok(TemplateText::new(body.to_owned())),
             });
         }
     }
@@ -907,7 +965,7 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     Ok(Template {
         name,
         path: Some(path),
-        body: body.to_owned(),
+        body: Ok(TemplateText::new(body.to_owned())),
     })
 }
 
@@ -1429,17 +1487,20 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     }
 }
 
+fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
+    let plan = found.section(PLAN).map(|section| section.heading.start);
+    empty_sections(found)
+        .into_iter()
+        .filter(|range| range.start >= start)
+        .min_by_key(|range| Some(range.start) != plan)
+}
+
 /// Start prep under an empty plan prompt, then try the template's first empty
 /// prompt. A custom template may have only prose, or just the session title.
 fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
     let body = found.body();
     let start = body.len() - without_own_heading(body, note, campaign).len();
-    let plan = found.section(PLAN).map(|section| section.heading.start);
-    if let Some(prompt) = empty_sections(found)
-        .into_iter()
-        .filter(|range| range.start >= start)
-        .min_by_key(|range| Some(range.start) != plan)
-    {
+    if let Some(prompt) = first_prompt(found, start) {
         return fresh_line_at(body, prompt.end);
     }
     if let Some(line) = found
@@ -5879,7 +5940,7 @@ mod tests {
         let templates = list_templates(dir.path());
         let names: Vec<&str> = templates.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Downtime", "Short notes", "Standard session"]);
-        assert_eq!(templates[1].body, "My version");
+        assert_eq!(templates[1].body.as_ref().unwrap().source, "My version");
         assert!(templates[2].path.is_none());
         let error = create_template(dir.path(), "Downtime", "Again").unwrap_err();
         assert!(error.contains("already exists"));

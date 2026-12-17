@@ -2061,9 +2061,10 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
         beside: bool,
+        events: usize,
     ) -> Option<NotePreviews> {
         let model = self.plan_model(index, plan);
-        self.note_previews(index, &model, plan, beside)
+        self.note_previews(index, &model, plan, beside, events)
     }
 
     /// An embed's `From` link to a note: that note opens in Lookup, by its id.
@@ -2280,10 +2281,8 @@ pub struct SceneRow {
     pub words: String,
     pub detail: Option<String>,
     pub not_found: bool,
-    /// `Start fight` with its NPC or creature, while no run is open.
-    pub start: Option<String>,
-    /// A done scene's `Add to Log`.
-    pub log: bool,
+    pub fights: Vec<String>,
+    pub logs: Vec<String>,
 }
 
 impl FightRow {
@@ -2492,6 +2491,8 @@ pub struct PlanView {
     /// Each row with the moves its menu, keys and drag offer. A row with no order cannot move
     /// (a group linked only in prose, an event while the timeline file waits for repair).
     pub rows: Vec<(PlanRow, Option<super::RowOrder>)>,
+    pub changes: Arc<[super::plan::LogLine]>,
+    pub show_changes: bool,
     /// The Timeline file cannot be read: adds wait for its repair.
     pub add_blocked: Option<&'static str>,
     /// Why no fight can start, why no group can be assembled.
@@ -2545,6 +2546,14 @@ pub enum FightBlockView {
     },
 }
 
+#[derive(Clone, Debug)]
+pub enum SceneCommand {
+    Tick,
+    Remove,
+    Start(usize),
+    Log(usize),
+}
+
 /// What the DM did in the plan.
 #[derive(Clone, Debug)]
 pub enum PlanAct {
@@ -2571,15 +2580,10 @@ pub enum PlanAct {
     RemoveGroup(PlanPosition, String),
     EditGroup(String),
     AddToFight(Uuid),
-    SceneTick(PlanPosition),
-    SceneRemove(PlanPosition),
-    SceneStart(PlanPosition),
-    SceneLog(PlanPosition),
+    OnScene(PlanPosition, SceneCommand),
+    ShowChanges(bool),
     AddRewards(String, Uuid),
     BackToRun,
-    /// A scene's link, by where its whole target goes (`ContentIndex::note_link`): the place
-    /// its card shows.
-    OpenLink(crate::lookup::card::Destination),
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
@@ -2623,11 +2627,16 @@ impl Sessions {
         let session = self.selected;
         self.end_plan_results_after_edits(book);
         self.scenes.end_what_changed(self.draft.as_ref());
-        self.end_scene_marks();
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
         let projection = self.plan_projection(book, session, plan, index);
-        let (folded, fold_line) = self.scene_fold(projection.scene_count);
+        let scenes_only =
+            projection.events_here == 0 && projection.items.len() == projection.scene_count;
+        let (folded, fold_line) = if scenes_only {
+            (false, false)
+        } else {
+            self.scene_fold(projection.scene_count)
+        };
         let reveal = self.row_reveal.take().map(|(id, _, _)| id);
         let mut reveal_open = None;
         let days = &projection.days;
@@ -2729,7 +2738,6 @@ impl Sessions {
                         continue;
                     }
                     let scene = projection.model.scene(line);
-                    let entry = scene.entry.as_ref();
                     let mover = movable.contains(&scene.task.at).then(|| {
                         (
                             super::Mover::Item {
@@ -2748,13 +2756,20 @@ impl Sessions {
                         line,
                         done: scene.task.done,
                         words: scene.task.words.clone(),
-                        detail: entry.and_then(|entry| entry.detail.clone()),
+                        detail: scene.detail.clone(),
                         not_found: scene.not_found,
-                        start: entry
-                            .and_then(|entry| entry.start.as_ref())
+                        fights: scene
+                            .fights
+                            .iter()
                             .filter(|_| plan.open_run.is_none())
-                            .map(|fight| fight.name.clone()),
-                        log: scene.task.done && entry.and_then(|e| e.log.as_ref()).is_some(),
+                            .map(|fight| fight.name.clone())
+                            .collect(),
+                        logs: scene
+                            .logs
+                            .iter()
+                            .filter(|_| scene.task.done)
+                            .map(|(_, name)| name.clone())
+                            .collect(),
                     });
                     rows.push((row, mover));
                     continue;
@@ -2805,6 +2820,8 @@ impl Sessions {
         PlanView {
             read: PlanRead(projection.revision),
             rows: super::plan_order::orders(session, rows),
+            changes: Arc::clone(&projection.model.changes),
+            show_changes: self.scenes.show_changes,
             add_blocked: book
                 .unreadable()
                 .is_some()
@@ -3227,20 +3244,7 @@ impl Sessions {
     ) -> Vec<FooterLine> {
         let session = self.selected;
         let projection = self.plan_projection(book, session, plan, index);
-        // This view draws no message among the rows or under the Scene field: each scene
-        // result is in the footer, so its Undo stays in reach (a removal whose line another
-        // scene now has, a tick refused at its row, an add while the field stays open).
-        let footer = |result: bool| result.then_some(super::plan::Place::Footer);
-        let shown = super::plan::Shown {
-            added: footer(self.plan_mark(super::kept::PlanKind::SceneAdded).is_some()),
-            removed: footer(
-                self.plan_mark(super::kept::PlanKind::SceneRemoved)
-                    .is_some(),
-            ),
-            fault: footer(self.scenes.fault.is_some()),
-        };
-        let messages =
-            self.plan_footer_messages(frame, book, plan, shown, &projection.planned_results);
+        let messages = self.plan_footer_messages(frame, book, plan, &projection.planned_results);
         messages.into_plain()
     }
 
@@ -3326,15 +3330,6 @@ impl Sessions {
             row.read
                 .matches(&projection)
                 .then_some((projection, row.position))
-        };
-        let scene_of = |this: &mut Self, book: &Book, row: PlanPosition| {
-            let (projection, line) = resolve(this, book, row)?;
-            let scene = projection.model.scene_at(line)?;
-            Some((
-                scene.task.clone(),
-                scene.entry.as_ref().and_then(|e| e.start.clone()),
-                scene.entry.as_ref().and_then(|e| e.log.clone()),
-            ))
         };
         match act {
             PlanAct::Add(kind) => {
@@ -3431,34 +3426,40 @@ impl Sessions {
                 self.group_session = self.selected;
             }
             PlanAct::AddToFight(id) => self.wants_arrivals = Some(id),
-            PlanAct::SceneTick(line) => {
-                if let Some((task, _, _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::Tick(task), session);
-                }
-            }
-            PlanAct::SceneRemove(line) => {
-                if let Some((task, _, _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::Remove(task), session);
-                }
-            }
-            PlanAct::SceneStart(line) => {
-                if let Some((_, Some(fight), _)) = scene_of(self, book, line) {
-                    self.scene_act(SceneAct::StartFight(fight), session);
-                }
-            }
-            PlanAct::SceneLog(line) => {
-                if let Some((task, _, Some((id, name)))) = scene_of(self, book, line) {
-                    self.scene_act(
-                        SceneAct::AddToLog(id, name, super::plan::words_outside_links(&task.words)),
-                        session,
-                    );
-                }
+            PlanAct::ShowChanges(show) => self.scenes.show_changes = show,
+            PlanAct::OnScene(row, command) => {
+                let Some((projection, line)) = resolve(self, book, row) else {
+                    return;
+                };
+                let Some(scene) = projection.model.scene_at(line) else {
+                    return;
+                };
+                let act = match command {
+                    SceneCommand::Tick => SceneAct::Tick(scene.task.clone()),
+                    SceneCommand::Remove => SceneAct::Remove(scene.task.clone()),
+                    SceneCommand::Start(at) => {
+                        let Some(fight) = scene.fights.get(at) else {
+                            return;
+                        };
+                        SceneAct::StartFight(fight.clone())
+                    }
+                    SceneCommand::Log(at) => {
+                        let Some((id, name)) = scene.logs.get(at) else {
+                            return;
+                        };
+                        SceneAct::AddToLog(
+                            *id,
+                            name.clone(),
+                            super::plan::words_outside_links(&scene.task.words),
+                        )
+                    }
+                };
+                self.scene_act(act, session);
             }
             PlanAct::AddRewards(event, run) => {
                 self.do_rewards_act((RewardsAct::Add(event, run), None), book, plan);
             }
             PlanAct::BackToRun => self.wants_back_to_run = true,
-            PlanAct::OpenLink(to) => self.gv_open_destination(&to),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::RestRuling(id, restores) => {
@@ -4257,6 +4258,7 @@ pub struct TemplateView {
     pub file: Option<(PathBuf, Snapshot, DraftState, TemplateDelete)>,
     /// A built-in template: its words, read-only, with `Customize`.
     pub built_in: Option<&'static str>,
+    pub fault: Option<String>,
 }
 
 impl Sessions {
@@ -4264,9 +4266,11 @@ impl Sessions {
         self.templates
             .iter()
             .map(|template| TemplateRow {
-                editable: template.path.is_some(),
+                editable: template.path.is_some() && template.body.is_ok(),
                 name: template.name.clone(),
-                kind: if template.path.is_some() {
+                kind: if template.body.is_err() {
+                    "Cannot read"
+                } else if template.path.is_some() {
                     "Campaign"
                 } else {
                     "Built-in"
@@ -4299,6 +4303,19 @@ impl Sessions {
         self.template_error = None;
     }
 
+    /// Re-read the choices without replacing a form or an open draft.
+    pub fn gv_retry_templates(&mut self) {
+        if let Some(folder) = &self.folder {
+            self.templates = crate::sessions::list_templates(folder);
+            if self.gv_templates_shown()
+                && self.template_draft.is_none()
+                && let Some(name) = self.template.clone()
+            {
+                self.select_template(&name);
+            }
+        }
+    }
+
     /// The shown template, choosing the first when none is.
     pub fn gv_template(&mut self) -> Option<TemplateView> {
         if self.template.is_none()
@@ -4307,6 +4324,10 @@ impl Sessions {
             self.select_template(&first);
         }
         let name = self.template.as_ref()?;
+        let choice = self
+            .templates
+            .iter()
+            .find(|template| &template.name == name);
         let built_in = crate::sessions::BUILT_IN_TEMPLATES
             .iter()
             .find(|(other, _)| *other == name)
@@ -4323,7 +4344,9 @@ impl Sessions {
         });
         Some(TemplateView {
             name: name.clone(),
-            built_in: built_in.filter(|_| file.is_none()),
+            built_in: built_in
+                .filter(|_| file.is_none() && choice.is_some_and(|t| t.path.is_none())),
+            fault: choice.and_then(|t| t.body.as_ref().err().cloned()),
             file,
         })
     }
@@ -4393,7 +4416,7 @@ impl Sessions {
         let path = template.path.as_ref()?;
         let read = match &self.template_draft {
             Some(draft) if draft.path == *path => TemplateRead::Draft(draft.revision()),
-            _ => TemplateRead::Listed(template.body.clone()),
+            _ => TemplateRead::Listed(template.body.as_ref().ok()?.source.clone()),
         };
         Some(TemplateDelete::new(name, path, read))
     }

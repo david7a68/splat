@@ -109,7 +109,8 @@ pub(super) fn metadata(
             .gap(S)
             .child(controls(cx).w(L * 9.).max_w_full().child(date));
         if sessions.gv_date_only() {
-            row = row.child(fields(root, cx));
+            // Move the date and both actions together when the toolbar is narrow.
+            row = row.flex_none().max_w_full().child(fields(root, cx));
         }
         return row.into_any_element();
     }
@@ -217,6 +218,15 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     } else {
         let date = input(&key, FormField::Date, "Date", form.date, cx);
         let templates = root.app.sessions.gv_templates();
+        let selected = templates
+            .iter()
+            .find(|template| template.name == form.template);
+        let preview = selected
+            .and_then(|template| template.body.as_ref().ok())
+            .map(|text| text.preview.clone().into());
+        let fault = selected
+            .and_then(|template| template.body.as_ref().err())
+            .map(|why| super::templates::read_fault(why.clone(), cx));
         let template = (form.editing.is_none() && !templates.is_empty()).then(|| {
             kit::Dropdown::keyed(
                 "session-template",
@@ -240,7 +250,10 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                             .pb(S),
                     ),
             )
-            .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
+            .children(
+                template.map(|template| kit::field("Template", preview, None, template).pb(S)),
+            )
+            .children(fault)
             .child(buttons);
     }
     column

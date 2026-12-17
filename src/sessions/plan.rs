@@ -2,10 +2,7 @@
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::DiskLook;
-use super::{
-    Plan, Sessions, kept,
-    kept::{Held, PlanKind},
-};
+use super::{Plan, Sessions, kept, kept::NoteEdit};
 use crate::{
     design::{
         self, Tone,
@@ -28,7 +25,7 @@ use crate::{
         removed_event_words,
     },
 };
-use splat::content::links::{fold, same_name};
+use splat::content::links::same_name;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -80,9 +77,6 @@ pub enum FooterAct {
     UndoAdd,
     UndoRemove,
     UndoRuling,
-    /// `Undo add` or `Undo remove` of a scene: the press's ticket names the result, whose data
-    /// says which.
-    UndoScene,
     Rewards(RewardsAct),
     UndoPlanLine,
     File(timeline::page::FileAct),
@@ -345,22 +339,16 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
 /// A scene of the plan: a task line that links no fight and no group.
 pub(super) struct Scene {
     pub(super) task: TaskLine,
-    /// The one entry that its words link, when they link exactly one.
-    pub(super) entry: Option<SceneEntry>,
-    /// Its words link a name and no entry has it (X14): it says `Not found`.
     pub(super) not_found: bool,
-    /// Its entry had a second line when it was last found, so `Not found` takes that line; else
-    /// it ends the words' own line, so the row keeps its height (review round 1).
-    pub(super) second_line: bool,
+    pub(super) detail: Option<String>,
+    pub(super) fights: Vec<crate::world::StartFight>,
+    pub(super) logs: Vec<(Uuid, String)>,
 }
 
-pub(super) struct SceneEntry {
-    /// Its kind, status and place, for a World entry.
-    pub(super) detail: Option<String>,
-    /// The fight that its `Start fight` starts, for an NPC or a creature.
-    pub(super) start: Option<crate::world::StartFight>,
-    /// The entry's ID, when it is a campaign World entry whose Log takes a line (F6).
-    pub(super) log: Option<(Uuid, String)>,
+pub struct LogLine {
+    pub id: Uuid,
+    pub name: String,
+    pub words: String,
 }
 
 /// A World entry's kind, status and place, as a scene's second line and a suggestion say it.
@@ -431,36 +419,54 @@ impl crate::sessions::PlanEntry {
     }
 }
 
-/// The one entry that a scene's words link, when they link exactly one.
-fn scene_entry(index: &ContentIndex, words: &str) -> Option<SceneEntry> {
-    let mut found = Vec::new();
-    for name in each_linked_name(words) {
-        if let crate::world::Go::Item(at, _) = index.resolve_link(&name, None)
-            && !found.contains(&at)
-        {
-            found.push(at);
+impl Scene {
+    /// One resolution per name. Each entry can supply facts, a fight and a Log independently.
+    fn read(
+        task: TaskLine,
+        index: Option<&ContentIndex>,
+        logged: &std::collections::HashSet<Uuid>,
+    ) -> Self {
+        let mut row = Self {
+            task,
+            not_found: false,
+            detail: None,
+            fights: Vec::new(),
+            logs: Vec::new(),
+        };
+        let Some(index) = index else { return row };
+        let mut seen = std::collections::HashSet::new();
+        let mut facts = Vec::new();
+        let names = each_linked_name(&row.task.words);
+        row.not_found = !names.is_empty();
+        for name in &names {
+            let link = index.resolve_link(name, None);
+            row.not_found &= matches!(link, crate::world::Go::Missing(_));
+            let crate::world::Go::Item(at, _) = link else {
+                continue;
+            };
+            if !seen.insert(at) {
+                continue;
+            }
+            let item = &index.items[at];
+            let entry = &item.entry;
+            if is_world(index, at) {
+                let detail = world_detail(index, at);
+                facts.push(if logged.contains(&entry.id) {
+                    format!("{} · {detail} · Logged this session", entry.name)
+                } else if names.len() > 1 {
+                    format!("{} · {detail}", entry.name)
+                } else {
+                    detail
+                });
+            }
+            row.fights.extend(crate::world::start_fight(item, index));
+            if crate::world::takes_log(item, index) {
+                row.logs.push((entry.id, entry.name.clone()));
+            }
         }
+        row.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
+        row
     }
-    let [at] = found[..] else {
-        return None;
-    };
-    let item = &index.items[at];
-    Some(SceneEntry {
-        detail: is_world(index, at).then(|| world_detail(index, at)),
-        start: crate::world::start_fight(item, index),
-        log: crate::world::takes_log(item, index).then(|| (item.entry.id, item.entry.name.clone())),
-    })
-}
-
-/// Whether a scene's words link a name and every one of them is missing from the campaign: its
-/// entry is gone. A name that two entries share is not gone. With the content not yet read,
-/// this is not known, and the caller says nothing.
-fn links_no_entry(index: &ContentIndex, words: &str) -> bool {
-    let names = each_linked_name(words);
-    !names.is_empty()
-        && names
-            .iter()
-            .all(|name| matches!(index.resolve_link(name, None), crate::world::Go::Missing(_)))
 }
 
 /// A scene's words that are outside its links, as `Add to Log` starts its field with them:
@@ -485,6 +491,7 @@ enum ModelLine {
 /// fights each other line plans. The one owner of that rule; Read uses it too.
 pub(super) struct PlanModel {
     lines: Vec<ModelLine>,
+    pub(super) changes: Arc<[LogLine]>,
 }
 
 impl PlanModel {
@@ -514,6 +521,7 @@ impl PlanModel {
             &crate::sessions::headings(body),
             &targets(fights, groups),
             index,
+            None,
         )
     }
 
@@ -522,82 +530,37 @@ impl PlanModel {
         headings: &crate::sessions::Headings<'_>,
         targets: &Targets,
         index: Option<&ContentIndex>,
+        path: Option<&Path>,
     ) -> Self {
+        // The index lists each source line once, even when there is no scene for it.
+        let mut logged = std::collections::HashSet::new();
+        let mut changes = Vec::new();
+        if let (Some(index), Some(path)) = (index, path) {
+            for (source, line) in index.world_changes(path) {
+                let entry = &index.items[source].entry;
+                logged.insert(entry.id);
+                changes.push(LogLine {
+                    id: entry.id,
+                    name: entry.name.clone(),
+                    words: line.words(),
+                });
+            }
+        }
         let lines = crate::sessions::plan_entries_in(headings)
             .into_iter()
             .map(|entry| {
                 if !entry.is_fight_line(targets)
                     && let PlanLine::Task(task) = entry.line
                 {
-                    let entry = index.and_then(|index| scene_entry(index, &task.words));
-                    let not_found = index.is_some_and(|index| links_no_entry(index, &task.words));
-                    ModelLine::Scene(Scene {
-                        task,
-                        entry,
-                        not_found,
-                        second_line: false,
-                    })
+                    ModelLine::Scene(Scene::read(task, index, &logged))
                 } else {
                     ModelLine::Fights(entry.fights(targets).collect())
                 }
             })
             .collect();
-        Self { lines }
-    }
-
-    /// What each linked name's entry looked like when it was found: whether it had a second
-    /// line. A scene whose entry is gone keeps the row it had: `Not found` on that second line,
-    /// else at the end of its words' line. `seen` is the plan's, kept from one build to the next.
-    /// Mark each scene whose entry's Log already holds a line of this session (the note at
-    /// `note`): its row says `Logged` once `Add to Log` acted. Read from the campaign's index, so
-    /// a Log line written by hand counts too, and one removed stops counting.
-    /// Each scene's entry whose Log holds a line that links this session's note: its facts
-    /// say so (`LOGGED`).
-    fn mark_logged(&mut self, index: Option<&ContentIndex>, note: Option<&std::path::Path>) {
-        let (Some(index), Some(note)) = (index, note) else {
-            return;
-        };
-        let logged: std::collections::HashSet<Uuid> = index
-            .world_changes(note)
-            .into_iter()
-            .map(|(source, _)| index.items[source].entry.id)
-            .collect();
-        for line in &mut self.lines {
-            if let ModelLine::Scene(Scene {
-                entry: Some(entry), ..
-            }) = line
-            {
-                // A fact of the entry, not of one scene: a Log line does not say which scene
-                // it came from, so every row of the entry says it, and Add to Log stays.
-                if entry
-                    .log
-                    .as_ref()
-                    .is_some_and(|(id, _)| logged.contains(id))
-                {
-                    entry.detail = Some(match entry.detail.take() {
-                        Some(facts) if !facts.trim().is_empty() => format!("{facts} · {LOGGED}"),
-                        _ => LOGGED.to_owned(),
-                    });
-                }
-            }
-        }
-    }
-
-    fn place_not_found(&mut self, seen: &mut std::collections::HashMap<String, bool>) {
-        for line in &mut self.lines {
-            let ModelLine::Scene(scene) = line else {
-                continue;
-            };
-            let names = each_linked_name(&scene.task.words);
-            if let Some(entry) = &scene.entry {
-                for name in &names {
-                    seen.insert(fold(name), entry.detail.is_some());
-                }
-            }
-            scene.second_line = scene.not_found
-                && names
-                    .iter()
-                    .any(|name| seen.get(&fold(name)) == Some(&true));
+        Self {
+            lines,
+            changes: changes.into(),
         }
     }
 
@@ -623,9 +586,6 @@ pub(super) struct PlanModelCache {
     /// How often a frame asked for the model, and how often it was built.
     pub(super) reached: usize,
     pub(super) builds: usize,
-    /// Per linked name, whether its entry had a second line when last found
-    /// (`PlanModel::place_not_found`).
-    seen: std::collections::HashMap<String, bool>,
 }
 
 /// What a plan projection is worked out from: revisions and ids only, so a quiet frame compares
@@ -975,9 +935,6 @@ impl PlayedPlan {
     }
 }
 
-/// The words a scene's entry facts end with once its Log holds a line of this session.
-pub(super) const LOGGED: &str = "Logged this session";
-
 impl PlanModelCache {
     /// The plan model of `note`, built again only when what it reads changes: the session,
     /// the note's words (their revision), the campaign's content (the index's generation), or
@@ -999,9 +956,7 @@ impl PlanModelCache {
         self.reached += 1;
         if self.key != Some(key) || self.model.is_none() {
             self.builds += 1;
-            let mut model = PlanModel::build_in(&note.headings(), &plan.targets, index);
-            model.place_not_found(&mut self.seen);
-            model.mark_logged(index, note.path);
+            let model = PlanModel::build_in(&note.headings(), &plan.targets, index, note.path);
             self.model = Some(Arc::new(model));
             self.key = Some(key);
         }
@@ -1216,23 +1171,6 @@ impl PlanProjection {
     }
 }
 
-/// Where a scene act's words show: in the plan's message footer (no view draws them among the
-/// rows or under the Scene field).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    Footer,
-}
-
-/// Where each scene result shows in this frame, decided once before anything is drawn. The GPUI
-/// plan draws no message among its rows or under the Scene field, so each is `Footer`
-/// (`gv_plan_footer`).
-#[derive(Clone, Copy, Default)]
-pub(super) struct Shown {
-    pub(super) added: Option<Place>,
-    pub(super) removed: Option<Place>,
-    pub(super) fault: Option<Place>,
-}
-
 /// What a scene act could not do, while the note's words are the words it met.
 #[derive(Debug)]
 pub(super) struct Fault {
@@ -1422,14 +1360,14 @@ impl SceneDrafts {
     }
 }
 
-/// What the plan's scenes keep between frames. Each result belongs to its act and ends as that
-/// act's Undo does: at any other change of the note's words, or in another note.
+/// Transient view state. Note edits and their Undo belong to the session.
 #[derive(Default)]
 pub(super) struct Scenes {
     /// A refusal to open a run, until the next attempt, dismissal or a session change.
     pub(super) refused_fight: Option<String>,
     /// After an Add, show the last item of this revision of the note.
     pub(super) reveal_added: Option<u64>,
+    pub(super) show_changes: bool,
     pub(super) fault: Option<Fault>,
     /// Why the Scene field's last link was not made; it ends at the field's next words, Cancel,
     /// or a new field.
@@ -1444,8 +1382,7 @@ pub(super) struct Scenes {
 
 impl Scenes {
     /// A fault ends at another change of the note's words or in another note, or when the words
-    /// it waits on are saved. (The scene acts' Undos are the plan's results:
-    /// `Sessions::end_scene_marks`.)
+    /// it waits on are saved.
     pub(super) fn end_what_changed(&mut self, draft: Option<&crate::sessions::Draft>) {
         if self.fault.as_ref().is_some_and(|fault| {
             draft.is_none_or(|draft| {
@@ -3671,7 +3608,7 @@ impl Sessions {
                 self.note_changes.remove(&owner);
             }
             Err(design::results::ByTicket::Failed((edit, name, fault))) => {
-                if matches!(edit, kept::LinkEdit::Remove) {
+                if matches!(edit, NoteEdit::Remove) {
                     self.link_fault(&name, *fault, true);
                 } else {
                     self.say(
@@ -3699,15 +3636,17 @@ impl Sessions {
         {
             messages.kept(shown.outcome(frame, |removed| {
                 let (verb, words) = match removed.edit {
-                    kept::LinkEdit::Remove => (
+                    NoteEdit::Scene => (Verb::Add, crate::sentence!("Scene added.")),
+                    NoteEdit::Reminder => (Verb::Add, crate::sentence!("Reminder added.")),
+                    NoteEdit::Remove => (
                         Verb::Remove,
                         crate::sentence!("Removed “{}” from the plan.", removed.name),
                     ),
-                    kept::LinkEdit::Plan => (
+                    NoteEdit::Plan => (
                         Verb::Add,
                         crate::sentence!("Added “{}” to the plan.", removed.name),
                     ),
-                    kept::LinkEdit::Notes => (
+                    NoteEdit::Notes => (
                         Verb::Add,
                         crate::sentence!("Added “{}” to the notes.", removed.name),
                     ),
@@ -3720,101 +3659,6 @@ impl Sessions {
                     .into()
             }));
         }
-    }
-
-    /// The owner of the plan's result of `kind` in this campaign's session folder.
-    fn plan_owner(folder: Option<&std::path::Path>, kind: PlanKind) -> kept::PlanOwner {
-        kept::PlanOwner {
-            root: folder.map(std::path::Path::to_path_buf).unwrap_or_default(),
-            kind,
-        }
-    }
-
-    /// A plan result was just done, with its data: the plan's store issues its order now, and
-    /// it replaces the last result of its kind.
-    fn mark_plan(
-        marks: &mut design::Results<kept::PlanOwner, kept::PlanMark>,
-        folder: Option<&std::path::Path>,
-        held: Held,
-    ) {
-        marks.record(kept::PlanMark {
-            root: folder.map(std::path::Path::to_path_buf).unwrap_or_default(),
-            held,
-        });
-    }
-
-    /// The data of this campaign's plan result of `kind`, while it stands.
-    pub(super) fn plan_mark(&self, kind: PlanKind) -> Option<&Held> {
-        let owner = Self::plan_owner(self.folder.as_deref(), kind);
-        self.plan_marks.get(&owner).map(|shown| &shown.value().held)
-    }
-
-    /// The plan result of `kind` ends, with its data (the note's next edit, another session).
-    pub(super) fn end_plan_mark(&mut self, kind: PlanKind) {
-        let owner = Self::plan_owner(self.folder.as_deref(), kind);
-        self.plan_marks.owner_changed(&owner);
-    }
-
-    /// A scene act's Undo ends for good at another change of the note's words or in another
-    /// note, also when the words come back to what the act left.
-    pub(super) fn end_scene_marks(&mut self) {
-        let draft = self.draft.as_ref();
-        self.plan_marks.end_unreachable(|mark| {
-            mark.held
-                .scene_undo()
-                .is_none_or(|undo| draft.is_some_and(|draft| undo.live(draft)))
-        });
-    }
-
-    /// The note moved to a new file, and the scene acts' Undos follow it.
-    pub(super) fn scene_marks_moved(&mut self, from: &std::path::Path, to: &std::path::Path) {
-        self.plan_marks.source_changed(|mark| {
-            match &mut mark.held {
-                Held::SceneAdded { undo, .. } | Held::SceneRemoved { undo, .. } => {
-                    undo.moved(from, to);
-                }
-                Held::DeletedRun { .. } => {}
-            }
-            true
-        });
-    }
-
-    /// This frame's footer line of the plan's result of `kind`, made from its data by `make`,
-    /// with the order its act's store issued and that entry's ticket.
-    fn plan_line<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        kind: PlanKind,
-        make: impl FnOnce() -> KeptOutcome<super::SessionAct>,
-    ) {
-        let owner = Self::plan_owner(self.folder.as_deref(), kind);
-        if let Some(shown) = self.plan_marks.get(&owner) {
-            messages.kept(shown.outcome(frame, |_| make()));
-        }
-    }
-
-    /// The Undo of the plan's result its footer line's `ticket` names, by `undo` with its data,
-    /// which says whether it was done; the result then ends, and its data comes back. A result
-    /// replaced or ended since is gone, and nothing runs.
-    fn undo_plan_mark(
-        &mut self,
-        ticket: Option<design::results::Ticket>,
-        undo: impl FnOnce(&mut Self, &Held) -> bool,
-    ) -> Option<Held> {
-        let ticket = ticket?;
-        let mut marks = std::mem::take(&mut self.plan_marks);
-        let done = marks
-            .undo_by(ticket, |mark| {
-                if undo(self, &mark.held) {
-                    Ok(())
-                } else {
-                    Err(())
-                }
-            })
-            .ok();
-        self.plan_marks = marks;
-        done.map(|(mark, ())| mark.held)
     }
 
     /// An event the plan's Add strip just added: its title is its kind's word, and its result
@@ -3835,7 +3679,6 @@ impl Sessions {
         book: &mut Book,
         plan: &Plan<'_>,
     ) -> Option<(RewardsAct, Option<design::results::Ticket>)> {
-        let session = self.selected;
         let mut rewards = None;
         match press.id {
             super::SessionAct::Plan(act) => match act {
@@ -3851,7 +3694,9 @@ impl Sessions {
                     }
                 }
                 FooterAct::UndoDeletedRun => {
-                    self.undo_plan_mark(press.ticket, Self::undo_deleted_run);
+                    if let Some(ticket) = press.ticket {
+                        self.undo_deleted_run(ticket);
+                    }
                 }
                 FooterAct::UndoAdd => {
                     if let Some(ticket) = press.ticket {
@@ -3868,13 +3713,6 @@ impl Sessions {
                 FooterAct::UndoRuling => {
                     if let Some(ticket) = press.ticket {
                         book.undo_restores(ticket);
-                    }
-                }
-                // A scene's footer Undo reaches only the result its line showed; the result
-                // ends, and its data goes to the Undo, whatever its save does.
-                FooterAct::UndoScene => {
-                    if let Some(held) = self.undo_plan_mark(press.ticket, |_, _| true) {
-                        self.undo_scene(held, session);
                     }
                 }
                 FooterAct::Rewards(act) => rewards = Some((act, press.ticket)),
@@ -3935,15 +3773,15 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
-                self.keep_link_edit(kept::LinkEdit::Remove, name, undo);
+                self.keep_note_edit(NoteEdit::Remove, name, undo);
             }
             Err(fault) => self.link_fault(&name, fault, false),
         }
     }
 
-    pub(super) fn keep_link_edit(
+    pub(super) fn keep_note_edit(
         &mut self,
-        edit: kept::LinkEdit,
+        edit: NoteEdit,
         name: String,
         undo: crate::sessions::NoteUndo,
     ) {
@@ -4046,7 +3884,6 @@ impl Sessions {
         frame: &'f PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
-        shown: Shown,
         planned_results: &[(String, bool)],
     ) -> Messages<'f, super::SessionAct> {
         let session = self.selected;
@@ -4095,7 +3932,9 @@ impl Sessions {
             pressed(FooterAct::File(act))
         });
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
-        self.scene_messages(frame, &mut messages, shown);
+        if let Some(fault) = &self.scenes.fault {
+            messages.outcome(FaultMessage::new(&fault.what));
+        }
         self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
         self.note_change_message(frame, &mut messages);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
@@ -4179,57 +4018,6 @@ impl Sessions {
         self.plan_model.model(&note, index, plan)
     }
 
-    /// The scenes' results shown in the plan's message footer (`Shown`). The Undo stays the
-    /// note's, so it stays in reach.
-    fn scene_messages<'f>(
-        &self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-        shown: Shown,
-    ) {
-        if let Some(fault) = &self.scenes.fault
-            && shown.fault == Some(Place::Footer)
-        {
-            messages.outcome(FaultMessage::new(&fault.what));
-        }
-        if shown.added == Some(Place::Footer)
-            && let Some(Held::SceneAdded {
-                undo,
-                words,
-                from_field,
-            }) = self.plan_mark(PlanKind::SceneAdded)
-            && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
-        {
-            self.plan_line(frame, messages, PlanKind::SceneAdded, || {
-                let (message, kind) = if *from_field {
-                    (crate::sentence!("Scene added."), "scene")
-                } else {
-                    (crate::sentence!("Reminder added."), "reminder")
-                };
-                // A reminder and the Timeline event can both be called “Long rest”.
-                Said::new(message)
-                    .undo(
-                        UndoStep::of(Verb::Add, format!("{kind} “{words}”"))
-                            .pressed_as(pressed(FooterAct::UndoScene)),
-                    )
-                    .into()
-            });
-        }
-        if shown.removed == Some(Place::Footer)
-            && let Some(Held::SceneRemoved { words, undo }) = self.plan_mark(PlanKind::SceneRemoved)
-            && self.draft.as_ref().is_some_and(|draft| undo.live(draft))
-        {
-            self.plan_line(frame, messages, PlanKind::SceneRemoved, || {
-                Said::new(crate::sentence!("Removed “{}” from the plan.", words))
-                    .undo(
-                        UndoStep::of(Verb::Remove, words.as_str())
-                            .pressed_as(pressed(FooterAct::UndoScene)),
-                    )
-                    .into()
-            });
-        }
-    }
-
     /// The session as a refusal names it.
     fn scene_within(&self, note: Uuid) -> design::results::Name {
         self.notes
@@ -4290,7 +4078,7 @@ impl Sessions {
             return;
         };
         let scenes = &mut self.scenes;
-        let (marks, folder) = (&mut self.plan_marks, self.folder.as_deref());
+        let mut change = None;
         scenes.fault = None;
         use design::results::FailedAct;
         let from_field = matches!(act, SceneAct::Add(_));
@@ -4310,16 +4098,12 @@ impl Sessions {
                     to: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    let undo = undo.clone();
-                    Self::mark_plan(
-                        marks,
-                        folder,
-                        Held::SceneAdded {
-                            undo,
-                            words,
-                            from_field,
-                        },
-                    );
+                    let (edit, kind) = if from_field {
+                        (NoteEdit::Scene, "scene")
+                    } else {
+                        (NoteEdit::Reminder, "reminder")
+                    };
+                    change = Some((edit, format!("{kind} “{words}”"), undo.clone()));
                     scenes.reveal_added = Some(draft.revision());
                     if scenes.fold.overflow || scenes.fold.open == Some(false) {
                         scenes.fold.open = Some(true);
@@ -4360,47 +4144,15 @@ impl Sessions {
                     from: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    let undo = undo.clone();
-                    Self::mark_plan(marks, folder, Held::SceneRemoved { words, undo });
+                    change = Some((NoteEdit::Remove, words, undo.clone()));
                 }
                 (result.map(drop), (failed, false))
             }
         };
         scenes.fault = result.err().map(|fault| scene_fault(draft, fault, failed));
-    }
-
-    /// The Undo of a scene act, with the data its result held (its footer's press took it from
-    /// the plan's store): the scene goes back out of the note, or back in.
-    fn undo_scene(&mut self, held: Held, session: Option<Uuid>) {
-        let Some(note) = session else {
-            return;
-        };
-        let within = self.scene_within(note);
-        let Some(draft) = &mut self.draft else {
-            return;
-        };
-        use design::results::FailedAct;
-        let (undo, failed) = match held {
-            Held::SceneAdded { undo, words, .. } => (
-                undo,
-                FailedAct::NotRemoved {
-                    what: scene_thing(&words),
-                    from: within,
-                },
-            ),
-            Held::SceneRemoved { words, undo } => (
-                undo,
-                FailedAct::NotPutBack {
-                    what: scene_thing(&words),
-                    into: within,
-                },
-            ),
-            Held::DeletedRun { .. } => return,
-        };
-        self.scenes.fault = undo
-            .undo(draft)
-            .err()
-            .map(|fault| scene_fault(draft, fault, (failed, true)));
+        if let Some((edit, name, undo)) = change {
+            self.keep_note_edit(edit, name, undo);
+        }
     }
 
     /// The plan's results were just issued, over the note's words `after` and the events now,
@@ -4433,9 +4185,8 @@ impl Sessions {
                 .is_none_or(|draft| !draft.body.same_words(&witness.body))
                 || book.events() != witness.events)
         {
-            self.plan_marks.owner_changed(&kept::PlanOwner {
+            self.deleted_run.owner_changed(&kept::Page {
                 root: witness.root.clone(),
-                kind: PlanKind::DeletedRun,
             });
             self.removed_event_in_plan = false;
             self.plan_notice_state = None;
@@ -4451,11 +4202,11 @@ impl Sessions {
         run: Option<Uuid>,
     ) {
         let replaces = removal_replaced_by(book, run);
-        Self::mark_plan(
-            &mut self.plan_marks,
-            self.folder.as_deref(),
-            Held::DeletedRun { deleted, replaces },
-        );
+        self.deleted_run.record(kept::DeletedRun {
+            page: self.page(),
+            deleted,
+            replaces,
+        });
         self.wants_runs_refresh = true;
     }
 
@@ -4463,43 +4214,21 @@ impl Sessions {
     /// result hides only while the deletion result that followed that same removal action
     /// shows. A new removal, even of the same event, is another action and shows.
     fn removal_superseded(&self, book: &Book) -> bool {
-        match self.plan_mark(PlanKind::DeletedRun) {
-            Some(Held::DeletedRun {
-                replaces: Some(action),
-                ..
-            }) => book.removal_action() == Some(*action),
-            _ => false,
-        }
+        self.deleted_run
+            .get(&self.page())
+            .and_then(|run| run.value().replaces)
+            .is_some_and(|action| book.removal_action() == Some(action))
     }
 
-    /// Put the deleted run's file back, and say whether it is back: then its result ends, and a
-    /// removal result it replaced returns. A refused restore keeps the result, with its Undo.
-    fn undo_deleted_run(&mut self, held: &Held) -> bool {
-        let Held::DeletedRun { deleted, .. } = held else {
-            return false;
-        };
-        match deleted.restore() {
-            Ok(()) => {
-                self.wants_runs_refresh = true;
-                true
-            }
-            Err(error) => {
-                self.rename_problem = Some(error);
-                false
-            }
+    fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
+        match self
+            .deleted_run
+            .undo_by(ticket, |run| run.deleted.restore())
+        {
+            Ok(_) => self.wants_runs_refresh = true,
+            Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
+            Err(design::results::ByTicket::Gone) => {}
         }
-    }
-
-    fn deleted_run_words(&self) -> Option<(Tone, String)> {
-        let Some(Held::DeletedRun { deleted, .. }) = self.plan_mark(PlanKind::DeletedRun) else {
-            return None;
-        };
-        let tone = if deleted.unsent.is_empty() {
-            Tone::Success
-        } else {
-            Tone::Warning
-        };
-        Some((tone, deleted.message()))
     }
 
     fn deleted_run_message<'f>(
@@ -4507,17 +4236,17 @@ impl Sessions {
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, super::SessionAct>,
     ) {
-        if let Some((tone, words)) = self.deleted_run_words() {
-            let undo =
-                UndoStep::of(Verb::Delete, "run").pressed_as(pressed(FooterAct::UndoDeletedRun));
-            let words = as_sentence(&words);
-            self.plan_line(frame, messages, PlanKind::DeletedRun, || {
-                if tone == Tone::Success {
+        if let Some(shown) = self.deleted_run.get(&self.page()) {
+            messages.kept(shown.outcome(frame, |run| {
+                let undo = UndoStep::of(Verb::Delete, "run")
+                    .pressed_as(pressed(FooterAct::UndoDeletedRun));
+                let words = as_sentence(&run.deleted.message());
+                if run.deleted.unsent.is_empty() {
                     Said::new(words).undo(undo).into()
                 } else {
                     KeptOutcome::Fault(FaultMessage::new(&PlanFault::Check(words)), undo)
                 }
-            });
+            }));
         }
     }
 
@@ -4999,7 +4728,13 @@ mod tests {
         let ctx = crate::state_context::StateContext::new();
         let mut press =
             |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
-        press(&mut page, PlanAct::SceneTick(scene));
+        press(
+            &mut page,
+            PlanAct::OnScene(
+                scene,
+                crate::sessions::page::gpui_facade::SceneCommand::Tick,
+            ),
+        );
         assert_eq!(
             words(&page),
             replacement,
@@ -5621,16 +5356,16 @@ mod tests {
         let mut sessions = Sessions::default();
         // The deletion's footer line is the plan store's entry, and its Undo acts by the line's
         // ticket.
-        let owner = Sessions::plan_owner(sessions.folder.as_deref(), PlanKind::DeletedRun);
+        let owner = sessions.page();
         let ticket = |sessions: &Sessions| {
             sessions
-                .plan_marks
+                .deleted_run
                 .get(&owner)
                 .expect("the deletion is in the plan's store")
                 .ticket_for_caller_test()
         };
         let undo = |sessions: &mut Sessions, ticket| {
-            sessions.undo_plan_mark(Some(ticket), Sessions::undo_deleted_run);
+            sessions.undo_deleted_run(ticket);
         };
         let undo_last = |sessions: &mut Sessions| undo(sessions, ticket(sessions));
         assert!(!sessions.removal_superseded(&book));
@@ -5678,7 +5413,7 @@ mod tests {
         book.remove(&first);
         sessions.end_plan_results_after_edits(&book);
         assert!(
-            sessions.plan_mark(PlanKind::DeletedRun).is_some(),
+            sessions.deleted_run.get(&owner).is_some(),
             "the plan's cleanup sees no edit, so the deletion result stays"
         );
         assert!(book.removed().is_some());
@@ -5697,7 +5432,7 @@ mod tests {
         delete(&mut sessions, &book, Some(run));
         undo(&mut sessions, a_again);
         assert!(
-            !run_file.exists() && sessions.plan_mark(PlanKind::DeletedRun).is_some(),
+            !run_file.exists() && sessions.deleted_run.get(&owner).is_some(),
             "a press on A's line leaves B alone"
         );
         let b = ticket(&sessions);
@@ -5713,16 +5448,16 @@ mod tests {
         sessions.end_plan_results_after_edits(&book);
         sessions.folder = a;
         assert!(
-            sessions.plan_mark(PlanKind::DeletedRun).is_none(),
+            sessions.deleted_run.get(&owner).is_none(),
             "A's deletion result ended with A's edit"
         );
         // Review of PR 629 (P2): a campaign switch ends the old campaign's entries, whatever
         // folder the new campaign has.
         delete(&mut sessions, &book, Some(run));
-        assert!(!sessions.plan_marks.is_empty());
+        assert!(!sessions.deleted_run.is_empty());
         sessions.open_campaign(None);
         assert!(
-            sessions.plan_marks.is_empty(),
+            sessions.deleted_run.is_empty(),
             "the old campaign's plan results end with the switch"
         );
     }
@@ -6089,15 +5824,8 @@ mod tests {
                 Some(format!("{words}- [ ] Watch the ford\n"))
             })
             .unwrap();
-        Sessions::mark_plan(
-            &mut sessions.plan_marks,
-            sessions.folder.as_deref(),
-            Held::SceneAdded {
-                undo: scene.clone(),
-                words: "Watch the ford".into(),
-                from_field: true,
-            },
-        );
+        sessions.keep_note_edit(NoteEdit::Scene, "Watch the ford".into(), scene.clone());
+        let owner = sessions.of_session(Some(a));
         sessions.scene_drafts.open(a);
         sessions.scene_drafts.set_words("Unsent scene".into());
         let a_words = sessions.draft.as_ref().unwrap().body.as_str().to_owned();
@@ -6125,10 +5853,12 @@ mod tests {
         assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
         assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), a_words);
         assert!(
-            matches!(
-                sessions.plan_mark(PlanKind::SceneAdded),
-                Some(Held::SceneAdded { undo, .. }) if *undo == scene
-            ),
+            sessions.note_changes[&owner]
+                .get(&owner)
+                .unwrap()
+                .value()
+                .undo
+                == scene,
             "A's scene Undo stays"
         );
         assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));
@@ -6151,7 +5881,7 @@ mod tests {
         assert_eq!(sessions.try_plan_undo(), None);
         b_file(0);
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
-        assert!(sessions.plan_mark(PlanKind::SceneAdded).is_some());
+        assert!(sessions.note_changes.contains_key(&owner));
         // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
         sessions.select(Some(b));
         let draft = sessions.draft.as_mut().unwrap();

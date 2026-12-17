@@ -24,10 +24,10 @@ pub fn folder(sessions: &Path) -> PathBuf {
 pub struct Stored {
     pub name: String,
     pub path: PathBuf,
-    pub body: String,
+    pub body: Result<String, String>,
 }
 
-/// The store's templates, in no order. A file that cannot be read is left out.
+/// The store's templates, in no order. An unreadable file still owns its name.
 pub fn stored(sessions: &Path) -> Vec<Stored> {
     std::fs::read_dir(folder(sessions))
         .into_iter()
@@ -38,7 +38,8 @@ pub fn stored(sessions: &Path) -> Vec<Stored> {
             let path = file.path();
             Some(Stored {
                 name: path.file_stem()?.to_string_lossy().into_owned(),
-                body: std::fs::read_to_string(&path).ok()?,
+                body: std::fs::read_to_string(&path)
+                    .map_err(splat_content::file_fault::on_read(&path)),
                 path,
             })
         })

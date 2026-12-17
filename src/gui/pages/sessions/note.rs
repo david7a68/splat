@@ -664,8 +664,9 @@ struct PreviewRows {
 
 fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
-    let items = with_plan(root, |sessions, _, _, plan| {
-        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open())
+    let items = with_plan(root, |sessions, _, book, plan| {
+        let events = book.shape().of_session(sessions.gv_selected()).len();
+        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
     })??;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {
