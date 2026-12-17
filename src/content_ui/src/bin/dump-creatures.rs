@@ -46,8 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let entry = &item.entry;
         let owner = match index.folder_of(at) {
             Folder::Package(id) => names.get(&id).copied(),
-            Folder::Builtin => modules.first().map(|m| m.name.as_str()),
-            Folder::Campaign => None,
+            Folder::Builtin | Folder::Campaign => None,
         }
         .filter(|_| entry_origin(Some(entry), false) == Origin::Book)
         .unwrap_or(&item.owner);
