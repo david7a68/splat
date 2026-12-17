@@ -1565,7 +1565,7 @@ impl CombatSync {
             match &self.remote {
                 None => SyncState::FirstRead,
                 Some(remote) if !remote.can_edit => SyncState::ReadOnly,
-                Some(_) if self.busy() || self.dirty() || self.awaiting_action() => {
+                Some(_) if self.writing() || self.dirty() || self.awaiting_action() => {
                     SyncState::Pending
                 }
                 Some(_) => SyncState::Matching,
@@ -1595,6 +1595,19 @@ impl CombatSync {
         self.error = None;
         self.session_lost = false;
     }
+    /// A read may be in progress while a new local edit waits for the next exchange.
+    pub fn progress(&self) -> Option<&'static str> {
+        if self.writing() || matches!(self.action, ActionState::Sent(_)) {
+            Some("Waiting for confirmation")
+        } else if self.busy() {
+            Some("Reading…")
+        } else if self.state() == SyncState::Pending {
+            Some("Sending changes…")
+        } else {
+            None
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -2977,6 +2990,7 @@ mod tests {
             sync.blocked.clear();
             sync.dispatch(|_| mpsc::channel().1);
             assert!(sync.writing(), "this request can send edits");
+            assert_eq!(sync.progress(), Some("Waiting for confirmation"));
             *sync.desired.write() = old.groups.clone();
             assert!(sync.unconfirmed(), "the DM's change is on its way");
             // Both values were stepped back while the write was on its way. The

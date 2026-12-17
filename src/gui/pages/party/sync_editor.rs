@@ -162,8 +162,8 @@ pub(crate) fn panel(
     }
     // A background read uses the existing line. Nothing above the steppers
     // can appear or disappear just because a request is in progress.
-    let state = if sync.busy() {
-        kit::Status::new(icons::BUSY, "Reading…", c.connection.busy)
+    let state = if let Some(progress) = sync.progress() {
+        kit::Status::new(icons::BUSY, progress, c.connection.busy)
     } else if let Some(seconds) = sync.retry_in() {
         kit::Status::new(
             icons::REFRESH,
@@ -187,7 +187,7 @@ pub(crate) fn panel(
             .child(
                 Button::secondary(host.id("check-now"), "Read now")
                     .density(Density::Read)
-                    .blocked(sync.busy().then_some("Wait for the current sheet read."))
+                    .blocked(sync.busy().then_some("Wait for the current request."))
                     .on_click(kit::clicked(cx, move |root| {
                         host.with(root, CombatSync::check_now);
                     })),
@@ -259,13 +259,7 @@ pub(crate) fn panel(
             window,
             cx,
         ))
-        .child(sections(
-            host,
-            &editor,
-            party.map(|state| &state.open),
-            window,
-            cx,
-        ))
+        .child(sections(host, &editor, party, window, cx))
         .into_any_element()
 }
 
@@ -752,31 +746,76 @@ fn rests(
     block.child(choices).child(review.present(window, cx))
 }
 
+const COINS: &str = "section-currency";
+const INVENTORY: &str = "section-inventory";
+
+/// Jump to this sheet without changing the party's write permissions.
+pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> gpui::Div {
+    let party = &root.app.party;
+    let owner = party.selected_owner();
+    let editor = party
+        .combat()
+        .filter(|sync| sync.ready())
+        .and_then(CombatSync::editor);
+    let jump = |part: Option<&'static str>, title: &'static str| {
+        Link::new(title, title)
+            .small()
+            .on_click(kit::clicked(cx, move |root| {
+                if root.app.party.selected_owner() == owner {
+                    super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
+                    if let Some(part) = part {
+                        root.pages.party.open.insert(part.to_owned());
+                        root.pages.party.reveal_sync.set(Some(part));
+                    }
+                }
+            }))
+    };
+    let row = kit::wrapping_row().gap_x(S);
+    let Some(editor) = editor else {
+        return row
+            .child(jump(None, "Open Sync"))
+            .child(kit::secondary_text(
+                "Check access to this character’s coins and items.",
+            ));
+    };
+    let coins = editor.currency.is_some();
+    let items = editor.inventory_items > 0;
+    row.when(coins || items, |row| {
+        row.child(kit::secondary_text(if editor.writable {
+            "On D&D Beyond"
+        } else {
+            "Read only"
+        }))
+    })
+    .when(coins, |row| row.child(jump(Some(COINS), "Sheet coins")))
+    .when(items, |row| row.child(jump(Some(INVENTORY), "Sheet items")))
+}
+
 /// On Party, a section stays open across members. Each control inside still belongs
 /// to its own sheet. In Correct the sections stay with their participant.
 fn sections(
     host: Host,
     editor: &Editor,
-    open: Option<&std::collections::HashSet<String>>,
+    party: Option<&super::State>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
+    let requested = party.and_then(|state| state.reveal_sync.take());
     let section = |part: &'static str, title: SharedString, cx: &mut Context<SplatRoot>| {
         let id = host.id(part);
-        let Some(open) = open else {
+        let Some(open) = party.map(|state| &state.open) else {
             return Section::new(id, title, false);
         };
-        Section::new(id, title, open.contains(part)).on_toggle(kit::on_edit(
-            cx,
-            move |root, expanded: &bool| {
+        Section::new(id, title, open.contains(part))
+            .focus(requested == Some(part))
+            .on_toggle(kit::on_edit(cx, move |root, expanded: &bool| {
                 let open = &mut root.pages.party.open;
                 if *expanded {
                     open.insert(part.into());
                 } else {
                     open.remove(part);
                 }
-            },
-        ))
+            }))
     };
     let writable = editor.writable;
     let mut column = kit::v_flex().gap(XS).pt(S);
@@ -824,7 +863,7 @@ fn sections(
             editor.limited.as_slice(),
         ),
         (
-            "section-currency",
+            COINS,
             "Coins",
             editor.currency.as_deref().unwrap_or_default(),
         ),
@@ -839,7 +878,7 @@ fn sections(
         // The title holds the count, so the section keeps its own id as items come and go.
         column = column.child(
             section(
-                "section-inventory",
+                INVENTORY,
                 format!("Inventory · {} items", editor.inventory_items).into(),
                 cx,
             )

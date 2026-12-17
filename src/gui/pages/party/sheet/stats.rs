@@ -391,16 +391,8 @@ fn facts(
             "HP from {source}. Sync shows the D&D Beyond sheet."
         )));
     }
-    let conditions = live.map_or_else(
-        || splat_party::party::sheet_conditions(record),
-        |values| values.conditions.iter().map(|c| c.words()).collect(),
-    );
-    if !conditions.is_empty() {
-        col = col.child(kit::text(
-            Type::Small,
-            colors().hp.bloodied,
-            kit::fact::words("Conditions", conditions),
-        ));
+    for line in super::super::conditions(root, record.definition.splat_id, Some(record)) {
+        col = col.child(kit::text(Type::Small, colors().participant.condition, line));
     }
     let group = |title| {
         kit::text(Type::Group, colors().stat_heading, title)

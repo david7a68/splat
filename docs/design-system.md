@@ -269,6 +269,7 @@ Read the part's doc comment and its callers. See
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
 | Drag an object | [`drag::source`](../src/gui/kit/drag.rs) shows a chip. `drag::in_place` leaves the moving object visible on its own | Choose the payload and draw the object where it will land |
 | Add a result from a list | [`Button::row_add`](../src/gui/kit/button.rs) keeps a quiet plus and Add visible on every row | Name the target and handle the press |
+| Focus a collapsible section | [`Section::focus`](../src/gui/kit/section.rs) reveals its heading and gives it the keyboard | Request focus for one frame. Choose whether the section opens |
 | Group controls | [`group_heading`](../src/gui/kit/text.rs) keeps the title in sentence case and sets its count in muted text | Title, count and position |
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
@@ -422,7 +423,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(..)` puts World’s search choices in the same menu. Use `chip` for a search filter and `remove_label` for the equivalent menu action. The chip shortens long values and shows the full text on hover. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, window, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, window, cx)`, `menu::any_open(window, cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, window, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))`, `.at(point)` for a menu at the pointer | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
-| Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
+| Section (`section`) | `Section::new(id, title, open).focus(bool).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open). `.children_when_open(\|window, cx\| ..)` makes a costly body only while it is open, with the section's own state |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(safe).action(commit).action(Button::destructive(..)).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. Leave `L` before each destructive action at the end. The title and actions stay visible while long content scrolls. Use `.wide(width)` for comparisons within the window insets. Keep platform dialogs native. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
 | Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Give `action` a control such as a button, Undo, link or menu. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. Use `after` for the reason an action is blocked. |
@@ -6150,7 +6151,8 @@ save DC. Items sit `M` apart, with no boxes. All items show the same number of s
 the optional stats (`PP`, `Ins`, `DC`) drop from the end, down to
 `AC`. Then the portraits go together, and then `AC`: AC answers "does a 17 hit?", and a portrait repeats the
 name beside it. HP and temporary HP always stay. The exception, when first names and HP still do not fit: the
-names shorten to an initial (`B.`). Use two letters for players who share an initial (`Br.`, `Be.`).
+names shorten to the shortest distinct prefix (`Bra.`, `Bre.`). When first names match, include
+enough of the surname to tell the players apart.
 Keep the full name on hover and in the accessible name. If that does not fit,
 initials stay and the HP state keeps its icon and colour without its word (the word stays in hover and the
 accessible name). No item is ever cut off: when even that does not fit, the items that fit show whole, and a
@@ -6159,7 +6161,8 @@ hover show the same preview above the bar. Click, Enter or Space on `N more` ope
 those members with their HP. Choosing one opens the character on Party.
 A member’s preview shows the full name, then HP, AC and DC, passive scores, conditions and
 the source on separate lines. A manual member’s last line says `Made by hand`. Only linked
-sheets show a fetch time. For a manual member at their own maximum, omit `from the sheet`.
+sheets show a fetch time. Give each character their own last successful read and any read failure.
+For a manual member at their own maximum, omit `from the sheet`.
 Use `Mixed HP` when manual values and linked sheets both supply HP.
 Keep the source of HP from a fight or rest with the HP. Say `after the long rest` for
 restored HP until that member fights again. If only some members still use the rest, or if an
@@ -6170,7 +6173,7 @@ shows the same facts as hover. Click, Enter or Space opens the member on [Party]
 
 The source status (where the numbers come from) is measured by itself, after the items are fitted. It
 stands before Hide the party, `L` after the last item, whenever the room the items leave holds it, at any
-level. When its full words (`After Bridge Ambush`, `Sheets last read 2 h ago`) do not fit, it shows a short
+level. When its full words (`After Bridge Ambush`, `Oldest sheet read 2 h ago`) do not fit, it shows a short
 form (`This fight`, `Last fight`, `Long rest`, `Sheets`, `No sheets`); hover and the accessible name keep the
 full words. It never takes room from an item, so it never moves one.
 
@@ -7088,7 +7091,7 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
 - One item for each player with the party bar's parts and its order of what gives way ([Party
   bar](#party-bar)): a 24 px portrait, the first name, the HP readout over its bar, temporary HP, the HP
   state's icon and word, then `AC`, `PP`, `Ins`, `DC`, then the player's conditions in the run's words
-  and condition colour (`Bless 9 · Prone`). Reserve a count (`+2`) before fitting optional
+  and condition colour (`Bless 9 · Prone`). Reserve a count (`2 cond.`) before fitting optional
   numbers. Show the names when they fit. Focus and hover show all conditions. Keep AC
   beside the count when the HP state can use its icon alone.
 - When the table fits first names, the items are rows of one `Scan` height, each on one line, and
@@ -7322,7 +7325,8 @@ background. Use a full-width title band in `hairline` with the spell name in `Se
 and the normal text colour. Keep the name, level, Close and any Read in Lookup link in the
 band above the scrolling facts and description. Let short text take only the room it needs.
 Keep pools with no spells, Pact Magic and unknown levels distinct. At wider measures put
-actions and spellcasting side by side.
+actions and spellcasting side by side. Keep controls close to their headings and say how many
+attacks appear under Spellcasting.
 Keep technical details at the end of the Stat block.
 
 Use `FoldHeading` for entries. Tab reaches a control. Enter or Space opens or closes it.
@@ -7345,7 +7349,8 @@ The exact filter `ritual` includes ritual-only copies and spells that allow ritu
 including school, components and the attack’s dice and range. On a closed spell show the
 matching fact. The exact filter `concentration` finds spells that require it. Use `Concentration: No`
 for spells that explicitly say no. Cantrips have no preparation state. Clear the filter on a change
-of character or tab.
+of character or tab. Keep the spell filter menu beside the text field on both Party and Run.
+Changing a filter keeps the typed words. Keep the menu available with no matches.
 The latest attack, check, save or skill total takes the class line. Keep the full roll in the rail
 and on hover. Every roll target and description stays in place.
 Spell help says “Spell text shows the printed numbers. Splat does not work out upcasting or
@@ -7358,7 +7363,9 @@ the next fight. In a fight use `Start combat sync` and `Stop sync`.
 Put `Sync` last on Party. Keep it selected and keep its sections open across character changes.
 Keep the name, last successful read, permissions and sync state above the scroll. Offer `Read now`
 even with sync off while connected. With sync on, use that tab to edit and resolve conflicts.
-Hide empty sections. Use `Coins` and a single `Inspiration` checkbox. Align help with the left edge.
+From Equipment, link to the character’s coins and items on Sync. Open and focus the selected
+section without starting sync. Hide empty sections. Use `Coins` and a single `Inspiration` checkbox.
+Align help with the left edge.
 Show spent slots and limited uses with the amount left and the capacity, where known.
 Omit levels with neither capacity nor use. Show an invalid number’s correction in the note column.
 Conflict actions name the value and its destination, including temporary HP when it differs.
@@ -7383,8 +7390,8 @@ values in a local draft, including when sync stops, a member leaves the party or
 unlinked. A rest draft also belongs to its linked campaign and character.
 
 Offer `Unsent sheet changes` in the Party footer and in the rail after an offline restart.
-Keep the Party header during review. Show each character's name, the values and the action
-the DM can take. Offer `Connect D&D Beyond`, `Open Link and folder`, `Refresh party`,
+Keep the Party header during review. Put actions for the whole party above all the sheets.
+Show each character’s name, the values and the action the DM can take. Offer `Connect D&D Beyond`, `Open Link and folder`, `Refresh party`,
 `Turn on Combat sync` or `Open Sync` as needed. Use the current roster name when available.
 Use IDs only to distinguish namesakes, including in the close prompt and accessible action names.
 Keep a discard result for each sheet until dismissed, another edit to that sheet or a campaign change.
@@ -7395,8 +7402,10 @@ discarding a stopped or read-only sheet’s local changes. On return, compare wi
 Ask before sending a different value, including when the sheet becomes editable again.
 
 The Party header puts the connection after the controls so a read leaves them in place.
-Show the age or `Connected · Combat sync on` only for a visible linked sheet. Name a conflict,
-read-only access or a paused sync while it applies. Use `Reading…` during a read.
+Show the read age for a visible linked sheet, including when Combat sync is on. Name a conflict,
+read-only access or a paused sync while it applies. Keep the card subtitle during a routine read.
+Use `Reading…` for a read, `Sending changes…` for a queued edit and `Waiting for confirmation`
+for a submitted change.
 Party and Run share the sheet status. Use `Matched at last read` when committed values matched
 the sheet at that read. Use `Unsent sheet changes` for edits Splat could not send. Explain that
 Enter or leaving the field applies a valid number. An invalid number stays in the field for correction.
@@ -7405,7 +7414,8 @@ failed sheet and on its row. On a first failure group the cause, retry time and 
 Keep errors for existing sheets in the footer. When signed in, keep `Refresh party`
 on manual forms in linked campaigns. Disable it with the remaining retry time during a delay.
 When signed out, replace it with `Connect D&D Beyond`. Its hint names Settings and gives
-Alt+Left to return to Party.
+Alt+Left to return to Party. In an unlinked campaign, keep the connection or campaign link
+action available after a guest joins.
 Keep the sheet’s `D&D Beyond ↗` link next to the class line, even when a roll takes its place.
 
 Put characters in one horizontal ribbon under the Party header. Give it one keyboard stop.
@@ -7413,17 +7423,19 @@ Left and Right move between members, Home and End reach the ends and Enter opens
 Use `Keys::strip` to scroll overflowing cards by wheel, trackpad or scrollbar. Scrolling alone
 keeps the current sheet. When the chosen card leaves the viewport, show the character’s
 name on the class line. If Lookup hides the ribbon, put HP and the comparisons under the name.
+Mark the member picker with a magnifier. Include `Find member` when space permits.
 A choice from the member picker, history, Session or the DM screen
 brings the chosen card into view. Keep the inventory button fixed outside the scroll.
 
 Show the portrait, name, class and level, HP and its bar, temporary HP, AC, PP, Ins and DC.
-Use `—` for missing comparisons. Keep attention states and conditions with the character.
+Use `—` for missing comparisons. Show open fight conditions for guests and linked members.
+Label fight and sheet conditions separately. Search both sources until the fight ends.
 Include full names, passive scores, unsaved edits, guest status and HP source in the accessible
 description and on focus or hover. During an HP conflict identify the last full sheet when
 it supplies the roster value. Sync edits the linked values.
 
 While connected to a linked campaign, offer **Party inventory** at the right end with the loot
-icon and the counts from the last read. With no members offer it in the empty state.
+icon and the stack and container counts from the last read. With no members offer it in the empty state.
 Opening inventory uses the same unsaved-work guard as opening a sheet. **Refresh party**
 reads an open inventory too. Where space is limited, inventory replaces the stats on the
 left so the DM can compare it with Equipment. When three panes fit, keep inventory on the
@@ -7468,8 +7480,8 @@ Hovering or selecting an ordinary stack puts a Stepper in place of its quantity.
 Use `stepper::resting` with the same well width so the digits, item name and status
 stay in place. Keep the item’s location or status visible. Confirm below the list with the name,
 location and old and new counts. Keep that question visible when scrolling, filtering or collapsing
-a container hides the item. At zero, ask to remove all copies and warn that the change goes
-to D&D Beyond and has no Undo. Cancel keeps the original count. Never send on blur.
+a container hides the item. At zero, ask to remove all copies. For every new total, say that the
+change goes to D&D Beyond and has no Undo. Cancel keeps the original count. Never send on blur.
 Custom items, containers and protected items have no stepper.
 
 A click on the name or Enter selects the item. Delete or **Remove…** in its row menu opens

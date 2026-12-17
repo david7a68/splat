@@ -61,6 +61,126 @@ fn id(words: String) -> ElementId {
     ElementId::Name(SharedString::from(words))
 }
 
+/// The menu narrows the spell list independently of the typed words.
+#[derive(Default)]
+pub(crate) struct Search {
+    text: String,
+    choice: Option<SpellFilter>,
+}
+
+impl Search {
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.choice.is_none()
+    }
+
+    fn query(&self) -> (String, Option<SpellFilter>) {
+        let words = self.text.trim().to_lowercase();
+        if self.choice.is_some() {
+            (words, self.choice)
+        } else if let Some(exact) = SpellFilter::parse(&words) {
+            (String::new(), Some(exact))
+        } else {
+            (words, None)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SpellHost {
+    Party,
+    Run,
+}
+
+impl SpellHost {
+    fn search(self, state: &super::State) -> &Search {
+        match self {
+            Self::Party => &state.search,
+            Self::Run => &state.run_search,
+        }
+    }
+
+    fn edit(self, state: &mut super::State) -> &mut Search {
+        match self {
+            Self::Party => &mut state.search,
+            Self::Run => &mut state.run_search,
+        }
+    }
+
+    fn filters(self, root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::MenuButton {
+        let selected = self.search(&root.pages.party).choice;
+        let label = SpellFilter::CHOICES
+            .into_iter()
+            .find(|(_, choice)| selected.is_some() && *choice == selected)
+            .map_or("Filters", |(label, _)| label);
+        let trigger = Link::new("sheet-spell-filter", label)
+            .small()
+            .name("Filter spells");
+        let mut menu = kit::MenuButton::link("sheet-spell-filters", trigger);
+        for (words, choice) in SpellFilter::CHOICES {
+            let item = kit::MenuItem::new(words)
+                .checked(selected == choice)
+                .on_click(kit::clicked(cx, move |root| {
+                    let state = &mut root.pages.party;
+                    self.edit(state).choice = choice;
+                    if matches!(self, Self::Party) {
+                        state.filter = Filter::Open;
+                    }
+                }));
+            menu = menu.item(if choice == Some(SpellFilter::Prepared) {
+                item.detail("Includes always prepared spells. Cantrips need no preparation.")
+            } else {
+                item
+            });
+        }
+        menu
+    }
+
+    pub(crate) fn field(
+        self,
+        root: &SplatRoot,
+        record: &EntitySnapshot,
+        focus: bool,
+        cx: &mut Context<SplatRoot>,
+    ) -> gpui::Div {
+        let search = self.search(&root.pages.party);
+        let (host, hint) = match self {
+            Self::Party => ("party", "Find actions, spells or traits…"),
+            Self::Run => ("run", "Find spells…"),
+        };
+        let field = TextField::search_for(
+            id(format!(
+                "{host}-spell-search-{}",
+                record.definition.splat_id
+            )),
+            search.text.clone(),
+            "Filter this page",
+            hint,
+            cx,
+            move |root, words| self.edit(&mut root.pages.party).text = words.to_owned(),
+        )
+        .clearable("sheet-clear-text", "Clear sheet filter")
+        .focus(focus);
+        kit::h_flex()
+            .gap(S)
+            .max_w(READER_MEASURE)
+            .pt(XS)
+            .child(div().flex_1().min_w_0().child(field))
+            .child(self.filters(root, cx))
+            .when(search.choice.is_some() && search.text.is_empty(), |row| {
+                row.child(
+                    kit::IconButton::new("sheet-clear-choice", icons::CLOSE, "Clear sheet filter")
+                        .on_click(kit::clicked(cx, move |root| {
+                            self.edit(&mut root.pages.party).choice = None
+                        })),
+                )
+            })
+    }
+}
+
 /// The search icon requests focus once, then the field owns its typing.
 #[derive(Default, PartialEq)]
 pub(super) enum Filter {
@@ -236,45 +356,37 @@ pub(super) fn view(
         body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
         let entries = entries(root, record, page);
-        let filter = if page == 0 {
-            searching
-        } else {
-            entries.len() > 8
-        };
-        let search = if filter {
-            let hint = if page == 0 {
-                "Find actions, spells or traits…".to_owned()
-            } else {
-                format!("Find {}…", SHEET_PAGES[page].1.to_lowercase())
-            };
-            column = column.child(
-                div().pt(XS).max_w(READER_MEASURE).child(
-                    TextField::search_for(
-                        id(format!("party-filter-{selected}-{page}")),
-                        root.pages.party.search.clone(),
-                        "Filter this page",
-                        hint,
-                        cx,
-                        |root, words| root.pages.party.search = words.to_owned(),
-                    )
-                    .clearable("party-sheet-clear", "Clear sheet filter")
-                    .focus(focus),
-                ),
-            );
-            root.pages.party.search.to_lowercase()
-        } else {
-            String::new()
-        };
         if page == 0 {
-            let (block, reader) = stat_block::body(root, record, &search, inner, cx);
+            if searching {
+                column = column.child(SpellHost::Party.field(root, record, focus, cx));
+            }
+            let (block, reader) = stat_block::body(root, record, inner, cx);
             body = body.child(block);
             spell_reader = reader;
-            if search.is_empty() {
+            if root.pages.party.search.is_empty() {
                 body = body
                     .child(kit::gap(M))
                     .child(technical(root, record, tech, cx));
             }
         } else {
+            let search = if entries.len() > 8 {
+                column = column.child(
+                    div().pt(XS).max_w(READER_MEASURE).child(
+                        TextField::search_for(
+                            id(format!("party-filter-{selected}-{page}")),
+                            root.pages.party.search.text.clone(),
+                            "Filter this page",
+                            format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
+                            cx,
+                            |root, words| root.pages.party.search.text = words.to_owned(),
+                        )
+                        .clearable("party-sheet-clear", "Clear sheet filter"),
+                    ),
+                );
+                root.pages.party.search.text.to_lowercase()
+            } else {
+                String::new()
+            };
             let reader = Reader {
                 key: "party",
                 actions: None,
@@ -409,11 +521,7 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
 }
 
 /// The name stays above the tabs. These facts stay beside it as the editor scrolls.
-fn sync_heading(
-    root: &SplatRoot,
-    record: Option<&EntitySnapshot>,
-    window: &mut Window,
-) -> gpui::Div {
+fn sync_heading(root: &SplatRoot, record: Option<&EntitySnapshot>, window: &Window) -> gpui::Div {
     use splat_party::combat_sync::SyncState;
     let sync = root.app.party.combat();
     let state = sync.map_or(SyncState::Off, |sync| sync.state());
@@ -422,8 +530,7 @@ fn sync_heading(
         shown.word = "Read failed";
     }
     let status = kit::Status::of(&shown);
-    // Reserve the status width even while idle. "Sync pending" must not
-    // move the read time to another line at the start of a timed check.
+    // Reserve the matched status width so a change in progress does not move the read time.
     let saved = crate::encounter_run::view::sync_status(SyncState::Matching);
     let minimum = ICON_SLOT + XS + kit::text::width(window, Type::Small, saved.word);
     let age = record.map_or_else(
@@ -855,27 +962,7 @@ fn overview(
             .child(kit::body_text(words));
     }
     defenses = defenses.child(section("Conditions", 0, false));
-    let names: Vec<String> = live.map_or_else(
-        || {
-            record
-                .initial
-                .conditions
-                .iter()
-                .map(|condition| {
-                    condition["name"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| condition.to_string())
-                })
-                .collect()
-        },
-        |live| {
-            live.conditions
-                .iter()
-                .map(|condition| condition.words())
-                .collect()
-        },
-    );
+    let names = super::condition_lines(live.map(|v| v.conditions.as_slice()), Some(record));
     if names.is_empty() {
         defenses = defenses.child(kit::body_text("None"));
     }
@@ -1104,7 +1191,11 @@ fn details(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let search = reader.search;
+    let (search, filter) = if page == 2 {
+        root.pages.party.run_search.query()
+    } else {
+        (reader.search, None)
+    };
     let mut column = kit::v_flex().max_w(LIST_MEASURE);
     let attack_count = reader.actions.as_ref().map_or(0, |(count, _)| *count);
     let first_section = reader.actions.is_none();
@@ -1153,7 +1244,6 @@ fn details(
     let reveal = (page == 2)
         .then(|| root.pages.party.reveal_spell.take())
         .flatten();
-    let filter = SpellFilter::parse(&search).filter(|_| page == 2);
     let mut copies = std::collections::HashMap::new();
     let filtered: Vec<_> = entries
         .iter()
@@ -1164,8 +1254,8 @@ fn details(
             (entry, *copy, entry.matching_fact(&search))
         })
         .filter(|(entry, _, matched)| {
-            if let Some(filter) = filter {
-                return filter.matches(entry);
+            if filter.is_some_and(|filter| !filter.matches(entry)) {
+                return false;
             }
             search.is_empty()
                 || matched.is_some()
@@ -1188,6 +1278,9 @@ fn details(
     }
     if page == 3 {
         use splat_character::character::profile;
+        if reader.roller.is_none() {
+            column = column.child(super::sync_editor::personal(root, cx));
+        }
         column = column.child(fact(
             "Coins",
             [profile::coins(&record.source.raw)
@@ -1202,7 +1295,7 @@ fn details(
         column = column.child(kit::text(
             Type::Body,
             c.muted,
-            match (page, search.is_empty()) {
+            match (page, search.is_empty() && filter.is_none()) {
                 (1, true) => "No action descriptions for this character.".to_owned(),
                 (1, false) => crate::design::no_matches("attacks or action descriptions"),
                 (_, true) => "This character has none.".to_owned(),
@@ -1446,7 +1539,7 @@ fn tab_width(window: &mut Window, words: &str) -> gpui::Pixels {
 }
 
 /// Party combines three pages, without changing the IDs used by Run.
-const SYNC_PAGE: usize = SHEET_PAGES.len();
+pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
 const PARTY_PAGES: [(usize, &str); 5] = [
     (0, "Stat block"),
     SHEET_PAGES[3],
@@ -1569,7 +1662,7 @@ fn page_tabs(
 }
 
 /// A sheet page chosen from its tab or the menu: one rule for both.
-fn choose_page(root: &mut SplatRoot, page: usize) {
+pub(super) fn choose_page(root: &mut SplatRoot, page: usize) {
     let state = &mut root.pages.party;
     if state.page != page {
         state.page = page;

@@ -670,58 +670,48 @@ fn sheet(
     }
     column = column.children(changes_block(p));
     let freshness = crate::party::freshness(record, run.connected);
-    // The sheet is older than what the DM just set here, so say which is which. While sync
-    // reads this sheet, the copy's age says nothing about these values.
     let sync = run.syncs().get(&index);
-    let failed = sync.is_some_and(|sync| sync.enabled && sync.error.is_some());
-    let ready = !failed && sync.is_some_and(|sync| sync.ready());
-    let (word, age) = if ready {
-        ("Connected".to_owned(), String::new())
-    } else {
-        let (word, age) = freshness
-            .word
-            .split_once(" · ")
-            .unwrap_or((&freshness.word, ""));
-        (word.to_owned(), age.to_owned())
+    let age = splat_party::party::record_age(record);
+    let facts = format!(" · Last read {age} · HP from this fight");
+    let status = match sync.map(|s| s.state()) {
+        Some(state @ (SyncState::Error | SyncState::Conflict | SyncState::ReadOnly)) => {
+            super::roster::sync_status(state)
+        }
+        _ if sync.is_some_and(|s| s.ready()) => {
+            kit::Status::new(freshness.icon, "Combat sync", theme::color(freshness.color))
+        }
+        _ => kit::Status::new(
+            freshness.icon,
+            if run.connected {
+                "Connected"
+            } else {
+                "Not connected"
+            },
+            theme::color(freshness.color),
+        ),
     };
-    let facts = if ready {
-        " · Combat sync · HP from this fight".to_owned()
-    } else {
-        format!(" · {age} · HP from this fight")
-    };
-    // Beside an open conflict, green words would say the opposite of what matters.
-    if !run
-        .syncs()
-        .get(&index)
-        .is_some_and(|sync| sync.state() == SyncState::Conflict)
-    {
-        let art = run.row_art(&root.ctx, p);
-        column = column.child(
-            kit::flex_row()
-                .items_start()
-                .gap(theme::S)
-                .children(art.map(|path| {
-                    kit::portrait(
-                        Some(path.as_path()),
-                        &record.definition.splat_name,
-                        theme::XXL,
-                    )
-                }))
-                .child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .child(kit::status(&if failed {
-                            super::roster::sync_status(SyncState::Error)
-                        } else {
-                            kit::Status::new(freshness.icon, word, theme::color(freshness.color))
-                        }))
-                        .child(kit::secondary_text(facts)),
-                ),
-        );
-    }
+    let art = run.row_art(&root.ctx, p);
+    column = column.child(
+        kit::flex_row()
+            .items_start()
+            .gap(theme::S)
+            .children(art.map(|path| {
+                kit::portrait(
+                    Some(path.as_path()),
+                    &record.definition.splat_name,
+                    theme::XXL,
+                )
+            }))
+            .child(
+                kit::flex_row()
+                    .flex_wrap()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .child(kit::status(&status))
+                    .child(kit::secondary_text(facts)),
+            ),
+    );
     // A sheet with no spells has no Spells page.
     let spells = crate::party::has_spells(record);
     let pages: Vec<(usize, &'static str)> = crate::party::SHEET_PAGES
@@ -754,6 +744,10 @@ fn sheet(
             })),
         )
         .child(kit::rule());
+    if page == 2 {
+        column = column
+            .child(crate::gui::pages::party::sheet::SpellHost::Run.field(root, record, false, cx));
+    }
     let reader = Reader {
         key: "run",
         entries: crate::gui::pages::party::sheet::entries(root, record, page),

@@ -527,7 +527,7 @@ fn listed(
 fn stack_count(n: usize) -> String {
     match n {
         0 => "Empty".into(),
-        _ => crate::design::count(n, "item", "items"),
+        _ => crate::design::count(n, "stack", "stacks"),
     }
 }
 
@@ -556,7 +556,7 @@ fn catalog_row(
     let id = format!("definition-{}-{}", d.kind, d.id);
     let active = root.pages.party.catalog.active(inv.visible()) == Some(at);
     let holding = if held > 0 {
-        format!("{held} in party")
+        crate::design::count(held as usize, "copy", "copies")
     } else {
         String::new()
     };
@@ -878,7 +878,7 @@ fn confirm_count(
         .child(kit::button::inline_form_actions(cancel, action));
     kit::v_flex()
         .child(kit::rule())
-        .when(target == 0, |column| column.child(kit::help(WARNING)))
+        .when(!rejected, |column| column.child(kit::help(WARNING)))
         .child(controls)
 }
 
