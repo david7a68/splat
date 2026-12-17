@@ -5842,13 +5842,81 @@ impl Encounters {
             run.made_up(&fight.name);
         }
     }
-    /// Add a freshly copied creature to the open draft.
-    pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) {
-        if let Some(draft) = self.draft.as_mut() {
-            draft.add_participant(id, name, false, None, AddAs::More(None));
-        } else if let Some(group) = self.group_draft.as_mut() {
-            group.add_result(id, name, None, AddAs::More(None));
+    /// A Library press belongs to this exact encounter or group, even when the
+    /// DM changes the target group without changing the encounter.
+    pub fn library_destination(&self) -> Option<(Uuid, String)> {
+        if let Some(group) = self.group_draft.as_ref() {
+            return Some((group.results_key(), group.name()));
         }
+        let draft = self.draft.as_ref()?;
+        if let Some(group) = draft
+            .groups
+            .iter()
+            .find(|g| Some(g.path()) == draft.add_to.as_deref())
+        {
+            return Some((group.results_key(), group.name()));
+        }
+        Some((draft.results_key.id(), draft.name.clone()))
+    }
+
+    /// Return the actual editor result, so either page can undo the addition.
+    pub fn add_copy_to_draft(
+        &mut self,
+        id: Uuid,
+        name: &str,
+    ) -> Option<design::outcome::plain::PlainLine<FooterPress>> {
+        let (key, group) = self.library_destination()?;
+        if let Some(draft) = self.group_draft.as_mut() {
+            draft.add_result(id, name, None, AddAs::More(None));
+        } else {
+            self.draft
+                .as_mut()?
+                .add_participant(id, name, false, None, AddAs::More(None));
+        }
+        self.refresh_validation_error(true);
+        let frame = design::outcome::PaneFrame::new();
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.results_key.id() == key)
+        {
+            self.record_editor_results();
+            let shown = self
+                .editor_results
+                .newest_first(&self.active.as_ref()?.path)
+                .find(|shown| shown.value().owner.draft == key)?;
+            Some(
+                shown
+                    .outcome(&frame, |mark| mark.undo.outcome(None))
+                    .into_plain(),
+            )
+        } else {
+            self.record_member_results();
+            let shown = self
+                .member_results
+                .newest_first(&self.active.as_ref()?.path)
+                .find(|shown| shown.value().owner.draft == key)?;
+            Some(
+                shown
+                    .outcome(&frame, |mark| mark.outcome(None, &group))
+                    .into_plain(),
+            )
+        }
+    }
+
+    pub fn draft_uses_creature(&self, id: Uuid) -> bool {
+        let catalogue = self.snapshot.as_ref().map(|s| s.catalogue.as_ref());
+        self.draft.as_ref().is_some_and(|draft| {
+            draft
+                .setup
+                .roster
+                .iter()
+                .any(|slot| slot.creature_id(catalogue) == Some(id))
+                || draft.groups.iter().any(|group| group.uses_creature(id))
+        }) || self
+            .group_draft
+            .as_ref()
+            .is_some_and(|group| group.uses_creature(id))
     }
 
     fn add_made_creature(&mut self, id: Uuid) {

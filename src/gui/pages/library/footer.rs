@@ -1,6 +1,6 @@
 //! A Library pane's footer: the typed lines (`design::outcome::plain`) drawn by `kit::messages`,
 //! in the footer's one order. A press carries its line's ticket, so it reaches only the entry its
-//! line showed, and goes to `Library::press_footer`.
+//! line showed, and goes to `Library::press_with_roster`.
 use crate::gui::{SplatRoot, kit};
 use crate::library::LibraryPress;
 use crate::library::model::FooterLine;
@@ -10,6 +10,14 @@ use gpui::{AnyElement, Context};
 /// results and its controls share it, whichever view it shows (`kit::undo_key`).
 pub(super) fn reader_scope() -> kit::UndoScope {
     kit::UndoScope::new("library-reader")
+}
+
+pub(super) fn press_line(root: &mut SplatRoot, press: crate::design::outcome::Press<LibraryPress>) {
+    let app = &mut root.app;
+    app.library
+        .press_with_roster(press, &root.ctx, &mut app.campaigns, |id| {
+            app.encounters.draft_uses_creature(id)
+        });
 }
 
 /// The footer's lines as kit messages. Empty with no line.
@@ -38,9 +46,7 @@ pub(super) fn render_named(
                 cx.notify();
                 return;
             }
-            let ctx = root.ctx.clone();
-            let app = &mut root.app;
-            app.library.press_footer(press, &ctx, &mut app.campaigns);
+            press_line(root, press);
             cx.notify();
         }),
     )

@@ -52,7 +52,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 "id:library-scope",
                 "Ashen Marches",
                 "Ash Exposure · Rule",
-                "Source",
+                "Edit Markdown",
                 "Markdown editor",
             ]);
             shell.press("ctrl-end");
@@ -73,7 +73,11 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 campaign: Some(campaign),
             };
             shell.update_and_notify(|root| {
-                root.app.copy_dialog = Some(CopyDialog::new(source, &root.app.campaigns, &root.ctx))
+                root.app.copy_dialog = Some(crate::copy_dialog::CopyDialog::new(
+                    source,
+                    &root.app.campaigns,
+                    &root.ctx,
+                ))
             });
             local("library-copy")
         }

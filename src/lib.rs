@@ -172,6 +172,7 @@ struct Splat {
     library: library::Library,
     campaign_content: campaign_content::CampaignContent,
     copy_dialog: Option<copy_dialog::CopyDialog>,
+    copy_drafts: copy_dialog::CopyDrafts,
     settings: settings::Settings,
     campaigns: campaigns::Campaigns,
     dndbeyond: dndbeyond::DndBeyond,
@@ -232,6 +233,7 @@ impl Default for Splat {
             library: library::Library::default(),
             campaign_content: Default::default(),
             copy_dialog: None,
+            copy_drafts: Default::default(),
             settings: Default::default(),
             campaigns: Default::default(),
             dndbeyond: Default::default(),
@@ -1233,9 +1235,6 @@ impl Splat {
             self.library.edit_copy(entry.id);
             self.page = Page::Library;
         }
-        if let Some(id) = dialog.add_to_draft.take() {
-            self.encounters.add_copy_to_draft(id, dialog.name().trim());
-        }
         if let Some((made, name, destination)) = dialog.made.take() {
             self.library.copy_made(made, name, destination);
         }
@@ -1246,14 +1245,7 @@ impl Splat {
             self.lookup.refresh();
         }
         if !open {
-            if let Some(file) = self
-                .recovery
-                .campaign
-                .as_mut()
-                .or(self.recovery.global.as_mut())
-            {
-                dialog.dismiss(&mut file.drafts);
-            }
+            self.copy_drafts.pause(dialog);
             self.copy_dialog = None;
         }
     }
@@ -1677,11 +1669,12 @@ impl Splat {
             self.timeline.open(None);
         }
         if let Some(source) = self.library.copy.take() {
-            let mut dialog = copy_dialog::CopyDialog::new(source, &self.campaigns, ctx);
-            if let Some(package) = self.library.copy_to_package.take() {
-                dialog.prefer_package(package);
-            }
-            self.copy_dialog = Some(dialog);
+            self.copy_dialog = Some(self.copy_drafts.open(
+                source,
+                self.library.copy_to_package.take(),
+                &self.campaigns,
+                ctx,
+            ));
         }
         match self.lookup.open_written.take() {
             Some(lookup::WrittenIn::Session(id)) => {

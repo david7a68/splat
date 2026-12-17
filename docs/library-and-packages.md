@@ -3,9 +3,9 @@
 ## Find an entry
 
 1. Open **Library**. The active campaign stays selected.
-2. Use the scope menu to browse what the campaign can use, all entries, one
-   package, or **Campaign entries**.
-3. Search by name, text, path or section. Clear the search to return to the selected section.
+2. Choose **Available here**, **All sources**, one package or **Campaign only**.
+3. Search by name, text, path or section. Choose a kind such as **Creatures** to
+   narrow the results. **All kinds** keeps your search words.
 
 Library and Lookup both search the text of entries. For example, search for
 `ink cloud` to find Giant Octopus. You can type the words in any order.
@@ -17,7 +17,7 @@ the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **Automatic
 and manual rules** to see which rules you must apply by hand. Open **File and source**
-to see where the entry comes from. Use **Edit** to work
+to see where the entry comes from. Use **Edit Markdown** to work
 on local entries or **Source** to read the Markdown of a built-in entry.
 [Built-in SRD source package](srd-import.md)
 
@@ -26,7 +26,7 @@ If several entries have the same name, choose one. Use Alt+Left and Alt+Right
 to go back and forward. These keys follow Lookup’s history while the keyboard
 is in Lookup. Elsewhere they follow the window’s history.
 
-Use **Compare in Lookup** to keep one creature in view as you browse others
+Use **Open in Lookup** to keep one creature in view as you browse others
 in Library. In either place, **Start fight** starts a fight with the creature.
 During a fight, **Add to fight** adds it to the current fight. Use **Undo**
 in Library or on the run to take it back.
@@ -67,7 +67,11 @@ both names hold notes, free one of the names before writing a new manifest.
   Select one to open it in Lookup.
 - Select **Copy to…** to make an independent copy. Check the destination and
   dependencies before selecting **Create copy**. If a package copy requires a
-  campaign entry, choose **Copy both** to keep that link between the new copies.
+  campaign entry, **Copy 2 entries** keeps the link between the copies.
+  Escape keeps your changes for the next time you copy that entry. **Discard draft**
+  resets the form and offers **Undo discard**. After you edit and save a creature,
+  use **Add to** with the name of the open encounter or group. Undo the addition
+  before you undo the copy.
 
 Splat routes imported D&D Beyond definitions to enabled package notes that list
 their IDs in `splat_dndbeyond_ids`. Other definitions go into the **Campaign

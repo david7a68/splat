@@ -2314,7 +2314,7 @@ fn run_lookup() {
     // Lookup does not touch the draft.
     const DRAFT_WORDS: &str = "Unfinished ruling. ";
     library_entry(&mut shell, "Ash Exposure");
-    shell.click_through(&["Source", "Markdown editor"]);
+    shell.click_through(&["Edit Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
     assert!(shell.library_dirty(), "a draft");

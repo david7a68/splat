@@ -351,7 +351,7 @@ pub struct Library {
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
     matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
-    /// Choices by section, for All entries and for the current text search.
+    /// Choices by section, for All kinds and for the current text search.
     filter: Filter,
     all_filter: Filter,
     search_filter: Filter,
@@ -1543,23 +1543,10 @@ impl Library {
         self.unreadable_kind =
             (self.section == Section::Unreadable).then(|| note.unreadable_kind());
         self.search.clear();
-        self.reveal_through_filters(index);
         self.select(index);
+        self.followed_entry();
         self.list_move = Some(model::ListMove::Reveal);
         self.matches = None;
-    }
-
-    /// An explicit open or creation takes precedence over facts that exclude this entry.
-    /// Keep compatible choices and the other sections' filters.
-    fn reveal_through_filters(&mut self, index: usize) {
-        let Some(loaded) = &self.loaded else { return };
-        let filter = self.filter();
-        if !filter.is_empty() {
-            let wider = loaded.facets()[index]
-                .as_ref()
-                .map_or_else(Filter::default, |facts| filter.widened_to(facts));
-            self.set_filter(wider);
-        }
     }
 
     /// The open draft's entry name and owner, if it has changes.
@@ -2607,6 +2594,7 @@ impl Library {
             return false;
         }
         self.select(index);
+        self.followed_entry();
         // The list shows the place the window kept for its view, not the entry centred.
         self.list_move = Some(model::ListMove::Restore);
         self.list_place = None;
@@ -2794,6 +2782,8 @@ impl Library {
                 self.just_saved = true;
                 self.save_failure = None;
                 self.content_changed.saved(root, &l.notes[i]);
+                // A repair can move the saved note out of Cannot be read or a search.
+                self.followed_entry();
                 self.error = wrote.unsynced().map(PageError::after_write);
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
@@ -3906,7 +3896,7 @@ mod tests {
         library.loaded.as_mut().unwrap().fixture_changed();
         library.scope = Scope::Package(package);
         let campaigns = Campaigns::default();
-        // The About row's and the All entries row's selected marks, as the list shows them.
+        // The About row's and the All kinds row's selected marks, as the list shows them.
         let marks = |library: &mut Library| {
             let list = library
                 .list_view(&campaigns, None, false, 1920.0)
@@ -3918,7 +3908,7 @@ mod tests {
                 .iter()
                 .flat_map(|group| &group.rows)
                 .find(|row| row.section == Section::All)
-                .expect("the All entries row");
+                .expect("the All kinds row");
             (index, about, all.selected)
         };
         let (about, ..) = marks(&mut library);
@@ -4586,7 +4576,7 @@ mod tests {
 
     #[test]
     fn copying_without_a_destination_is_blocked() {
-        use splat_content_ui::copy_dialog::CopyDialog;
+        use splat_content_ui::copy_dialog::{CopyDialog, CopyDrafts};
         let campaigns = Campaigns::default();
         let places = Places::of(&campaigns);
         assert_eq!(
@@ -4627,10 +4617,17 @@ mod tests {
         dialog.set_folder("Guards");
         dialog.toggle_used();
         let mut drafts = splat_content::recovery::Drafts::default();
-        CopyDialog::recover(&mut Some(dialog), &mut drafts, &campaigns, &ctx);
-        drafts.restart();
+        let mut forms = CopyDrafts::default();
+        forms.pause(&dialog);
+        drop(dialog);
         let mut open = None;
-        CopyDialog::recover(&mut open, &mut drafts, &campaigns, &ctx);
+        forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
+        assert!(
+            open.is_none() && !drafts.is_empty(),
+            "Escape parks the work without reopening it"
+        );
+        drafts.restart();
+        CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
         assert_eq!(dialog.source_name(), "Watch");
         assert_eq!(dialog.name(), "East gate");
@@ -4639,10 +4636,11 @@ mod tests {
         assert!(!dialog.used() && dialog.plan().is_none() && dialog.completed().is_none());
         drop(dialog);
         let mut rebuilt = None;
-        CopyDialog::recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
-        rebuilt
-            .expect("dropping an editor parks the copy")
-            .dismiss(&mut drafts);
+        let mut forms = CopyDrafts::default();
+        forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
+        let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
+        forms.discard(&mut rebuilt);
+        forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);
         assert!(drafts.is_empty());
 
         // A missing copy gets one answer. A later refresh must not silently open it.
@@ -5194,7 +5192,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "Available here",
-                "Everything",
+                "All sources",
                 BUILTIN_NAME,
                 "First package",
                 "Renamed package",
@@ -6985,7 +6983,7 @@ mod tests {
         // (main's list ended it in the first frame, as the scope it had listed was not the
         // notice's: no footer ever drew it). The DM's own search, or scope, ends it.
         let painted = page_words;
-        let notice = "Scope is now Everything, to show Brand.";
+        let notice = "Scope is now All sources, to show Brand.";
         let shown = painted(&mut library, &mut campaigns);
         assert!(
             shown.contains(notice) && library.kept.scope_notice().is_some(),
@@ -7001,7 +6999,8 @@ mod tests {
         library.scope = Scope::Package(Uuid::new_v4());
         library.open_entry(at(&library, "Ash"));
         assert!(
-            painted(&mut library, &mut campaigns).contains("Scope is now Everything, to show Ash."),
+            painted(&mut library, &mut campaigns)
+                .contains("Scope is now All sources, to show Ash."),
             "fixture: a new notice shows"
         );
         library.scope = Scope::Builtin;
@@ -7016,7 +7015,7 @@ mod tests {
         library.open_entry(at(&library, "Brand"));
         assert!(
             painted(&mut library, &mut campaigns)
-                .contains("Scope is now Everything, to show Brand."),
+                .contains("Scope is now All sources, to show Brand."),
             "fixture: a new notice shows"
         );
         library.scope = Scope::Campaign;
@@ -7026,7 +7025,7 @@ mod tests {
             "fixture: the empty Campaign scope\n{empty}"
         );
         assert!(
-            library.kept.scope_notice().is_none() && !empty.contains("Scope is now Everything"),
+            library.kept.scope_notice().is_none() && !empty.contains("Scope is now All sources"),
             "an empty Campaign scope ends the scope notice\n{empty}"
         );
         library.scope = Scope::All;

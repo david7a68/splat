@@ -5,7 +5,7 @@
 //! sections and entries columns, the reader (Read, Edit Markdown, a changed file), the New entry and
 //! Manage packages forms and the unregister confirmation. Every act calls a model method. The
 //! footer of each pane draws the model's typed lines (`design::outcome::plain`), and a press goes
-//! back to `Library::press_footer`.
+//! back to `Library::press_with_roster`.
 mod copy;
 mod footer;
 mod forms;
@@ -28,7 +28,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct State {
     /// A creature just added from this page, belonging to this open draft only.
-    added: Option<(uuid::Uuid, String)>,
+    added: Option<Addition>,
     /// Only the creature's own reader shows the run's most recent add.
     fight_addition: Option<reader::FightAddition>,
     /// The entry list's keys (`kit::KeyList`): its scroll, which a link's reveal and a trail
@@ -190,6 +190,32 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui:
     })
 }
 
+struct Addition {
+    key: uuid::Uuid,
+    words: String,
+    line: std::rc::Rc<crate::design::outcome::plain::PlainLine<crate::encounters::FooterPress>>,
+}
+
+fn add_to_draft(
+    root: &mut SplatRoot,
+    key: uuid::Uuid,
+    id: uuid::Uuid,
+    name: String,
+    place: String,
+) {
+    let encounters = &mut root.app.encounters;
+    if let Some((target, draft)) = encounters.library_destination()
+        && key == target
+        && let Some(line) = encounters.add_copy_to_draft(id, &name)
+    {
+        root.pages.library.added = Some(Addition {
+            key,
+            words: format!("Added “{name}” from {place} to “{draft}”."),
+            line: std::rc::Rc::new(line),
+        });
+    }
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -206,24 +232,53 @@ pub(crate) fn render(
     let header = header::render(root, &index, width, window, cx);
     let body = body(root, &index, width, window, cx);
     let unregister = forms::unregister_dialog(root, window, cx);
-    let addition = root.pages.library.added.as_ref().and_then(|(key, name)| {
-        let key = *key;
-        if root.app.encounters.editor_key() != Some(key) {
+    let addition = root.pages.library.added.as_ref().and_then(|addition| {
+        let key = addition.key;
+        if root.app.encounters.library_destination()?.0 != key {
             return None;
         }
-        let draft = root.app.encounters.draft_name()?;
+        let line = addition.line.clone();
+        let undo = kit::Undo::new(
+            &footer::reader_scope(),
+            line.ticket_order(),
+            kit::Button::quiet("library-undo-add", "Undo add")
+                .name(line.undo.as_ref()?.label.clone()),
+            act(cx, move |root, _, cx| {
+                let app = &mut root.app;
+                if app
+                    .encounters
+                    .library_destination()
+                    .is_some_and(|(current, _)| current == key)
+                    && let Some(active) = app.campaigns.active_campaign()
+                    && let Some(press) = line.press_undo()
+                {
+                    app.encounters
+                        .footer_press(&root.ctx, press, &active, &app.campaigns);
+                    root.pages.library.added = None;
+                    app.library.roster_changed();
+                    cx.notify();
+                }
+            }),
+        );
         Some(
-            kit::Message::new(kit::Tone::Success, format!("Added “{name}” to “{draft}”.")).action(
-                kit::Button::quiet("library-open-draft", "Open draft").on_click(kit::clicked(
-                    cx,
-                    move |root| {
-                        if root.app.encounters.editor_key() == Some(key) {
-                            root.app.page = Page::Encounters;
-                            root.app.encounters.refocus_draft();
-                        }
-                    },
-                )),
-            ),
+            kit::Message::new(kit::Tone::Success, addition.words.clone())
+                .action(undo)
+                .action(
+                    kit::Button::quiet("library-open-draft", "Open draft").on_click(kit::clicked(
+                        cx,
+                        move |root| {
+                            if root
+                                .app
+                                .encounters
+                                .library_destination()
+                                .is_some_and(|(current, _)| current == key)
+                            {
+                                root.app.page = Page::Encounters;
+                                root.app.encounters.refocus_draft();
+                            }
+                        },
+                    )),
+                ),
         )
     });
     div()

@@ -2128,7 +2128,7 @@ built-in note. Sheet tabs use `Small` as a second level; later pages move into M
 ## The catalogue
 
 Library is one catalogue of built-in, package and campaign entries. It opens on what this campaign can
-use. Scope can show everything, one package or `Campaign only`, without changing the active campaign.
+use. Scope can show `All sources`, one package or `Campaign only`, without changing the active campaign.
 Keep search and selection when scope changes. Editing, save state and `Copy to…` stay in this page;
 package actions are inline. Do not use `module` in the interface. Manage packages uses `Heading` for its
 pane title and `Label` for its sections.
@@ -2137,9 +2137,10 @@ can extend past the reading columns without moving the entry list.
 
 Anchor Filter at the start of the list. Put the result heading beside it when they fit.
 With search text, show the match count only at `Search results`. With filters alone, use `Matches`.
-Creature, spell and item lists each keep their own filters. All entries and search show facts
+Creature, spell and item lists each keep their own filters. All kinds and search show facts
 in groups by kind. Start a search with only the current list’s filters. Keep changes to search
-filters separate. If the DM chooses facts from two kinds, explain why the list is empty. Escape
+filters separate. Label the counts in the menu as totals for the selected sources. If the DM chooses
+facts from two kinds, explain why the list is empty and offer to keep just one kind of filter. Escape
 clears the search. The menu's choices are counted with each changed note and shared with the menu (`LibraryIndex::choices`);
 a fact with more than 40 values builds only the rows in view.
 
@@ -2150,7 +2151,8 @@ or a folder that distinguishes two sources takes precedence over the excerpt. Ho
 full details, file path and excerpt.
 
 A link, `Open in Library` or `Edit the copy` selects the entry's section, clears Search and
-widens only the scope and filters that would hide the entry. Keep the other sections' filters.
+widens the scope if needed. Keep the filters. Name an entry outside the results above the
+matches and leave it out of their count.
 Back and Forward restore the file, scope, section, filters, kind under `Cannot be read`, search
 and list position. Wait for text matches before restoring the top row. A new search, selection
 or scroll takes precedence. Keep the last 32 reader positions by campaign, owner and path.
@@ -2158,18 +2160,18 @@ A link to a heading takes the reader to that heading.
 
 The scope menu and the closed control both say `Available here` and `Campaign only`.
 The search hint says `Search name or text…`. After Enter opens a search result, Ctrl+F opens Find
-in that entry. Typing still edits the search. Keep the scope and section pickers above the
-section list. When space is tight beside Lookup, hide the section rows and keep both pickers
-above Search. Give the pickers equal space and stack them if either would get less than 136 px.
-Hide the entry list if it would crowd the source editor.
-Keep the sections and filter control in place when a search starts. No section is selected during
-a search or while About is open. The section picker says `Browse` during a search.
-The package's About row follows Search.
+in that entry. Typing still edits the search. Keep the scope picker above the section list.
+When space is tight beside Lookup, hide the section rows and put both pickers above Search.
+Give them equal space and stack them if either would get less than 136 px.
+Hide the entry list if it would crowd the source editor. A search stays in the selected kind.
+Changing the kind keeps the words. Choose `All kinds` to search every kind.
+About belongs to its package. Changing sources closes a clean About and keeps an edited manifest
+with its package name. About reads its counts from the catalogue index.
 A search without a match says `No entries match. Try fewer words.` Offer
-`Search Everything` outside Everything and keep the words and filters.
+`Search all sources` where more sources could help. Keep the words and filters.
 
 The section list keeps a scroll lane clear of its labels. Counts describe the whole scope,
-even during search. Keep the scope total in the accessible name of `All entries` and leave it
+even during search. Keep the scope total in the accessible name of `All kinds` and leave it
 off the visible row. For a group with one row, show its count only in the heading. Hide empty
 categories and their headings.
 Keep the closed scope control on one line. Cut long labels with an ellipsis. Preserve the whole
@@ -2260,11 +2262,11 @@ A deleted draft says `This entry’s file was deleted on disk. Your draft is saf
 the path and offers `Show folder` for the nearest folder still there: no link offers the missing file, and no
 Edit in Obsidian. The message names entries that need the deleted note. Undo close gives back the draft, the
 entry's campaign use and the header count as one step. A moved draft shows the new path, then the muted old folder (`moved from Rules/`), then
-`Show file`: no link splits the statement about the path. Its warning says `This entry moved on disk. Your draft is safe until you choose.`, and its two buttons
+`Show file`: no link splits the statement about the path. Its warning says saving replaces the text at the new path, and its two buttons
 name the choices. File actions use the new path. Offer `Save my draft to its new path`; saving checks the disk ID to
 prevent a second file after a move.
 
-Source mode has one frame at the remaining pane height. All four edges stay visible; only text scrolls. Read
+The mode control says `Edit Markdown` for local entries and `Source` for books. Source mode has one frame at the remaining pane height. All four edges stay visible; only text scrolls. Read
 mode keeps its outer body scroll. Form headings use text colour and an `L` gap; labels stay muted. New entries
 start in their kind folder and use `FORM_WIDTH`. Below the fields, show `Will create <path>` or the
 reason creation is blocked. Put Cancel or Discard before Create entry on the next line.
@@ -2576,7 +2578,10 @@ Copy and Enter in Copy name save the reviewed files. Changing advice stays below
 prefers a campaign copy over its original. Other matches can ask the DM to choose. An ID link keeps its
 target. A renamed copy changes its first H1 only when it matches the source name.
 
-For a failed dependency check, keep the failure through edits and offer Retry. The preview names each file.
+Escape or Keep draft saves the fields locally for the source file. Discard draft resets the
+fields and offers Undo discard. Reopening checks dependencies again and never submits a copy.
+For a failed dependency check, keep the failure through edits and offer Try again. Identify the
+campaign and its folder if Campaign.md belongs to another campaign. The preview names each file.
 It explains one dependency with “Also copies <entry>, because <source> links to it.” For several copies,
 say “because a copied entry links to it.” Show the Markdown below its properties. `Copy <count> entries`
 includes all the files, reconnects their references, and stays beside Cancel below the scrolling review.
@@ -2586,7 +2591,9 @@ For a different campaign, show the file and name the campaign to open instead. I
 fails, keep the saved copy, refresh Library and offer Retry campaign choice. Its Undo covers all the files
 written, including a successful retry. `Copy again to…` selects the name and asks for a destination.
 When the copied creature can join the open draft, Add to that draft is the primary completion action.
-Library confirms the addition and offers Open draft to reach the separate Undo until the DM leaves Library.
+Library names the source of the addition and offers Undo add and Open draft. Undo copy waits while the
+open roster uses a creature it would remove. The saved creature’s toolbar also offers Add to the open
+draft, including after Edit the copy. Both paths use the roster’s own Undo.
 
 The warning action (`Copy Captain Varra to Ashen Marches`) copies and reconnects one entry; its result
 names both in the button's words (`Captain Varra copied to Ashen Marches and linked.`), and `Undo copy Captain Varra`
@@ -2652,7 +2659,7 @@ folder repair, the offer to change links after a rename and its result, a copied
 registration with `Use the copy in encounters`, a package entry's `<entry> links to <name>, which is in this campaign only. Another campaign that uses <package>
 will not find it.` with its copy
 action and result, and any page error. When opening an entry widens the scope, the footer says
-`Scope is now Everything, to show <name>.` This notice stays until the DM changes scope, searches,
+`Scope is now All sources, to show <name>.` This notice stays until the DM changes scope, searches,
 goes Back or Forward, or changes mode. The footer keeps results and recovery actions
 clear of the editor. A result with a live Undo comes first (Discard's, the heading and stat
 fixes', a write's), because a broken file's reason never clears after Discard or Reload; then Save's reason (a repair

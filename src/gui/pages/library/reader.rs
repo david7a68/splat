@@ -89,7 +89,9 @@ fn empty_reader(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let campaigns = &root.app.campaigns;
-    let body = if campaigns.active_campaign().is_some() || !campaigns.modules().is_empty() {
+    let body = if root.app.library.list_is_empty() {
+        "Change the search or filters to see entries."
+    } else if campaigns.active_campaign().is_some() || !campaigns.modules().is_empty() {
         "Choose one from the list, or make a new one."
     } else {
         "Choose one from the list."
@@ -146,9 +148,10 @@ struct FightCommand {
 enum FightIntent {
     Start(crate::world::StartFight),
     Add(uuid::Uuid, crate::world::AddToFight),
+    Draft(uuid::Uuid, String),
 }
 
-fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
+fn fight_command(root: &SplatRoot, view: &ReaderView, draft: bool) -> Option<FightCommand> {
     let app = &root.app;
     let campaign = app.campaigns.active_id()?;
     let entry = view
@@ -166,14 +169,21 @@ fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
     if index.entry_file(at).as_ref() != Some(&file) {
         return None;
     }
-    let fight = crate::world::start_fight(&index.items[at], &index)?;
     let run = app.encounters.run();
-    let intent = match run {
-        Some(run) => FightIntent::Add(run.id(), fight.addition(entry.id)?),
-        None => FightIntent::Start(fight),
+    let intent = if draft {
+        let (key, name) = app.encounters.library_destination()?;
+        FightIntent::Draft(key, name)
+    } else {
+        let fight = crate::world::start_fight(&index.items[at], &index)?;
+        match run {
+            Some(run) => FightIntent::Add(run.id(), fight.addition(entry.id)?),
+            None => FightIntent::Start(fight),
+        }
     };
     let blocked = if app.library.unsaved_entry().is_some() || view.disk.is_some() {
         Some("Save or discard the creature’s changes first.".to_owned())
+    } else if draft {
+        None
     } else if let Some(run) = run {
         run.add_to_fight_reason(entry)
     } else {
@@ -192,15 +202,20 @@ fn fight_command(root: &SplatRoot, view: &ReaderView) -> Option<FightCommand> {
 }
 
 impl FightCommand {
-    fn appearance(&self) -> (&'static str, &'static str, String) {
-        match self.intent {
+    fn appearance(&self) -> (String, &'static str, String) {
+        match &self.intent {
+            FightIntent::Draft(_, name) => (
+                format!("Add to {name}"),
+                icons::ADD,
+                format!("Add to {name}"),
+            ),
             FightIntent::Start(_) => (
-                "Start fight",
+                "Start fight".into(),
                 icons::RUN,
                 format!("Start a fight with {}", self.name),
             ),
             FightIntent::Add(..) => (
-                "Add to fight",
+                "Add to fight".into(),
                 icons::ADD,
                 format!("Add {} to the fight", self.name),
             ),
@@ -210,7 +225,12 @@ impl FightCommand {
     fn button(&self, cx: &mut Context<SplatRoot>) -> kit::Button {
         let command = self.clone();
         let (label, icon, name) = self.appearance();
-        kit::Button::quiet("library-fight", label)
+        let id = if matches!(self.intent, FightIntent::Draft(..)) {
+            "library-add-draft"
+        } else {
+            "library-fight"
+        };
+        kit::Button::quiet(id, label)
             .icon(icon)
             .name(name)
             .density(Density::Read)
@@ -244,11 +264,28 @@ impl FightCommand {
         ) else {
             return;
         };
-        if fight_command(root, &view).as_ref() != Some(self) {
+        if fight_command(root, &view, matches!(self.intent, FightIntent::Draft(..))).as_ref()
+            != Some(self)
+        {
             return;
         }
         let app = &mut root.app;
         match &self.intent {
+            FightIntent::Draft(key, _) => {
+                if !app.library.reader_matches_disk() {
+                    app.library.report_error(
+                        "The creature changed on disk. Reload the Library first.".to_owned(),
+                    );
+                    return;
+                }
+                super::add_to_draft(
+                    root,
+                    *key,
+                    self.file.id,
+                    self.name.clone(),
+                    self.file.path.clone(),
+                );
+            }
             FightIntent::Start(fight) => app.start_fight_with(fight),
             FightIntent::Add(_, add) => {
                 if let Some(reason) = app.add_from_reader(&index, add) {
@@ -315,7 +352,7 @@ pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::res
     }
 }
 
-/// Read and Source keep the same width for every entry.
+/// Reserve the measured width for the current entry’s reading and source modes.
 fn toolbar_mode(
     view: &ReaderView,
     owner: ToolbarOwner,
@@ -354,7 +391,12 @@ fn toolbar(
     let pin = view.entry().and_then(|entry| {
         crate::gui::pages::screen::placement::pin_controls(root, entry.id, "library-pin", cx)
     });
-    let fight = fight_command(root, view);
+    let fight = fight_command(root, view, false);
+    let draft = if view.editable && root.app.encounters.builder_open() {
+        fight_command(root, view, true)
+    } else {
+        None
+    };
     let (mode, reserved) = toolbar_mode(view, owner.clone(), window, cx);
     let mut line = kit::h_flex()
         .relative()
@@ -368,7 +410,7 @@ fn toolbar(
             }
         }));
     // With Lookup beside a narrow list even the mode may need the menu.
-    let extras = !bar.actions.is_empty() || fight.is_some() || pin.is_some();
+    let extras = !bar.actions.is_empty() || draft.is_some() || fight.is_some() || pin.is_some();
     if room < reserved || (extras && room < reserved + reserve) {
         mode.in_menu(window, cx);
         for (source, label) in [(false, "Read"), (true, bar.source_label)] {
@@ -398,7 +440,7 @@ fn toolbar(
         room -= reserved;
         line = line.child(div().w(reserved).child(mode));
     }
-    if let Some(command) = fight {
+    for command in draft.into_iter().chain(fight) {
         let button = command.button(cx);
         let needed = button.width(window) + S;
         if needed + reserve <= room {
@@ -569,9 +611,7 @@ fn save_row(
             button,
             super::act(cx, move |root, _, cx| {
                 if let Some(press) = line.press_undo() {
-                    let app = &mut root.app;
-                    app.library
-                        .press_footer(press, &root.ctx, &mut app.campaigns);
+                    footer::press_line(root, press);
                     cx.notify();
                 }
             }),
@@ -725,7 +765,7 @@ fn entry(
     }
     if view.editable && view.parsed.empty_actions && view.disk.is_none() {
         head = head.child(kit::help(
-            "No actions yet. Add the creature’s attacks under Actions in Source.",
+            "No actions yet. Choose Edit Markdown and add attacks under Actions.",
         ));
     }
     if let Some(discarded) = view.discarded.take() {
