@@ -2522,6 +2522,8 @@ fn world_edit_round_trip() {
 /// measure. A taller pane shows more prose in both readers.
 #[test]
 fn inline_world_fields_layout() {
+    use crate::gui::{kit, theme::Type};
+
     for (scenario, lookup) in [("world-fields", false), ("lookup-world-fields", true)] {
         let views = crate::gui::harness::layout(
             scenario,
@@ -2557,6 +2559,7 @@ fn inline_world_fields_layout() {
             },
             |shell| {
                 shell.expect_no_target("Edit Reed", "Each field is already available");
+                let clean = shell.expect_unclipped("Reed · awake").size.height;
                 let home = shell.expect_unclipped("Change Home base");
                 let group = shell.expect_unclipped("Change Part of");
                 let status = shell.expect_unclipped("Change Status");
@@ -2649,6 +2652,28 @@ fn inline_world_fields_layout() {
                     shell.insert_text("i");
                     shell.settle();
                     shell.capture(&format!("{scenario}__conflict__{w}x{h}"));
+                    // The text probe keeps the original words even when the row shows “R…”.
+                    // Check the space actually painted before the draft mark in this row.
+                    let row = (
+                        "world-note",
+                        splat::character::stable_id("NPCs/Reed.md").as_u128() as u64,
+                    );
+                    let mark = shell.expect_unclipped(Query::under(row, "Unsaved"));
+                    let title = if lookup { Type::Body } else { Type::Strong };
+                    for (words, ty) in [("Reed", title), ("awake", Type::Small)] {
+                        let seen = shell.expect_text(Query::under(row, words));
+                        let need = shell
+                            .read_window(|window, _| kit::measure::exact_width(window, ty, words));
+                        assert!(
+                            seen.size.width + px(1.) >= need && seen.left() + need <= mark.left(),
+                            "{words} needs {need:?} in {seen:?} before {mark:?}"
+                        );
+                    }
+                    assert_eq!(
+                        shell.expect_unclipped("Reed · awake").size.height,
+                        clean,
+                        "the draft mark keeps the row height"
+                    );
                     let words = shell.read_app(|app| {
                         let reader = if lookup {
                             &app.lookup.reader
@@ -2900,9 +2925,15 @@ fn inline_world_fields_layout() {
                 }
                 shell.click(&undo);
                 assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
-                (home.size.width, rows, days, work)
+                (home.size.width, rows, days, work, clean)
             },
         );
+        if lookup {
+            assert!(
+                views.desktop.4 < views.narrow.4 && views.full_4k.4 == views.desktop.4,
+                "a wider outline fits Reed and the status on one line: {views:?}"
+            );
+        }
         assert!(
             views.narrow.2 > views.minimum.2
                 && views.desktop.2 > views.compact.2

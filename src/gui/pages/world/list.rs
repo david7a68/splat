@@ -673,8 +673,15 @@ pub(super) fn render(
                 }
             }))])
         });
+    // Opening Lookup can shrink the column below its requested width. Measure inside
+    // the gutter before the virtual list builds this frame's rows in prepaint.
+    let row_width = Rc::new(std::cell::Cell::new(gpui::Pixels::ZERO));
+    let measured = row_width.clone();
     kit::v_flex()
         .size_full()
+        .child(kit::on_prepaint(move |bounds, _, _| {
+            measured.set(kit::KeyList::menu_row_width(bounds.size.width));
+        }))
         .child(div().pb(theme::XS).child(search))
         .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .children(create)
@@ -703,7 +710,7 @@ pub(super) fn render(
                         rows.get(at).expect("a visible row"),
                         at,
                         (&entity, &row_keys),
-                        (window, width),
+                        (window, row_width.get()),
                         cx,
                     )
                 },
@@ -930,7 +937,7 @@ fn row(
     flat: &Flat,
     at: usize,
     (entity, keys): (&WeakEntity<SplatRoot>, &kit::Keys<SplatRoot>),
-    (window, width): (&Window, gpui::Pixels),
+    (window, row_width): (&Window, gpui::Pixels),
     cx: &mut App,
 ) -> AnyElement {
     let c = theme::colors();
@@ -998,7 +1005,6 @@ fn row(
             };
             let directory = root
                 .is_some_and(|root| matches!(root.app.world_page.layout(), Layout::Directory(_)));
-            let row_width = kit::KeyList::menu_row_width(width - kit::ListDetail::LIST_GUTTER);
             let row = tree_row.show(row_width, note.depth, |width| {
                 note_row(
                     note,
