@@ -5808,6 +5808,16 @@ fn repeated_and_missing_headings() {
         } else {
             shell.press("enter");
         }
+        let written = shell.update(move |root, window, cx| {
+            let note = root.pages.world.jump.editor(campaign, id, window, cx);
+            let column = root.pages.world.jump.scroll(id);
+            column.set_offset(gpui::point(px(0.), -column.max_offset().y));
+            note.read(cx).words
+        });
+        assert!(
+            written.trim_end().ends_with(&format!("{query}]]")),
+            "the selected Camp is written: {query} in {written}"
+        );
         shell.press("ctrl-enter");
         assert!(
             offset(&mut shell) > px(-500.),

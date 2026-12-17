@@ -12192,9 +12192,13 @@ fn note_link_and_selection_menus() {
         );
         shell.press("shift-f10");
         shell.expect_unclipped("Follow link");
-        shell.press("escape ctrl-enter");
-        assert!(shell.lookup_open(), "Ctrl+Enter follows the indexed note");
+        // This isolated editor does not render the Lookup panel. Close it explicitly
+        // between activations so that each path must open the indexed note itself.
         shell.press("escape");
+        shell.update_app(|app| app.lookup.close());
+        shell.press("ctrl-enter");
+        assert!(shell.lookup_open(), "Ctrl+Enter follows the indexed note");
+        shell.update_app(|app| app.lookup.close());
         shell.click_at_with(missing, key);
         assert!(shell.lookup_open(), "Ctrl+click follows the indexed note");
     }
