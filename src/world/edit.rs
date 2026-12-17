@@ -53,6 +53,13 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
         None
     };
     let name = entry.as_ref().map_or(name, |entry| entry.name.as_str());
+    let text = editable_words(body, name);
+    Some((&file[..file.len() - text.len()], text))
+}
+
+/// The indexed body has no front matter. Previews and the editor need the
+/// same first byte when mapping a click to its position in the draft.
+pub fn editable_words<'a>(body: &'a str, name: &str) -> &'a str {
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
     if text[..end]
@@ -62,7 +69,7 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     {
         text = text[end..].trim_start_matches(['\r', '\n']);
     }
-    Some((&file[..file.len() - text.len()], text))
+    text
 }
 
 /// The note a value's link opens, as the reader finds it, else the note its key or id names.

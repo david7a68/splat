@@ -70,6 +70,7 @@ pub(super) fn commands(
 ) {
     if let Some(commands) = choices(root, id) {
         let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
+        let choose = add.clone();
         rows.push(kit::RowCommand::menu(
             format!("Add to canvas · {}", add.destination()),
             move |root, _, cx| {
@@ -77,6 +78,15 @@ pub(super) fn commands(
                 cx.notify();
             },
         ));
+        if choose.can_choose() {
+            rows.push(kit::RowCommand::menu(
+                "Choose canvas…",
+                move |root, _, cx| {
+                    choose.choose(root);
+                    cx.notify();
+                },
+            ));
+        }
         rows.extend(commands.into_iter().map(|command| {
             let reason = command.reason;
             kit::RowCommand::keyed(command.action, command.label, move |root, _, cx| {
@@ -96,6 +106,7 @@ pub(super) fn title_menu(
 ) -> Option<AnyElement> {
     let commands = choices(root, id)?;
     let add = canvas::Add::new(root, commands[0].campaign, &commands[0].note);
+    let choose = add.clone();
     let mut menu = kit::MenuButton::more(
         ("world-file-menu", id.as_u128() as u64),
         "world-file-more",
@@ -116,6 +127,12 @@ pub(super) fn title_menu(
             .detail(add.destination().to_owned())
             .on_click(kit::clicked(cx, move |root| add.press(root))),
     );
+    if choose.can_choose() {
+        menu = menu.item(
+            kit::MenuItem::new("Choose canvas…")
+                .on_click(kit::clicked(cx, move |root| choose.choose(root))),
+        );
+    }
     if let Some([edit, show]) = files {
         menu = menu.item(edit).item(show);
     }

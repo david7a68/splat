@@ -716,6 +716,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
     ));
+    let preview = div().w(px(276.)).max_w_full().child(kit::markdown::card(
+        "## Crossing\n\nFollow the ferry upstream to **Ash Bank** before the tide turns.\n\nAsk the boatman who paid.",
+        px(276.), theme::XL * 3., &mut Default::default(), window,
+    ));
     // A footer line's Undo: under its help it starts its line at the text; with no help it
     // follows the words. Each is in a pane of its own, with a button in its body: Ctrl+Z
     // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
@@ -730,7 +734,14 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .gap(theme::XL)
                 .child(v_flex().gap(theme::S).child(messages).child(ash_pane))
                 .child(lists)
-                .child(v_flex().min_w_0().gap(L).child(markdown).child(rook_pane)),
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap(L)
+                        .child(markdown)
+                        .child(rook_pane)
+                        .child(preview),
+                ),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,

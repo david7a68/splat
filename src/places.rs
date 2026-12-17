@@ -27,6 +27,15 @@ pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMa
 pub(crate) struct Place {
     campaign: Option<Uuid>,
     item: Item,
+    card: Option<Box<CardVisit>>,
+}
+
+/// The placement a link led to, within the World or Session visit.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CardVisit {
+    pub board: String,
+    pub id: String,
+    pub title: String,
 }
 
 /// What was open on the page.
@@ -97,7 +106,7 @@ impl Place {
     }
 
     fn holds(&self, other: &Self) -> bool {
-        self.campaign == other.campaign && self.item.holds(&other.item)
+        self.campaign == other.campaign && self.item.holds(&other.item) && self.card == other.card
     }
 }
 
@@ -110,6 +119,22 @@ pub(crate) struct Places {
 }
 
 impl Places {
+    /// Selection alone does not leave a visit. A card link leaves the
+    /// actual source, even when some other card was selected.
+    pub(crate) fn follow_card(&mut self, from: CardVisit, to: CardVisit) {
+        if let Some(here) = &mut self.here {
+            let mut left = here.clone();
+            left.card = Some(Box::new(from));
+            self.trail.leave(Some(left));
+            self.trail.keep_last(KEPT);
+            here.card = Some(Box::new(to));
+        }
+    }
+
+    pub(crate) fn card(&self) -> Option<&CardVisit> {
+        self.here.as_ref()?.card.as_deref()
+    }
+
     pub(crate) fn on_sheet(&self) -> bool {
         self.here
             .as_ref()
@@ -248,6 +273,9 @@ impl Place {
     /// Arrow hints and the open menu use the same current name, by index.
     pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
         let page = self.item.page().name();
+        if let Some(card) = &self.card {
+            return (format!("{} · {}", card.title, card.board), Some(page));
+        }
         let title = match &self.item {
             Item::Page(_) => None,
             Item::Inventory => Some("Party inventory".to_owned()),
@@ -386,6 +414,7 @@ impl Splat {
         self.settled().then(|| Place {
             campaign: self.campaigns.active_id(),
             item: self.current_item(),
+            card: None,
         })
     }
 
@@ -490,6 +519,7 @@ mod tests {
         Place {
             campaign: None,
             item: Item::Page(page),
+            card: None,
         }
     }
 

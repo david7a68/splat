@@ -57,6 +57,11 @@ fn switch(root: &mut SplatRoot, name: String) {
     state.load(name);
 }
 
+fn names(root: &SplatRoot) -> Option<(Revision, &ChoiceList<String>)> {
+    let names = &root.pages.canvas.name_choices;
+    Some((names.revision(), names))
+}
+
 fn tabs(
     root: &SplatRoot,
     width: Pixels,
@@ -82,10 +87,7 @@ fn tabs(
         }
         tabs.in_menu(window, cx);
     }
-    let choices = kit::picker::Indexed::new(|root: &SplatRoot| {
-        let names = &root.pages.canvas.name_choices;
-        Some((names.revision(), &**names))
-    });
+    let choices = kit::picker::Indexed::new(names);
     kit::Picker::new("canvas-switch", "Choose canvas", choices, cx)
         .chosen(current.clone(), Some(current.clone()))
         .one_line()
@@ -108,47 +110,69 @@ fn name(root: &mut SplatRoot) {
     };
 }
 
-/// Drafts can be resumed from a different canvas after a restart. Naming
-/// both the board and the label also distinguishes arrows with the same ends.
-fn parked(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn endpoint(root: &SplatRoot, board: &str, id: &str) -> String {
+    let state = &root.pages.canvas;
+    if let Some(card) = state
+        .active
+        .open
+        .get(board)
+        .and_then(|tab| tab.board.card(id))
+    {
+        if state.active.current.as_deref() == Some(board) {
+            return title(root, id);
+        }
+        return card.file.trim_end_matches(".md").to_owned();
+    }
+    "Missing card".into()
+}
+
+/// Keep a draft recoverable even if either endpoint (or the board) is gone.
+fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let state = &root.pages.canvas;
     let (Input::Arrow { .. }, _) = state.pending.last_key_value()? else {
         return None;
     };
-    let pending = state.pending.clone();
-    let entity = cx.weak_entity();
-    let menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::new(
         "canvas-arrows",
         kit::Button::quiet("canvas-resume", "Resume arrow")
             .compact()
             .icon_after(icons::DOWN),
-    )
-    .items_when_open(move || {
-        let mut entries = Vec::new();
-        for (key, words) in pending.iter() {
-            let Input::Arrow { board, .. } = key else {
+    );
+    if kit::menu::is_open(&"canvas-arrows".into(), window, cx) {
+        for (key, words) in state.pending.iter() {
+            let Input::Arrow {
+                board, from, to, ..
+            } = key
+            else {
                 continue;
             };
             let field = key.clone();
+            let detail = format!(
+                "{} → {} · {board}",
+                endpoint(root, board, from),
+                endpoint(root, board, to)
+            );
             let board = board.clone();
-            let entity = entity.clone();
-            entries.push(
-                kit::MenuItem::keyed(format!("draft-{field:?}"), words.clone())
-                    .detail(board.clone())
-                    .on_click(move |_, _, cx| {
-                        let _ = entity.update(cx, |root, cx| {
+            let label = if words.is_empty() {
+                "Clear label".to_owned()
+            } else {
+                words.clone()
+            };
+            menu = menu.item(
+                kit::MenuItem::keyed(format!("draft-{field:?}"), label)
+                    .detail(detail)
+                    .on_click(kit::clicked(cx, move |root| {
+                        if root.pages.canvas.names.binary_search(&board).is_ok() {
                             switch(root, board.clone());
-                            root.pages.canvas.mode = Mode::Form {
-                                purpose: Purpose::Field(field.clone()),
-                                focus: true,
-                            };
-                            cx.notify();
-                        });
-                    }),
+                        }
+                        root.pages.canvas.mode = Mode::Form {
+                            purpose: Purpose::Field(field.clone()),
+                            focus: true,
+                        };
+                    })),
             );
         }
-        entries
-    });
+    }
     Some(kit::h_flex().flex_none().child(menu).into_any_element())
 }
 
@@ -189,31 +213,53 @@ fn form(
             };
             (title, "Canvas name", "Create canvas")
         }
-        Input::Arrow { from, to, .. } => (
-            format!("{} → {}", title(root, from), title(root, to)),
+        Input::Rename(name) => (format!("Rename {name}"), "Canvas name", "Rename"),
+        Input::Arrow {
+            board,
+            from,
+            to,
+            edge,
+        } => (
+            format!(
+                "{} → {}",
+                endpoint(root, board, from),
+                endpoint(root, board, to)
+            ),
             "Arrow label (optional)",
-            "Add arrow",
+            if edge.is_some() {
+                "Save label"
+            } else {
+                "Add arrow"
+            },
         ),
     };
-    let words = state.pending.get(&field).cloned().unwrap_or_default();
+    let missing = field.missing(state);
+    let words = field.words(state);
     let enter = cx.weak_entity();
     let leave = cx.weak_entity();
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
         .placeholder(label)
         .focus(focus)
-        .on_change(kit::on_edit(cx, |root: &mut SplatRoot, words: &str| {
-            let state = &mut root.pages.canvas;
-            if let Mode::Form { purpose, .. } = &state.mode {
-                let field = purpose.field();
-                if words.is_empty() {
-                    Rc::make_mut(&mut state.pending).remove(field);
-                } else {
-                    Rc::make_mut(&mut state.pending).insert(field.clone(), words.to_owned());
+        .focus_selected(focus && (missing || !state.pending.contains_key(&field)))
+        .on_change(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let state = &mut root.pages.canvas;
+                if let Mode::Form { purpose, .. } = &state.mode {
+                    let field = purpose.field();
+                    if words.is_empty()
+                        && (missing
+                            || matches!(field, Input::Name | Input::Arrow { edge: None, .. }))
+                    {
+                        Rc::make_mut(&mut state.pending).remove(field);
+                    } else {
+                        Rc::make_mut(&mut state.pending).insert(field.clone(), words.to_owned());
+                    }
+                    state.error = None;
                 }
-                state.error = None;
-            }
-        }))
+            },
+        ))
         .on_enter(move |_, cx| {
             let _ = enter.update(cx, |root, cx| {
                 submit(root);
@@ -231,6 +277,7 @@ fn form(
         .hint("Keep the draft for next time")
         .on_click(kit::clicked(cx, super::cancel));
     let ok = kit::Button::primary("canvas-submit", commit)
+        .blocked(missing.then_some("The arrow or one of its cards is missing."))
         .compact()
         .on_click(kit::clicked(cx, submit));
     kit::v_flex()
@@ -238,6 +285,11 @@ fn form(
         .flex_none()
         .child(kit::secondary_text(heading).truncate())
         .child(input)
+        .children(
+            missing.then(|| {
+                kit::secondary_text("Copy the label to reuse it. Clear it to discard it.")
+            }),
+        )
         .child(kit::button::inline_form_actions(back, ok))
         .into_any_element()
 }
@@ -390,7 +442,7 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
         .width(if picking { px(128.) } else { px(84.) })
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
-                go_to(root, &id);
+                super::jump(root, None, &id);
                 cx.notify();
             }
             kit::Answer::Took
@@ -458,10 +510,26 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
                     .on_click(toggle),
             )
         };
-        if overview {
+        if overview || matches!(root.pages.canvas.mode, Mode::Search { .. }) {
             return row.into_any_element();
         }
         if let Some(id) = selected(root) {
+            if let Some(card) = board.card(id)
+                && !root.pages.canvas.active.viewport.title_visible(card)
+            {
+                let key = id.to_owned();
+                let name = title(root, id);
+                row = row.child(
+                    div().max_w(width).min_w_0().child(
+                        kit::Link::new("canvas-reveal-source", name.clone())
+                            .name(format!("Show selected card · {name}"))
+                            .small()
+                            .cut()
+                            .hint("Show the selected card")
+                            .on_click(kit::clicked(cx, move |root| go_to(root, &key))),
+                    ),
+                );
+            }
             let id = id.to_owned();
             row = row.child(
                 kit::Button::quiet("canvas-arrow", "Draw arrow")
@@ -505,6 +573,56 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    if let Mode::Destination { note, focus } = &mut root.pages.canvas.mode {
+        const DESTINATION: &str = "canvas-destination";
+        if std::mem::take(focus) {
+            kit::picker::open(DESTINATION, window, cx);
+        }
+        let picker = kit::Picker::new(
+            DESTINATION,
+            "Choose canvas",
+            kit::picker::Indexed::new(names),
+            cx,
+        )
+        .chosen("Choose canvas", root.pages.canvas.active.current.clone())
+        .search_name("Find a canvas")
+        .clear("New canvas…")
+        .width(crate::gui::theme::FORM_WIDTH.min(width))
+        .on_pick(|root, pick, _, cx| {
+            let state = &mut root.pages.canvas;
+            let Mode::Destination { note, .. } = &state.mode else {
+                return kit::Answer::Took;
+            };
+            let note = note.clone();
+            match pick {
+                kit::Pick::Row(name) => {
+                    state.load(name);
+                    if state.read_error.is_none() {
+                        super::from_world(root, &note);
+                    }
+                }
+                kit::Pick::Clear => {
+                    state.mode = Mode::Form {
+                        purpose: Purpose::WithNote(note),
+                        focus: true,
+                    }
+                }
+                kit::Pick::Create(_) => {}
+            }
+            cx.notify();
+            kit::Answer::Took
+        });
+        return kit::wrapping_row()
+            .gap(S)
+            .child(kit::secondary_text(format!("Add {} to", note.name)).truncate())
+            .child(picker)
+            .child(
+                kit::Button::quiet("canvas-destination-cancel", "Cancel")
+                    .compact()
+                    .on_click(kit::clicked(cx, super::cancel)),
+            )
+            .into_any_element();
+    }
     if let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode {
         let field = purpose.field().clone();
         let focus = std::mem::take(focus);
@@ -534,13 +652,47 @@ pub(super) fn render(
     } else {
         head = head.child(tabs(root, space, window, cx)).child(new);
     }
-    head = head.child(
-        kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases").on_click(
-            kit::clicked(cx, |root| {
-                root.pages.canvas.reload();
-            }),
-        ),
-    );
+    let reload = kit::clicked(cx, |root: &mut SplatRoot| root.pages.canvas.reload());
+    head = if let Some(board) = board(root) {
+        let name = board.name().to_owned();
+        let revision = board.revision();
+        head.child(
+            kit::MenuButton::more("canvas-actions", "canvas-more", &name)
+                .item(kit::MenuItem::new("Rename canvas…").on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        let state = &mut root.pages.canvas;
+                        if state.active.current.as_ref() == Some(&name) {
+                            state.mode = Mode::Form {
+                                purpose: Purpose::Field(Input::Rename(name.clone())),
+                                focus: true,
+                            };
+                        }
+                    },
+                )))
+                .item(kit::MenuItem::new("Reload canvases").on_click(reload))
+                .item(
+                    kit::MenuItem::new("Remove canvas")
+                        .detail("Keep all World notes")
+                        .removal()
+                        .rule_before()
+                        .on_click(kit::clicked(cx, move |root| {
+                            let state = &mut root.pages.canvas;
+                            if state
+                                .tab()
+                                .is_some_and(|tab| tab.board.revision() == revision)
+                            {
+                                state.error = state.remove_board().err();
+                            }
+                        })),
+                ),
+        )
+    } else {
+        head.child(
+            kit::IconButton::new("canvas-reload", icons::REFRESH, "Reload canvases")
+                .on_click(reload),
+        )
+    };
     let mut controls = kit::v_flex().gap(XS).flex_none().child(head);
     if board(root).is_some() {
         if kit::menu::is_open(&"canvas-cards".into(), window, cx) {
@@ -549,22 +701,39 @@ pub(super) fn render(
         controls = controls.child(card_controls(root, width, cx));
     }
     if matches!(root.pages.canvas.mode, Mode::Browse) {
-        controls = controls.children(parked(root, cx));
+        controls = controls.children(parked(root, window, cx));
     }
     controls.into_any_element()
 }
 
-fn undo(state: &mut State, ticket: crate::design::results::Ticket) -> Result<(), String> {
+fn undo(
+    state: &mut State,
+    ticket: crate::design::results::Ticket,
+    removed: bool,
+) -> Result<(), String> {
+    if removed {
+        let Some(tab) = state.active.removed.last_mut() else {
+            return Ok(());
+        };
+        tab.board.undo(ticket)?;
+        if let Some(tab) = state.active.removed.pop() {
+            let name = tab.board.name().to_owned();
+            state.active.open.insert(name.clone(), tab);
+            state.switch(Some(name));
+        }
+        state.reload();
+        return Ok(());
+    }
     let Some(tab) = state.tab_mut() else {
         return Ok(());
     };
+    let before = tab.board.name().to_owned();
     if tab.board.undo(ticket)? {
         state.reload();
+    } else if before != tab.board.name() {
+        state.renamed(before);
     } else {
-        tab.selection = tab
-            .selection
-            .take()
-            .filter(|id| tab.board.card(id).is_some());
+        tab.keep_selection();
         state.reset();
     }
     Ok(())
@@ -584,35 +753,53 @@ pub(super) fn footer(
                 .into_any_element(),
         );
     }
-    if let Some(board) = board(root) {
-        if let Some(why) = board.warning() {
+    let frame = PaneFrame::new();
+    for (removed, tab) in [(true, state.active.removed.last()), (false, state.tab())] {
+        let Some(tab) = tab else { continue };
+        if let Some(why) = tab.board.warning() {
             lines.push(
                 kit::Message::new(kit::Tone::Warning, why.to_owned())
                     .small()
                     .into_any_element(),
             );
         }
-        let frame = PaneFrame::new();
-        if let Some(line) = board.result(&frame) {
+        if let Some(line) = tab.board.result(&frame) {
             let mut messages = Messages::new();
             messages.kept(line);
             lines.extend(kit::messages::lines(
-                "canvas-result",
+                if removed {
+                    "canvas-removal"
+                } else {
+                    "canvas-result"
+                },
                 scope,
                 messages.into_plain(),
-                kit::messages::handler(cx, |root, press, _, cx| {
+                kit::messages::handler(cx, move |root, press, _, cx| {
                     let state = &mut root.pages.canvas;
                     if let Some(ticket) = press.ticket {
-                        state.error = undo(state, ticket).err();
+                        state.error = undo(state, ticket, removed).err();
                         cx.notify();
                     }
                 }),
             ));
         }
-        if let Some(id) = selected(root).map(str::to_owned) {
-            lines.extend(properties::result(root, &id, scope, cx));
-            lines.extend(actions::creation(root, &id, scope, cx));
+        if removed && state.active.removed.len() > 1 {
+            lines.push(
+                kit::Button::quiet("canvas-previous-removal", "Other removed canvas")
+                    .compact()
+                    .on_click(kit::clicked(cx, |root| {
+                        let removed = &mut root.pages.canvas.active.removed;
+                        if removed.len() > 1 {
+                            removed.rotate_right(1);
+                        }
+                    }))
+                    .into_any_element(),
+            );
         }
+    }
+    if let Some(id) = selected(root).map(str::to_owned) {
+        lines.extend(properties::result(root, &id, scope, cx));
+        lines.extend(actions::creation(root, &id, scope, cx));
     }
     lines
 }

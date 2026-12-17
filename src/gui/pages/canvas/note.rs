@@ -32,16 +32,12 @@ pub(super) fn card_words<'a>(
 ) -> &'a str {
     match held {
         Some(view) => &view.words,
-        None => item
-            .entry
-            .body
-            .strip_prefix(&crate::world::new_body(&item.entry.name))
-            .unwrap_or(&item.entry.body),
+        None => crate::world::edit::editable_words(&item.entry.body, &item.entry.name),
     }
 }
 
 pub(super) enum State {
-    Existing,
+    Existing(usize),
     New,
     Open(Editor),
 }
@@ -73,6 +69,7 @@ pub(super) fn render(
     card: &str,
     at: usize,
     (width, height): (Pixels, Pixels),
+    hits: &mut kit::markdown::CardHits,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -88,10 +85,19 @@ pub(super) fn render(
         _ => {
             let held = texts.held_view(&campaign, &file);
             let words = card_words(item, held.as_ref());
+            let fault = held
+                .as_ref()
+                .is_some_and(|view| view.state != TextState::Writing);
             let preview = if words.is_empty() {
                 kit::secondary_text("Write here").into_any_element()
             } else {
-                kit::TileProse::preview(words, width, height)
+                let room = if fault {
+                    use crate::gui::theme::TypeFace as _;
+                    height - theme::Type::Small.line_px() - theme::XS
+                } else {
+                    height
+                };
+                kit::markdown::card(words, width, room, hits, window)
             };
             return match held {
                 Some(view) if view.state != TextState::Writing => kit::v_flex()
@@ -153,6 +159,13 @@ pub(super) fn render(
         _ => {
             let handle = kit::NoteHandle::new("", window, cx);
             handle.follow(&view.snapshot, window, cx);
+            if let State::Existing(at) = *state {
+                handle.set_caret(
+                    view.words.floor_char_boundary(at.min(view.words.len())),
+                    window,
+                    cx,
+                );
+            }
             // Creation parked focus on the page until the index found the new file.
             // Leave it alone if the DM has since moved to the draft or Lookup.
             if !matches!(state, State::New) || root.focus.is_focused(window) {
