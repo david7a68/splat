@@ -453,7 +453,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             ),
     );
     // A long drop-down demonstrates the scroll lane and the focused choice after a wheel turn.
-    let kinds = [
+    const KINDS: [(&str, &str); 13] = [
         ("Creature", "A monster or ally"),
         ("Spell", "A magical effect"),
         ("Item", "Equipment or treasure"),
@@ -507,9 +507,9 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 "Kind",
                 None,
                 None,
-                kit::Dropdown::new("g-kind", "Kind", kinds.map(|(kind, _)| kind), gallery.kind)
+                kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
                     .placeholder("Choose a kind")
-                    .compact_choices(px(220.), kinds.map(|(_, detail)| detail.to_owned()))
+                    .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
                     .on_select(kit::on_edit(cx, |root, kind: &&str| {
                         root.gallery_mut().kind = Some(*kind);
                     })),
