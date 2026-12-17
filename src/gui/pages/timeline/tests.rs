@@ -1914,26 +1914,21 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     shell.type_in("How long", "3 days");
     shell.press("enter");
     let journey = selected(&mut shell).unwrap();
-    assert_eq!(shell.read_app(|app| app.timeline.shape().now()), None);
+    let now = |shell: &mut Shell| shell.read_app(|app| app.timeline.shape().now());
+    assert_eq!(now(&mut shell), None);
     shell.click("Add day 1 before the first event");
     assert_eq!(events(&mut shell)[1].id, journey);
-    assert_eq!(
-        shell.read_app(|app| app.timeline.shape().now()),
-        Some(3 * 24 * 60)
-    );
+    assert_eq!(now(&mut shell), Some(3 * 24 * 60));
     shell.click("Undo add Day 1");
     assert_eq!(events(&mut shell)[0].id, journey);
-    assert_eq!(shell.read_app(|app| app.timeline.shape().now()), None);
+    assert_eq!(now(&mut shell), None);
     shell.click("Add Day");
-    assert_eq!(shell.read_app(|app| app.timeline.shape().now()), Some(0));
+    assert_eq!(now(&mut shell), Some(0));
     shell.click("Move day 1 before the first event");
-    assert_eq!(
-        shell.read_app(|app| app.timeline.shape().now()),
-        Some(3 * 24 * 60)
-    );
+    assert_eq!(now(&mut shell), Some(3 * 24 * 60));
     shell.click("Undo move Day 1");
     assert_eq!(events(&mut shell)[0].id, journey);
-    assert_eq!(shell.read_app(|app| app.timeline.shape().now()), Some(0));
+    assert_eq!(now(&mut shell), Some(0));
 }
 
 fn expect_menu_clear_of_form(shell: &mut Shell) {
@@ -2585,11 +2580,6 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         shell.press("down pagedown end up home");
         let keys = crate::gui::kit::key_list::take_visits();
         shell.press("end");
-        let last = shell.update_app(|app| {
-            let view = app.timeline_page.view(&app.timeline);
-            let index = *view.rows.last().expect("rows");
-            app.timeline.events()[index].id.clone()
-        });
         // Scroll away from the active event. Removing an earlier event must
         // keep the visible event in place and leave Ctrl+C on the active one.
         shell.update(|root, _, _| {
@@ -2606,13 +2596,10 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         crate::gui::kit::key_list::take_visits();
         shell.press("ctrl-c");
         let found = crate::gui::kit::key_list::take_visits();
-        let link = shell.update_app(move |app| {
+        let link = shell.read_app(|app| {
             let events = app.timeline.events();
             let days = crate::timeline::day_numbers(events);
-            let at = events
-                .iter()
-                .position(|event| event.id == last)
-                .expect("the last event");
+            let at = app.timeline.position(&ids[count - 1]).unwrap();
             crate::timeline::reference(&events[at], days[at])
         });
         let clipboard = shell.clipboard_text();
