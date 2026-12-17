@@ -173,6 +173,17 @@ enum Tracked {
 }
 
 impl Tracked {
+    /// From the press until its release has been resolved on the painted rows.
+    fn selecting(&self) -> bool {
+        match self.now() {
+            Pointer::Idle | Pointer::Released { .. } => false,
+            Pointer::Pressed(_)
+            | Pointer::Waiting { .. }
+            | Pointer::Dragging { .. }
+            | Pointer::Releasing { .. } => true,
+        }
+    }
+
     fn now(&self) -> Pointer {
         match self {
             Self::Idle => Pointer::Idle,
@@ -965,23 +976,9 @@ impl NoteState {
                 false
             }
             Input::Focus => {
-                let at_rest = self.note.read().seat().is_none();
-                match self.pointer.now() {
-                    // A press on a note at rest gave the frame the keyboard: its release opens
-                    // the note, where it lands.
-                    Pointer::Pressed(_)
-                    | Pointer::Waiting { .. }
-                    | Pointer::Dragging { .. }
-                    | Pointer::Releasing { .. }
-                        if at_rest => {}
-                    Pointer::Idle
-                    | Pointer::Pressed(_)
-                    | Pointer::Waiting { .. }
-                    | Pointer::Dragging { .. }
-                    | Pointer::Releasing { .. }
-                    | Pointer::Released { .. } => {
-                        self.open_with_keyboard(window, cx);
-                    }
+                // A press that focused the frame opens the resting note on release.
+                if self.note.read().seat().is_some() || !self.pointer.selecting() {
+                    self.open_with_keyboard(window, cx);
                 }
                 false
             }
@@ -2986,6 +2983,11 @@ impl NoteState {
     }
 
     pub(super) fn visible_caret(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        // A resize between press and release must leave the rows under the pointer.
+        // The model starts holding only once the pointer has moved far enough.
+        if self.pointer.selecting() {
+            return None;
+        }
         let column = self.scroll.bounds();
         self.caret_line(cx)
             .filter(|caret| caret.bottom() > column.top() && caret.top() < column.bottom())
