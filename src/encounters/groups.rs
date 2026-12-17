@@ -3222,8 +3222,8 @@ mod tests {
         };
         encounters.snapshot.as_mut().unwrap().take_run_list(
             Ok(crate::encounter_run::RunFolder {
-                runs: vec![run.clone()],
-                unread: Vec::new(),
+                runs: super::super::runs::Rows::new(vec![run.clone()]),
+                unread: Default::default(),
             }),
             false,
         );
@@ -3263,8 +3263,8 @@ mod tests {
         let count = runs.len();
         snapshot.take_run_list(
             Ok(crate::encounter_run::RunFolder {
-                runs,
-                unread: Vec::new(),
+                runs: super::super::runs::Rows::new(runs),
+                unread: Default::default(),
             }),
             false,
         );

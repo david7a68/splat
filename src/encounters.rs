@@ -3012,7 +3012,7 @@ struct Snapshot {
     run_index: crate::encounter_run::RunIndex,
     /// The files of the run folder that did not read, by path, from the same read as `runs`
     /// (#1165). None of them is a run row.
-    unread_files: Vec<crate::encounter_run::UnreadRunFile>,
+    unread_files: imbl::OrdMap<std::path::PathBuf, crate::encounter_run::UnreadRunFile>,
     /// The run folder's change count when `runs` was read: when it moves (a run closed,
     /// deleted, put back, copied), the page reads the runs again (`follow_run_folder`).
     runs_seen: splat_campaign::changes::Seen,
@@ -3403,7 +3403,7 @@ impl Snapshot {
             campaign_text: document.text,
             runs: runs::Rows::default(),
             run_index: Default::default(),
-            unread_files: Vec::new(),
+            unread_files: Default::default(),
             runs_seen: splat_campaign::changes::Seen::begin([]),
             basis: None,
             runs_read: crate::design::memo::Revised::new(()),
@@ -3465,13 +3465,12 @@ impl Snapshot {
         self.runs_read.revise(|_| crate::design::memo::Changed::Yes);
         match read {
             Ok(folder) => {
-                self.runs = runs::Rows::new(folder.runs)
-                    .observed(self.run_index.files().observations(), None);
+                self.runs = folder.runs;
                 self.unread_files = folder.unread;
             }
             Err(error) => {
-                self.runs = runs::Rows::default().observed(Default::default(), Some(error.clone()));
-                self.unread_files = Vec::new();
+                self.runs = runs::Rows::failed(error.clone());
+                self.unread_files = Default::default();
                 if missing {
                     self.runs_missing = Some(error);
                 } else {
@@ -5024,7 +5023,10 @@ impl Encounters {
         snapshot.revision = Uuid::new_v4();
         let unread = snapshot.unread_files.clone();
         snapshot.take_run_list(
-            Ok(crate::encounter_run::RunFolder { runs: rows, unread }),
+            Ok(crate::encounter_run::RunFolder {
+                runs: runs::Rows::new(rows),
+                unread,
+            }),
             false,
         );
         ids
@@ -5063,7 +5065,10 @@ impl Encounters {
         }
         let unread = snapshot.unread_files.clone();
         snapshot.take_run_list(
-            Ok(crate::encounter_run::RunFolder { runs: rows, unread }),
+            Ok(crate::encounter_run::RunFolder {
+                runs: runs::Rows::new(rows),
+                unread,
+            }),
             false,
         );
     }
@@ -8769,7 +8774,7 @@ impl RunsLeft {
                 .id
                 .is_some_and(|id| snapshot.runs.with_id(id).nth(1).is_some());
         }
-        for file in &snapshot.unread_files {
+        for file in snapshot.unread_files.values() {
             if file.cause == crate::encounter_run::UnreadCause::NotAFile {
                 continue;
             }
@@ -9059,6 +9064,115 @@ mod tests {
         run.apply(crate::encounter_run::Command::Begin).unwrap();
         run.save().unwrap();
         (run.path().unwrap().to_owned(), run.id())
+    }
+
+    #[test]
+    fn one_changed_save_updates_its_claimants_and_original() {
+        use crate::encounter_run::folder_work;
+        use std::time::{Duration, SystemTime};
+
+        let (_dir, active) = temp_campaign(campaign);
+        let (path, _) = paused_run(&active, "Wolf den");
+        let directory = path.parent().unwrap();
+        let mut saved = splat_campaign::encounter_run::read_saved(&path, active.id).unwrap();
+        for n in 1..=2000 {
+            saved.id = Uuid::from_u128(n);
+            fs::write(
+                directory.join(format!("{n}.json")),
+                serde_json::to_vec(&saved).unwrap(),
+            )
+            .unwrap();
+        }
+        let snapshot = Snapshot::roster(&active, &[]).unwrap();
+        // Settle the initial reads, then publish through the window and hold
+        // that revision as the Plan and Timeline do while the next one lands.
+        snapshot
+            .run_index
+            .files()
+            .refresh(
+                directory,
+                active.id,
+                SystemTime::now() + Duration::from_secs(60),
+            )
+            .unwrap();
+        let mut page = Encounters {
+            active: Some(active.clone()),
+            snapshot: Some(snapshot),
+            ..Default::default()
+        };
+        page.read_runs_again(&active);
+        let old = page.saved_runs();
+        let changed = directory.join("2000.json");
+        let twin = directory.join("1.json");
+        let original = directory.join("2.json");
+        saved.id = Uuid::from_u128(1);
+        saved.recovery.closed_order = 5000;
+        saved.recovery.copied_from = Some(Uuid::from_u128(2));
+        saved.recovery.copy_number = 1;
+        fs::write(&changed, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let before = (folder_work(), rows_walked());
+        page.read_runs_again(&active);
+        let rows = page.saved_runs();
+        let after = folder_work();
+        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before.0[i]);
+        assert_eq!(work, [1, 2001, 1, 1], "one replacement in a warm folder");
+        assert_eq!(
+            rows_walked() - before.1,
+            6,
+            "remove, observe, index and label three paths"
+        );
+        assert_eq!(
+            page.paused_run().unwrap().path,
+            changed,
+            "the latest close comes first"
+        );
+        assert_eq!(
+            rows.with_id(saved.id).count(),
+            2,
+            "both claims reach the plan"
+        );
+        assert!(
+            rows.at(&twin)
+                .unwrap()
+                .label
+                .starts_with("Duplicate identity:"),
+            "the unchanged claimant has a warning"
+        );
+        assert!(
+            rows.at(&original)
+                .unwrap()
+                .label
+                .starts_with("Changed on disk · "),
+            "the original names the conflict"
+        );
+        assert_eq!(
+            rows.observed_file(&changed).unwrap().id,
+            Some(saved.id),
+            "the observation changes with the row"
+        );
+        assert_eq!(
+            old.resolve(directory, Uuid::from_u128(2000)).unwrap(),
+            changed,
+            "the previous plan keeps its revision"
+        );
+
+        fs::remove_file(&changed).unwrap();
+        page.read_runs_again(&active);
+        let remaining = page.saved_runs();
+        assert_eq!(
+            remaining.at(&twin).unwrap().label,
+            old.at(&twin).unwrap().label,
+            "the last duplicate is gone"
+        );
+        assert_eq!(
+            remaining.at(&original).unwrap().label,
+            old.at(&original).unwrap().label,
+            "the last recovery copy is gone"
+        );
+        assert!(
+            remaining.observed_file(&changed).is_none(),
+            "the removed path has no observation"
+        );
     }
 
     #[test]

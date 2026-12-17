@@ -124,12 +124,17 @@ impl UnreadRunFile {
     }
 }
 
-/// One read of the run folder: the runs that read, and apart from them the files that do not.
-#[derive(Default)]
-pub struct RunFolder {
-    pub runs: Vec<SavedRunInfo>,
-    /// By path.
-    pub unread: Vec<UnreadRunFile>,
+/// Readers keep the rows and warnings from the same revision of the folder.
+#[derive(Clone, Default)]
+pub(crate) struct RunFolder {
+    pub runs: splat_session_records::saved_runs::SavedRuns,
+    pub unread: imbl::OrdMap<PathBuf, UnreadRunFile>,
+}
+
+#[cfg(test)]
+struct ListedRuns {
+    runs: Vec<SavedRunInfo>,
+    unread: Vec<UnreadRunFile>,
 }
 
 #[path = "encounter_run/index.rs"]
@@ -4106,8 +4111,12 @@ impl Run {
         Ok((run, saved_undo))
     }
     #[cfg(test)]
-    pub fn list(directory: &Path, campaign: Uuid) -> Result<RunFolder, RunFolderFault> {
-        RunIndex::default().files().list(directory, campaign)
+    fn list(directory: &Path, campaign: Uuid) -> Result<ListedRuns, RunFolderFault> {
+        let folder = RunIndex::default().files().list(directory, campaign)?;
+        Ok(ListedRuns {
+            runs: folder.runs.iter().cloned().collect(),
+            unread: folder.unread.values().cloned().collect(),
+        })
     }
 
     /// This run as a row on the Encounters page, as it is now and not as its file has it.
@@ -4139,7 +4148,7 @@ impl Run {
             let last = last.strip_prefix(&round_prefix).unwrap_or(last);
             label.push_str(&format!(" · {LAST_CHANGE}{last}"));
         }
-        index::append_age(&mut label, saved_at);
+        index::append_age(&mut label, saved_at, crate::hermetic::now());
         let legacy = self.name.split_once(" · saved ");
         let copy_number = self.recovery.number(&self.name);
         if copy_number > 0 {
@@ -4209,17 +4218,19 @@ pub(crate) fn saved_time(at: u64, now: u64) -> (String, Option<u64>) {
         return (calendar_date(at), None);
     }
     let age = now.saturating_sub(at);
-    let next_age = match age {
+    (
+        crate::party::fetch_age(age),
+        Some(at.saturating_add(next_age(age)).min(date)),
+    )
+}
+
+fn next_age(age: u64) -> u64 {
+    match age {
         0..60 => 60,
         60..3600 => (age / 60 + 1) * 60,
         3600..86400 => (age / 3600 + 1) * 3600,
-        86400..172800 => 172_800,
         _ => (age / 86_400 + 1) * 86_400,
-    };
-    (
-        crate::party::fetch_age(age),
-        Some(at.saturating_add(next_age).min(date)),
-    )
+    }
 }
 
 /// The clock that kept age words were made at, and the time the first of them changes (issue

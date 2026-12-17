@@ -902,12 +902,13 @@ impl Encounters {
             summary: &read.summary,
             not_last: history_blocked,
         });
+        let unread: Vec<_> = snapshot.unread_files.values().cloned().collect();
         let history = history_view(
             &page,
             start_blocked,
             live.as_ref(),
             read.as_ref(),
-            &snapshot.unread_files,
+            &unread,
             (now, &mut until),
         );
         let body = Body::Ledger(Box::new(Ledger {
@@ -915,7 +916,7 @@ impl Encounters {
             in_progress_order: page.in_progress_order(),
             in_progress,
             in_progress_reason,
-            unread: snapshot.unread_files.clone(),
+            unread,
             played: history
                 .sessions
                 .iter()

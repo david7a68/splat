@@ -1,7 +1,7 @@
 //! A campaign's saved runs, with where they are, worked out once (issue #1041).
 //!
 //! [`SavedRuns`] holds the rows one list of the run files gave, newest first, and an index of
-//! them, made together by [`SavedRuns::new`]; neither changes after. The rows are private: a walk
+//! them. The folder updates just the changed paths. Readers retain their snapshot. A walk
 //! of them goes through [`SavedRuns::iter`], which counts each row (`rows_walked`), and every
 //! question a page asks of them (a run by its id, an encounter's runs, the runs of a save that
 //! names no encounter) is a look-up in the index. [`RunsNow`] puts the open run, the truth of its
@@ -10,7 +10,9 @@
 //! for each frame.
 use crate::encounter_run::{FindRunFault, RunFolderFault};
 use crate::encounter_run::{SavedRunInfo, Standing};
-use std::collections::{BTreeMap, HashMap};
+use imbl::{HashMap, OrdMap, OrdSet};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -28,49 +30,99 @@ pub type Observations = HashMap<PathBuf, Arc<Observation>>;
 /// The rows of one list of the run files, newest first, with their index.
 #[derive(Clone, Default)]
 pub struct SavedRuns {
-    rows: Arc<[SavedRunInfo]>,
-    index: Arc<Index>,
+    rows: OrdMap<Order, Arc<SavedRunInfo>>,
+    index: Index,
     /// An open fight shadows only its own path and ID. Keep the immutable
     /// disk rows and their positions across changes to this one live row.
     live: Option<Arc<SavedRunInfo>>,
-    files: Arc<Observations>,
+    files: Observations,
     fault: Option<RunFolderFault>,
 }
 
-/// Where the rows are, as positions in `SavedRuns::rows`, in its order.
-#[derive(Default)]
+/// All indexes share the order of the disk rows. Inserting a newer save never
+/// shifts another row's key. The label here precedes warnings and relative age.
+type Order = Arc<(Reverse<u64>, Reverse<Option<u64>>, String, String, PathBuf)>;
+type Positions = OrdSet<Order>;
+type Groups<K> = HashMap<K, Positions>;
+
+#[derive(Clone, Default)]
 struct Index {
-    /// The unfinished rows.
-    unfinished: Vec<usize>,
-    /// Runs by source id, or the encounter name for saves that name no source.
-    /// The combined index uses ASCII-lowercase names. The unfinished index uses exact names.
-    /// The ended index uses the original name before ` · saved `.
+    unfinished: Positions,
     all: ByEncounter,
     playing: ByEncounter,
     ended: ByEncounter,
-    /// Unfinished rows by original name, including ones that have a source.
-    unfinished_by_name: HashMap<String, Vec<usize>>,
-    /// Unfinished rows with no source, by original name.
-    unsourced_by_name: HashMap<String, Vec<usize>>,
-    /// Every row by its run's id: two files can hold one id (a sync conflict's copy).
-    by_id: HashMap<Uuid, Vec<usize>>,
-    /// Each row by its file: the first row, if two had one file.
-    by_path: HashMap<PathBuf, usize>,
+    unfinished_by_name: Groups<String>,
+    unsourced_by_name: Groups<String>,
+    by_id: Groups<Uuid>,
+    by_path: HashMap<PathBuf, Order>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ByEncounter {
-    source: HashMap<Uuid, Vec<usize>>,
-    unsourced: HashMap<String, Vec<usize>>,
+    source: Groups<Uuid>,
+    unsourced: Groups<String>,
 }
 
-impl ByEncounter {
-    fn record(&mut self, at: usize, source: Option<Uuid>, name: impl FnOnce() -> String) {
-        match source {
-            Some(id) => self.source.entry(id).or_default(),
-            None => self.unsourced.entry(name()).or_default(),
+/// Insertion and removal must visit exactly the same buckets.
+enum Change<'a> {
+    Add(&'a Order),
+    Remove(&'a Order),
+}
+
+impl Change<'_> {
+    fn apply(&self, positions: &mut Positions) {
+        match *self {
+            Self::Add(key) => {
+                positions.insert(key.clone());
+            }
+            Self::Remove(key) => {
+                positions.remove(key);
+            }
         }
-        .push(at);
+    }
+
+    fn group<K: Clone + Eq + std::hash::Hash>(&self, groups: &mut Groups<K>, key: K) {
+        let positions = groups.entry(key.clone()).or_default();
+        self.apply(positions);
+        if positions.is_empty() {
+            groups.remove(&key);
+        }
+    }
+
+    fn encounter(
+        &self,
+        groups: &mut ByEncounter,
+        source: Option<Uuid>,
+        name: impl FnOnce() -> String,
+    ) {
+        match source {
+            Some(id) => self.group(&mut groups.source, id),
+            None => self.group(&mut groups.unsourced, name()),
+        }
+    }
+}
+
+impl Index {
+    fn update(&mut self, row: &SavedRunInfo, change: Change<'_>) {
+        walked(1);
+        if let Some(id) = row.id {
+            change.group(&mut self.by_id, id);
+        }
+        let original = || saved_name(&row.encounter).to_owned();
+        change.encounter(&mut self.all, row.source, || {
+            row.encounter.to_ascii_lowercase()
+        });
+        match row.standing {
+            Standing::Ended => change.encounter(&mut self.ended, row.source, original),
+            Standing::Unfinished => {
+                change.apply(&mut self.unfinished);
+                change.encounter(&mut self.playing, row.source, || row.encounter.clone());
+                change.group(&mut self.unfinished_by_name, original());
+                if row.source.is_none() {
+                    change.group(&mut self.unsourced_by_name, original());
+                }
+            }
+        }
     }
 }
 
@@ -83,51 +135,75 @@ pub fn saved_name(encounter: &str) -> &str {
 }
 
 impl SavedRuns {
+    /// In-memory callers already supply the order, including ties.
     pub fn new(rows: Vec<SavedRunInfo>) -> Self {
-        walked(rows.len());
-        let mut index = Index::default();
-        for (at, row) in rows.iter().enumerate() {
-            index.by_path.entry(row.path.clone()).or_insert(at);
-            if let Some(id) = row.id {
-                index.by_id.entry(id).or_default().push(at);
-            }
-            let original = || saved_name(&row.encounter).to_owned();
-            index
-                .all
-                .record(at, row.source, || row.encounter.to_ascii_lowercase());
-            match row.standing {
-                Standing::Ended => index.ended.record(at, row.source, original),
-                Standing::Unfinished => {
-                    index.unfinished.push(at);
-                    index
-                        .playing
-                        .record(at, row.source, || row.encounter.clone());
-                    index
-                        .unfinished_by_name
-                        .entry(original())
-                        .or_default()
-                        .push(at);
-                    if row.source.is_none() {
-                        index
-                            .unsourced_by_name
-                            .entry(original())
-                            .or_default()
-                            .push(at);
-                    }
-                }
-            }
+        let mut saved = Self::default();
+        for (at, row) in rows.into_iter().enumerate() {
+            saved.insert(row, u64::MAX - at as u64);
         }
-        Self {
-            rows: rows.into(),
-            index: Arc::new(index),
-            ..Default::default()
+        saved
+    }
+
+    /// A newly read file, before relative age and warnings are added.
+    pub fn insert(&mut self, row: SavedRunInfo, closed: u64) {
+        let key = Arc::new((
+            Reverse(closed),
+            Reverse(row.saved_at),
+            row.encounter.clone(),
+            row.label.clone(),
+            row.path.clone(),
+        ));
+        self.index
+            .by_path
+            .entry(row.path.clone())
+            .or_insert_with(|| key.clone());
+        self.index.update(&row, Change::Add(&key));
+        self.rows.insert(key, Arc::new(row));
+    }
+
+    pub fn forget(&mut self, path: &Path) {
+        self.files.remove(path);
+        if let Some(key) = self.index.by_path.remove(path)
+            && let Some(row) = self.rows.remove(&key)
+        {
+            self.index.update(&row, Change::Remove(&key));
         }
     }
 
-    pub fn observed(mut self, files: Arc<Observations>, fault: Option<RunFolderFault>) -> Self {
-        self.files = files;
-        self.fault = fault;
-        self
+    pub fn observe(&mut self, path: PathBuf, file: Observation) {
+        walked(1);
+        self.files.insert(path, Arc::new(file));
+    }
+
+    /// Restore the base label each time. The display words never change the sort key.
+    pub fn relabel(&mut self, path: &Path, edit: impl FnOnce(&mut String)) {
+        if let Some(key) = self.index.by_path.get(path)
+            && let Some(row) = self.rows.get_mut(key)
+        {
+            walked(1);
+            let label = &mut Arc::make_mut(row).label;
+            label.clone_from(&key.3);
+            edit(label);
+        }
+    }
+
+    pub fn latest(&self) -> u64 {
+        self.rows.get_min().map_or(0, |(key, _)| key.0.0)
+    }
+
+    pub fn unfinished_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.index
+            .unfinished
+            .iter()
+            .inspect(|_| walked(1))
+            .map(|key| &key.4)
+    }
+
+    pub fn failed(fault: RunFolderFault) -> Self {
+        Self {
+            fault: Some(fault),
+            ..Default::default()
+        }
     }
 
     /// Resolve the last list without touching disk. A duplicate has no winner.
@@ -198,7 +274,7 @@ impl SavedRuns {
     }
 
     fn disk_rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.rows.iter().inspect(|_| walked(1))
+        self.rows.values().map(Arc::as_ref).inspect(|_| walked(1))
     }
 
     /// The row read from the file at `path`, as the list found it: what a delete of that file
@@ -211,7 +287,10 @@ impl SavedRuns {
     }
 
     fn on_disk(&self, path: &Path) -> Option<&SavedRunInfo> {
-        self.index.by_path.get(path).map(|&at| &self.rows[at])
+        self.index
+            .by_path
+            .get(path)
+            .map(|at| self.rows[at].as_ref())
     }
 
     /// Each row with the run id `id` (more than one: a sync conflict's copy).
@@ -237,13 +316,13 @@ impl SavedRuns {
 
     fn at_each<'a>(
         &'a self,
-        positions: Option<&'a Vec<usize>>,
+        positions: Option<&'a Positions>,
     ) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         positions
             .into_iter()
             .flatten()
             .inspect(|_| walked(1))
-            .map(|&at| &self.rows[at])
+            .map(|at| self.rows[at].as_ref())
     }
 }
 
@@ -258,7 +337,7 @@ pub fn covers(open: &SavedRunInfo, row: &SavedRunInfo) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The run rows a walk looked at on this thread (a step of `SavedRuns::iter`, a step through
-    /// one entry of the index, the index's own build): a test that a quiet frame walks none, and
+    /// one entry of the index, an insertion, removal, observation or label update): a test that a quiet frame walks none, and
     /// that a rebuild walks each row a bounded number of times.
     static ROWS_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -316,7 +395,7 @@ impl<'a> RunsNow<'a> {
     }
 
     /// The first row of an entry of the index that the open run does not stand over.
-    fn first_beside(&self, positions: Option<&'a Vec<usize>>) -> Option<&'a SavedRunInfo> {
+    fn first_beside(&self, positions: Option<&'a Positions>) -> Option<&'a SavedRunInfo> {
         let rows: &'a SavedRuns = self.rows;
         rows.at_each(positions)
             .find(|row| self.open.as_ref().is_none_or(|open| !covers(open, row)))
@@ -327,7 +406,10 @@ impl<'a> RunsNow<'a> {
     pub fn paused(&self) -> Option<&'a SavedRunInfo> {
         let index = &self.rows.index;
         if self.open.is_none() {
-            return index.unfinished.first().map(|&at| &self.rows.rows[at]);
+            return index
+                .unfinished
+                .get_min()
+                .map(|at| self.rows.rows[at].as_ref());
         }
         self.first_beside(Some(&index.unfinished))
     }
@@ -370,7 +452,7 @@ impl<'a> RunsNow<'a> {
         let index = &self.rows.index;
         let by_source = self.first_beside(index.playing.source.get(&id));
         let by_name = self.first_beside(index.playing.unsourced.get(name));
-        let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path).copied();
+        let at = |run: &SavedRunInfo| self.rows.index.by_path.get(&run.path);
         match (by_source, by_name) {
             (Some(one), Some(other)) => Some(if at(other) < at(one) { other } else { one }),
             (one, other) => one.or(other),
