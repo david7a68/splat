@@ -747,14 +747,6 @@ fn library_author() {
     shell.type_text(THIRD_WORDS);
     shell.click("Discard");
     assert!(!shell.library_dirty());
-    assert!(
-        shell.has_target("Undo discard of Ash Exposure"),
-        "{:?}",
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .filter(|name| name.contains("Undo") || name.contains("footer"))
-            .collect::<Vec<_>>()
-    );
     let undo = shell.expect_unclipped("Undo discard of Ash Exposure");
     let editor = shell.expect_unclipped("Markdown editor");
     assert!(
@@ -5273,14 +5265,7 @@ fn package_folder_copied() {
     // 03: named, the form says the campaign keeps the original.
     shell.type_text("Ashen Reaches");
     let keeps = "This campaign keeps the original. The copy is registered but not chosen.";
-    assert!(
-        shown(&mut shell, keeps)
-            && !shown(&mut shell, "Type a name first.")
-            && shell.has_target("Register")
-            && shell.has_target("Cancel"),
-        "{:?}",
-        names_starting("Re")
-    );
+    assert!(shown(&mut shell, keeps) && !shown(&mut shell, "Type a name first."));
     assert!(shell.expect_unclipped("Cancel").right() < shell.expect_unclipped("Register").left());
     shell.capture("package-folder-copied__03-copied-package-new-name__1200x800");
     // 04: chosen for this campaign, the copy will use every entry.

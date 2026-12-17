@@ -1586,11 +1586,13 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(flags.len(), 2);
         let edited = patch(text, &events, &BTreeMap::new(), false).unwrap();
-        assert!(edited.contains("- Dance: Not read"));
-        assert!(edited.contains("- Event: **Duplicate** ^t-road"));
-        assert!(edited.contains("Keep this prose."));
-        assert!(edited.contains("- Loot: 30 gp"));
-        assert!(edited.contains(&format!("- Major event: **New** ^{}", events[1].id)));
+        assert_eq!(
+            edited,
+            text.replace(
+                "- Event: **New**",
+                &format!("- Major event: **New** ^{}", events[1].id)
+            )
+        );
         let text = "- Encounter: **Bridge**\n  - Restores: maybe\n";
         let sessions = BTreeMap::new();
         let events = parse(text).0;

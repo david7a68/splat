@@ -116,7 +116,7 @@ impl NoteBody {
     /// The headings of the words now (`crate::sessions::headings`): read once per revision, in
     /// the revision's snapshot (`Snapshot::headings`), so every feature that finds a section in
     /// the draft's words and every view of the note (its heading folds) share one parse.
-    pub fn headings(&self) -> std::sync::Arc<crate::note_draft::headings::Headings> {
+    pub fn headings(&self) -> crate::note_draft::headings::SharedHeadings {
         self.snapshot().headings()
     }
 

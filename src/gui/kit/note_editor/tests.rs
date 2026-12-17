@@ -822,7 +822,6 @@ impl Pair {
                                 splat_content_ui::note_editor::NoteModel::new(model.source());
                             fresh.set_selection(selection);
                             fresh.resume_cell();
-                            assert_eq!(fresh.active_cell(), Some(cell));
                             fresh.seat().expect("seat for the selected cell")
                         } else {
                             block

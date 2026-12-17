@@ -1553,7 +1553,6 @@ fn run_add_creature() {
         .text_bounds(|text| text == waits)
         .expect("the visible row explains its own wait");
     assert!(reason.top() >= shell.expect_unclipped(&add).bottom());
-    assert!(shell.has_target(&add), "Arrivals lists {RIDERS}");
     assert!(
         kit::probe::names()
             .iter()

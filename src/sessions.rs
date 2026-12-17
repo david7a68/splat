@@ -38,7 +38,7 @@ use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 // A note's headings are read next to its words (`note_draft::headings`), which keep them per
 // revision (`NoteBody::headings`).
 pub use splat_content_ui::note_draft::headings::{
-    Heading, HeadingKey, Headings, Kind, Section, headings,
+    Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
 use std::{
     fs,
@@ -1352,11 +1352,11 @@ pub struct NotShown {
 pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Result<(), NotShown> {
     let found = headings(body);
     let in_code = found
-        .code
+        .code()
         .iter()
         .any(|code| code.start < range.start && code.contains(&range.start));
     let inside = found
-        .section(body, section)
+        .section(section)
         .is_some_and(|found| found.words.start <= range.start && range.end <= found.words.end);
     if in_code || !inside {
         return Err(NotShown { section, in_code });
@@ -1366,7 +1366,7 @@ pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Re
 
 /// The section under the heading `name` (`Section`), if the note has one.
 pub fn section(body: &str, name: &str) -> Option<Section> {
-    headings(body).section(body, name)
+    headings(body).section(name)
 }
 
 /// Where the Notes panel's part of a session note starts: its `What happened` heading
@@ -1431,12 +1431,11 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
 
 /// Start prep under an empty plan prompt, then try the template's first empty
 /// prompt. A custom template may have only prose, or just the session title.
-fn new_note_line(body: &str, found: &Headings, note: &Note, campaign: &str) -> FreshLine {
+fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
+    let body = found.body();
     let start = body.len() - without_own_heading(body, note, campaign).len();
-    let plan = found
-        .section(body, PLAN)
-        .map(|section| section.heading.start);
-    if let Some(prompt) = empty_sections(body, found)
+    let plan = found.section(PLAN).map(|section| section.heading.start);
+    if let Some(prompt) = empty_sections(found)
         .into_iter()
         .filter(|range| range.start >= start)
         .min_by_key(|range| Some(range.start) != plan)
@@ -1444,7 +1443,7 @@ fn new_note_line(body: &str, found: &Headings, note: &Note, campaign: &str) -> F
         return fresh_line_at(body, prompt.end);
     }
     if let Some(line) = found
-        .blocks(body, start..body.len())
+        .blocks(start..body.len())
         .find(|line| matches!(line.kind, Kind::Words(words) if !words.trim().is_empty()))
     {
         return FreshLine {
@@ -1538,7 +1537,8 @@ fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
 }
 
 /// Each empty heading and its following blank lines, in source order.
-pub fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
+pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
+    let text = found.body();
     let list = found.as_slice();
     // From the last heading up: a heading is empty when only blanks lie between it and the
     // next heading, and the next heading kept is of its level or higher, or there is none. A
@@ -1563,7 +1563,7 @@ pub fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
     let found = headings(text);
-    let mut cut = empty_sections(text, &found).into_iter().peekable();
+    let mut cut = empty_sections(&found).into_iter().peekable();
     let mut shown = String::with_capacity(text.len());
     let mut at = 0;
     let mut blank = true;
@@ -1592,12 +1592,7 @@ pub fn without_empty_sections(text: &str) -> String {
 
 /// The words under the heading `heading` (`section`), when it has any.
 pub fn section_text(body: &str, heading: &str) -> Option<String> {
-    section_text_in(body, &headings(body), heading)
-}
-
-/// The same, with the headings of `body` read before (`headings`).
-pub fn section_text_in(body: &str, headings: &Headings, heading: &str) -> Option<String> {
-    splat_content_ui::note_draft::headings::section_text(body, headings, heading)
+    headings(body).section_text(heading)
 }
 
 /// The heading of a session's plan.
@@ -1615,7 +1610,7 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
     let found = headings(body);
     let mut kept = String::new();
     let mut at = 0;
-    for section in found.sections(body, SECRETS) {
+    for section in found.sections(SECRETS) {
         // A secret section inside one already left out is out already.
         if section.heading.start < at {
             continue;
@@ -1745,14 +1740,15 @@ fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
 
 /// The words of the unchecked task at the caret. Keep the task marker and all
 /// surrounding whitespace in the session, so carry-over and completion still work.
-pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops::Range<usize>> {
+pub fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
+    let body = found.body();
     let before = body.get(..caret)?;
     let start = before.rfind('\n').map_or(0, |p| p + 1);
     let line = body[start..].lines().next()?;
     let (false, words) = task_parts(line)? else {
         return None;
     };
-    let block = found.blocks(body, start..start + line.len()).next()?;
+    let block = found.blocks(start..start + line.len()).next()?;
     if !matches!(block.kind, Kind::Words(_))
         || line.contains("%%")
         || splat_content_ui::note_editor::comments::Commented::of(body).holds(start)
@@ -1780,12 +1776,7 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
 
 /// The lines of a note's plan: the words of its `Plan for tonight` section (`section`).
 pub fn plan_lines(body: &str) -> Vec<PlanLine> {
-    plan_lines_in(body, &headings(body))
-}
-
-/// The same, with the headings of `body` read before (`headings`).
-pub fn plan_lines_in(body: &str, headings: &Headings) -> Vec<PlanLine> {
-    plan_entries_in(body, headings)
+    plan_entries_in(&headings(body))
         .into_iter()
         .map(|entry| entry.line)
         .collect()
@@ -1849,13 +1840,14 @@ impl PlanEntry {
 /// heading in the plan is a line of it, as its first line: a link in it is a plan link. A line
 /// that starts inside a comment (`%% … %%`, `note_editor::comments`) is none of them either:
 /// Read hides it, so no row shows it and Carry over does not carry it.
-pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
-    let Some(plan) = headings.section(body, PLAN) else {
+pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
+    let body = headings.body();
+    let Some(plan) = headings.section(PLAN) else {
         return Vec::new();
     };
     let comments = crate::note_editor::comments::Commented::of(body);
     headings
-        .blocks(body, plan.words)
+        .blocks(plan.words)
         .filter_map(|block| {
             let start = block.lines.start;
             if comments.holds(start) {
@@ -1901,8 +1893,8 @@ pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
 }
 
 /// Every link of the plan, in order (`plan_entries_in`).
-pub fn plan_links_in(body: &str, headings: &Headings) -> Vec<PlanLink> {
-    plan_entries_in(body, headings)
+pub fn plan_links_in(headings: &Headings<'_>) -> Vec<PlanLink> {
+    plan_entries_in(headings)
         .into_iter()
         .flat_map(|entry| entry.links)
         .collect()
@@ -1910,10 +1902,11 @@ pub fn plan_links_in(body: &str, headings: &Headings) -> Vec<PlanLink> {
 
 /// The names the note's words link, once each, in order (`linked_names`), outside code blocks
 /// (`Headings::blocks`): a link in a fenced example plans nothing.
-pub fn linked_names_in(body: &str, headings: &Headings) -> Vec<String> {
+pub fn linked_names_in(headings: &Headings<'_>) -> Vec<String> {
+    let body = headings.body();
     let mut seen = std::collections::BTreeSet::new();
     headings
-        .blocks(body, 0..body.len())
+        .blocks(0..body.len())
         .filter(|block| !matches!(block.kind, Kind::Code { .. }))
         .flat_map(|block| each_linked_name(&body[block.lines]))
         .filter(|name| seen.insert(links::fold(name)))
@@ -5585,7 +5578,7 @@ mod tests {
             let mut sections: Vec<(u8, Section)> = Vec::new();
             for heading in found.iter() {
                 let name = heading.words.as_str();
-                let section = found.section(&body, name).expect("a heading names a section");
+                let section = found.section(name).expect("a heading names a section");
                 proptest::prop_assert!(body.get(section.heading.clone()).is_some());
                 proptest::prop_assert!(body.get(section.words.clone()).is_some());
                 proptest::prop_assert_eq!(section.heading.end, section.words.start);
@@ -5616,7 +5609,7 @@ mod tests {
                 // inserted scene, and that place is in no code block.
                 let at = scened.find("- [ ] A scene").unwrap();
                 proptest::prop_assert!(
-                    !headings(&scened).code.iter().any(|code| code.contains(&at)),
+                    !headings(&scened).code().iter().any(|code| code.contains(&at)),
                     "a scene written outside every code block"
                 );
                 proptest::prop_assert!(plan_lines(&scened).iter().any(

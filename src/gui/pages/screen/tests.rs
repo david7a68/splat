@@ -1522,10 +1522,6 @@ fn compact_grid_layout() {
             }
             if shell.size() == size(px(960.), px(640.)) {
                 hold_alt(shell, true);
-                assert!(
-                    shell.has_target("Tile number 1"),
-                    "Alt reveals the shortcut on a two-column Arrange tile"
-                );
                 shell.expect_unclipped("Tile number 1");
                 shell.expect_unclipped("Remove tile “Party”");
                 hold_alt(shell, false);
@@ -1871,7 +1867,7 @@ fn plan_rows(shell: &mut Shell) -> Vec<String> {
                 .gv_plan(book, plan, index.as_deref())
                 .rows
                 .into_iter()
-                .filter_map(|row| match row {
+                .filter_map(|(row, _)| match row {
                     PlanRow::Fight(row) => Some(row.name),
                     PlanRow::Group(row) => Some(row.name),
                     PlanRow::Many(row) => Some(row.name),
@@ -1894,7 +1890,7 @@ fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::gpu
                 .gv_plan(book, plan, index.as_deref())
                 .rows
                 .into_iter()
-                .find_map(|row| match row {
+                .find_map(|(row, _)| match row {
                     PlanRow::Many(row) if row.name == name => Some(Some(row)),
                     PlanRow::Fight(row) if row.name == name => Some(None),
                     PlanRow::Group(row) if row.name == name => Some(None),

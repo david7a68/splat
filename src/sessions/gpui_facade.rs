@@ -1915,9 +1915,7 @@ impl Sessions {
 
     /// The headings of the open note's words now (`NoteBody::headings`: read once per change
     /// of the words), with the snapshot they are of.
-    pub fn gv_note_headings(
-        &self,
-    ) -> Option<(Snapshot, std::sync::Arc<crate::sessions::Headings>)> {
+    pub fn gv_note_headings(&self) -> Option<(Snapshot, crate::sessions::SharedHeadings)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.headings()))
     }
@@ -1985,7 +1983,6 @@ impl Sessions {
                     return None;
                 }
                 crate::sessions::new_note_line(
-                    body.as_str(),
                     &body.headings(),
                     self.gv_selected_note()?,
                     self.campaign_name(),
@@ -2492,7 +2489,9 @@ impl PlanRead {
 /// The plan as the view draws it.
 pub struct PlanView {
     pub read: PlanRead,
-    pub rows: Vec<PlanRow>,
+    /// Each row with the moves its menu, keys and drag offer. A row with no order cannot move
+    /// (a group linked only in prose, an event while the timeline file waits for repair).
+    pub rows: Vec<(PlanRow, Option<super::RowOrder>)>,
     /// The Timeline file cannot be read: adds wait for its repair.
     pub add_blocked: Option<&'static str>,
     /// Why no fight can start, why no group can be assembled.
@@ -2520,10 +2519,6 @@ pub struct PlanView {
     pub reveal_added: Option<usize>,
     /// Show the start of the event row just opened (`reveal_event`).
     pub reveal_open: Option<String>,
-    /// Each row's place in the plan's order, by the row's place in `rows`: what `Move up`,
-    /// `Move down` (`Alt+Up`, `Alt+Down`) and a drag of it do. `None`: a row that does not move
-    /// (a group linked only in prose, an event while the timeline file waits for repair).
-    pub orders: Vec<Option<super::RowOrder>>,
 }
 
 pub use super::plan::{AddFile, AddNames, FightCell, SceneInput, log_notice, log_room};
@@ -2636,12 +2631,8 @@ impl Sessions {
         let reveal = self.row_reveal.take().map(|(id, _, _)| id);
         let mut reveal_open = None;
         let days = &projection.days;
+        // Keep each row with its mover. An item moves only when Splat can bound it.
         let mut rows = Vec::new();
-        // Each row's place in the plan's order, beside it: an event by its id, a scene's or a
-        // planned fight's item by its line's number and words (`plan_order::orders`). The events
-        // do not move while the timeline file waits for its repair; an item moves only when
-        // Splat can bound it (`PlanProjection::movable`).
-        let mut moves: Vec<Option<(super::Mover, String)>> = Vec::new();
         let movable = &projection.movable;
         let events_move = book.unreadable().is_none();
         // The session's events from the book's index by session (`Shape::of_session`), made
@@ -2698,8 +2689,8 @@ impl Sessions {
                 rest: (event.kind == crate::timeline::Kind::LongRest).then_some(event.restores),
                 journey: event.run.is_none() && crate::timeline::checks::shown(event),
             });
-            moves.push(events_move.then(|| (super::Mover::Event(event.id.clone()), label.clone())));
-            rows.push(PlanRow::Event(EventRow {
+            let mover = events_move.then(|| (super::Mover::Event(event.id.clone()), label.clone()));
+            let row = PlanRow::Event(EventRow {
                 kind: event.kind,
                 id: event.id.clone(),
                 icon: crate::timeline::kind_icon(event.kind),
@@ -2719,7 +2710,8 @@ impl Sessions {
                     .then(|| crate::timeline::reference(event, day)),
                 rolls: crate::timeline::checks::offered(event, plan.tables),
                 details,
-            }));
+            });
+            rows.push((row, mover));
         }
         // The projection keeps scenes, fights and bounded group links in
         // source order. Several links on one line move as one item.
@@ -2738,7 +2730,7 @@ impl Sessions {
                     }
                     let scene = projection.model.scene(line);
                     let entry = scene.entry.as_ref();
-                    moves.push(movable.contains(&scene.task.at).then(|| {
+                    let mover = movable.contains(&scene.task.at).then(|| {
                         (
                             super::Mover::Item {
                                 at: scene.task.at,
@@ -2746,11 +2738,11 @@ impl Sessions {
                             },
                             crate::sessions::plain_links(&scene.task.words),
                         )
-                    }));
+                    });
                     if added {
                         reveal_added = Some(rows.len());
                     }
-                    rows.push(PlanRow::Scene(SceneRow {
+                    let row = PlanRow::Scene(SceneRow {
                         task: scene.task.clone(),
                         slot,
                         line,
@@ -2763,7 +2755,8 @@ impl Sessions {
                             .filter(|_| plan.open_run.is_none())
                             .map(|fight| fight.name.clone()),
                         log: scene.task.done && entry.and_then(|e| e.log.as_ref()).is_some(),
-                    }));
+                    });
+                    rows.push((row, mover));
                     continue;
                 }
                 PlanItem::Fight(position) => {
@@ -2789,33 +2782,29 @@ impl Sessions {
                 if added && planned.at.is_some() {
                     reveal_added = Some(rows.len());
                 }
-                moves.push(
-                    planned
-                        .at
-                        .filter(|at| movable.contains(at))
-                        .zip(planned.link.as_ref())
-                        .map(|(at, link)| {
-                            (
-                                super::Mover::Item {
-                                    at,
-                                    line: link.words.clone(),
-                                },
-                                match &row {
-                                    PlanRow::Fight(fight) => fight.name.clone(),
-                                    PlanRow::Group(group) => group.name.clone(),
-                                    _ => planned.name.clone(),
-                                },
-                            )
-                        }),
-                );
-                rows.push(row);
+                let mover = planned
+                    .at
+                    .filter(|at| movable.contains(at))
+                    .zip(planned.link.as_ref())
+                    .map(|(at, link)| {
+                        (
+                            super::Mover::Item {
+                                at,
+                                line: link.words.clone(),
+                            },
+                            match &row {
+                                PlanRow::Fight(fight) => fight.name.clone(),
+                                PlanRow::Group(group) => group.name.clone(),
+                                _ => planned.name.clone(),
+                            },
+                        )
+                    });
+                rows.push((row, mover));
             }
         }
-        debug_assert_eq!(moves.len(), rows.len(), "one order for each row");
         PlanView {
             read: PlanRead(projection.revision),
-            orders: super::plan_order::orders(session, &moves),
-            rows,
+            rows: super::plan_order::orders(session, rows),
             add_blocked: book
                 .unreadable()
                 .is_some()

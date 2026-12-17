@@ -64,10 +64,7 @@ pub fn reference(source: &str, line: Range<usize>) -> Option<Range<usize>> {
 pub fn part(body: &str, heading: Option<&str>) -> Option<String> {
     let body = crate::note_editor::comments::without_comments(body);
     match heading {
-        Some(heading) => {
-            let found = crate::note_draft::headings::headings(&body);
-            crate::note_draft::headings::section_text(&body, &found, heading)
-        }
+        Some(heading) => crate::note_draft::headings::headings(&body).section_text(heading),
         None => Some(body.trim().to_owned()).filter(|words| !words.is_empty()),
     }
 }

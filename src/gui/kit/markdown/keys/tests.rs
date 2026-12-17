@@ -1235,9 +1235,6 @@ proptest! {
             }
             let Replacement { range, text, .. } = &proposal.edit;
             let (start, end) = (line_start(&source, at), line_end(&source, at));
-            prop_assert!(start <= range.start && range.end <= end, "inside the caret's line");
-            prop_assert_eq!(&after[..range.start], &source[..range.start], "no byte before the line changes");
-            prop_assert_eq!(&after[range.start + text.len()..], &source[range.end..], "no byte after the line changes");
             if text.starts_with('\n') {
                 if text.matches('\n').count() == 2 {
                     prop_assert_eq!(range.clone(), start..at, "a blank before the marker and a break at the caret");

@@ -88,6 +88,26 @@ impl splat_content_ui::file_act::Separated for IdentityUndo {
 /// revision, and caches of what the parse holds are keyed by it.
 pub type ParsedDraft = design::memo::Revised<std::sync::Arc<Parsed>>;
 
+/// The path affects parsing even when the draft's words have not changed.
+#[derive(Default)]
+struct DraftParse(Option<(String, design::text_draft::DraftKey, ParsedDraft)>);
+
+impl DraftParse {
+    fn read(&mut self, path: &str, draft: &design::text_draft::TextDraft) -> ParsedDraft {
+        let key = draft.key();
+        if let Some((parsed_path, seen, parsed)) = &self.0
+            && parsed_path == path
+            && *seen == key
+        {
+            return parsed.clone();
+        }
+        let parsed =
+            design::memo::Revised::new(std::sync::Arc::new(Parsed::new(Entry::parse(path, draft))));
+        self.0 = Some((path.to_owned(), key, parsed.clone()));
+        parsed
+    }
+}
+
 /// One parse of the draft: the entry, or why it does not parse, and the entry's reading (its
 /// `splat_reading`) read with it, so the reader's title and the reader read one value and a
 /// frame reads neither again. It reads as the parse's result.
@@ -295,7 +315,7 @@ pub struct Library {
     link_check: Option<LinkCheck>,
     /// The draft as last parsed, with its path. The editor needs the parse on every frame,
     /// and parsing a long note each time took most of the frame.
-    draft_parse: Option<(String, crate::design::text_draft::DraftKey, ParsedDraft)>,
+    draft_parse: DraftParse,
     /// How the list moves on its next draw: to the selected entry (it arrived by a link), or
     /// back to the place Back or Forward left (`ListMove`). Taken by the list view.
     list_move: Option<model::ListMove>,
@@ -944,7 +964,7 @@ impl Library {
 
     /// The open entry as the owner of its link offer and link result.
     fn open_link_owner(&self) -> Option<LinkOwner> {
-        let note = self.loaded.as_ref()?.notes.get(self.selected()?)?;
+        let note = self.open_note()?;
         Some(LinkOwner {
             id: note.entry.as_ref()?.id,
             root: note.owner.root()?.to_owned(),
@@ -1576,9 +1596,8 @@ impl Library {
     }
 
     pub fn unsaved_entry(&self) -> Option<usize> {
-        let loaded = self.loaded.as_ref()?;
-        self.selected()
-            .filter(|&i| loaded.notes.get(i).is_some_and(|n| !self.saved_is_draft(n)))
+        let (loaded, i) = model::selection(self.loaded.as_ref(), self.open_note)?;
+        (!self.saved_is_draft(&loaded.notes[i])).then_some(i)
     }
 
     pub fn draft_place(&self) -> Option<(String, String)> {
@@ -1750,8 +1769,7 @@ impl Library {
             return;
         }
         let here = self
-            .selected()
-            .and_then(|i| self.loaded.as_ref()?.notes.get(i))
+            .open_note()
             .and_then(|note| Some(note.owner.root()?.join(&note.path)));
         if self
             .repair_link
@@ -1782,17 +1800,15 @@ impl Library {
     pub fn can_save_and_close(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         CLOSE_CHECKS.set(CLOSE_CHECKS.get() + 1);
-        self.dirty()
+        let Some((loaded, i)) = model::selection(self.loaded.as_ref(), self.open_note) else {
+            return false;
+        };
+        let note = &loaded.notes[i];
+        !self.saved_is_draft(note)
             && self.disk_change.is_none()
-            && self
-                .selected()
-                .zip(self.loaded.as_ref())
-                .is_some_and(|(i, loaded)| {
-                    let note = &loaded.notes[i];
-                    loaded
-                        .draft_refusal(i, &Entry::parse(&note.path, &self.draft))
-                        .is_none()
-                })
+            && loaded
+                .draft_refusal(i, &Entry::parse(&note.path, &self.draft))
+                .is_none()
     }
     pub fn save_for_close(&mut self) -> bool {
         if !self.can_save_and_close() {
@@ -1806,29 +1822,22 @@ impl Library {
         // Point 3 of the review: the registration results follow the write at its event,
         // even while a draft holds the reload back.
         self.reconcile_registrations(campaigns);
-        if self.dirty()
-            && let Some(note) = self
-                .selected()
-                .and_then(|i| self.loaded.as_ref()?.notes.get(i))
-            && note.owner.root() == Some(root)
+        if let Some((loaded, i)) = model::selection(self.loaded.as_ref(), self.open_note)
+            && loaded.notes[i].owner.root() == Some(root)
+            && !self.saved_is_draft(&loaded.notes[i])
         {
+            let note = &loaded.notes[i];
             match read_disk(root, &note.path) {
                 Err(fault) => {
                     self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
                 Ok(text) if text.as_deref() != Some(&note.text) => {
-                    let moved = (text.is_none()
-                        && self
-                            .loaded
-                            .as_ref()
-                            .unwrap()
-                            .duplicates(self.selected().unwrap())
-                            .is_empty())
-                    .then(|| {
-                        crate::content_workspace::note_id(&note.text)
-                            .and_then(|id| moved_note(root, id, &note.path).ok().flatten())
-                    })
-                    .flatten();
+                    let moved = (text.is_none() && loaded.duplicates(i).is_empty())
+                        .then(|| {
+                            crate::content_workspace::note_id(&note.text)
+                                .and_then(|id| moved_note(root, id, &note.path).ok().flatten())
+                        })
+                        .flatten();
                     self.disk_change = Some(match moved {
                         Some((path, text)) => DiskChange::Moved {
                             path,
@@ -1879,10 +1888,7 @@ impl Library {
     }
     /// The open entry's file, whole (owner kind, owner id, path): what a reload selects again.
     fn open_file_id(&self) -> Option<FileId> {
-        self.loaded
-            .as_ref()
-            .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .map(|n| (n.owner.key(), n.path.clone()))
+        self.open_note().map(Loaded::file_key)
     }
     fn invalidate(&mut self) {
         self.matches = None;
@@ -1990,33 +1996,14 @@ impl Library {
         }
     }
 
-    /// The draft of note `i`, parsed. The same revision of the draft keeps the same parse (layout
-    /// PR 9b: a quiet frame compares no words).
-    fn parsed_draft(&mut self, i: usize) -> ParsedDraft {
-        let path = &self.loaded.as_ref().unwrap().notes[i].path;
-        if let Some((parsed_path, draft, parsed)) = &self.draft_parse
-            && parsed_path == path
-            && *draft == self.draft.key()
-        {
-            return parsed.clone();
-        }
-        let parsed = design::memo::Revised::new(std::sync::Arc::new(Parsed::new(Entry::parse(
-            path,
-            &self.draft,
-        ))));
-        self.draft_parse = Some((path.clone(), self.draft.key(), parsed.clone()));
-        parsed
-    }
-
     /// Why Manage packages' forms wait, as the form's own reasons (`draft_reason` and loading).
     fn package_lock(&self) -> Option<PackageReason> {
         if self.disk_change.is_some() {
             Some(PackageReason::ChangedFile)
         } else if self.dirty() {
             let campaign = self
-                .selected()
-                .and_then(|i| self.loaded.as_ref().map(|l| &l.notes[i].owner))
-                .is_some_and(|owner| matches!(owner, Owner::Campaign(_)));
+                .open_note()
+                .is_some_and(|note| matches!(note.owner, Owner::Campaign(_)));
             Some(if campaign {
                 PackageReason::CampaignDraft
             } else {
@@ -2040,9 +2027,8 @@ impl Library {
     /// What the open entry's draft blocks: the part holds the words of its reason.
     fn draft_blocks(&self) -> design::DraftBlocks {
         let campaign = self
-            .selected()
-            .and_then(|i| self.loaded.as_ref().map(|l| &l.notes[i].owner))
-            .is_some_and(|owner| matches!(owner, Owner::Campaign(_)));
+            .open_note()
+            .is_some_and(|note| matches!(note.owner, Owner::Campaign(_)));
         if campaign {
             design::DraftBlocks::EntryInCampaign
         } else {
@@ -2117,18 +2103,18 @@ impl Library {
             && !self.stale
             && !self.dirty()
             && let Some(path) = self.pending_repair.take()
-            && let Some(index) = self.loaded.as_ref().and_then(|loaded| {
-                loaded.notes.iter().position(|note| {
-                    note.owner
-                        .root()
-                        .is_some_and(|root| root.join(&note.path) == path)
-                })
+            && let Some(loaded) = self.loaded.as_ref()
+            && let Some((index, note)) = loaded.notes.iter().enumerate().find(|(_, note)| {
+                note.owner
+                    .root()
+                    .is_some_and(|root| root.join(&note.path) == path)
             })
         {
-            let note = &self.loaded.as_ref().unwrap().notes[index];
             self.search.clear();
-            if note.is_manifest() {
-                self.scope = Scope::Package(note.owner.package_id().unwrap());
+            if let Owner::Package(package) = &note.owner
+                && note.is_manifest()
+            {
+                self.scope = Scope::Package(package.id);
                 self.section = Section::All;
                 self.unreadable_kind = None;
             } else {
@@ -2484,7 +2470,7 @@ impl Library {
 
     /// The open entry, as the window's Back or Forward returns to it (`places`).
     pub fn place(&self) -> Option<Place> {
-        let current = self.loaded.as_ref()?.notes.get(self.selected()?)?;
+        let current = self.open_note()?;
         Some(Place {
             owner: current.owner.key(),
             path: current.path.clone(),
@@ -2625,25 +2611,26 @@ impl Library {
     }
 
     fn save_selected(&mut self, file_gone: bool) {
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = model::selection(self.loaded.as_mut(), self.open_note) else {
             return;
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
+        let note = &loaded.notes[i];
+        let Some(root) = note.owner.root() else {
+            return;
+        };
         let mut file_gone = file_gone;
-        if self.loaded.as_ref().unwrap().duplicates(i).is_empty()
-            && (file_gone
-                || note_path(note.owner.root().unwrap(), &note.path)
-                    .is_ok_and(|path| !path.exists()))
+        if loaded.duplicates(i).is_empty()
+            && (file_gone || note_path(root, &note.path).is_ok_and(|path| !path.exists()))
         {
             let moved = crate::content_workspace::note_id(&note.text)
                 .map(|id| {
                     let mut owners = vec![note.owner.clone()];
-                    for owner in &self.loaded.as_ref().unwrap().owners {
+                    for owner in &loaded.owners {
                         if !owners.contains(owner) {
                             owners.push(owner.clone());
                         }
                     }
-                    for other in &self.loaded.as_ref().unwrap().notes {
+                    for other in &loaded.notes {
                         if other.owner.root().is_some() && !owners.contains(&other.owner) {
                             owners.push(other.owner.clone());
                         }
@@ -2655,7 +2642,9 @@ impl Library {
                         } else {
                             ""
                         };
-                        if let Some((path, text)) = moved_note(owner.root().unwrap(), id, old)? {
+                        if let Some(root) = owner.root()
+                            && let Some((path, text)) = moved_note(root, id, old)?
+                        {
                             if found.is_some() {
                                 return Err(PageError::Own(SEVERAL_FILES_CHOOSE_ONE.clone()));
                             }
@@ -2667,7 +2656,6 @@ impl Library {
                 .transpose();
             match moved {
                 Ok(Some(Some((owner, path, text)))) => {
-                    let loaded = self.loaded.as_mut().unwrap();
                     let (same, moved_to) = (loaded.notes[i].text.as_str() == text, path.clone());
                     // The note has a new place: the notes follow it, or load again when it went
                     // to another owner or onto another note's path.
@@ -2695,7 +2683,6 @@ impl Library {
         // ABSENT, which is not the same as an empty file. Save writes the draft as a new
         // manifest only when the path is still free and no other file holds the package's
         // registered identity; it never writes over a file (the no-clobber write).
-        let loaded = self.loaded.as_ref().unwrap();
         let note = &loaded.notes[i];
         if note.manifest_gone
             && let Owner::Package(module) = &note.owner
@@ -2728,8 +2715,12 @@ impl Library {
             }
         }
         // The write check reads the identity index, which `Loaded::apply` keeps.
-        let root = note.owner.root().expect("an editable note").to_path_buf();
-        let refused = loaded.draft_refusal(i, &Entry::parse(&note.path, &self.draft));
+        // A move may have changed both the owner and the path.
+        let Some(root) = note.owner.root().map(Path::to_path_buf) else {
+            return;
+        };
+        let parsed = self.draft_parse.read(&note.path, &self.draft);
+        let refused = loaded.draft_refusal(i, &parsed);
         #[allow(
             clippy::disallowed_methods,
             reason = "the Library editor owns this entry draft"
@@ -2745,7 +2736,6 @@ impl Library {
             Ok((entry, wrote)) => {
                 self.kept
                     .sweep_files(&design::results::FileEvent::written(wrote.act()));
-                let l = self.loaded.as_mut().unwrap();
                 // A saved edit of the entry ends its link update's result and its earlier offer,
                 // whatever this save offers. A rename that passes the check gives a new offer.
                 // Other entries keep theirs.
@@ -2755,16 +2745,16 @@ impl Library {
                 };
                 self.kept.link_edits.owner_changed(&owner);
                 self.renamed_links.owner_changed(&owner);
-                if let Some(old) = &l.notes[i].entry
+                if let Some(old) = &loaded.notes[i].entry
                     && old.name != entry.name
                     && entry.kind != "package"
-                    && l.can_rename_links(i, &old.name, &entry.name)
+                    && loaded.can_rename_links(i, &old.name, &entry.name)
                 {
                     self.renamed_links.record(LinkOffer {
                         owner: entry.id,
                         source: OfferSource {
                             root: root.clone(),
-                            path: l.notes[i].path.clone(),
+                            path: loaded.notes[i].path.clone(),
                             text: self.draft.as_str().to_owned(),
                         },
                         old: old.name.clone(),
@@ -2772,18 +2762,18 @@ impl Library {
                     });
                 }
                 if entry.kind == "package"
-                    && let Owner::Package(module) = &l.notes[i].owner
+                    && let Owner::Package(module) = &loaded.notes[i].owner
                 {
                     self.renamed = Some((module.id, entry.name.clone()));
                     let id = module.id;
-                    l.rename_package(id, &entry.name);
+                    loaded.rename_package(id, &entry.name);
                 }
-                self.stale |= l.notes[i]
+                self.stale |= loaded.notes[i]
                     .entry
                     .as_ref()
                     .is_none_or(|old| old.id != entry.id);
                 let text = self.draft.as_str().to_owned();
-                l.edit(i, |note| {
+                loaded.edit(i, |note| {
                     note.entry = Some(entry);
                     note.text = crate::design::memo::Revised::new(text.into());
                     note.error = None;
@@ -2793,7 +2783,7 @@ impl Library {
                 self.matches = None;
                 self.just_saved = true;
                 self.save_failure = None;
-                self.content_changed.saved(root, &l.notes[i]);
+                self.content_changed.saved(root, &loaded.notes[i]);
                 self.error = wrote.unsynced().map(PageError::after_write);
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
@@ -2908,16 +2898,17 @@ impl Library {
     /// an entry the campaign owns, with no unsaved draft, in a file and folder Splat may write.
     fn delete_entry(&mut self) {
         use splat_campaign::file_batch::{FileAct, Print};
-        let Some(i) = self.selected() else {
+        let Some((loaded, i)) = model::selection(self.loaded.as_ref(), self.open_note) else {
             return;
         };
-        if self.dirty() {
+        let note = &loaded.notes[i];
+        if !self.saved_is_draft(note) {
             return;
         }
-        let note = &self.loaded.as_ref().unwrap().notes[i];
-        let (Owner::Campaign(campaign), Some(root)) = (&note.owner, note.owner.root()) else {
+        let Owner::Campaign(campaign) = &note.owner else {
             return;
         };
+        let root = &campaign.path;
         let Ok(path) = note_path(root, &note.path) else {
             return;
         };
@@ -2927,7 +2918,7 @@ impl Library {
             return;
         }
         let name = note.name().to_owned();
-        let words = deleted_words(&name, &self.loaded.as_ref().unwrap().users_of(i));
+        let words = deleted_words(&name, &loaded.users_of(i));
         let campaign_path = campaign.path.clone();
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());

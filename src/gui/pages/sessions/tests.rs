@@ -1179,7 +1179,7 @@ fn plan_scenes_and_their_fold() {
             let index = root.app.lookup.index();
             super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
-                let scene = view.rows.iter().find_map(|row| match row {
+                let scene = view.rows.iter().find_map(|(row, _)| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
                         if scene.words.contains("Warden Ostrel") =>
                     {
@@ -1225,7 +1225,7 @@ fn plan_scenes_and_their_fold() {
                         .gv_plan(book, plan, index.as_deref())
                         .rows
                         .iter()
-                        .filter_map(|row| {
+                        .filter_map(|(row, _)| {
                             if let crate::sessions::page::gpui_facade::PlanRow::Fight(fight) = row {
                                 Some(fight.open)
                             } else {
@@ -1750,10 +1750,6 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                 );
                 let button = shell.expect_unclipped(&process);
                 let details = format!("Processing details: {name}");
-                assert!(
-                    shell.has_target(&details),
-                    "each file needs its own disclosure"
-                );
                 let help = shell.expect_unclipped(&details);
                 assert!(help.top() >= button.bottom());
                 let (words, _) = shell
@@ -2629,7 +2625,6 @@ fn session_carry_over_offered() {
     new_session(&mut shell, "The Crossing");
     shell.click("Plan");
     shell.capture("session-carry-over__01-carry-over-offered__1200x800");
-    shell.expect_bounds("Carry over", "a prepared session offers Carry over");
     shell.expect_unclipped("Carry over");
     assert!(shell.shows_text("recap and 1 open thread"));
     assert!(
@@ -7369,10 +7364,6 @@ fn link_picker_in_the_note() {
     );
     assert!(note_words(&mut shell).ends_with(" [[Ash Tower]]"));
     let resume = "Resume NPC";
-    assert!(
-        shell.has_target(resume),
-        "making another note keeps the card"
-    );
     shell.expect_unclipped(resume);
     // An input method's letters after the `/` land at the caret.
     new_session(&mut shell, "The long thaw");
@@ -7588,10 +7579,6 @@ fn link_picker_in_the_note() {
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
     shell.click("Session");
     assert_eq!(session_file(&mut shell), path);
-    assert!(
-        shell.has_target(resume),
-        "the note shows how to resume its card"
-    );
     shell.expect_unclipped(resume);
     shell.capture("session-notes__55-slash-draft__1200x800");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
@@ -7881,7 +7868,7 @@ fn travel_checks_in_the_plan() {
                 .gv_plan(book, plan, index.as_deref())
                 .rows
                 .into_iter()
-                .find_map(|row| match row {
+                .find_map(|(row, _)| match row {
                     crate::sessions::page::gpui_facade::PlanRow::Fight(fight)
                         if fight.name == "Shrine of Cinders" =>
                     {
@@ -8340,7 +8327,6 @@ fn plan_fight_picker_search() {
         "Up in the list makes the row before active, and Enter chooses it: {words}"
     );
     shell.type_in("id:plan-add-fight-button", "fight 7");
-    assert!(shell.has_target("Fight 7"));
     shell.expect_unclipped("Fight 7");
     assert!(!shell.has_target("Fight 1"));
     assert!(!shell.has_target("Bridge Ambush"));

@@ -20,7 +20,11 @@ use crate::{
     sessions::{ActFault, Apply},
     timeline::{self, Book},
 };
-use std::{collections::HashSet, ops::Range, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
+};
 use uuid::Uuid;
 
 /// A plan row that can move, as the view lists it: an event by its id, or a note's plan item by
@@ -149,16 +153,15 @@ impl RowOrder {
     }
 }
 
-/// Each row's order in the plan view: the rows in the view's order, each with its `Mover`
-/// (`None`: a row that does not move), as `RowOrder`s. Rows of one item (an item that plans two
-/// fights) move as that item, together.
-pub(super) fn orders(
+/// Resolve each row's mover in place in the plan. Rows of one item (an item that plans two
+/// fights) move as that item, together. A row without a mover keeps its place and has no order.
+pub(super) fn orders<R>(
     session: Option<Uuid>,
-    rows: &[Option<(Mover, String)>],
-) -> Vec<Option<RowOrder>> {
+    rows: Vec<(R, Option<(Mover, String)>)>,
+) -> Vec<(R, Option<RowOrder>)> {
     let mut events: Vec<String> = Vec::new();
     let mut items: Vec<(usize, String)> = Vec::new();
-    for (row, _) in rows.iter().flatten() {
+    for (row, _) in rows.iter().filter_map(|(_, mover)| mover.as_ref()) {
         match row {
             Mover::Event(id) => events.push(id.clone()),
             Mover::Item { at, line } => {
@@ -170,35 +173,42 @@ pub(super) fn orders(
     }
     let events = Part::Events(events.into());
     let items = Part::Items(items.into());
-    let (event_count, item_count) = (events.len(), items.len());
-    let as_read: Vec<usize> = (0..event_count.max(item_count)).collect();
-    let (mut event_at, mut item_at) = (0, None::<(usize, usize)>);
-    rows.iter()
-        .map(|row| {
-            let session = session?;
-            let (row, name) = row.as_ref()?;
-            let (part, index) = match row {
-                Mover::Event(_) => {
+    // Count repeated lines once per item, without scanning all earlier rows for each one.
+    let mut seen = HashMap::with_capacity(items.len());
+    let mut event_at = 0;
+    let mut item_at = None;
+    rows.into_iter()
+        .map(|(row, mover)| {
+            let Some((session, (mover, name))) = session.zip(mover) else {
+                return (row, None);
+            };
+            let (part, index, id) = match mover {
+                Mover::Event(id) => {
                     event_at += 1;
-                    (&events, event_at - 1)
+                    (&events, event_at - 1, RowId::Event(id))
                 }
-                Mover::Item { at, .. } => {
-                    let index = match item_at {
-                        Some((line, index)) if line == *at => index,
-                        Some((_, index)) => index + 1,
-                        None => 0,
+                Mover::Item { at, line } => {
+                    let (index, nth) = match item_at {
+                        Some((last, index, nth)) if last == at => (index, nth),
+                        _ => {
+                            let index = item_at.map_or(0, |(_, index, _)| index + 1);
+                            let count = seen.entry(line.clone()).or_insert(0);
+                            *count += 1;
+                            (index, *count - 1)
+                        }
                     };
-                    item_at = Some((*at, index));
-                    (&items, index)
+                    item_at = Some((at, index, nth));
+                    (&items, index, RowId::Item { line, nth })
                 }
             };
-            Some(RowOrder {
+            let order = RowOrder {
                 session,
-                row: part.id(&as_read, index),
-                name: name.clone(),
+                row: id,
+                name,
                 part: part.clone(),
                 index,
-            })
+            };
+            (row, Some(order))
         })
         .collect()
 }
@@ -549,16 +559,21 @@ mod tests {
             None,
             item(4, "- [ ] Rest", "Rest"),
         ];
-        let other = orders(Some(Uuid::new_v4()), &rows);
-        let orders = orders(Some(Uuid::new_v4()), &rows);
-        let order = |at: usize| orders[at].as_ref().unwrap();
+        let rows: Vec<_> = rows.into_iter().enumerate().collect();
+        let other = orders(Some(Uuid::new_v4()), rows.clone());
+        let orders = orders(Some(Uuid::new_v4()), rows);
+        let order = |at: usize| orders[at].1.as_ref().unwrap();
         assert!(order(0).up().is_none(), "the first event has no row above");
         assert!(
             order(2).up().is_none(),
             "the first item does not move into the events"
         );
         assert!(order(6).down().is_none(), "the last item has no row below");
-        assert!(orders[5].is_none(), "a row that does not move has no order");
+        assert_eq!(
+            orders[5],
+            (5, None),
+            "a row that does not move has no order"
+        );
         // Two rows with one line are two rows.
         assert_eq!(
             (order(2).row.clone(), order(6).row.clone()),
@@ -591,7 +606,7 @@ mod tests {
         assert!(order(0).onto(order(2)).is_none());
         assert!(order(3).onto(order(4)).is_none());
         assert!(
-            order(2).onto(other[6].as_ref().unwrap()).is_none(),
+            order(2).onto(other[6].1.as_ref().unwrap()).is_none(),
             "identical plans in different sessions cannot exchange rows"
         );
         assert!(!order(1).lands_after(order(0)) && order(0).lands_after(order(1)));

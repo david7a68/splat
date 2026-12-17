@@ -2285,6 +2285,25 @@ mod tests {
             }
         }
     }
+    /// For exchanges that must stop before sending any mutation, even a rejected one.
+    struct ReadsOnly(Fake);
+
+    impl ReadsOnly {
+        fn new(remote: Remote) -> Self {
+            Self(Fake::new(remote))
+        }
+    }
+
+    impl Transport for ReadsOnly {
+        fn read(&mut self) -> Result<Remote, String> {
+            self.0.read()
+        }
+
+        fn write(&mut self, mutation: &Mutation) -> Result<(), String> {
+            panic!("unexpected write to {}", mutation.route)
+        }
+    }
+
     impl Transport for Fake {
         fn read(&mut self) -> Result<Remote, String> {
             self.read_count += 1;
@@ -2720,15 +2739,13 @@ mod tests {
         let old = remote();
         let mut current = old.clone();
         current.groups.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
-        let mut fake = Fake::new(current.clone());
+        let mut fake = ReadsOnly::new(current.clone());
         let read = exchange(&mut fake, Some(&old), &old.groups, &BTreeSet::new(), false).unwrap();
         assert_eq!(read.remote.groups, current.groups);
-        assert!(fake.writes.is_empty());
         let mut desired = old.groups.clone();
         desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
         let result = exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
         assert!(result.blocked.contains_key("hp"));
-        assert!(fake.writes.is_empty());
     }
     #[test]
     fn read_only_permission_and_changed_maximum_block_writes() {
@@ -2737,24 +2754,22 @@ mod tests {
         target.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
         let mut denied = old.clone();
         denied.can_edit = false;
-        let mut fake = Fake::new(denied);
+        let mut fake = ReadsOnly::new(denied);
         assert!(
             exchange(&mut fake, Some(&old), &target, &BTreeSet::new(), false)
                 .unwrap()
                 .blocked
                 .is_empty()
         );
-        assert!(fake.writes.is_empty());
         let mut changed = old.clone();
         changed.max_hp = 40;
-        let mut fake = Fake::new(changed);
+        let mut fake = ReadsOnly::new(changed);
         assert!(
             exchange(&mut fake, Some(&old), &target, &BTreeSet::new(), false)
                 .unwrap()
                 .blocked
                 .contains_key("hp")
         );
-        assert!(fake.writes.is_empty());
     }
     #[test]
     fn conditions_use_real_ids_level_and_total_hp_with_separate_delete() {
@@ -2873,9 +2888,8 @@ mod tests {
         let old = remote();
         let mut target = old.groups.clone();
         target.get_mut("hp").unwrap()["removedHitPoints"] = 30.into();
-        let mut fake = Fake::new(old);
+        let mut fake = ReadsOnly::new(old);
         exchange(&mut fake, None, &target, &BTreeSet::new(), false).unwrap();
-        assert!(fake.writes.is_empty());
     }
     #[test]
     fn a_restarted_sheet_owns_only_its_new_reply() {
@@ -3014,8 +3028,7 @@ mod tests {
         sync.remote = Some(remote());
         let matched = remote().groups;
         sync.enter_scope((2, "1".into(), "123".into()));
-        assert!(sync.enabled);
-        assert!(sync.remote.is_none());
+        assert_eq!(sync.state(), SyncState::FirstRead);
         assert_eq!(sync.take_matched(), Some(matched.clone()));
         // Started again, then a new session: what was matched still stands.
         sync.remote = Some(remote());
@@ -3260,10 +3273,9 @@ mod tests {
             hit_dice: BTreeMap::from([(50, 3)]),
             reset_max_hp_bonus: false,
         };
-        let mut fake = Fake::new(r.clone());
+        let mut fake = ReadsOnly::new(r.clone());
         let (_, taken) = act(&mut fake, &too_many).unwrap();
         assert!(matches!(taken, Some(Err(_))));
-        assert!(fake.writes.is_empty());
 
         let mut fake = Fake::new(r.clone());
         act(
@@ -3284,10 +3296,9 @@ mod tests {
             "hp".into(),
             json!({"removedHitPoints": 10, "temporaryHitPoints": 0}),
         );
-        let mut fake = Fake::new(alive);
+        let mut fake = ReadsOnly::new(alive);
         let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
         assert!(matches!(taken, Some(Err(e)) if e.contains("no longer at 0 HP")));
-        assert!(fake.writes.is_empty());
         let mut fake = Fake::new(r.clone());
         act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
         assert_eq!(
@@ -3304,10 +3315,9 @@ mod tests {
         );
 
         // A sheet this session cannot edit gets nothing.
-        let mut fake = Fake::new(full_remote(false));
+        let mut fake = ReadsOnly::new(full_remote(false));
         let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: true }).unwrap();
         assert!(matches!(taken, Some(Err(_))));
-        assert!(fake.writes.is_empty());
 
         // An uncertain result says so, and the sheet is read again.
         let mut fake = Fake::new(r);
