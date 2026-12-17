@@ -96,9 +96,7 @@ impl SettingsForm {
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
-            Self::CampaignDetails => {
-                app.campaigns.editing().is_some() && !app.campaigns.form_unchanged()
-            }
+            Self::CampaignDetails => app.campaigns.details_pending(),
             Self::Recording => app.processing.settings_unsaved(),
         }
     }

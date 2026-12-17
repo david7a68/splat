@@ -776,9 +776,14 @@ fn register(editor: Editor) -> Registration {
             })),
             flush: None,
             lock: |app, _| {
-                app.encounters
-                    .has_run()
-                    .then_some((Block::Fight, "Close the fight to change campaigns."))
+                app.encounters.run().map(|run| {
+                    let reason = if run.state().phase == crate::encounter_run::Phase::Running {
+                        crate::campaigns::PAUSE_TO_SWITCH
+                    } else {
+                        crate::campaigns::CLOSE_TO_SWITCH
+                    };
+                    (Block::Fight, reason)
+                })
             },
             forms: |_, _, _| {},
             close: |app, rows| {

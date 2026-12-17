@@ -200,7 +200,9 @@ fn body(
                     "4. Paste only the value below and select Connect.",
                 ));
         }
-        column = column.child(help);
+        column = column.child(help).child(kit::help(
+            "Keep your cookie private. Splat sends it only to D&D Beyond. Sign in for this session or select Remember to save the cookie in your password manager.",
+        ));
         // Build this input at page level so changing panes keeps its caret and Undo history.
         let field = TextField::new("session_cookie", settings.cookie().to_owned())
             .placeholder("Paste sign-in cookie")
@@ -265,9 +267,6 @@ fn body(
                 }))
                 .child(connect),
         );
-        column = column.child(kit::help(
-            "Keep your cookie private. Splat sends it only to D&D Beyond. If you select Remember, Splat signs in again when it starts.",
-        ));
     }
     if matches!(
         account,

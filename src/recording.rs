@@ -54,6 +54,11 @@ impl Tool {
     }
 
     fn command(self, input: Option<&str>, path: &Path) -> Command {
+        self.capture_command(input, Some(path))
+    }
+
+    /// A file gets WAV headers. The level check reads raw PCM from stdout only.
+    fn capture_command(self, input: Option<&str>, path: Option<&Path>) -> Command {
         let mut command = match self {
             Self::PwRecord => {
                 let mut command = Command::new("pw-record");
@@ -71,7 +76,11 @@ impl Tool {
                     "--rate=16000",
                     "--channels=1",
                     "--format=s16le",
-                    "--file-format=wav",
+                    if path.is_some() {
+                        "--file-format=wav"
+                    } else {
+                        "--raw"
+                    },
                 ]);
                 if let Some(input) = input {
                     command.arg(format!("--device={input}"));
@@ -80,14 +89,62 @@ impl Tool {
             }
             Self::Arecord => {
                 let mut command = Command::new("arecord");
-                command.args(["-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav"]);
+                command.args([
+                    "-q",
+                    "-f",
+                    "S16_LE",
+                    "-r",
+                    "16000",
+                    "-c",
+                    "1",
+                    "-t",
+                    if path.is_some() { "wav" } else { "raw" },
+                ]);
                 command
             }
             #[cfg(any(test, feature = "test-support"))]
             Self::Simulated => unreachable!("the simulated recorder starts no process"),
         };
-        command.arg(path);
+        if let Some(path) = path {
+            command.arg(path);
+        } else if self == Self::PwRecord {
+            command.arg("-");
+        }
         command
+    }
+
+    /// Read up to two seconds of sound on a worker. Even a device which opens
+    /// but never supplies samples must stop. Never write a recording or open a session.
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn check_input(self, input: Option<&str>) -> Option<bool> {
+        let mut command = self.capture_command(input, None);
+        stop_with_parent(&mut command);
+        let mut child = command
+            .env_remove("LD_LIBRARY_PATH")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .ok()?;
+        let (send, receive) = mpsc::channel();
+        if let Some(mut stream) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut samples = vec![0; BYTES_PER_SECOND as usize * 2];
+                if stream.read_exact(&mut samples).is_ok() {
+                    let _ =
+                        send.send(amplitudes(&samples).any(|peak| i32::from(peak) >= SILENCE_PEAK));
+                }
+            });
+        }
+        let result = receive.recv_timeout(Duration::from_secs(3)).ok();
+        let _ = child.kill();
+        let _ = child.wait();
+        result
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn check_input(self, input: Option<&str>) -> Option<bool> {
+        (self == Self::Simulated).then_some(input == Some("table.mic"))
     }
 }
 
@@ -951,24 +1008,36 @@ mod tests {
 
     #[test]
     fn each_recorder_is_asked_for_the_same_audio() {
-        let args = |tool: Tool, input| {
-            tool.command(input, Path::new("out.wav"))
+        let args = |tool: Tool, input, path| {
+            tool.capture_command(input, path)
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join(" ")
         };
         assert_eq!(
-            args(Tool::PwRecord, Some("usb")),
+            args(Tool::PwRecord, Some("usb"), Some(Path::new("out.wav"))),
             "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } out.wav"
         );
         assert_eq!(
-            args(Tool::Parecord, Some("usb")),
+            args(Tool::Parecord, Some("usb"), Some(Path::new("out.wav"))),
             "--rate=16000 --channels=1 --format=s16le --file-format=wav --device=usb out.wav"
         );
         assert_eq!(
-            args(Tool::Arecord, None),
+            args(Tool::Arecord, None, Some(Path::new("out.wav"))),
             "-q -f S16_LE -r 16000 -c 1 -t wav out.wav"
+        );
+        assert_eq!(
+            args(Tool::PwRecord, Some("usb"), None),
+            "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } -"
+        );
+        assert_eq!(
+            args(Tool::Parecord, Some("usb"), None),
+            "--rate=16000 --channels=1 --format=s16le --raw --device=usb"
+        );
+        assert_eq!(
+            args(Tool::Arecord, None, None),
+            "-q -f S16_LE -r 16000 -c 1 -t raw"
         );
     }
 

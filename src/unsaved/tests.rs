@@ -195,7 +195,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.click_through(&["Ember Cultist", "Correct"]);
             shell.type_in("DM note", "Watch the door");
             Case {
-                lock: Some("Close the fight to change campaigns."),
+                lock: Some("Pause the fight to change campaigns."),
                 ..local("run/")
             }
         }

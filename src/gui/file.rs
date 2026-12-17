@@ -129,13 +129,20 @@ impl SplatRoot {
                 "Dismiss World save warning",
                 |root| root.app.world_notes.texts().dismiss_write_warning(),
             ),
-            notice(
-                self.app.campaigns.settings_warning(),
-                "Dismiss settings save warning",
-                |root| {
-                    root.app.campaigns.dismiss_settings_warning();
-                },
-            ),
+            self.app.campaigns.settings_warning().map(|words| {
+                let close = "Dismiss settings save warning";
+                kit::status::page_notice().child(
+                    Message::new(Tone::Warning, words.to_owned())
+                        .action(
+                            kit::Button::secondary("retry-settings-save", "Retry save").on_click(
+                                kit::clicked(cx, |root| root.app.campaigns.retry_settings_save()),
+                            ),
+                        )
+                        .dismiss(IconButton::new(close, icons::CLOSE, close).on_click(
+                            kit::clicked(cx, |root| root.app.campaigns.dismiss_settings_warning()),
+                        )),
+                )
+            }),
             notice(
                 self.app.encounters.write_warning.as_deref(),
                 "Dismiss encounter save warning",

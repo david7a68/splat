@@ -610,8 +610,14 @@ struct ServiceDraft {
     model: String,
 }
 
+enum SoundCheck {
+    Listening(mpsc::Receiver<Option<bool>>),
+    Result(&'static str),
+}
+
 #[derive(Default)]
 pub struct ProcessingSettings {
+    sound: Option<SoundCheck>,
     draft_editor: splat_content::recovery::Editor,
     store: Store,
     /// The settings as saved: what recording and processing use (`in_use`). The Settings form
@@ -680,6 +686,7 @@ impl ProcessingSettings {
             return;
         }
         if self.probing.is_none() {
+            self.sound = None;
             self.probing = Some(recording::probe());
             self.probed = Some(std::time::Instant::now());
         }
@@ -701,8 +708,52 @@ impl ProcessingSettings {
         } else if self.probing.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        if let Some(SoundCheck::Listening(reply)) = &self.sound {
+            let result = match reply.try_recv() {
+                Ok(Some(true)) => Some("Heard sound."),
+                Ok(Some(false)) => Some("No sound. Check the microphone and try again."),
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    Some("Could not check this input. Refresh and try again.")
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(words) = result {
+                self.sound = Some(SoundCheck::Result(words));
+            }
+        }
         self.speech_key.poll();
         self.llm_key.poll();
+    }
+
+    pub fn sound_status(&self) -> Option<&'static str> {
+        match &self.sound {
+            Some(SoundCheck::Listening(_)) => Some("Listening for two seconds…"),
+            Some(SoundCheck::Result(words)) => Some(words),
+            None => None,
+        }
+    }
+
+    pub fn sound_lock(&self) -> Option<&'static str> {
+        if self.recording_now {
+            Some("A session is recording.")
+        } else if self.probing() {
+            Some("Looking for recording devices.")
+        } else if matches!(self.sound, Some(SoundCheck::Listening(_))) {
+            Some("Already checking this input.")
+        } else {
+            None
+        }
+    }
+
+    pub fn check_sound(&mut self, ctx: &StateContext) {
+        if self.sound_lock().is_none()
+            && let Some(tool) = self.tool()
+        {
+            let input = self.chosen_input().map(str::to_owned);
+            self.sound = Some(SoundCheck::Listening(
+                ctx.background(move || tool.check_input(input.as_deref())),
+            ));
+        }
     }
 
     fn check_keys(&mut self, slot: KeySlot) {
@@ -732,14 +783,21 @@ impl ProcessingSettings {
         }
     }
 
-    /// Every way the form can change, including a file merge and Undo.
+    /// Discard, Undo, saves and file merges all change the same input.
+    fn swap_draft(&mut self, draft: Config) -> Config {
+        if self.draft.input != draft.input {
+            self.sound = None;
+        }
+        std::mem::replace(&mut self.draft, draft)
+    }
+
     fn replace_draft(&mut self, draft: Config) {
         for slot in [KeySlot::Speech, KeySlot::Llm] {
             if self.draft.service(slot) != draft.service(slot) {
                 self.field(slot).clear();
             }
         }
-        self.draft = draft;
+        self.swap_draft(draft);
     }
 
     pub fn tool(&self) -> Option<recording::Tool> {
@@ -1855,7 +1913,22 @@ mod tests {
         let old_input = settings.key_view(Speech).input;
         settings.set_setting(view::Setting::SpeechModel, "other model");
         assert_eq!(settings.key_view(Speech).typing, "speech");
-        settings.set_setting(view::Setting::SpeechUrl, "https://speech.example");
+        let address =
+            view::ServiceEdit::Field(view::Setting::SpeechUrl, "https://speech.example".into());
+        let stale = settings
+            .edit_service(address.clone())
+            .expect("ask about the paste");
+        settings.set_key_typing(Speech, "replacement");
+        settings.confirm_service(stale);
+        assert_eq!(
+            settings.key_view(Speech).typing,
+            "replacement",
+            "a stale confirmation cannot drop a later paste"
+        );
+        let current = settings
+            .edit_service(address)
+            .expect("ask about the new paste");
+        settings.confirm_service(current);
         assert!(
             settings.key_view(Speech).typing.is_empty(),
             "the address changed"

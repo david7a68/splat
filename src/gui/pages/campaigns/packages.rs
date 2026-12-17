@@ -143,7 +143,6 @@ pub(super) fn render(
                             let campaigns = &mut root.app.campaigns;
                             campaigns.start_edit(&moved, true);
                             campaigns.browse_folder();
-                            campaigns.details_edited();
                             root.app.set_campaign_tab(crate::CampaignTab::Link);
                         }),
                     ),

@@ -392,7 +392,7 @@ impl PackageCopy {
 
     fn write_owner(root: &Path, name: &str, kind: &str) -> Result<Self, String> {
         if name.trim().is_empty() || name.contains(['\n', '\r']) {
-            return Err("Type a package name first.".into());
+            return Err(format!("Type a {kind} name first."));
         }
         let root = root
             .canonicalize()
@@ -408,8 +408,19 @@ impl PackageCopy {
         kind: &str,
     ) -> Result<Self, String> {
         let entries = &folder.entries;
-        if !folder.errors.is_empty() || entries.iter().filter(|e| e.kind == kind).count() != 1 {
-            return Err("Repair the copied files before registering this package.".into());
+        if let Some(error) = folder.errors.first() {
+            return Err(format!(
+                "Repair {} before registering this {kind}. {}",
+                error.path, error.message
+            ));
+        }
+        if entries.iter().filter(|e| e.kind == kind).count() != 1 {
+            let manifest = if kind == "campaign" {
+                "Campaign.md"
+            } else {
+                "Package.md"
+            };
+            return Err(format!("The copied folder must have one {manifest} file."));
         }
         let ids: BTreeMap<_, _> = entries
             .iter()

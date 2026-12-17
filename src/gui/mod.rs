@@ -1113,7 +1113,7 @@ impl SplatRoot {
             .child(kit::title::with_reload(
                 "Settings",
                 None,
-                Vec::new(),
+                vec![pages::settings::preferences(cx).into()],
                 reload,
             ))
             .child(tabs)

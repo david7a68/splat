@@ -7,8 +7,8 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FORM_WIDTH, L, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{
-    KeyRemoval, KeyReplacement, KeyRetry, Press, Prompt, Recorder, ServiceCheck, ServiceChoice,
-    Setting,
+    ChangeService, KeyRemoval, KeyReplacement, KeyRetry, Press, Prompt, Recorder, ServiceCheck,
+    ServiceChoice, ServiceEdit, Setting,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
@@ -19,6 +19,7 @@ pub struct State {
     pub(crate) prompts_open: bool,
     services_open: bool,
     reveal_key: bool,
+    focus_setting: Option<Setting>,
     edited_key: Option<KeySlot>,
     pub(super) shown: bool,
     dialog: Option<Dialog>,
@@ -34,6 +35,7 @@ impl State {
 enum Dialog {
     Discard,
     Replace(KeyReplacement),
+    ChangeService(ChangeService),
     Remove(KeyRemoval),
     Compare {
         title: String,
@@ -72,6 +74,21 @@ pub(super) fn render(
             }
             cx.notify();
         }));
+    let needed = (state.word() == crate::design::save_row::SaveWord::Saved)
+        .then(|| {
+            [
+                (Setting::SpeechUrl, "Speech address needed"),
+                (Setting::SpeechModel, "Speech model needed"),
+                (Setting::LlmUrl, "Transcript and summary address needed"),
+                (Setting::LlmModel, "Transcript and summary model needed"),
+            ]
+            .into_iter()
+            .find(|(field, _)| {
+                (*field != Setting::LlmUrl || !root.app.processing.uses_codex())
+                    && root.app.processing.setting_is_blank(*field)
+            })
+        })
+        .flatten();
     let privacy = kit::help(
         "Splat sends nothing until you choose Process. Save settings includes any keys you paste.",
     );
@@ -85,7 +102,18 @@ pub(super) fn render(
                 .max_w(kit::FormLayout::header_width())
                 .child(save),
         )
-        .child(privacy)
+        .child(
+            kit::wrapping_row()
+                .gap(S)
+                .children(needed.map(|(field, words)| {
+                    kit::Link::new("recording-missing", words)
+                        .small()
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.pages.settings.recording.focus_setting = Some(field);
+                        }))
+                }))
+                .child(privacy),
+        )
         .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
     let layout = kit::FormLayout::new(root.page_width(window, cx));
@@ -98,10 +126,18 @@ pub(super) fn render(
             service_section(root, KeySlot::Llm, window, cx),
         ));
     let instructions = prompts(root, rows.max(6), cx);
+    let instructions = super::revealed(
+        root,
+        super::Reveal::Instructions,
+        instructions.into_any_element(),
+    );
     let form = layout.with_instructions(services, instructions);
+    let keys = saved_services(root, cx);
+    let keys = super::revealed(root, super::Reveal::SavedKeys, keys.into_any_element());
     let pane = Pane::form("recording-settings", &scope)
         .header(header)
-        .child(kit::v_flex().child(form).child(saved_services(root, cx)));
+        .child(kit::v_flex().pr(S).child(form).child(keys));
+    root.pages.settings.recording.focus_setting = None;
     root.pages.settings.recording.reveal_key = false;
     root.pages.settings.recording.edited_key = None;
     root.pages.settings.recording.shown = true;
@@ -146,6 +182,24 @@ fn dialog(
 ) -> Option<AnyElement> {
     let content = match root.pages.settings.recording.dialog.as_ref()? {
         Dialog::Discard => discard_dialog(cx),
+        Dialog::ChangeService(change) => {
+            let service = match change.slot() {
+                KeySlot::Speech => "speech",
+                KeySlot::Llm => "transcript and summary",
+            };
+            let confirmed = change.clone();
+            kit::Dialog::new("change-service", format!("Discard the pasted {service} key?"))
+                .child(kit::body_text("Changing the service or address clears this key. You will need to paste it again. Saved keys stay on this computer."))
+                .action(super::Keep::Key.button("keep-service-key")
+                    .on_click(kit::clicked(cx, close_dialog)))
+                .action(Button::destructive("change-service-confirm", "Discard key and change")
+                    .on_click(kit::clicked(cx, move |root| {
+                        if matches!(&root.pages.settings.recording.dialog, Some(Dialog::ChangeService(pending)) if pending == &confirmed) {
+                            close_dialog(root);
+                            root.app.processing.confirm_service(confirmed.clone());
+                        }
+                    })))
+        }
         Dialog::Replace(replacement) => replace_dialog(replacement.clone(), cx),
         Dialog::Remove(removal) => remove_dialog(removal.clone(), cx),
         Dialog::Compare {
@@ -309,6 +363,7 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         .open(open)
         .on_toggle(kit::on_edit(cx, |root, open: &bool| {
             root.pages.settings.recording.services_open = *open;
+            root.pages.settings.reveal = open.then_some(super::Reveal::SavedKeys);
         }));
     if !open {
         return section;
@@ -425,12 +480,25 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
                 .probing()
                 .then_some("Looking for recording devices."),
         )
-        .on_click(kit::clicked(cx, |root| root.app.processing.look_again()));
+        .on_click(kit::clicked(cx, |root| {
+            root.app.processing.look_again();
+        }));
+    let words = root.app.processing.sound_status();
+    let check = root.app.processing.tool().map(|_| {
+        Button::quiet("recording-check", "Check input")
+            .hint("Listen for two seconds on this computer. No audio is saved or sent.")
+            .blocked(root.app.processing.sound_lock())
+            .on_click(kit::clicked(cx, |root| {
+                root.app.processing.check_sound(&root.ctx)
+            }))
+    });
     let mut column = kit::v_flex().child(
-        kit::h_flex()
+        kit::wrapping_row()
             .gap(S)
             .child(kit::group_heading("Recording", 0, false))
-            .child(refresh),
+            .child(refresh)
+            .children(check)
+            .children(words.map(kit::secondary_text)),
     );
     match root.app.processing.recorder() {
         Recorder::Looking => column = column.child(kit::help("Looking for a recorder…")),
@@ -457,6 +525,14 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
         }
     }
     column.into_any_element()
+}
+
+fn edit_service(root: &mut SplatRoot, change: ServiceEdit) {
+    if root.pages.settings.recording.dialog.is_none()
+        && let Some(pending) = root.app.processing.edit_service(change)
+    {
+        root.pages.settings.recording.dialog = Some(Dialog::ChangeService(pending));
+    }
 }
 
 /// A one-line setting: its caption, its field, the reason it blocks processing (directly below
@@ -494,8 +570,9 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
     let blocks = root.app.processing.setting_is_blank(setting);
     let field = TextField::new(name, value)
         .name(name)
+        .focus(root.pages.settings.recording.focus_setting == Some(setting))
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            root.app.processing.set_setting(setting, words);
+            edit_service(root, ServiceEdit::Field(setting, words.to_owned()));
         }));
     field
         .field(label, blocks.then(|| reason.into()), help.map(Into::into))
@@ -534,7 +611,7 @@ fn service_section(
     let service = Dropdown::keyed(id, name, ServiceChoice::menu(slot), Some(current))
         .focus(mismatch.is_some() && !root.pages.settings.recording.shown)
         .on_select(kit::on_edit(cx, |root, choice: &ServiceChoice| {
-            root.app.processing.select_service(*choice)
+            edit_service(root, ServiceEdit::Provider(*choice));
         }));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
@@ -579,6 +656,7 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Q
             .open(open)
             .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
                 root.pages.settings.recording.prompts_open = *open;
+                root.pages.settings.reveal = open.then_some(super::Reveal::Instructions);
             }));
     if open {
         for (prompt, label, help) in [
