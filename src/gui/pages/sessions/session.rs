@@ -68,7 +68,8 @@ pub(super) fn render(
     let (panel, open) = root.app.sessions.gv_left_panel();
     let shown = open;
     let expanded = root.app.sessions.agenda_open();
-    let temporary_list = shown && panel == Panel::List && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
+    let temporary_list =
+        shown && panel == Panel::List && width < theme::PANEL_MIN_WIDTH * 2. + S + L;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
     // At a narrow width, two full-width views are easier to read than two

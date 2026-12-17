@@ -2635,7 +2635,8 @@ impl Sessions {
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
         let projection = self.plan_projection(book, session, plan, index);
-        let scenes_only = projection.events_here == 0 && projection.items.len() == projection.scene_count;
+        let scenes_only =
+            projection.events_here == 0 && projection.items.len() == projection.scene_count;
         let (folded, fold_line) = if scenes_only {
             (false, false)
         } else {
@@ -2745,7 +2746,6 @@ impl Sessions {
                         continue;
                     }
                     let scene = projection.model.scene(line);
-                    let targets = &scene.targets;
                     moves.push(movable.contains(&scene.task.at).then(|| {
                         (
                             super::Mover::Item {
@@ -2764,10 +2764,20 @@ impl Sessions {
                         line,
                         done: scene.task.done,
                         words: scene.task.words.clone(),
-                        detail: targets.detail.clone(),
+                        detail: scene.detail.clone(),
                         not_found: scene.not_found,
-                        fights: targets.fights.iter().filter(|_| plan.open_run.is_none()).map(|fight| fight.name.clone()).collect(),
-                        logs: targets.logs.iter().filter(|_| scene.task.done).map(|(_, name)| name.clone()).collect(),
+                        fights: scene
+                            .fights
+                            .iter()
+                            .filter(|_| plan.open_run.is_none())
+                            .map(|fight| fight.name.clone())
+                            .collect(),
+                        logs: scene
+                            .logs
+                            .iter()
+                            .filter(|_| scene.task.done)
+                            .map(|(_, name)| name.clone())
+                            .collect(),
                     }));
                     continue;
                 }
@@ -3429,18 +3439,30 @@ impl Sessions {
             PlanAct::AddToFight(id) => self.wants_arrivals = Some(id),
             PlanAct::ShowChanges(show) => self.scenes.show_changes = show,
             PlanAct::OnScene(row, command) => {
-                let Some((projection, line)) = resolve(self, book, row) else { return };
-                let Some(scene) = projection.model.scene_at(line) else { return };
+                let Some((projection, line)) = resolve(self, book, row) else {
+                    return;
+                };
+                let Some(scene) = projection.model.scene_at(line) else {
+                    return;
+                };
                 let act = match command {
                     SceneCommand::Tick => SceneAct::Tick(scene.task.clone()),
                     SceneCommand::Remove => SceneAct::Remove(scene.task.clone()),
                     SceneCommand::Start(at) => {
-                        let Some(fight) = scene.targets.fights.get(at) else { return };
+                        let Some(fight) = scene.fights.get(at) else {
+                            return;
+                        };
                         SceneAct::StartFight(fight.clone())
                     }
                     SceneCommand::Log(at) => {
-                        let Some((id, name)) = scene.targets.logs.get(at) else { return };
-                        SceneAct::AddToLog(*id, name.clone(), super::plan::words_outside_links(&scene.task.words))
+                        let Some((id, name)) = scene.logs.get(at) else {
+                            return;
+                        };
+                        SceneAct::AddToLog(
+                            *id,
+                            name.clone(),
+                            super::plan::words_outside_links(&scene.task.words),
+                        )
                     }
                 };
                 self.scene_act(act, session);

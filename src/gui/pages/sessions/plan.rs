@@ -494,16 +494,32 @@ fn body(
     });
     let heading = view.fold.map(|fold| scene_fold(fold, cx));
     let changes = (!view.changes.is_empty()).then(|| {
-        let mut block = kit::v_flex()
-            .child(kit::FoldHeading::new("session-log-changes", "World changes", view.show_changes)
+        let mut block = kit::v_flex().child(
+            kit::FoldHeading::new("session-log-changes", "World changes", view.show_changes)
                 .child(kit::text::group_label("World changes", view.changes.len()))
-                .on_toggle(kit::on_edit(cx, |root, show: &bool| act(root, PlanAct::ShowChanges(*show)))));
+                .on_toggle(kit::on_edit(cx, |root, show: &bool| {
+                    act(root, PlanAct::ShowChanges(*show))
+                })),
+        );
         if view.show_changes {
             for (at, change) in view.changes.iter().enumerate() {
-                block = block.child(kit::wrapping_row().gap_x(S)
-                    .child(kit::Link::new(id(format!("plan-log-owner-{at}")), change.name.clone())
-                        .wrap().on_click(on(cx, PlanAct::ReadEntry(change.id))))
-                    .child(kit::body_text(change.words.clone())));
+                block = block.child(
+                    kit::wrapping_row()
+                        .gap_x(S)
+                        .child(
+                            kit::Link::object(
+                                id(format!("plan-log-owner-{at}")),
+                                change.name.clone(),
+                                root.app
+                                    .lookup
+                                    .index()
+                                    .and_then(|index| index.destination_of(change.id)),
+                            )
+                            .wrap()
+                            .on_click(on(cx, PlanAct::ReadEntry(change.id))),
+                        )
+                        .child(kit::body_text(change.words.clone())),
+                );
             }
         }
         block
@@ -531,7 +547,11 @@ fn body(
     // At opening the plan can still shrink to its measured height. Place the
     // first unfinished scene at the top, clear of that moving bottom edge.
     let next = (measures.opening && view.rows.iter().all(|row| matches!(row, PlanRow::Scene(_))))
-        .then(|| view.rows.iter().position(|row| matches!(row, PlanRow::Scene(scene) if !scene.done)))
+        .then(|| {
+            view.rows
+                .iter()
+                .position(|row| matches!(row, PlanRow::Scene(scene) if !scene.done))
+        })
         .flatten();
     for (at, row) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
@@ -585,20 +605,18 @@ fn body(
                 *row = Some((kind, bounds.size.height));
             }
         });
-        rows.push(
-            if next == Some(at) {
-                kit::reveal::revealed(element, Some(kit::reveal::Align::Top))
-            } else if opening || target == Some(at) || view.reveal_added == Some(at) {
-                div()
-                    .relative()
-                    .w_full()
-                    .child(element)
-                    .child(reveal_head(probes, at, opening))
-                    .into_any_element()
-            } else {
-                element
-            },
-        );
+        rows.push(if next == Some(at) {
+            kit::reveal::revealed(element, Some(kit::reveal::Align::Top))
+        } else if opening || target == Some(at) || view.reveal_added == Some(at) {
+            div()
+                .relative()
+                .w_full()
+                .child(element)
+                .child(reveal_head(probes, at, opening))
+                .into_any_element()
+        } else {
+            element
+        });
     }
     let empty = empty.map(kit::secondary_text);
     let scene = view
@@ -1904,7 +1922,9 @@ fn scene_row(
     let title = kit::markdown(id(format!("plan-scene-{line}")), words)
         .row_words(done)
         .jump_in(scroll)
-        .on_note(kit::on_edit(cx, |root, to| root.app.sessions.gv_open_destination(to)))
+        .on_note(kit::on_edit(cx, |root, to| {
+            root.app.sessions.gv_open_destination(to)
+        }))
         .into_any_element();
     let second = if let Some(detail) = detail {
         Some(small(detail))
@@ -1933,11 +1953,18 @@ fn scene_row(
             .name(format!("Add to Log: {plain}"))
             .density(Density::Read);
         actions.push(if logs.len() == 1 {
-            button.on_click(on(cx, command(SceneCommand::Log(0)))).into_any_element()
+            button
+                .on_click(on(cx, command(SceneCommand::Log(0))))
+                .into_any_element()
         } else {
-            let mut menu = kit::MenuButton::new(id(format!("scene-log-choice-{line}")), button.icon_after(icons::DOWN));
+            let mut menu = kit::MenuButton::new(
+                id(format!("scene-log-choice-{line}")),
+                button.icon_after(icons::DOWN),
+            );
             for (at, name) in logs.into_iter().enumerate() {
-                menu = menu.item(kit::MenuItem::new(name).on_click(on(cx, command(SceneCommand::Log(at)))));
+                menu = menu.item(
+                    kit::MenuItem::new(name).on_click(on(cx, command(SceneCommand::Log(at)))),
+                );
             }
             menu.into_any_element()
         });

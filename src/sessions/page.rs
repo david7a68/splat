@@ -5587,14 +5587,17 @@ impl Sessions {
                 "Resume or dismiss the interrupted session before taking notes."
             } else {
                 "Choose a session to play before taking notes."
-            }.into();
+            }
+            .into();
         };
         let back = if self.selected.is_some() && self.selected != Some(id) {
             " Alt+Left goes back."
         } else {
             ""
         };
-        let name = self.gv_note_of(id).map_or_else(|| "the current session".to_owned(), Note::label);
+        let name = self
+            .gv_note_of(id)
+            .map_or_else(|| "the current session".to_owned(), Note::label);
         format!("Go to What happened in {name} (Ctrl+J).{back}")
     }
 

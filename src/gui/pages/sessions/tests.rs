@@ -1271,11 +1271,14 @@ fn plan_scenes_and_their_fold() {
                 &words.replace(
                     "- [ ] [[Warden Ostrel]]\n- [x] The miller is the informer\n",
                     &format!(
-                        "- [ ] Down the [[Ashfall Keep#Cellar|stairs]]\n- [ ] Recall [[Timeline#^{event}|the oath]]\n"
+                        "- [ ] **Down** the [[Ashfall Keep#Cellar|stairs]] with a [map](https://example.org)\n- [ ] Recall [[Timeline#^{event}|the oath]]\n"
                     ),
                 ),
             );
             // The formatted note hides these plan lines while Plan is open.
+            shell.expect_unclipped("map");
+            assert!(shell.has_text(|words| words.contains("Down") && !words.contains("**")));
+            shell.capture("session-plan-scenes__02-inline-words__1200x800");
             shell.expect_unclipped("stairs");
             shell.expect_unclipped("the oath");
             shell.click("stairs");
@@ -2716,6 +2719,15 @@ fn session_carry_over_offered() {
     let open = |shell: &mut Shell| shell.read_app(|app| app.sessions.selected());
     shell.press("alt-left");
     assert_eq!(open(&mut shell), road, "Alt+Left opens the last session");
+    let hint = shell.update_app(|app| app.sessions.notes_hint());
+    assert!(
+        hint.contains("The Crossing") && hint.contains("Alt+Left"),
+        "{hint}"
+    );
+    shell.press("ctrl-j");
+    assert_eq!(open(&mut shell), crossing);
+    shell.press("alt-left");
+    assert_eq!(open(&mut shell), road);
     shell.press("alt-right");
     assert_eq!(open(&mut shell), crossing, "Alt+Right opens The Crossing");
     shell.press("alt-left");
@@ -4657,7 +4669,10 @@ fn scene_undo_follows_its_session() {
     let other = session_file(&mut shell);
     new_session(&mut shell, "The bell");
     let file = session_file(&mut shell);
-    set_plan_text(&mut shell, "- [ ] Meet the ferryman\n- [ ] Stop the barges\n");
+    set_plan_text(
+        &mut shell,
+        "- [ ] Meet the ferryman\n- [ ] Stop the barges\n",
+    );
     shell.press("ctrl-s");
     let before = std::fs::read(&file).unwrap();
     let draft = note_words(&mut shell);
@@ -4674,7 +4689,11 @@ fn scene_undo_follows_its_session() {
     let undo = "Undo remove Meet the ferryman";
     shell.click(undo);
     assert_eq!(
-        (note_words(&mut shell), std::fs::read(&file).unwrap(), std::fs::read(other).unwrap()),
+        (
+            note_words(&mut shell),
+            std::fs::read(&file).unwrap(),
+            std::fs::read(other).unwrap()
+        ),
         (draft, before, edited)
     );
     remove(&mut shell);
@@ -4687,19 +4706,36 @@ fn scene_undo_follows_its_session() {
 #[test]
 fn scene_only_plan_layout() {
     let views = crate::gui::harness::layout(
-        "session-scene-only", Seed::Campaign,
+        "session-scene-only",
+        Seed::Campaign,
         |shell| {
             new_session_on_page(shell, "The water rises");
-            let plan: String = (1..=20).map(|i| {
-                let mark = if i < 12 { "x" } else { " " };
-                format!("- [{mark}] Check district {i}\n")
-            }).collect();
+            let plan: String = (1..=20)
+                .map(|i| {
+                    let mark = if i < 12 { "x" } else { " " };
+                    format!("- [{mark}] Check district {i}\n")
+                })
+                .collect();
             set_plan_text(shell, &plan);
             shell.click("Plan");
         },
         |shell| {
             shell.expect_unclipped("Not done: Check district 12");
-            shell.whole_rows("plan-scene-box-")
+            assert!(!shell.shows_text("Nothing planned yet."));
+            let visible = shell.whole_rows("plan-scene-box-");
+            if shell.size().height == px(640.) {
+                let words = note_words(shell);
+                set_note(
+                    shell,
+                    &words.replace(
+                        "## Plan for tonight\n",
+                        "## Plan for tonight\n- [[Bridge Ambush]]\n",
+                    ),
+                );
+                shell.expect_unclipped("20 scenes");
+                shell.expect_unclipped("More actions for Bridge Ambush");
+            }
+            visible
         },
     );
     assert!(views.minimum < views.narrow && views.compact < views.desktop);
@@ -8937,9 +8973,19 @@ fn log_from_play() {
     shell.expect_bounds(&short, "Add to Log stays on the row for another line");
     shell.capture("log-from-play__03-scene-logged__1200x800");
     shell.click("World changes");
-    assert_eq!(shell.texts().iter().filter(|(words, _)| words.contains(TYPED)).count(), 1);
+    assert_eq!(
+        shell
+            .texts()
+            .iter()
+            .filter(|(words, _)| words.contains(TYPED))
+            .count(),
+        1
+    );
     shell.click("World changes");
-    set_note(&mut shell, &format!("## Plan for tonight\n\n- [x] [[{VARRA}]] [[Ashfall Keep]]: {WORDS}\n"));
+    set_note(
+        &mut shell,
+        &format!("## Plan for tonight\n\n- [x] [[{VARRA}]] [[Ashfall Keep]]: {WORDS}\n"),
+    );
     let scene = format!("{VARRA} Ashfall Keep: {WORDS}");
     shell.click(&format!("More actions for {scene}"));
     shell.expect_unclipped(&format!("Start fight with {VARRA}"));
@@ -8949,11 +8995,13 @@ fn log_from_play() {
     shell.expect_unclipped("Log line for Ashfall Keep");
     shell.press("enter");
     shell.click("Close Lookup");
-    set_note(&mut shell, &format!("## Plan for tonight\n\n- [x] [[{VARRA}]]\n"));
+    set_note(
+        &mut shell,
+        &format!("## Plan for tonight\n\n- [x] [[{VARRA}]]\n"),
+    );
     shell.click("World changes");
     shell.capture("log-from-play__04-world-changes__1200x800");
     assert!(shell.has_text(|words| words.contains(WORDS)));
-
 }
 
 /// `prep-to-table` (T4.1-T4.3): a planned encounter's run from setup to its first turn: the setup,
@@ -11469,6 +11517,11 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         let resume = shell.expect_unclipped("Resume session");
         assert!(shell.shows_text("No session is being played"));
         assert!(!shell.has_text(|text| text.contains("Watch the hill.")));
+        assert!(
+            shell
+                .update_app(|app| app.sessions.notes_hint())
+                .contains("The landing")
+        );
         shell.capture(&format!("resume-play__01-offer__{dims}"));
         shell.press("ctrl-j");
         assert_eq!(shell.selected_session(), Some(landing));
@@ -11513,6 +11566,11 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             std::fs::read(&path).unwrap(),
             before,
             "Resume leaves the note alone"
+        );
+        assert!(
+            shell
+                .update_app(|app| app.sessions.notes_hint())
+                .contains("The ferry")
         );
         shell.capture(&format!("resume-play__02-resumed__{dims}"));
         shell.press("ctrl-j");
@@ -12334,8 +12392,15 @@ fn storylines_from_a_session_task_and_at_the_table() {
         });
         shell.click("Garden");
         shell.click("Play session");
-        let threads = shell.update_app(|app| app.sessions.open_threads(&app.lookup.index().unwrap()).unwrap());
-        assert_eq!(threads.on(court)[0].words, "Return the lantern to Court. A lantern  ^lamp-1");
+        let threads = shell.update_app(|app| {
+            app.sessions
+                .open_threads(&app.lookup.index().unwrap())
+                .unwrap()
+        });
+        assert_eq!(
+            threads.on(court)[0].words,
+            "Return the lantern to Court. A lantern  ^lamp-1"
+        );
         shell.expect_bounds(
             "tile Current section",
             "the starter grid includes the reader",
@@ -12748,7 +12813,9 @@ fn notebook_layout() {
                         assert_eq!(add.center().y, shell.expect_unclipped(action).center().y);
                     }
                     if size.width <= px(1200.) {
-                        assert!(shell.expect_unclipped("Note text").size.width > writing.size.width);
+                        assert!(
+                            shell.expect_unclipped("Note text").size.width > writing.size.width
+                        );
                         shell.press("ctrl-\\");
                     }
                     shell.expect_unclipped("Search the sessions");

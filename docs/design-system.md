@@ -5489,7 +5489,10 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
 Let the session draft fill all the space left by the open columns. Keep the gap
 between page columns at `L`. Use only the Lookup splitter between Lookup and the
 draft. Closing Lookup gives that space back to the draft. Keep the draft controls
-within the frame’s width and align the text to the left.
+within the frame’s width and align the text to the left. When two minimum-width
+columns no longer fit, close **All sessions** after a choice or when opening **Plan**.
+Keep its place for Ctrl+\\. Leave a comparison open when the DM asks for one.
+Keep the date field with its actions when the toolbar wraps.
 Keep stored line breaks. Events and recordings follow the column width. Book prose keeps
 `READER_MEASURE`.
 
@@ -5508,7 +5511,9 @@ A saved note is the calm, usual state. `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. The
 `Sections` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
 count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
-its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session). Both are read once
+its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session).
+A jump from either place selects the section for Pin, New section and first Play.
+It leaves the live section alone. Both are read once
 per revision of the words, never on a frame that changes nothing. Keep the button one icon wide.
 
 Last time links the previous session and shows its recap on one line, with the full recap on hover.
@@ -6013,19 +6018,19 @@ note's order among the fights still to come, also a line that the DM typed befor
 plain list line gets no row. Keep a full 24 px target for a scene checkbox inside the scroll mask.
 Name it `Not done: <words>` or `Done: <words>`. Click or Space changes the task mark.
 Its words are drawn at a plan row title's size, `Type::Body`, at every window size, with
-the Reader's links and emphasis (`markdown_view::show_row_words`), one `XL` line each. A one-line scene's words
+the Reader's links and emphasis (`row_words`), one `XL` line each. A one-line scene's words
 start as far down as a one-line fight title's glyphs, which sit centred in their link's `XL` target, so the
 scene's first line is a fight title's line and its second line sits at a fight row's pitch, measured on the
 painted words; a link opens its entry in Lookup. A done scene's words and links are `muted`, and a
-link keeps its underline. No row changes height for a state. When the words link exactly one World entry, the
-second line gives its kind, status and place
+link keeps its underline. No row changes height for a state. When the words link World entries, the
+second line gives each entry’s kind, status and place
 (`NPC · alive · Ashfall Keep`) in `Type::Small` `muted`; when its words link a name that no entry has any
 more (a name that two entries share is not gone), it says `Not found` in `Type::Small` and the warning tone, as
 Lookup and World say it, where the row has room, so no row changes height with its state: on the second line
 when the entry had one when it was last found; else after the warning mark at the end of the words' own line,
 the words giving up whole words first, with the whole words on hover. The action place is empty until the scene is done; then,
-when its words link exactly one World entry of the campaign, show a quiet
-`Add to Log` before the row menu at every width. Let the words wrap.
+when its words link World entries of the campaign, show a quiet
+`Add to Log` before the row menu at every width. Offer a choice of entries when several take a Log. Let the words wrap.
 It opens Lookup on that entry with
 the Log field open, filled with the scene's words outside its link and selected, so typing replaces them and
 Enter keeps them; a field that already holds typed words keeps them, and the session they came with. The Log
@@ -6034,9 +6039,10 @@ day). The field shows the stamp its Enter writes (one function), and a rename of
 field is open renames both. Once that entry's Log
 holds a line that links this session's note, the entry's facts end with `Logged this session` on every row of
 that entry: a Log line does not say which scene it came from, so it is a fact of the entry, and `Add to Log`
-stays where it was for another line. The menu holds, for a scene that links
-exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
-fight with <name>`), blocked as the editor's is. After any moves, **Edit scene** selects the words in
+stays where it was for another line. The folded **World changes** list shows each
+Log line for the session once, including those for entries outside the plan. Link its owner.
+While no run is open, the menu offers `Start fight` first for each linked NPC or creature,
+blocked as the editor's is. After any moves, **Edit scene** selects the words in
 the draft without the checkbox. **Remove from plan** comes last. Its footer result
 offers `Undo remove <words>`. Changing sessions keeps this Undo with its note. Plan counts all rows, including completed scenes.
 The plan preview hides

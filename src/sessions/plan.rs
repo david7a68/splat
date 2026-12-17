@@ -2,10 +2,7 @@
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::DiskLook;
-use super::{
-    Plan, Sessions, kept,
-    kept::NoteEdit,
-};
+use super::{Plan, Sessions, kept, kept::NoteEdit};
 use crate::{
     design::{
         self, Tone,
@@ -28,7 +25,7 @@ use crate::{
         removed_event_words,
     },
 };
-use splat::content::links::{fold, same_name};
+use splat::content::links::same_name;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -342,16 +339,7 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
 /// A scene of the plan: a task line that links no fight and no group.
 pub(super) struct Scene {
     pub(super) task: TaskLine,
-    pub(super) targets: SceneTargets,
-    /// Its words link a name and no entry has it (X14): it says `Not found`.
     pub(super) not_found: bool,
-    /// Its entry had a second line when it was last found, so `Not found` takes that line; else
-    /// it ends the words' own line, so the row keeps its height (review round 1).
-    pub(super) second_line: bool,
-}
-
-#[derive(Default)]
-pub(super) struct SceneTargets {
     pub(super) detail: Option<String>,
     pub(super) fights: Vec<crate::world::StartFight>,
     pub(super) logs: Vec<(Uuid, String)>,
@@ -431,42 +419,54 @@ impl crate::sessions::PlanEntry {
     }
 }
 
-/// Each linked entry can supply facts, a fight, a Log, or any combination.
-fn scene_targets(index: &ContentIndex, words: &str) -> SceneTargets {
-    let mut seen = std::collections::HashSet::new();
-    let mut facts = Vec::new();
-    let mut targets = SceneTargets::default();
-    for name in each_linked_name(words) {
-        let crate::world::Go::Item(at, _) = index.resolve_link(&name, None) else { continue };
-        if !seen.insert(at) {
-            continue;
+impl Scene {
+    /// One resolution per name. Each entry can supply facts, a fight and a Log independently.
+    fn read(
+        task: TaskLine,
+        index: Option<&ContentIndex>,
+        logged: &std::collections::HashSet<Uuid>,
+    ) -> Self {
+        let mut row = Self {
+            task,
+            not_found: false,
+            detail: None,
+            fights: Vec::new(),
+            logs: Vec::new(),
+        };
+        let Some(index) = index else { return row };
+        let mut seen = std::collections::HashSet::new();
+        let mut facts = Vec::new();
+        let names = each_linked_name(&row.task.words);
+        row.not_found = !names.is_empty();
+        for name in &names {
+            let link = index.resolve_link(name, None);
+            row.not_found &= matches!(link, crate::world::Go::Missing(_));
+            let crate::world::Go::Item(at, _) = link else {
+                continue;
+            };
+            if !seen.insert(at) {
+                continue;
+            }
+            let item = &index.items[at];
+            let entry = &item.entry;
+            if is_world(index, at) {
+                let detail = world_detail(index, at);
+                facts.push(if logged.contains(&entry.id) {
+                    format!("{} · {detail} · Logged this session", entry.name)
+                } else if names.len() > 1 {
+                    format!("{} · {detail}", entry.name)
+                } else {
+                    detail
+                });
+            }
+            row.fights.extend(crate::world::start_fight(item, index));
+            if crate::world::takes_log(item, index) {
+                row.logs.push((entry.id, entry.name.clone()));
+            }
         }
-        let item = &index.items[at];
-        if is_world(index, at) {
-            facts.push((&item.entry.name, world_detail(index, at)));
-        }
-        targets.fights.extend(crate::world::start_fight(item, index));
-        if crate::world::takes_log(item, index) {
-            targets.logs.push((item.entry.id, item.entry.name.clone()));
-        }
+        row.detail = (!facts.is_empty()).then(|| facts.join("  /  "));
+        row
     }
-    targets.detail = match facts.len() {
-        0 => None,
-        1 if seen.len() == 1 => facts.pop().map(|(_, detail)| detail),
-        _ => Some(facts.into_iter().map(|(name, detail)| format!("{name} · {detail}")).collect::<Vec<_>>().join("  /  ")),
-    };
-    targets
-}
-
-/// Whether a scene's words link a name and every one of them is missing from the campaign: its
-/// entry is gone. A name that two entries share is not gone. With the content not yet read,
-/// this is not known, and the caller says nothing.
-fn links_no_entry(index: &ContentIndex, words: &str) -> bool {
-    let names = each_linked_name(words);
-    !names.is_empty()
-        && names
-            .iter()
-            .all(|name| matches!(index.resolve_link(name, None), crate::world::Go::Missing(_)))
 }
 
 /// A scene's words that are outside its links, as `Add to Log` starts its field with them:
@@ -522,6 +522,7 @@ impl PlanModel {
             &crate::sessions::headings(body),
             &targets(fights, groups),
             index,
+            None,
         )
     }
 
@@ -531,47 +532,37 @@ impl PlanModel {
         headings: &crate::sessions::Headings,
         targets: &Targets,
         index: Option<&ContentIndex>,
+        path: Option<&Path>,
     ) -> Self {
+        // The index lists each source line once, even when there is no scene for it.
+        let mut logged = std::collections::HashSet::new();
+        let mut changes = Vec::new();
+        if let (Some(index), Some(path)) = (index, path) {
+            for (source, line) in index.world_changes(path) {
+                let entry = &index.items[source].entry;
+                logged.insert(entry.id);
+                changes.push(LogLine {
+                    id: entry.id,
+                    name: entry.name.clone(),
+                    words: line.words(),
+                });
+            }
+        }
         let lines = crate::sessions::plan_entries_in(body, headings)
             .into_iter()
             .map(|entry| {
                 if !entry.is_fight_line(targets)
                     && let PlanLine::Task(task) = entry.line
                 {
-                    let targets = index.map(|index| scene_targets(index, &task.words)).unwrap_or_default();
-                    let not_found = index.is_some_and(|index| links_no_entry(index, &task.words));
-                    ModelLine::Scene(Scene {
-                        task,
-                        targets,
-                        not_found,
-                        second_line: false,
-                    })
+                    ModelLine::Scene(Scene::read(task, index, &logged))
                 } else {
                     ModelLine::Fights(entry.fights(targets).collect())
                 }
             })
             .collect();
-        Self { lines, changes: Arc::default() }
-    }
-
-    /// What each linked name's entry looked like when it was found: whether it had a second
-    /// line. A scene whose entry is gone keeps the row it had: `Not found` on that second line,
-    /// else at the end of its words' line. `seen` is the plan's, kept from one build to the next.
-    fn place_not_found(&mut self, seen: &mut std::collections::HashMap<String, bool>) {
-        for line in &mut self.lines {
-            let ModelLine::Scene(scene) = line else {
-                continue;
-            };
-            let names = each_linked_name(&scene.task.words);
-            if !scene.not_found {
-                for name in &names {
-                    seen.insert(fold(name), scene.targets.detail.is_some());
-                }
-            }
-            scene.second_line = scene.not_found
-                && names
-                    .iter()
-                    .any(|name| seen.get(&fold(name)) == Some(&true));
+        Self {
+            lines,
+            changes: changes.into(),
         }
     }
 
@@ -597,9 +588,6 @@ pub(super) struct PlanModelCache {
     /// How often a frame asked for the model, and how often it was built.
     pub(super) reached: usize,
     pub(super) builds: usize,
-    /// Per linked name, whether its entry had a second line when last found
-    /// (`PlanModel::place_not_found`).
-    seen: std::collections::HashMap<String, bool>,
 }
 
 /// What a plan projection is worked out from: revisions and ids only, so a quiet frame compares
@@ -972,41 +960,23 @@ impl PlanModelCache {
         self.reached += 1;
         if self.key != Some(key) || self.model.is_none() {
             self.builds += 1;
-            let mut model = match note.words {
+            let model = match note.words {
                 // The draft's headings, read once for its words (`NoteBody::headings`).
-                Some(words) => {
-                    PlanModel::build_in(words.as_str(), &words.headings(), &plan.targets, index)
-                }
+                Some(words) => PlanModel::build_in(
+                    words.as_str(),
+                    &words.headings(),
+                    &plan.targets,
+                    index,
+                    note.path,
+                ),
                 None => PlanModel::build_in(
                     note.text,
                     &crate::sessions::headings(note.text),
                     &plan.targets,
                     index,
+                    note.path,
                 ),
             };
-            model.place_not_found(&mut self.seen);
-            // Read each source line once, including entries that have no scene.
-            if let (Some(index), Some(path)) = (index, note.path) {
-                let mut logged = std::collections::HashSet::new();
-                model.changes = index.world_changes(path).into_iter().map(|(source, line)| {
-                    let entry = &index.items[source].entry;
-                    logged.insert(entry.id);
-                    LogLine { id: entry.id, name: entry.name.clone(), words: line.words() }
-                }).collect();
-                for line in &mut model.lines {
-                    if let ModelLine::Scene(scene) = line {
-                        for (id, name) in &scene.targets.logs {
-                            if logged.contains(id) {
-                                let detail = scene.targets.detail.get_or_insert_with(String::new);
-                                if !detail.is_empty() {
-                                    detail.push_str(" · ");
-                                }
-                                detail.push_str(&format!("{name} · Logged this session"));
-                            }
-                        }
-                    }
-                }
-            }
             self.model = Some(Arc::new(model));
             self.key = Some(key);
         }
@@ -4263,13 +4233,17 @@ impl Sessions {
     /// result hides only while the deletion result that followed that same removal action
     /// shows. A new removal, even of the same event, is another action and shows.
     fn removal_superseded(&self, book: &Book) -> bool {
-        self.deleted_run.get(&self.page())
+        self.deleted_run
+            .get(&self.page())
             .and_then(|run| run.value().replaces)
             .is_some_and(|action| book.removal_action() == Some(action))
     }
 
     fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
-        match self.deleted_run.undo_by(ticket, |run| run.deleted.restore()) {
+        match self
+            .deleted_run
+            .undo_by(ticket, |run| run.deleted.restore())
+        {
             Ok(_) => self.wants_runs_refresh = true,
             Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
             Err(design::results::ByTicket::Gone) => {}
@@ -4283,7 +4257,8 @@ impl Sessions {
     ) {
         if let Some(shown) = self.deleted_run.get(&self.page()) {
             messages.kept(shown.outcome(frame, |run| {
-                let undo = UndoStep::of(Verb::Delete, "run").pressed_as(pressed(FooterAct::UndoDeletedRun));
+                let undo = UndoStep::of(Verb::Delete, "run")
+                    .pressed_as(pressed(FooterAct::UndoDeletedRun));
                 let words = as_sentence(&run.deleted.message());
                 if run.deleted.unsent.is_empty() {
                     Said::new(words).undo(undo).into()
@@ -4772,7 +4747,13 @@ mod tests {
         let ctx = crate::state_context::StateContext::new();
         let mut press =
             |page: &mut Sessions, act| page.gv_plan_act(act, &mut book, &plan, None, &ctx);
-        press(&mut page, PlanAct::OnScene(scene, crate::sessions::page::gpui_facade::SceneCommand::Tick));
+        press(
+            &mut page,
+            PlanAct::OnScene(
+                scene,
+                crate::sessions::page::gpui_facade::SceneCommand::Tick,
+            ),
+        );
         assert_eq!(
             words(&page),
             replacement,
@@ -5892,7 +5873,12 @@ mod tests {
         assert_eq!(sessions.draft.as_ref().unwrap().path, a_note.path);
         assert_eq!(sessions.draft.as_ref().unwrap().body.as_str(), a_words);
         assert!(
-            sessions.note_changes[&owner].get(&owner).unwrap().value().undo == scene,
+            sessions.note_changes[&owner]
+                .get(&owner)
+                .unwrap()
+                .value()
+                .undo
+                == scene,
             "A's scene Undo stays"
         );
         assert_eq!(sessions.scene_drafts.line(), Some((a, "Unsent scene")));

@@ -1066,7 +1066,9 @@ impl NoteState {
         };
         // A storyline supplements the task. Keep its original links, and let
         // the same stamped edit undo both the link and its separator.
-        if let Stage::Create { summary, .. } = &open.stage && !summary.is_empty() {
+        if let Stage::Create { summary, .. } = &open.stage
+            && !summary.is_empty()
+        {
             new.link = format!("{summary} {}", new.link);
         }
         // Resume needs no typed /gen prefix. At the end of a word or sentence,

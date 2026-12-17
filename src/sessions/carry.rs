@@ -1272,9 +1272,15 @@ impl Sessions {
                 content: PreviewContent::Header,
             });
         }
-        let compact =
-            super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), events, beside)
-                .filter(|(range, _)| range.start >= start);
+        let compact = super::compact_plan(
+            body,
+            &found,
+            &plan.targets,
+            &model.scene_lines(),
+            events,
+            beside,
+        )
+        .filter(|(range, _)| range.start >= start);
         // Keep every prompt in place during prep. In play, still leave a place
         // to write if the only words are in the plan beside the note.
         let written = |range| super::has_written_text(body, &found, range);

@@ -344,7 +344,9 @@ pub(super) fn jump_to_heading(
     let Some(editor) = super::note::handle(root, view) else {
         return;
     };
-    if view != super::NoteView::Panel && let Some(id) = root.app.sessions.gv_selected() {
+    if view != super::NoteView::Panel
+        && let Some(id) = root.app.sessions.gv_selected()
+    {
         let state = &mut root.pages.sessions.planner;
         state.chosen = Some(state.outline(id, &s).scene(at));
         state.error = None;
