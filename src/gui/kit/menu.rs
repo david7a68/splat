@@ -1127,15 +1127,19 @@ impl MenuItem {
                     if reveal {
                         reveal_row(rect, window, cx);
                     }
+                    // Both hints defer drawing outside the menu clip. Only schedule
+                    // one while this frame still shows part of the focused row.
+                    if reading && rect.intersects(&window.content_mask().bounds) {
+                        let tip = if beside {
+                            super::tooltip::beside_focus(hint)
+                        } else {
+                            super::tooltip::anchored("menu-label", hint)
+                        };
+                        let mut overlay = div().size_full().child(tip).into_any_element();
+                        overlay.prepaint_as_root(rect.origin, rect.size.into(), window, cx);
+                    }
                 }
-            }))
-            .when(reading, |row| {
-                if beside {
-                    row.child(super::tooltip::beside_focus(hint))
-                } else {
-                    row.child(super::tooltip::anchored("menu-label", hint))
-                }
-            });
+            }));
         // A choice closes the menu (by a key, the keyboard goes back to its opener), then acts:
         // by a press, or by Enter or Space from the menu's keys.
         // A layer the act opens (a picker, from `Move to another encounter…`) gives the keyboard

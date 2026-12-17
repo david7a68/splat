@@ -2022,6 +2022,30 @@ fn the_kit_parts_work() {
         shell.click("id:g-picker");
         shell.capture(&format!("gpui-kit__09-picker-clear__{w}x{h}"));
     }
+
+    // At minimum height the Kind menu scrolls under the keyboard focus.
+    let mut shell = Shell::sized("gpui-kit", Seed::Campaign, 960., 640.);
+    shell.update_and_notify(|root| root.gallery = Some(Gallery::default()));
+    shell.click("id:g-kind");
+    shell.press("end enter");
+    shell.click("id:g-kind");
+    shell.press("home");
+    shell.capture_layout("gpui-kit-kind-open");
+    let creature = Query::menu("Creature");
+    let (row, _) = creature.control();
+    let hint = "A monster or ally";
+    assert!(shell.shows_text(hint), "Home shows the Creature hint");
+    shell.scroll(
+        row.center(),
+        gpui::ScrollDelta::Pixels(point(px(0.), -row.size.height * 5.)),
+        gpui::Modifiers::default(),
+    );
+    shell.capture_layout("gpui-kit-kind-wheel");
+    let (row, view) = creature.control();
+    assert!(row.bottom() <= view.top(), "the wheel hides Creature");
+    assert!(!shell.shows_text(hint), "the hidden choice has no hint");
+    shell.press("enter");
+    assert!(shell.shows_text(hint), "Enter restores the Creature hint");
 }
 
 fn blocked_button(shell: &mut Shell, size: &str) {
