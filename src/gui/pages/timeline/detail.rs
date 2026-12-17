@@ -302,13 +302,16 @@ fn session_field(
     }
     let mut continued = event.sessions().skip(1).flatten().peekable();
     let multiple = continued.peek().is_some();
-    let mut session = kit::Picker::new(
+    let owner = root.app.timeline.of_event(id);
+    let mut session = super::pickers::one_session(
         part(id, "session"),
         "Session of this event",
-        super::pickers::sessions().excluding(Session::Unassigned),
+        move |root, to| {
+            let change = crate::timeline::EventChoice::Session { from: own, to };
+            root.app.timeline.choose(&owner, change);
+        },
         cx,
     )
-    .search_name("Find a session")
     .clear("No session")
     .placeholder("Not in the session list");
 
@@ -327,26 +330,11 @@ fn session_field(
     } else {
         session = session.chosen("No session", None);
     }
-    let owner = root.app.timeline.of_event(id);
     let mut field = kit::field(
         if multiple { "Started in" } else { "Session" },
         None,
         None,
-        session.on_pick(move |root, pick, _, cx| {
-            let session = match pick {
-                kit::Pick::Row(session) => session.id(),
-                kit::Pick::Clear | kit::Pick::Create(_) => None,
-            };
-            root.app.timeline.choose(
-                &owner,
-                crate::timeline::EventChoice::Session {
-                    from: own,
-                    to: session,
-                },
-            );
-            cx.notify();
-            kit::Answer::Took
-        }),
+        session,
     );
     field = field.children(source);
     for target in continued {

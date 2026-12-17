@@ -500,29 +500,13 @@ fn result(
                 );
             } else {
                 let owner = root.app.timeline.of_event(id);
+                let choose = move |root: &mut SplatRoot, to| {
+                    let change = crate::timeline::EventChoice::Session { from: None, to };
+                    root.app.timeline.choose(&owner, change);
+                };
                 words = words.child(
-                    kit::Picker::new(
-                        key,
-                        "Assign session",
-                        super::pickers::sessions()
-                            .excluding(crate::timeline::page::Session::Unassigned),
-                        cx,
-                    )
-                    .search_name("Find a session")
-                    .placeholder("Assign session")
-                    .on_pick(move |root, pick, _, cx| {
-                        if let kit::Pick::Row(session) = pick {
-                            root.app.timeline.choose(
-                                &owner,
-                                crate::timeline::EventChoice::Session {
-                                    from: None,
-                                    to: session.id(),
-                                },
-                            );
-                            cx.notify();
-                        }
-                        kit::Answer::Took
-                    }),
+                    super::pickers::one_session(key, "Assign session", choose, cx)
+                        .placeholder("Assign session"),
                 );
             }
             break;

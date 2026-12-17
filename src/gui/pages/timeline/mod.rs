@@ -940,16 +940,15 @@ fn destination(
             .into_any_element();
     }
     let current = root.app.sessions.timeline_destination();
-    let mut new_events = kit::Picker::new(
+    let new_events = pickers::one_session(
         "timeline-new-events-session",
         "Session for new events",
-        pickers::sessions().excluding(Session::Unassigned),
+        |root, chosen| root.app.sessions.send_next_event_to(chosen),
         cx,
     )
-    .search_name("Find a session")
     .clear("No session")
     .width(DESTINATION_WIDTH);
-    new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
+    let new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
         Some((id, words)) => new_events.chosen(
             timeline::page::short_session(&words).to_owned(),
             Some(Session::Named(id)),
@@ -964,15 +963,7 @@ fn destination(
         )
         .gap(S)
         .child(kit::secondary_text(ADD_TO))
-        .child(new_events.on_pick(|root, pick, _, cx| {
-            let chosen = match pick {
-                kit::Pick::Row(session) => session.id(),
-                kit::Pick::Clear | kit::Pick::Create(_) => None,
-            };
-            root.app.sessions.send_next_event_to(chosen);
-            cx.notify();
-            kit::Answer::Took
-        }))
+        .child(new_events)
         .when_some(back, |row, name| {
             row.child(
                 kit::v_flex()
