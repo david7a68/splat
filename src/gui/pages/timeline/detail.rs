@@ -205,8 +205,7 @@ pub(crate) fn render(
                 if root.app.timeline_page.narrow {
                     super::close_details(root, window, cx);
                 } else {
-                    let focus = root.pages.timeline.list.focus_handle(cx, true);
-                    window.focus(&focus, cx);
+                    super::focus_list(root, window, cx);
                 }
             });
         });
@@ -231,9 +230,7 @@ pub(crate) fn render(
                 // Subtract just the flexible lines. This includes the measured heights of
                 // wrapped pickers, help, checks, mentions, and the editor's own frame.
                 let fixed = bounds.size.height - Type::Prose.line_px() * rows as f32;
-                if measured.replace(fixed) != fixed {
-                    window.refresh();
-                }
+                super::keep_measured(&measured, fixed, window);
             }))
         });
     // Review of #817 (P3): the title line stays above the form only while it leaves the form at
@@ -243,27 +240,18 @@ pub(crate) fn render(
     let (header_height, column_height) = room.get();
     let scrolls =
         column_height > px(0.0) && column_height - header_height < Density::Read.control();
-    let header = {
-        let room = room.clone();
+    let header_room = room.clone();
+    let header =
         div()
             .relative()
             .child(header)
             .child(kit::on_prepaint(move |bounds, window, _| {
-                let (old, column) = room.get();
-                if old != bounds.size.height {
-                    room.set((bounds.size.height, column));
-                    window.refresh();
-                }
-            }))
-    };
+                let now = (bounds.size.height, header_room.get().1);
+                super::keep_measured(&header_room, now, window);
+            }));
     let column_probe = kit::on_prepaint(move |bounds, window, _| {
-        let (header, old) = room.get();
-        if old != bounds.size.height {
-            room.set((header, bounds.size.height));
-            window.refresh();
-        }
+        super::keep_measured(&room, (room.get().0, bounds.size.height), window);
     });
-    let column = kit::v_flex().relative().size_full();
     let (header, moving) = if scrolls {
         (None, Some(header))
     } else {
@@ -278,8 +266,13 @@ pub(crate) fn render(
         .gap(L)
         .child(div().flex_1().min_w_0().h_full().child(scroller))
         .children(aside);
-    let column = column.children(header).child(body);
-    kit::layer::scroll_room(column.child(column_probe), px(0.)).into_any_element()
+    let column = kit::v_flex()
+        .relative()
+        .size_full()
+        .children(header)
+        .child(body)
+        .child(column_probe);
+    kit::layer::scroll_room(column, px(0.)).into_any_element()
 }
 
 const OPEN_SESSION: &str = "Open this session";
@@ -302,13 +295,16 @@ fn session_field(
     }
     let mut continued = event.sessions().skip(1).flatten().peekable();
     let multiple = continued.peek().is_some();
-    let mut session = kit::Picker::new(
+    let owner = root.app.timeline.of_event(id);
+    let mut session = super::pickers::one_session(
         part(id, "session"),
         "Session of this event",
-        super::pickers::sessions().excluding(Session::Unassigned),
+        move |root, to| {
+            let change = crate::timeline::EventChoice::Session { from: own, to };
+            root.app.timeline.choose(&owner, change);
+        },
         cx,
     )
-    .search_name("Find a session")
     .clear("No session")
     .placeholder("Not in the session list");
 
@@ -327,26 +323,11 @@ fn session_field(
     } else {
         session = session.chosen("No session", None);
     }
-    let owner = root.app.timeline.of_event(id);
     let mut field = kit::field(
         if multiple { "Started in" } else { "Session" },
         None,
         None,
-        session.on_pick(move |root, pick, _, cx| {
-            let session = match pick {
-                kit::Pick::Row(session) => session.id(),
-                kit::Pick::Clear | kit::Pick::Create(_) => None,
-            };
-            root.app.timeline.choose(
-                &owner,
-                crate::timeline::EventChoice::Session {
-                    from: own,
-                    to: session,
-                },
-            );
-            cx.notify();
-            kit::Answer::Took
-        }),
+        session,
     );
     field = field.children(source);
     for target in continued {
