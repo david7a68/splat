@@ -264,7 +264,7 @@ impl RenderOnce for Link {
 /// A link's object opened beside, in Lookup (a middle click): the app takes it from its context
 /// in the next frame (`markdown_view::take_destination`, `Splat::route`), as it takes a Reader
 /// link's press. The link's card goes, as for a followed link.
-fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {
+pub(super) fn open_beside(to: &super::link_card::Destination, window: &mut Window, cx: &mut App) {
     super::link_card::followed(window, cx);
     if let Some(host) = cx.try_global::<super::markdown::Host>() {
         crate::markdown_view::send_destination(&host.0, to.clone());

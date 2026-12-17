@@ -51,6 +51,14 @@ impl NameList {
             kept: kept.map(Into::into),
         }
     }
+
+    /// Rank a match at its original place, using the lower-case name already in the index.
+    pub fn name_rank(&self, place: usize, words: &str) -> Option<u8> {
+        if place >= self.len() {
+            return None;
+        }
+        super::name_rank(self.words.text(place), words)
+    }
 }
 
 /// The rows a search of a [`NameList`] keeps: places in the list, in its order. Only
@@ -64,6 +72,17 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Reorder just the search hits. The empty query already names every row.
+    pub(super) fn in_display_order(&mut self, position: impl Fn(usize) -> usize) {
+        if let Some(kept) = &mut self.kept {
+            let rows = Arc::make_mut(kept);
+            for doc in &mut *rows {
+                *doc = u32::try_from(position(*doc as usize)).expect("fewer than 2^32 rows");
+            }
+            rows.sort_unstable();
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.kept.as_ref().map_or(self.every, |kept| kept.len())
     }

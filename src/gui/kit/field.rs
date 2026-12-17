@@ -827,7 +827,13 @@ pub(super) struct Links {
 /// release is a click there. The words changing, focus leaving, and the pointer moving past
 /// `CLICK_SLOP` or out of the field drop it (`press_watch`).
 #[derive(Default)]
-pub(super) struct LinkPress(Option<(gpui::Point<gpui::Pixels>, super::markdown::LinkTarget)>);
+pub(super) struct LinkPress(
+    Option<(
+        gpui::Point<gpui::Pixels>,
+        usize,
+        super::markdown::LinkTarget,
+    )>,
+);
 
 impl LinkPress {
     pub(super) fn drop(&mut self, _: &mut Context<Self>) {
@@ -1200,7 +1206,7 @@ impl RenderOnce for TextEditor {
         }
         if let Some(links) = self.links.clone() {
             let whole = field_link_at(&input, links.from.clone());
-            frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole);
+            frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole, None);
         }
         frame = tab_keys(
             frame,
@@ -1329,6 +1335,7 @@ pub(super) fn follow_links_in(
     press: &Entity<LinkPress>,
     links: Links,
     whole: LinkAt,
+    repair: Option<RepairLink>,
 ) -> Div {
     let (down, up) = (press.clone(), press.clone());
     let down_input = input.clone();
@@ -1338,15 +1345,21 @@ pub(super) fn follow_links_in(
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
             let link = link_press(&down_input, &whole, event, window, cx);
             down.update(cx, |press, _| {
-                press.0 = link.map(|target| (event.position, target));
+                press.0 = link.map(|(byte, target)| (event.position, byte, target));
             });
         })
         .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
-            let Some((at, target)) = up.update(cx, |press, _| press.0.take()) else {
+            let Some((at, byte, target)) = up.update(cx, |press, _| press.0.take()) else {
                 return;
             };
             if event.modifiers.secondary(cx) && !past_slop(at, event.position) {
-                follow_link(target, &links, window, cx);
+                if missing_link(&target, &links, cx) {
+                    if let Some(repair) = &repair {
+                        repair(byte, window, cx);
+                    }
+                } else {
+                    follow_link(target, &links, window, cx);
+                }
             }
         })
 }
@@ -1360,7 +1373,7 @@ pub(super) fn link_press(
     event: &gpui::MouseDownEvent,
     window: &mut Window,
     cx: &mut App,
-) -> Option<super::markdown::LinkTarget> {
+) -> Option<(usize, super::markdown::LinkTarget)> {
     let keys = event.modifiers;
     (keys.secondary(cx) && !keys.shift && !keys.alt)
         .then(|| link_at_point(input, whole, event.position, window, cx))
@@ -1376,7 +1389,7 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
         let moves = state.clone();
         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
             let gone = phase.capture()
-                && moves.read(cx).0.as_ref().is_some_and(|(at, _)| {
+                && moves.read(cx).0.as_ref().is_some_and(|(at, ..)| {
                     !bounds.contains(&event.position) || past_slop(*at, event.position)
                 });
             if gone {
@@ -1402,6 +1415,22 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
 
 /// Resolve a displayed byte in the enclosing note.
 pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
+pub(super) type RepairLink = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// Ctrl+Enter and Ctrl+click must agree which editor links need a choice.
+pub(super) fn missing_link(target: &super::markdown::LinkTarget, links: &Links, cx: &App) -> bool {
+    use super::markdown::LinkTarget;
+    match target {
+        LinkTarget::Missing(_) => true,
+        LinkTarget::Note(note) => super::markdown::link_index_of(cx).is_some_and(|index| {
+            matches!(
+                index.resolve_link(note, links.from.as_ref()),
+                crate::world::Go::Missing(_)
+            )
+        }),
+        _ => false,
+    }
+}
 
 /// In a plain field the input already holds the whole document.
 fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::NoteFile>) -> LinkAt {
@@ -1418,9 +1447,9 @@ fn link_at_point(
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
-) -> Option<super::markdown::LinkTarget> {
+) -> Option<(usize, super::markdown::LinkTarget)> {
     let byte = character_at_point(input, position, window, cx)?;
-    whole(byte, cx)
+    Some((byte, whole(byte, cx)?))
 }
 
 /// The displayed byte under the pointer, for Ctrl+click and a link's context menu.
@@ -1450,8 +1479,8 @@ pub(super) fn character_at_point(
     Some(byte)
 }
 
-/// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web
-/// link opens the browser. A link that names nothing, a dice link and anything else do nothing: the
+/// Follow a link after the caller has handled a missing target. A note link opens the caller's
+/// way or in Lookup. A web link opens the browser. A dice link and anything else do nothing: the
 /// source is not where rolls are made, and a roll there would land in another reader's result.
 pub(super) fn follow_link(
     target: super::markdown::LinkTarget,
@@ -1469,25 +1498,11 @@ pub(super) fn follow_link(
             }
         }
         LinkTarget::Note(note) => {
-            let ctx = cx
-                .try_global::<super::markdown::Host>()
-                .map(|host| host.0.clone());
-            let index = ctx
-                .as_ref()
-                .and_then(|ctx| ctx.get(crate::requests::LINK_INDEX));
-            if index.is_some_and(|index| {
-                matches!(
-                    index.resolve_link(&note, links.from.as_ref()),
-                    crate::world::Go::Missing(_)
-                )
-            }) {
-                return;
-            }
             match &links.on_note {
                 Some(on_note) => on_note(&note, window, cx),
                 None => {
-                    if let Some(ctx) = &ctx {
-                        crate::markdown_view::send_note_link(ctx, note, links.from.clone());
+                    if let Some(host) = cx.try_global::<super::markdown::Host>() {
+                        crate::markdown_view::send_note_link(&host.0, note, links.from.clone());
                     }
                 }
             }

@@ -365,36 +365,17 @@ pub(super) fn note_tools(
         .gv_note_outline()
         .filter(|_| super::note::handle(root, view).is_some())
         .map(|(snapshot, words)| {
-            let noun = if words == 1 { "word" } else { "words" };
-            let menu = kit::MenuButton::icon(
-                "session-outline",
-                kit::IconButton::new("session-outline-button", icons::OUTLINE, "Sections")
-                    .hint("Sections and word count"),
-            )
-            .heading(format!(
-                "{} {noun}",
-                crate::design::components::grouped_number(words)
-            ));
+            let menu =
+                kit::note_outline::button("session-outline", "session-outline-button", words);
             // The headings' items are made only while the menu is open.
             menu.items_when_open(move || {
                 let headings = snapshot.headings();
                 let base = snapshot.revision;
-                let order = super::planner::HeadingOrder::new(&headings);
-                headings
-                    .iter()
-                    .enumerate()
-                    .map(|(at, heading)| {
-                        let entity = entity.clone();
-                        kit::MenuItem::keyed(format!("heading-{at}"), order.label(at, heading))
-                            .on_click(move |_, window, cx| {
-                                let _ = entity.update(cx, |root, cx| {
-                                    super::planner::jump_to_heading(
-                                        root, view, base, at, window, cx,
-                                    );
-                                });
-                            })
-                    })
-                    .collect()
+                kit::note_outline::choices(&headings, move |at, window, cx| {
+                    let _ = entity.update(cx, |root, cx| {
+                        super::planner::jump_to_heading(root, view, base, at, window, cx);
+                    });
+                })
             })
         });
     let source = super::note::handle(root, view).map(|editor| {

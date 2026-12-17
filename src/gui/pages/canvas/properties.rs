@@ -103,7 +103,9 @@ pub(super) fn result(
                 return;
             }
             act(root, &owner, |reader, item, _, campaign| {
-                reader.footer_press(press, Some(item.entry.id), campaign).0
+                reader
+                    .footer_press(press, Some(item.entry.id), campaign, None)
+                    .0
             });
             cx.notify();
         }),
@@ -143,8 +145,9 @@ pub(super) fn render(
         if !matches!(row.key, "in" | "home" | "part_of") {
             continue;
         }
-        let change = row.key == "in" && !super::connect_mode(root);
+        let place = row.key == "in";
         let unset = matches!(row.value, ValueShown::NotSet);
+        let change = place && !super::connect_mode(root) && (active || !unset);
         let (words, key) = match row.value {
             ValueShown::Link(at, name) => (name, Some(index.items[at].entry.id)),
             ValueShown::Groups(groups) => (
@@ -161,7 +164,8 @@ pub(super) fn render(
                     .join(", "),
                 None,
             ),
-            ValueShown::NotSet if !change || !active => continue,
+            ValueShown::NotSet if !place => continue,
+            ValueShown::NotSet if !change => ("Not set".to_owned(), None),
             ValueShown::NotSet => ("Choose a place".to_owned(), None),
             ValueShown::NotRead => ("Not read".to_owned(), None),
             ValueShown::Missing(name) => {
@@ -186,6 +190,13 @@ pub(super) fn render(
             .clear("Clear value")
             .blocked(editing(root, id, &campaign).then(|| FINISH_FIELD_EDIT.as_str().to_owned()))
             .on_pick(move |root, pick, _, cx| {
+                if let kit::Pick::Row(to) = &pick
+                    && let Some(index) = root.app.lookup.index()
+                    && let Some(at) = index.position(*to)
+                    && index.items[at].entry.kind != "world"
+                {
+                    return kit::Answer::Refused(reader::NEEDS_TYPE.into());
+                }
                 let answer = act(root, &owner, |reader, item, index, campaign| {
                     let pick = match pick {
                         kit::Pick::Row(to) => PickAct::Match(index.position(to)?),
@@ -209,7 +220,8 @@ pub(super) fn render(
             type_row = Some(kind.child(div().min_w_0().flex_1().child(value)));
             continue;
         }
-        let row_height = if change {
+        // Keep the prose in place when selection or targeting toggles the picker.
+        let row_height = if place {
             Density::Read.control()
         } else {
             Type::Small.line_px()

@@ -635,6 +635,7 @@ pub(super) struct Frame {
 /// and the state of the column around them.
 pub struct NoteState {
     note: Note,
+    passage: Option<(InputTarget, Range<usize>, std::time::Instant)>,
     pub(super) search: crate::gui::kit::FindHandle,
     input_hint: Option<Stamped<(Selection, &'static str)>>,
     /// The frame's own focus, so Tab reaches a note at rest.
@@ -795,6 +796,7 @@ impl NoteState {
             note: Note::new(input, placeholder, model),
             search: Default::default(),
             input_hint: None,
+            passage: None,
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
@@ -1195,6 +1197,44 @@ impl NoteState {
         }
     }
 
+    pub(super) fn paint_passage(&self, window: &mut Window, cx: &App) {
+        use super::super::markdown::found::{Match, Place};
+        let Some((target, bytes, until)) = &self.passage else {
+            return;
+        };
+        if std::time::Instant::now() >= *until || !target.current(self.note.read()) {
+            return;
+        }
+        let Some(mut input) = self
+            .find_input()
+            .filter(|input| input.range.start < bytes.end && bytes.start < input.range.end)
+        else {
+            for bounds in self
+                .probe
+                .tint(self.note.read().source(), bytes.clone(), window)
+            {
+                window.paint_quad(gpui::fill(bounds, colors().found_current));
+            }
+            return;
+        };
+        // Find paints cell matches on the table itself. A passage in the
+        // active cell marks the cell's own input.
+        input.cell = None;
+        let range = bytes.start.max(input.range.start)..bytes.end.min(input.range.end);
+        if range.is_empty() {
+            return;
+        }
+        let hit = Match {
+            block: 0,
+            anchor: range.start,
+            place: Place::Source(range),
+            source: None,
+        };
+        input.tint(&[hit], window.content_mask().bounds, cx, |_, bounds| {
+            window.paint_quad(gpui::fill(bounds, colors().found_current));
+        });
+    }
+
     pub(super) fn find_input(&self) -> Option<super::super::markdown::found::Input> {
         let model = self.note.read();
         Some(super::super::markdown::found::Input {
@@ -1330,7 +1370,7 @@ impl NoteState {
         self.press.update(cx, LinkPress::drop);
     }
 
-    fn source_byte(&self, byte: usize) -> Option<usize> {
+    pub(super) fn source_byte(&self, byte: usize) -> Option<usize> {
         let model = self.note.read();
         let local = model
             .projection()
@@ -2613,6 +2653,29 @@ impl NoteState {
         Some((label, origin))
     }
 
+    /// Edit match opens the matching paragraph or cell at its first character.
+    /// Leave the bar open if settling the input changed the words in the meantime.
+    pub(super) fn edit_match(
+        &mut self,
+        drawn: &Stamped<()>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let moved = self.dm(window, cx, |model, _, _| {
+            if model.read(drawn).is_none() || !model.window().holds(at) {
+                return false;
+            }
+            model.jump_to(at);
+            true
+        });
+        if moved {
+            self.keyboard_to_note(window, cx);
+            self.note.reveal_caret(cx);
+        }
+        moved
+    }
+
     /// The find's replace (Ctrl+H, `kit::find::Replacer`): `ranges`, drawn on the words
     /// `drawn` stamps, become `with`, as one edit of the DM's through the note's one edit path
     /// (one Undo step). Refused whole, before any edit, when the words changed since they were
@@ -2664,7 +2727,18 @@ impl NoteState {
         let at = self.dm(window, cx, |model, _, _| {
             model.selection().map(|s| s.head.get())
         });
-        if let Some(target) = at.and_then(|at| self.source_link(at, cx)) {
+        let at = self
+            .links_state
+            .just_written(self.note.read())
+            .and_then(|end| end.checked_sub(1))
+            .or(at);
+        if let Some(at) = at
+            && let Some(target) = self.source_link(at, cx)
+        {
+            if field::missing_link(&target, &self.links, cx) {
+                self.change_link(at, window, cx);
+                return;
+            }
             let links = self.links.clone();
             field::follow_link(target, &links, window, cx);
         }
@@ -3689,7 +3763,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         }
     });
     let frame = take::<library::Escape>(frame, state, Key::Native);
-    // Ctrl+K with words selected links them (`links`); else it opens Lookup. While an input
+    // Ctrl+K links selected words or changes the link under the caret. While an input
     // method composes, the key is the composition's: nothing ends it.
     let selects = state.clone();
     let frame = frame.capture_action(move |_: &crate::gui::ToggleLookup, window, cx| {
@@ -3827,6 +3901,12 @@ impl NoteHandle {
         })
     }
 
+    /// Change the link under a source byte supplied by the review list.
+    pub(crate) fn change_link(&self, at: usize, window: &mut Window, cx: &mut App) -> bool {
+        self.0
+            .update(cx, |state, cx| state.change_link(at, window, cx))
+    }
+
     /// Open the editor's link picker at the caret or over a one-line selection.
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus(window, cx);
@@ -3892,6 +3972,34 @@ impl NoteHandle {
             state.note.reveal_caret(cx);
             state.defer_flush(window, cx);
         });
+    }
+
+    /// Show a passage without selecting it. The highlight goes away as soon as
+    /// the caret or words change, or after a short interval.
+    pub(crate) fn show_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
+        self.jump_to(bytes.start, window, cx);
+        self.mark_passage(bytes, window, cx);
+        self.0.update(cx, |state, _| state.note.keep_at(px(0.)));
+    }
+
+    /// A heading link lets the Markdown reader place the heading. Its mark
+    /// follows that row even when the insertion point is in the body below.
+    pub(crate) fn mark_passage(&self, bytes: Range<usize>, window: &mut Window, cx: &mut App) {
+        const MARK: std::time::Duration = std::time::Duration::from_secs(2);
+        self.0.update(cx, |state, _| {
+            state.note.revealed();
+            state.passage = Some((
+                InputTarget::of(state.note.read()),
+                bytes,
+                std::time::Instant::now() + MARK,
+            ));
+        });
+        window
+            .spawn(cx, async move |cx| {
+                cx.background_executor().timer(MARK).await;
+                let _ = cx.update(|window, _| window.refresh());
+            })
+            .detach();
     }
 
     /// Like Ctrl+End, stop inside the last cell if the window ends in a table.
@@ -4016,6 +4124,16 @@ impl NoteHandle {
     /// Whether the note is at rest: no caret was placed in it yet.
     pub fn at_rest(&self, cx: &App) -> bool {
         self.0.read(cx).note.read().selection().is_none()
+    }
+
+    /// The note's first Escape collapses this selection before its host leaves the text.
+    pub(crate) fn has_selection(&self, cx: &App) -> bool {
+        self.0
+            .read(cx)
+            .note
+            .read()
+            .selection()
+            .is_some_and(|s| !s.range().is_empty())
     }
 
     /// Whether the note has the keyboard: its text area, or at rest its frame.

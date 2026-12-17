@@ -69,9 +69,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   or **Create by type** for a World entry. **Another type…** lets you find
   or enter a custom type. **Event** creates a World history
   note and leaves the play Timeline unchanged.
-  Select a card’s text to edit the note. Drag its title to move the card.
-  With the keyboard, focus the title. Use the arrow keys to move the card,
-  press Enter to edit it and press Escape to return to the title.
+  Click a word on a card to edit there. Drag its title or focus the title
+  and use the arrow keys to move the card. Press Enter on the title to
+  return to the last place you edited on that card, or to start at the top
+  on your first visit. Press Escape to return to the title.
   Drag empty space to pan. Use **Overview** to see the layout or **Cards**
   to find a card by name. You can open a card in World and press Alt+Left
   to return to your draft.
@@ -82,8 +83,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   character is, select the value beside **Place** and choose a location.
   An arrow alone leaves the character’s place unchanged.
 - Select words in the draft or place the cursor where a link belongs.
-  **Insert link** on a card links the draft to that note. **Remove from
-  canvas** leaves the note intact.
+  **Insert link** on a card links the draft to that note. After a word or
+  sentence, Splat adds the space before the link. Undo removes both.
+  **Remove from canvas** leaves the note intact.
 - Splat stores the layouts in `Canvases/` in the campaign folder. Each
   `.canvas` file uses [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/).
   Splat shows Markdown file cards and keeps unsupported items in the file.
@@ -193,12 +195,12 @@ Hidden comments stay in the note. To copy the Markdown as text, switch to
 Drag an image or a Library or Lookup entry into the note. The caret shows
 where to drop it. A drop keeps selected words. A paste replaces them.
 
-Use **Headings** to check the word count or jump to a section. Choosing an
-empty section from **Headings** or **Outline** puts the caret below
+Use **Sections** to check the word count or jump to a section. Choosing an
+empty section from **Sections** or **Outline** puts the caret below
 its heading. Splat adds any missing blank lines around your first words
 when you type. To rename a heading, click its words. Empty sections stay
 visible during prep. In play, Splat can hide unused sections. Choose one
-from **Headings** to write in it or use **Source** to see them all.
+from **Sections** to write in it or use **Source** to see them all.
 
 If **Plan** shows every line under **Plan for tonight**, the
 editor hides that section. When you close **Plan**, the note
@@ -219,8 +221,16 @@ The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
 it. A pause of 1.5 seconds starts a new Undo step. Splat also breaks long
 stretches of typing into smaller steps. Press **Ctrl+Shift+Z** to redo a step.
 
-Press **Ctrl+H** to find and replace text. Type what you want to find, press
-**Tab** and type the replacement. In **Replace with**, press **Enter** to
+Press **Ctrl+F** to find text or **Ctrl+H** to replace it. Select words on
+one line first to start with those words. Press **Enter** in **Find** to
+see the next match.
+Press **Ctrl+Enter** to start writing at the match or **Escape** to return
+to your earlier position. Under **Find options**, turn on **Whole word**
+and **Match case** to find `Ash` without matching `ash` or `Ashford`.
+These choices also apply to replacements until you close Find.
+
+Choose **Replace** if the replacement field is hidden. Type what you want
+to find, press **Tab** and type the replacement. In **Replace with**, press **Enter** to
 replace one match or **Ctrl+Alt+Enter** to replace all editable matches.
 Leave **Replace with** empty to delete the matched words. **Shift+Tab**
 takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
@@ -253,8 +263,14 @@ in formatted text, press the key and start typing. If you move the caret
 before you type, the file stays unchanged. In **Source**, the keys insert
 the Markdown marks immediately.
 
+Type `#` after a note name to complete a heading, or `#^` for a block.
+Leave out the note name to choose a place in this note. Type `|` and
+the words to show before accepting the suggestion.
+
 Right-click a link and choose **Edit label** to change its words and keep
-its destination. You can also use **Shift+F10** on the link. In the block
+its destination. **Change link** or **Ctrl+K** inside the link changes
+the destination. **Remove link** keeps the words. **Open beside** opens
+the linked note in Lookup. You can also use **Shift+F10** on the link. In the block
 you are editing, click to place the caret. To follow the link, use
 **Ctrl**+click or press **Ctrl+Enter** with the caret in the link. Elsewhere,
 click the link to follow it or click a bold name to open a matching entry
@@ -303,6 +319,20 @@ events, recordings and processing files. If a file already exists at the
 destination, Splat stops the move. **Save without moving** leaves the files
 in the old folder. They drop out of view when Splat opens the new folder.
 
+### Link a name as you write
+
+Type `[[` and a name, or select words and press Ctrl+K. Press Enter to accept
+the highlighted row. If names tie, use the arrow keys to choose a file.
+If a name you type matches only the text of other notes, Enter creates a
+plain note. You can still choose one of the other notes. If you started
+with selected words that match only text, choose a row or change the search.
+Press Ctrl+K at an unfinished `[[` link to resume it.
+
+Choose **Create by type…** to make an NPC, location or another type of note.
+Search the types without typing the name again. Set **Place** if needed. Check the destination
+and press Enter. Keep typing to finish the sentence, or press Ctrl+Enter
+before you move the caret to follow the new link.
+
 ### Insert a link with a slash command
 
 Type `/` at the start of a line or word. Choose **Link a note** to find an
@@ -310,7 +340,8 @@ entry, World note or heading. To create a World entry, type `/npc`, `/location`,
 `/organization`, `/event` or `/storyline`. Press Enter, type the name and press
 Enter again. The link replaces the command. **Undo add** removes the new
 note and restores the command if the file and link are unchanged.
-Escape closes the command without inserting a link.
+Escape closes the command without inserting a link. Press Ctrl+K at the
+command to resume a name you started.
 
 To roll a character, choose **Generate NPC** and then **Save NPC**.
 Type `/gen` and press Enter in the same note to resume the NPC draft.
@@ -383,28 +414,32 @@ in place too.
 
 ## Resolve a changed or missing file
 
-When a note or Timeline file changes on disk during an edit, Splat compares
-your draft with the disk version. Use **Next difference** to move between
-groups of changed lines.
+When a file changes on disk while you edit it, Splat keeps your draft.
+If several groups of lines changed, use **Previous difference** and
+**Next difference** to move between them. You can copy one change from
+either side of the comparison.
 
-- On **Session** and in the **Notes** panel, keep writing in **Local draft**
-  below the two versions. Splat keeps your edits there until you choose. You
-  can still record. Resolve the conflict before opening another session.
-  Typing closes the comparison to make room for your draft. Use **Compare changes**
-  to see the two versions again. If you close the panel, the warning stays at
-  the bottom of the window.
+- On **Session** and in the **Notes** panel, keep writing in **Local draft**.
+  Select **Compare changes** to see both versions. Typing marks the comparison
+  **Out of date**. Select **Refresh comparison** to see your latest words.
+  When the comparison is current, **Hide comparison** makes room for the
+  editor. You can still record.
+  The warning stays at the bottom of the window when you close the panel.
+  Resolve the conflict before opening another session.
   - **Copy my draft** copies the whole draft as Markdown to the clipboard.
     Both versions stay intact.
-  - **Overwrite with my draft** saves your edits. **Undo overwrite** restores
-    the previous file if it has not changed again and keeps your local draft.
-  - **Reload and lose my draft** opens the disk version. **Undo reload**
-    brings your draft back before you edit or switch notes. If the versions still conflict, Splat asks you
-    to choose again before it saves.
-- For Timeline, use **Overwrite with my timeline** or **Reload and lose my
-  timeline**. If the file changes before Overwrite, Splat shows the new
-  comparison. Review it and choose again. **Undo reload Timeline.md** brings back your draft and keeps
-  unrelated changes on disk. If the edits still conflict, choose which to keep
-  again. After a repair, Splat reads the file again and applies the open fight's
+  - **Use disk version** opens the file. **Undo reload** brings your draft
+    back. If the versions still conflict, Splat asks you to choose again
+    before it saves.
+  - **Overwrite with my draft** saves your latest edits. **Undo overwrite**
+    restores the previous file if it has not changed again and keeps your
+    local draft.
+- On Timeline, **Use disk version** reloads the file. **Undo reload Timeline.md**
+  restores your draft and keeps unrelated changes on disk. If the edits
+  still conflict, choose again. To replace the file, select **Overwrite with
+  my draft…** and confirm. You cannot undo this write. If either version
+  changes before you confirm, review the new comparison and choose again.
+  After a repair, Splat reads the file again and applies the open fight's
   latest result.
 
 Timeline saves preserve unknown properties and fields and comments outside the
@@ -412,7 +447,7 @@ event list. Saving may remove comments inside the rewritten list. See
 [Timeline's file format](obsidian-file-layouts.md#timeline).
 
 A moved draft can save at its new path. If you copy a session file, choose
-**Make `filename` a separate entry**. If a session or run folder is gone, choose its
+**Make `filename` a separate session**. If a session or run folder is gone, choose its
 folder before creating more files.
 
 ## Record and process a session

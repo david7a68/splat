@@ -6,7 +6,7 @@
 //! costs a frame no more than a short one.
 use super::WithTooltip as _;
 use super::text::{label, text};
-use super::{Copied, IconButton};
+use super::{Button, Copied, IconButton};
 use crate::design::{Aligned, aligned};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
@@ -18,7 +18,85 @@ use gpui::{
     App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
     PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
 };
+use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
+use std::sync::Arc;
+
+/// The snapshot requested in one editor. A new disk revision ends the comparison.
+/// Typing keeps the snapshot in view without realigning two documents on every key.
+#[derive(Default)]
+pub struct Review(Option<Compared>);
+
+pub struct Compared {
+    seen_at: u64,
+    shown_at: BodyRevision,
+    pub draft: Arc<str>,
+    pub max_height: Pixels,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Compare {
+    Show,
+    Refresh,
+    Hide,
+}
+
+impl Review {
+    pub fn shown(&self, seen_at: u64) -> Option<&Compared> {
+        self.0.as_ref().filter(|view| view.seen_at == seen_at)
+    }
+
+    pub fn action(&self, seen_at: u64, revision: BodyRevision) -> Compare {
+        match self.shown(seen_at) {
+            None => Compare::Show,
+            Some(view) if view.shown_at != revision => Compare::Refresh,
+            Some(_) => Compare::Hide,
+        }
+    }
+}
+
+impl Compare {
+    pub fn button(self, id: impl Into<ElementId>) -> Button {
+        let words = match self {
+            Self::Show => "Compare changes",
+            Self::Refresh => "Refresh comparison",
+            Self::Hide => "Hide comparison",
+        };
+        Button::quiet(id, words).density(Density::Read)
+    }
+
+    /// Leave enough context around a short change without taking half the screen.
+    pub fn apply(
+        self,
+        seen_at: u64,
+        shown_at: BodyRevision,
+        draft: Arc<str>,
+        disk: &str,
+    ) -> Review {
+        if self == Self::Hide {
+            return Review::default();
+        }
+        let lines = draft.lines().count().max(disk.lines().count());
+        let first = draft
+            .lines()
+            .zip(disk.lines())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let last = draft
+            .lines()
+            .rev()
+            .zip(disk.lines().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let changed = lines.saturating_sub(first + last);
+        Review(Some(Compared {
+            seen_at,
+            shown_at,
+            draft,
+            max_height: Type::Prose.line_px() * (changed + 8) as f32,
+        }))
+    }
+}
 
 /// The draft and the file now, side by side.
 ///

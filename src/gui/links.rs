@@ -1,5 +1,5 @@
 //! The campaign's notes and Timeline events as every note editor's link picker reads them
-//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx, host)`: one source,
+//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives the same campaign source,
 //! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
 //! the same way.
 //!
@@ -222,9 +222,21 @@ pub(crate) fn note_links(
     cx: &Context<SplatRoot>,
     host: Host,
 ) -> kit::NoteLinks {
+    links_in(root, cx, host, false)
+}
+
+/// Only World’s own reader can propose the open directory as a parent.
+/// Lookup uses the same host for drafts and links but has no directory.
+pub(crate) fn links_in(
+    root: &mut SplatRoot,
+    cx: &Context<SplatRoot>,
+    host: Host,
+    world_directory: bool,
+) -> kit::NoteLinks {
     #[cfg(test)]
     SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
     let mut links = campaign_links(root, cx);
+    links.world_directory = world_directory;
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         (
             host,
@@ -250,6 +262,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let events = root.app.timeline.event_names_made();
     CampaignLinks {
         owner: None,
+        world_directory: false,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
         serial: events.as_ref().map_or(0, |events| events.serial()),
@@ -260,6 +273,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 
 struct CampaignLinks {
     owner: Option<(Host, Drafts)>,
+    world_directory: bool,
     index: Weak<ContentIndex>,
     generation: u64,
     events: Weak<EventNames>,
@@ -291,12 +305,6 @@ impl Place {
             Self::Event(place / 2)
         }
     }
-}
-
-/// How many of `best` rows go to events when both kinds found more than fit: up to half, and
-/// every row the notes leave.
-fn event_rows(notes: usize, events: usize, best: usize) -> usize {
-    events.min(best.saturating_sub(notes).max(best / 2))
 }
 
 /// The event `id`'s row: its name, and that it is on the Timeline and on which day.
@@ -359,7 +367,7 @@ fn planned_link(index: Option<&ContentIndex>, relative: &str, name: &str) -> Str
         !index.has_file_named(stem)
             && matches!(index.note_link(name, None), Destination::Nothing { .. })
     });
-    if stem == name && free {
+    if (stem == name || target == name) && free {
         format!("[[{name}]]")
     } else {
         let shown: String = name
@@ -387,6 +395,9 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
     let mut link = planned_link(index.as_deref(), &relative, &name);
     if let Made::Note {
         shown: Some(label), ..
+    }
+    | Made::Entry {
+        shown: Some(label), ..
     } = &made
     {
         let unreadable = || "A link cannot show these words. Select plain text.".to_owned();
@@ -405,13 +416,37 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
 /// Make the planned note by the campaign's one create path (it never writes over a file); the
 /// index reads the files again. Its Undo removes that file of that campaign only while it holds
 /// the bytes made, and the index reads the files again.
-fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, String> {
+fn make(
+    root: &mut SplatRoot,
+    new: &NewNote,
+    source: Option<&Host>,
+) -> Result<crate::world::MadeNote, String> {
     let campaign = root
         .app
         .campaigns
         .active_campaign()
         .ok_or_else(|| "Open a campaign first.".to_owned())?;
     let index = root.app.lookup.index();
+    let place = match (&new.made, source) {
+        (
+            Made::Entry {
+                place: Some(id), ..
+            },
+            _,
+        ) => Some(
+            index
+                .as_deref()
+                .and_then(|index| {
+                    crate::world::SuggestedPlace::of(index, *id)
+                        .filter(|place| place.id(index) == Some(*id))
+                })
+                .ok_or("That place changed. Choose a location again.")?,
+        ),
+        (Made::Npc(_), Some(Host::World(id))) => index
+            .as_deref()
+            .and_then(|index| crate::world::SuggestedPlace::of(index, *id)),
+        _ => None,
+    };
     let made = match &new.made {
         Made::Note { name, .. } => crate::world::create_placed(
             &campaign,
@@ -425,17 +460,27 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
             kind,
             name,
             summary,
-        } => crate::world::create_placed(&campaign, index.as_deref(), None, name, kind, summary)?,
+            ..
+        } => crate::world::create_placed(
+            &campaign,
+            index.as_deref(),
+            place.as_ref(),
+            name,
+            kind,
+            summary,
+        )?,
         Made::Npc(npc) => crate::world::create_placed(
             &campaign,
             index.as_deref(),
-            None,
+            place.as_ref(),
             &npc.name,
             &WorldType::NPC,
             &npc.details(),
         )?,
     };
-    root.app.lookup.refresh();
+    root.app
+        .lookup
+        .files_written(crate::lookup::Changed::note(campaign.id, &made.relative));
     root.app.lookup.files_changed = true;
     Ok(made)
 }
@@ -586,6 +631,54 @@ fn for_context(link: &str, context: LinkContext) -> String {
     }
 }
 
+/// Offer the same heading words and block ids that the reader can jump to.
+pub(crate) fn anchors(body: &str) -> Vec<String> {
+    use splat_content_ui::note_draft::headings::{
+        Kind, block_id_start, headings, link_heading_words,
+    };
+    let outline = headings(body);
+    let titles = outline.iter().map(|item| link_heading_words(&item.words));
+    let blocks = outline.blocks(0..body.len()).filter_map(|block| {
+        let Kind::Words(line) = block.kind else {
+            return None;
+        };
+        Some(line[block_id_start(line)?..].trim_end().to_owned())
+    });
+    titles
+        .chain(blocks)
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Add a target to a planned link without mistaking a table bar for part of the path.
+pub(crate) fn with_section(
+    link: &str,
+    heading: &str,
+    context: LinkContext,
+) -> Result<String, String> {
+    use splat::content::links::{Inside, LinkText};
+    let invalid = || "Choose a heading or a block in this note.".to_owned();
+    let inside = Inside::of(
+        link.strip_prefix("[[")
+            .and_then(|s| s.strip_suffix("]]"))
+            .ok_or_else(invalid)?,
+    );
+    let name = LinkText::of(inside.target).name;
+    let heading = heading.trim();
+    if heading.is_empty() || heading.contains(['[', ']', '|', '\n', '\r']) {
+        return Err(invalid());
+    }
+    let target = format!("{name}#{heading}");
+    let prose = match inside.label {
+        Some(label) => format!("[[{target}|{label}]]"),
+        None => format!("[[{target}]]"),
+    };
+    parsed(&prose)
+        .filter(|(to, _)| to == &target)
+        .ok_or_else(invalid)?;
+    Ok(for_context(&prose, context))
+}
+
 /// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
 /// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
 fn leads_to(index: &ContentIndex, target: &str, at: usize, section: Option<&str>) -> bool {
@@ -711,6 +804,54 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
+    fn link_text<'a>(&self, target: &'a str) -> splat::content::links::LinkText<'a> {
+        use splat::content::links::{LinkText, leads_to};
+        let parsed = LinkText::of(target);
+        if parsed.heading.is_some()
+            && let Some(index) = self.index()
+        {
+            return leads_to(&*index, target).1;
+        }
+        parsed
+    }
+
+    fn sections(&self, name: &str) -> Option<(NoteKey, Vec<String>)> {
+        let index = self.index()?;
+        let Destination::Object { id, path, .. } = index.note_link(name, None) else {
+            return None;
+        };
+        let item = &index.items[index.at_file(id, &path)?];
+        Some((
+            NoteKey::File {
+                id,
+                path: path.into(),
+            },
+            anchors(&item.entry.body),
+        ))
+    }
+
+    fn section_link(
+        &self,
+        key: &NoteKey,
+        heading: &str,
+        shown: Option<&str>,
+        context: LinkContext,
+    ) -> Result<String, String> {
+        let invalid = || "Choose a note with that heading or block.".to_owned();
+        let NoteKey::File { id, path } = key else {
+            return Err(invalid());
+        };
+        let index = self.index().ok_or_else(invalid)?;
+        let at = index.entry_of(index.at_file(*id, path).ok_or_else(invalid)?);
+        let base = written_link(&index, at, shown, LinkContext::Prose)?;
+        let prose = with_section(base.text(), heading, LinkContext::Prose)?;
+        let (to, _) = parsed(&prose).ok_or_else(invalid)?;
+        if !leads_to(&index, &to, at, Some(heading)) {
+            return Err(invalid());
+        }
+        Ok(for_context(&prose, context))
+    }
+
     fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), UnmakeError> {
         let entity = self
             .root
@@ -766,13 +907,27 @@ impl kit::LinkSource for CampaignLinks {
         let (events, all_events) = self
             .events()
             .map_or_else(Default::default, |events| events.find(words, best));
-        let shown_events = event_rows(notes.len(), events.len(), best);
-        let shown_notes = notes.len().min(best - shown_events);
-        let found = (notes.into_iter().take(shown_notes).map(Place::Note))
-            .chain(events.into_iter().take(shown_events).map(Place::Event))
-            .map(Place::encode)
+        // Compare the two indexes before limiting the visible rows. On ties,
+        // share space between notes and events in their own orders.
+        let mut found: Vec<_> = notes
+            .into_iter()
+            .map(Place::Note)
+            .enumerate()
+            .chain(events.into_iter().map(Place::Event).enumerate())
+            .map(|(row, place)| {
+                let at = place.encode();
+                (
+                    self.completion_rank(at, words).unwrap_or((u8::MAX, false)),
+                    row,
+                    at,
+                )
+            })
             .collect();
-        (found, all_notes + all_events)
+        found.sort_by_key(|&(tier, row, _)| (tier, row));
+        (
+            found.into_iter().take(best).map(|(_, _, at)| at).collect(),
+            all_notes + all_events,
+        )
     }
 
     fn lower_name(&self, at: usize) -> Option<String> {
@@ -780,6 +935,49 @@ impl kit::LinkSource for CampaignLinks {
             Place::Note(at) => Some(self.index()?.items.get(at)?.entry.name.to_lowercase()),
             Place::Event(at) => Some(self.events()?.event(at)?.name.to_lowercase()),
         }
+    }
+
+    fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+        match Place::decode(at) {
+            Place::Note(at) => self.index()?.items.get(at)?.name_match(words),
+            Place::Event(_) => splat_content::matching::name_rank(&self.lower_name(at)?, words)
+                .map(|tier| (tier, false)),
+        }
+    }
+
+    fn matched_alias(&self, at: usize, words: &str) -> Option<String> {
+        let Place::Note(at) = Place::decode(at) else {
+            return None;
+        };
+        self.index()?
+            .items
+            .get(at)?
+            .matched_alias(words)
+            .map(str::to_owned)
+    }
+
+    fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
+        let (tier, _) = self.name_match(at, words)?;
+        let library = match Place::decode(at) {
+            Place::Note(at) => !self.index()?.items.get(at)?.is_campaign_note(),
+            Place::Event(_) => false,
+        };
+        Some((tier, tier != 0 && library))
+    }
+
+    fn note_type(&self, at: usize) -> Option<String> {
+        let Place::Note(at) = Place::decode(at) else {
+            return None;
+        };
+        let index = self.index()?;
+        let item = index.items.get(at)?;
+        item.is_campaign_note().then(|| {
+            if item.entry.kind == "world" {
+                crate::world::type_label(&crate::world::world_type(&item.entry))
+            } else {
+                item.subtitle.clone()
+            }
+        })
     }
 
     fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
@@ -835,7 +1033,7 @@ impl kit::LinkSource for CampaignLinks {
 
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<kit::MadeFile, String> {
         let (made, campaign) = self.in_root(cx, |root| {
-            let made = make(root, new)?;
+            let made = make(root, new, self.owner.as_ref().map(|(host, _)| host))?;
             let campaign = root.app.campaigns.active_campaign();
             Ok((made, campaign))
         })?;
@@ -870,7 +1068,9 @@ impl kit::LinkSource for CampaignLinks {
                 }
                 let warning = crate::world::unmake(&campaign, &made, app.world_notes.texts())?;
                 entity.update(cx, |root, cx| {
-                    root.app.lookup.refresh();
+                    root.app
+                        .lookup
+                        .files_written(crate::lookup::Changed::note(campaign.id, &made.relative));
                     root.app.lookup.files_changed = true;
                     cx.notify();
                 });
@@ -1020,6 +1220,65 @@ impl kit::LinkSource for CampaignLinks {
         None
     }
 
+    fn custom_types(&self) -> crate::matching::choices::ChoiceList<WorldType> {
+        self.index()
+            .map(|index| index.world_lists().custom_types.clone())
+            .unwrap_or_default()
+    }
+
+    fn proposed_place(&self, repair: bool, cx: &App) -> Option<Uuid> {
+        let (Host::World(id), _) = self.owner.as_ref()? else {
+            return None;
+        };
+        let index = self.index()?;
+        let place = if self.world_directory && !repair {
+            self.root
+                .upgrade()?
+                .read(cx)
+                .app
+                .world_page
+                .place_for_new(&index, Some(*id))
+        } else {
+            crate::world::SuggestedPlace::of(&index, *id)
+        };
+        place?.id(&index)
+    }
+
+    fn place_picker(
+        &self,
+        id: gpui::ElementId,
+        place: Rc<std::cell::Cell<Option<Uuid>>>,
+        cx: &mut App,
+    ) -> Option<gpui::AnyElement> {
+        let index = self.index()?;
+        self.root
+            .update(cx, |_, cx| {
+                kit::world_type::place(
+                    id,
+                    place.get(),
+                    &index,
+                    super::pages::world::reader::place_choices(Uuid::nil()),
+                    cx,
+                    move |_, picked| place.set(picked),
+                )
+            })
+            .ok()
+    }
+
+    fn destination(&self, name: &str, kind: &WorldType) -> Result<String, String> {
+        let index = self
+            .index()
+            .ok_or("The campaign’s notes are still loading.")?;
+        let mut path = crate::world::new_entry_path(Some(&index), name, kind);
+        if let Some(problem) = crate::world::entry_path_problem(&index, &path) {
+            return Err(problem);
+        }
+        if let Some(template) = crate::world::template_hint(&index, kind) {
+            path.push_str(&format!(" · {template}"));
+        }
+        Ok(path)
+    }
+
     fn npc_destination(&self, name: &str) -> Result<String, String> {
         crate::world::npc_destination(self.index().as_deref(), name)
     }
@@ -1056,6 +1315,27 @@ impl kit::PickerSource<SplatRoot> for Notes {
 
     fn count(&self, found: &Vec<usize>) -> usize {
         found.len()
+    }
+
+    fn ranked(&self, _: &Self::Matches) -> bool {
+        true
+    }
+
+    fn preselect(
+        &self,
+        root: &SplatRoot,
+        found: &Vec<usize>,
+        words: &str,
+        _: bool,
+    ) -> Option<usize> {
+        let index = root.app.lookup.index()?;
+        if found
+            .first()
+            .is_none_or(|&at| index.items[at].name_match(words).is_none())
+        {
+            return Some(found.len());
+        }
+        index.unique_first(found, words).then_some(0)
     }
 
     fn rows(
@@ -1102,7 +1382,7 @@ pub(crate) fn picked(root: &mut SplatRoot, pick: kit::Pick<NoteKey>) -> Result<S
         kit::Pick::Create(name) => {
             let new = plan(root, Made::Note { name, shown: None }, LinkContext::Prose)?;
             // The Scene field's Create has no Undo of its own yet.
-            make(root, &new)?;
+            make(root, &new, None)?;
             Ok(new.link)
         }
         kit::Pick::Clear => Err(String::new()),
@@ -1135,6 +1415,7 @@ mod tests {
             "Folk/rook.md",
             "Folk/Rook.md",
             "Gate.md.md",
+            "Room #3.md",
             "Odd]]Name.md",
             "Pipe|Name.md",
         ];
@@ -1211,6 +1492,20 @@ mod tests {
         // A source an editor keeps holds the index weakly: a new read frees the old one.
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         assert!(!links.loading(), "the source reads the index");
+        let (key, _) = links.sections("Places/Bran").expect("a unique file");
+        assert_eq!(links.link_text("Room #3|there").name, "Room #3");
+        assert!(
+            links.sections("Bran").is_none(),
+            "a shared name needs a choice"
+        );
+        assert_eq!(
+            links.section_link(&key, "^my-Block", Some("there"), LinkContext::Table),
+            Ok("[[Places/Bran#^my-Block\\|there]]".to_owned()),
+        );
+        assert_eq!(
+            anchors("## Lantern **ford**\n\nThis light. ^lamp\n\n```\n## Code\nHidden ^id\n```"),
+            ["Lantern ford", "^lamp"],
+        );
         shell.reload_index(None);
         assert!(
             links.loading() && links.index().is_none(),

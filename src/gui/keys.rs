@@ -51,7 +51,7 @@ kit::key_table::actions! {
         Keys [Chord::Plain("f1")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
             "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
-             In a note, link the selected words",
+             In a note, link selected words or change a link",
         Notes [Chord::Ctrl("j")] =>
             "Open or close Notes. On Session, go to What happened in the current session. Alt+Left goes back",
         StopRecording [Chord::CtrlShift("r")] => "Stop recording without leaving this page",
@@ -314,7 +314,7 @@ pub(crate) fn sections(page: impl Into<Option<Page>>) -> Vec<Section> {
             "a note’s words have the keyboard",
             kit::note_editor::KEYS,
         )
-        .note("In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
+        .note("With no selection, Escape leaves the text in World or Lookup. In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down. Ctrl+Alt+Down adds a row below."),
     );
     all
 }
@@ -677,7 +677,11 @@ mod tests {
             ),
             (Page::Encounters, "On Encounters", "New encounter or group"),
             (Page::Encounters, "In a roster or group", "Move down"),
-            (Page::World, "On World", "New note"),
+            (
+                Page::World,
+                "On World",
+                "New note or add a note to the canvas",
+            ),
             (Page::Party, "On Party", "New character"),
             (
                 Page::Sessions,

@@ -6,7 +6,7 @@ use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, filters::Query};
 use crate::world::{self, FooterAct, WorldType};
 use gpui::{
@@ -18,41 +18,66 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(super) struct State {
     query: Revised<String>,
+    place: Option<world::SuggestedPlace>,
     keys: kit::KeyList,
     paths: kit::KeptIndex,
     matches: Rc<Vec<usize>>,
     shown: bool,
 }
 
-/// World searches both names and prose. Put an exact title before a mention
-/// of it, so Enter adds the named note even when many other notes refer to it.
-fn find(index: &ContentIndex, query: &str) -> Vec<usize> {
+impl State {
+    pub(super) fn words(&self) -> &str {
+        &self.query
+    }
+
+    pub(super) fn resume(&mut self, words: String) {
+        self.query.set(words);
+        self.keys.reset();
+        self.place = None;
+        self.refocus();
+    }
+
+    pub(super) fn refocus(&mut self) {
+        self.shown = false;
+    }
+
+    /// A name has done its job once the card is placed. A filter may
+    /// still be useful for the next card on the same board.
+    pub(super) fn placed(&mut self) {
+        if !Query::parse(self.words()).filtered() {
+            *self = Self::default();
+        }
+    }
+}
+
+/// Rank all eligible files before showing any rows. A match in prose is
+/// useful for reading but cannot select a card on the DM's behalf.
+fn find(index: &ContentIndex, query: &str, name: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return index
+    let mut rows = if query.is_empty() {
+        index
             .world_pages()
             .iter()
             .copied()
             .filter(|&at| index.items[at].is_campaign_file())
-            .collect();
+            .collect::<Vec<_>>()
+    } else {
+        index
+            .world_groups(&query)
+            .into_values()
+            .flatten()
+            .map(|(at, _)| at)
+            .filter(|&at| index.items[at].is_campaign_file())
+            .collect::<Vec<_>>()
+    };
+    index.sort_positions(&mut rows);
+    if !name.is_empty() {
+        rows.sort_by_cached_key(|&at| {
+            index.items[at]
+                .name_match(name)
+                .map_or(u8::MAX, |(tier, _)| tier)
+        });
     }
-    let mut rows = index
-        .world_groups(&query)
-        .into_values()
-        .flatten()
-        .map(|(at, _)| at)
-        .filter(|&at| index.items[at].is_campaign_file())
-        .collect::<Vec<_>>();
-    let query = Query::parse(&query).text;
-    rows.sort_by_cached_key(|&at| {
-        let title = index.items[at].entry.name.to_lowercase();
-        (
-            title != query,
-            !title.starts_with(&query),
-            !title.contains(&query),
-            at,
-        )
-    });
     rows
 }
 
@@ -71,8 +96,9 @@ pub(super) fn render(
     let query = state.query.revision();
     let focus = !state.shown;
     state.shown = true;
-    let (paths, _) = state.paths.made((index.generation(), query), || {
-        let rows = find(&index, &state.query);
+    let name = Query::parse(&state.query).text.to_lowercase();
+    let (paths, changed) = state.paths.made((index.generation(), query), || {
+        let rows = find(&index, &state.query, &name);
         let paths = rows
             .iter()
             .map(|&at| Some(index.items[at].entry.path.clone().into()))
@@ -95,6 +121,7 @@ pub(super) fn render(
             let entry = &source.items[pick[row]].entry;
             if let Some((campaign, now)) = super::super::world::world(root)
                 && now.campaign == source.campaign
+                && now.generation() == source.generation()
                 && let Some(at) = now.campaign_file(campaign.id, &entry.path)
                 && now.items[at].entry.id == entry.id
                 && world::is_world(&now.items[at])
@@ -119,8 +146,11 @@ pub(super) fn render(
         },
     )
     .indexed(move |_| paths.clone());
-    if !matches.is_empty() && keys.active(root).is_none() {
-        keys.set_active(root, 0);
+    let clear = !name.is_empty() && index.unique_first(&matches, &name);
+    if changed {
+        // An arriving duplicate invalidates a default, but never overrides
+        // a row the DM explicitly chose with the arrows.
+        keys.suggest(root, clear.then_some(0), true);
     }
     let close = cx.weak_entity();
     let adding = matches!(
@@ -144,6 +174,7 @@ pub(super) fn render(
         |root: &mut SplatRoot, words| {
             let search = &mut root.pages.canvas.actions;
             search.query.set(words.to_owned());
+            search.place = None;
             search.keys.reset();
         },
     )
@@ -191,6 +222,11 @@ pub(super) fn render(
             )))
             .into_any_element();
     }
+    let content = if !name.is_empty() && !clear {
+        content.child(kit::secondary_text("Press Down to choose, then Enter."))
+    } else {
+        content
+    };
     let rows = keys.clone();
     let list = keys.fill(
         "canvas-find-results",
@@ -211,7 +247,11 @@ pub(super) fn render(
                     ) && super::board(root)
                         .is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
                     let kind = super::note::type_name(item);
-                    let mut name = entry.name.clone();
+                    let label = item.matched_alias(&name).map_or_else(
+                        || entry.name.clone(),
+                        |alias| format!("{} · {alias}", entry.name),
+                    );
+                    let mut name = label.clone();
                     let mut detail = kit::h_flex().gap(XS).min_w_0();
                     if let Some(kind) = kind {
                         name.push_str(&format!(" · {kind}"));
@@ -235,11 +275,7 @@ pub(super) fn render(
                     let title = kit::h_flex()
                         .min_w_0()
                         .gap(XS)
-                        .child(
-                            kit::list::title(entry.name.clone(), selected, &[])
-                                .flex_1()
-                                .min_w_0(),
-                        )
+                        .child(kit::list::title(label, selected, &[]).flex_1().min_w_0())
                         .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
                     kit::Row::new(("canvas-found", row), name)
                         .height(Density::Glance.row() + S)
@@ -258,79 +294,66 @@ pub(super) fn render(
 
 fn creation_actions(
     root: &SplatRoot,
-    index: &ContentIndex,
+    index: &std::sync::Arc<ContentIndex>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let title = creation_title(root)?;
     let query = root.pages.canvas.actions.query.revision();
-    let conflict = |kind: &WorldType| {
-        let path = world::new_entry_path(Some(index), title, kind);
-        world::entry_path_problem(index, &path)
-    };
-    let make = |kind| {
-        cx.listener(move |root, _, window, cx| {
-            if let Err(reason) = create(root, query, &kind, window, cx) {
-                super::error(root, reason);
-            }
-            cx.notify();
-        })
+    let path = world::new_entry_path(Some(index), title, &WorldType::NONE);
+    let make = move |root: &mut SplatRoot,
+                     kind: WorldType,
+                     window: &mut Window,
+                     cx: &mut Context<SplatRoot>| {
+        if let Err(reason) = create(root, query, &kind, window, cx) {
+            super::error(root, reason.clone());
+            return kit::Answer::Refused(reason.into());
+        }
+        kit::Answer::Took
     };
     let plain = kit::Button::quiet("canvas-create-note", "Create note")
         .density(Density::Read)
-        .blocked(conflict(&WorldType::NONE))
-        .on_click(make(WorldType::NONE));
-    const OTHER: &str = "canvas-custom-type";
-    let types = if kit::menu::is_open(&OTHER.into(), window, cx) {
-        let source = kit::picker::Indexed::new(|root: &SplatRoot| root.app.lookup.custom_types());
-        kit::Picker::new(OTHER, "Create by type", source, cx)
-            .chosen("Another type", None)
-            .search_name("Find or enter a type")
-            .width(gpui::px(136.))
-            .create("Use")
-            .on_pick(move |root, pick, window, cx| {
-                let kind = match pick {
-                    kit::Pick::Row(kind) => kind,
-                    kit::Pick::Create(words) => WorldType::from_words(&words),
-                    kit::Pick::Clear => return kit::Answer::Took,
-                };
-                match create(root, query, &kind, window, cx) {
-                    Ok(()) => kit::Answer::Took,
-                    Err(reason) => kit::Answer::Refused(reason.into()),
-                }
-            })
-            .into_any_element()
-    } else {
-        let mut types = kit::MenuButton::new(
-            "canvas-types",
-            kit::Button::quiet("canvas-create-type", "Create by type")
-                .density(Density::Read)
-                .icon_after(icons::DOWN),
-        );
-        for entry in world::BUILTINS {
-            types = types.item(
-                kit::MenuItem::new(world::type_label(&entry.kind()))
-                    .accessible_name(entry.command)
-                    .detail(entry.description)
-                    .blocked(conflict(&entry.kind()))
-                    .on_click(make(entry.kind())),
-            );
-        }
-        types
-            .item(
-                kit::MenuItem::new("Another type…")
-                    .rule_before()
-                    .detail("Find or enter a type")
-                    .on_click(|_, window, cx| kit::picker::open(OTHER, window, cx)),
-            )
-            .into_any_element()
-    };
+        .blocked(world::entry_path_problem(index, &path))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            make(root, WorldType::NONE, window, cx);
+            cx.notify();
+        }));
+    let types = kit::world_type::menu_for(
+        "canvas-types",
+        kit::world_type::Action::Create {
+            index,
+            name: title,
+            plain: false,
+        },
+        window,
+        cx,
+        make,
+    );
+    let place = super::super::world::reader::creation_place(
+        "canvas-new-place",
+        root.pages.canvas.actions.place.as_ref(),
+        index,
+        cx,
+        move |root, place| {
+            let state = &mut root.pages.canvas.actions;
+            if state.query.revision() == query {
+                state.place = place;
+            }
+        },
+    );
+    // Keep the type menu next to the search field. In a short Session
+    // panel it needs the space below the button for all its choices.
     Some(
-        kit::wrapping_row()
-            .gap_x(S)
-            .gap_y(XS)
-            .child(kit::button::flush_line([plain]))
-            .child(types)
+        kit::v_flex()
+            .gap(XS)
+            .child(
+                kit::wrapping_row()
+                    .gap_x(S)
+                    .gap_y(XS)
+                    .child(kit::button::flush_line([plain]))
+                    .child(types),
+            )
+            .children(place)
             .into_any_element(),
     )
 }
@@ -368,8 +391,17 @@ fn create(
     {
         return Ok(());
     }
-    let made = world::create_placed(&campaign, Some(&index), None, name, kind, "")?;
-    root.app.lookup.refresh();
+    let made = world::create_placed(
+        &campaign,
+        Some(&index),
+        root.pages.canvas.actions.place.as_ref(),
+        name,
+        kind,
+        "",
+    )?;
+    root.app
+        .lookup
+        .files_written(crate::lookup::Changed::note(campaign.id, &made.relative));
     root.app.lookup.files_changed = true;
     window.focus(&root.focus, cx);
     let placement = super::place(

@@ -11,7 +11,8 @@ use uuid::Uuid;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderDraft<Form = EditDraft> {
     forms: BTreeMap<Uuid, Form>,
-    statuses: BTreeMap<Uuid, InlineDraft>,
+    #[serde(alias = "statuses", deserialize_with = "read_fields")]
+    fields: Vec<(Uuid, InlineDraft)>,
     logs: BTreeMap<Uuid, SavedLog>,
     gone: Vec<(super::GoneField, String, String)>,
     types: BTreeMap<Uuid, String>,
@@ -53,51 +54,49 @@ impl LogCheck {
     }
 }
 
+// Convert the one-field checkpoint on its first read. Every subsequent
+// checkpoint stores all the drafts, with each field's original value.
+fn read_fields<'de, D: serde::Deserializer<'de>>(
+    data: D,
+) -> Result<Vec<(Uuid, InlineDraft)>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Fields(Vec<(Uuid, InlineDraft)>),
+        ByNote(BTreeMap<Uuid, InlineDraft>),
+    }
+    match serde::Deserialize::deserialize(data)? {
+        Saved::Fields(fields) => Ok(fields),
+        Saved::ByNote(fields) => Ok(fields.into_iter().collect()),
+    }
+}
+
 impl Reader {
-    fn current_inline(&self) -> Option<(Uuid, InlineDraft)> {
-        self.inline_unsaved().then_some(())?;
-        Some((self.showing?, self.inline.clone()?))
-    }
-
-    pub(super) fn keep_inline(&mut self) {
-        if let Some((id, draft)) = self.current_inline() {
-            self.inline_drafts.insert(id, draft);
-        }
-    }
-
-    pub(super) fn resume_inline(&mut self, id: Uuid, entry: Option<&splat::content::Entry>) {
-        self.inline = self.inline_drafts.remove(&id).filter(|draft| {
-            entry.is_none_or(|entry| draft.words.trim() != draft.field.read(entry).trim())
-        });
-    }
-
     /// An inline draft whose field vanished must not keep the campaign locked.
     fn missing_statuses(&mut self, campaign: Uuid, index: &ContentIndex) {
-        if let Some(id) = self.showing
-            && self.inline_unsaved()
-            && index.position(id).is_none()
-        {
-            self.keep_inline();
-            self.inline = None;
-        }
-        self.inline_drafts.retain(|id, status| {
-            if index.position(*id).is_some() {
-                return true;
+        let gone: Vec<_> = self
+            .inline
+            .drafts
+            .keys()
+            .copied()
+            .filter(|id| index.position(*id).is_none())
+            .collect();
+        for id in gone {
+            for status in self.inline.gone(id).into_iter().filter(InlineDraft::dirty) {
+                self.held.gone_log_lines.push(super::GoneLog {
+                    field: match status.field {
+                        super::InlineField::Status => super::GoneField::Status,
+                        super::InlineField::When => super::GoneField::When,
+                        super::InlineField::Until => super::GoneField::Until,
+                        field => super::GoneField::Detail(field),
+                    },
+                    id: super::next_order(),
+                    campaign,
+                    name: status.name,
+                    words: status.words,
+                });
             }
-            self.held.gone_log_lines.push(super::GoneLog {
-                field: match status.field {
-                    super::InlineField::Status => super::GoneField::Status,
-                    super::InlineField::When => super::GoneField::When,
-                    super::InlineField::Until => super::GoneField::Until,
-                    field => super::GoneField::Detail(field),
-                },
-                id: super::next_order(),
-                campaign,
-                name: std::mem::take(&mut status.name),
-                words: std::mem::take(&mut status.words),
-            });
-            false
-        });
+        }
     }
 
     /// Only open drafts, by stable note id. No walk of the campaign or its index.
@@ -121,12 +120,13 @@ impl Reader {
                     self.edits.insert(id, edit);
                 }
             }
-            self.inline_drafts.extend(saved.statuses);
-            if let Some(id) = self.showing
-                && !self.inline_unsaved()
+            for (id, field) in saved.fields {
+                self.inline.insert(id, field);
+            }
+            if let Some(position) = self.showing.and_then(|id| index?.position(id))
+                && let Some(index) = index
             {
-                let entry = index.and_then(|index| Some(&index.items[index.position(id)?].entry));
-                self.resume_inline(id, entry);
+                self.resume_inline(&index.items[position].entry);
             }
             for (
                 id,
@@ -223,11 +223,10 @@ impl Reader {
                 .filter(|(_, form)| form.campaign == campaign && form.dirty())
                 .map(|(&id, form)| (id, form))
                 .collect(),
-            statuses: self
-                .inline_drafts
-                .iter()
-                .map(|(&id, draft)| (id, draft.clone()))
-                .chain(self.current_inline())
+            fields: self
+                .inline
+                .unsaved()
+                .map(|(id, draft)| (id, draft.clone()))
                 .collect(),
             logs,
             gone: self
@@ -246,7 +245,7 @@ impl Reader {
                 .collect(),
         };
         let any = !work.forms.is_empty()
-            || !work.statuses.is_empty()
+            || !work.fields.is_empty()
             || !work.logs.is_empty()
             || !work.gone.is_empty()
             || !work.types.is_empty()

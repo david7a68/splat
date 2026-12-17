@@ -10942,8 +10942,8 @@ fn the_link_picker() {
     shell.type_text("[[bra");
     assert_eq!(
         rows(&mut shell, &pair),
-        Some(3),
-        "two notes of one name are two rows, then Create"
+        Some(4),
+        "two notes of one name are two rows, then both Create actions"
     );
     let names = crate::gui::kit::probe::names();
     let bran = |folder: &str| {
@@ -10956,8 +10956,11 @@ fn the_link_picker() {
         "each row says its folder: {names:?}"
     );
     shell.capture("note-editor-link-picker__01-two-of-one-name__1200x800");
-    // Down to the second Bran, Enter: its link, in place of the marks and the words.
-    shell.press("down enter");
+    // Typing does not choose between equally good names, even for a partial name.
+    shell.press("enter");
+    assert_eq!(words(&pair), "Met [[bra");
+    shell.expect_unclipped("Create by type…");
+    shell.press("down down enter");
     assert_eq!(words(&pair), "Met [[Places/Bran|Bran]]");
     assert_eq!(rows(&mut shell, &pair), None, "the pick closed the picker");
     shell.type_text(" today");
@@ -10975,7 +10978,7 @@ fn the_link_picker() {
     // Escape leaves the words as typed; so does a new line.
     pair.reset(&mut shell, Which::Note, "Met ", 4..4, false);
     shell.type_text("[[ci");
-    assert_eq!(rows(&mut shell, &pair), Some(2));
+    assert_eq!(rows(&mut shell, &pair), Some(3));
     shell.press("escape");
     assert_eq!(rows(&mut shell, &pair), None, "Escape closed it");
     assert_eq!(words(&pair), "Met [[ci", "Escape left the words");
@@ -11019,6 +11022,30 @@ fn the_link_picker() {
         "| A | B |\n|---|---|\n| x | [[Creatures/Cinder Wolf\\|Cinder Wolf]] |",
         "a table's link writes its bar as \\|"
     );
+    // A heading and label belong to the link, never to its filename.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Dust#Road|the trail");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Places/Dust#Road|the trail]]");
+    shell.press("left left ctrl-k");
+    shell.expect_unclipped("Choose existing");
+    shell.press("ctrl-a");
+    shell.type_text("Cinder Wolf");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Creatures/Cinder Wolf#Road|the trail]]");
+    shell.press("ctrl-z");
+    assert_eq!(words(&pair), "[[Places/Dust#Road|the trail]]");
+    // Complete a heading or block from this draft even if it has never been saved.
+    for (query, link) in [
+        ("[[#lan|there", "[[#Lantern ford|there]]"),
+        ("[[#^mar", "[[#^mark-1]]"),
+    ] {
+        let body = "## Lantern ford\n\nBring a lamp. ^mark-1\n\nSee ";
+        pair.reset(&mut shell, Which::Note, body, body.len()..body.len(), false);
+        shell.type_text(query);
+        shell.press("enter");
+        assert_eq!(words(&pair), format!("{body}{link}"));
+    }
     // Tab under `[[` is the note's own: the picker does not take it, and the words stay as typed.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Ash");
@@ -11027,7 +11054,7 @@ fn the_link_picker() {
     // Create: no note has the words; Enter makes one and links it.
     pair.reset(&mut shell, Which::Note, "", 0..0, false);
     shell.type_text("[[Ash Tower");
-    assert_eq!(rows(&mut shell, &pair), Some(1), "only Create");
+    assert_eq!(rows(&mut shell, &pair), Some(2), "both Create actions");
     shell.press("enter");
     assert_eq!(words(&pair), "[[Ash Tower]]");
     assert_eq!(links.created.borrow().as_slice(), ["Ash Tower"]);
@@ -11101,13 +11128,13 @@ fn the_link_picker() {
     // Ctrl+K over selected words, then Create: Undo gives the selected words back whole.
     pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);
     shell.press("ctrl-k");
-    assert_eq!(rows(&mut shell, &pair), Some(1), "only Create");
+    assert_eq!(rows(&mut shell, &pair), Some(2), "both Create actions");
     // Tab and Shift+Tab stay inside the picker (its focus trap): it stays open, and as many of
     // each give the search field the keyboard back, so Enter still chooses.
     shell.press("tab tab tab");
-    assert_eq!(rows(&mut shell, &pair), Some(1), "Tab keeps the picker");
+    assert_eq!(rows(&mut shell, &pair), Some(2), "Tab keeps the picker");
     shell.press("shift-tab shift-tab shift-tab");
-    assert_eq!(rows(&mut shell, &pair), Some(1), "Shift+Tab keeps it");
+    assert_eq!(rows(&mut shell, &pair), Some(2), "Shift+Tab keeps it");
     shell.press("enter");
     assert_eq!(words(&pair), "Met [[Ash Tower]] today");
     shell.click("Undo add “Ash Tower”");
@@ -11447,7 +11474,11 @@ fn the_link_picker() {
         !shell.read(|root| root.app.lookup.open),
         "Ctrl+K on a selection is the note's"
     );
-    assert_eq!(rows(&mut shell, &pair), Some(2), "Cinder Wolf and Create");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(3),
+        "Cinder Wolf and both Create actions"
+    );
     // The first pick is queued until the end of the event. A replacement
     // picker can hold the very same selection, revision and search words.
     shell.update(|_, window, cx| {
@@ -11462,7 +11493,7 @@ fn the_link_picker() {
     );
     assert_eq!(
         rows(&mut shell, &pair),
-        Some(2),
+        Some(3),
         "the new picker stays open"
     );
     shell.press("enter");
@@ -11477,10 +11508,10 @@ fn the_link_picker() {
     assert_eq!(words(&pair), "At dusk", "a loose suggestion needs a choice");
     assert_eq!(
         rows(&mut shell, &pair),
-        Some(3),
-        "Create and both suggestions"
+        Some(4),
+        "two Create actions and both suggestions"
     );
-    // With no row selected, Down reaches the first suggestion. Create is last.
+    // With no row selected, Down reaches the first suggestion.
     shell.press("down enter");
     assert_eq!(words(&pair), "At [[Creatures/Dust Mephit|dusk]]");
     // The search words and the shown words are two values: the DM searches `bran` for `the
@@ -11490,8 +11521,18 @@ fn the_link_picker() {
     shell.expect_bounds("Find a note", "the picker's own search field");
     shell.press("ctrl-a");
     shell.type_text("bran");
-    assert_eq!(rows(&mut shell, &pair), Some(3), "two Brans and Create");
-    shell.press("down enter");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(4),
+        "two Brans and both Create actions"
+    );
+    shell.press("enter");
+    assert_eq!(
+        words(&pair),
+        "Paid a [b]|c today.",
+        "a duplicate name needs a choice"
+    );
+    shell.press("down down enter");
     assert_eq!(words(&pair), "Paid [[Places/Bran|a [b]|c]] today.");
     // Over part of a link, the link is taken whole and keeps the words it shows.
     pair.reset(
@@ -11503,7 +11544,7 @@ fn the_link_picker() {
     );
     shell.press("ctrl-k ctrl-a");
     shell.type_text("bran");
-    shell.press("enter");
+    shell.press("down enter");
     assert_eq!(words(&pair), "See [[NPCs/Bran|wolf]] now");
     // A partial label also takes a Markdown link whole. Opening and
     // dismissing the picker keeps the original URL and selection.
@@ -11950,6 +11991,9 @@ fn note_link_and_selection_menus() {
         right(&mut shell, open);
         assert!(shell.expect_unclipped("Edit label").top() >= row.bottom());
         shell.expect_unclipped("Follow link");
+        for action in ["Change link", "Remove link", "Open beside"] {
+            shell.expect_unclipped(action);
+        }
         // A fresh hover while the menu is open must not start another preview.
         // This can also happen when the index first resolves a resting link.
         let builds = || crate::gui::kit::link_card::BUILDS.with(Cell::get);
@@ -12004,6 +12048,11 @@ fn note_link_and_selection_menus() {
         assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
         shell.click("Edit label");
         assert_eq!(pair.note_selection(&mut shell), 9..13);
+        shell.press("shift-f10");
+        shell.click("Remove link");
+        assert_eq!(pair.note_text(&mut shell), "Home\n\nAt dusk");
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), "[[Verori|Home]]\n\nAt dusk");
 
         let dusk = words.find("dusk").unwrap();
         // Shift+F10 on a focused link has no pointer. Neither paste command
@@ -12093,7 +12142,7 @@ fn note_link_and_selection_menus() {
         for command in [
             "Toggle bold",
             "Toggle italic",
-            "Link the selected words to a note",
+            "Link selected words or change the link at the caret",
             "Follow the link at the caret",
             "Switch between Source and Formatted throughout this editor",
             "Move a list item one level in",

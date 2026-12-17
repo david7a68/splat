@@ -1,5 +1,6 @@
 //! A plain note's properties stay outside the text editor. Splat reads them
-//! once, when the index reads the note, and writes none of them. Its `aliases` (or `alias`)
+//! once, when the index reads the note. Rename can add the old name on request.
+//! Its `aliases` (or `alias`)
 //! resolve links and feed the search; its `tags` (or `tag`) feed the search; Read shows them all
 //! in a closed `Properties` section. Front matter that does not parse is an ordinary state: the
 //! note opens, and the reader names the fault (`Properties::Unread`).

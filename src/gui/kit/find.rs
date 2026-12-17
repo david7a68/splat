@@ -1,7 +1,7 @@
 //! Find (Ctrl+F): one action, which goes where the keyboard is.
 //!
 //! - In a note or a reader, a find bar opens for that text (`FindBar` over a `FindHandle`). The
-//!   DM's words mark every match, ignoring case; Enter and Shift+Enter go to the next and the
+//!   DM's words mark every match, ignoring case by default; Enter and Shift+Enter go to the next and the
 //!   previous match and bring it into view; Escape closes the bar and gives the keyboard back.
 //! - Elsewhere, the keyboard goes to the search field of the part of the window it is in (the page,
 //!   or the side panel), with its words selected; on a page with none, the page's find bar opens.
@@ -22,6 +22,7 @@ use super::{Button, IconButton, TextField, target};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::icons;
 use crate::gui::theme::{CONTROL_HEIGHT, Density, S, Type, XS, colors};
+use crate::matching::FindOptions;
 use gpui::{
     Action, AnyWindowHandle, App, Bounds, ElementId, Entity, FocusHandle, Focusable as _,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, div,
@@ -47,6 +48,7 @@ gpui::actions!(
     [
         NextMatch,
         PreviousMatch,
+        EditMatch,
         CloseFind,
         ReplaceMatch,
         ReplaceAll
@@ -64,6 +66,7 @@ const REPLACE: &str = "FindReplaceField";
 pub enum BarKey {
     Next,
     Previous,
+    Edit,
     Close,
     ReplaceAll,
 }
@@ -80,6 +83,11 @@ pub const KEYS: &[super::KeyRow<BarKey>] = &[
         action: BarKey::Previous,
         chords: &[super::Chord::Shift("enter")],
         words: "The match before",
+    },
+    super::KeyRow {
+        action: BarKey::Edit,
+        chords: &[super::Chord::Ctrl("enter")],
+        words: "Edit the current match in the note",
     },
     super::KeyRow {
         action: BarKey::Close,
@@ -115,6 +123,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
             let action: Box<dyn Action> = match key {
                 BarKey::Next => Box::new(NextMatch),
                 BarKey::Previous => Box::new(PreviousMatch),
+                BarKey::Edit => Box::new(EditMatch),
                 BarKey::Close => Box::new(CloseFind),
                 BarKey::ReplaceAll => Box::new(ReplaceAll),
             };
@@ -148,7 +157,6 @@ pub fn matches(text: &str, within: Range<usize>, query: &str) -> Vec<Range<usize
     Needle::new(query).matches(text, within)
 }
 
-use crate::matching::FindOptions;
 /// The DM's find words, made ready (`matching::Needle`): the one finder of a find bar and a
 /// search's marked line.
 pub use crate::matching::Needle;
@@ -221,11 +229,14 @@ impl Held {
 /// Else the document keeps only the ranges that are still a match of the query there, makes
 /// them one edit through its own edit path (one Undo step), and says how many it replaced.
 pub type Replace = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+pub type EditAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
 pub struct Replacer {
     pub editor: gpui::EntityId,
     pub apply: Replace,
+    /// Give the keyboard to this editor at the indicated byte of the same revision.
+    pub edit: EditAt,
 }
 
 /// What a document's replace did.
@@ -369,7 +380,6 @@ enum Move {
     Replacing(Origin),
     /// The replace row's words.
     With(String),
-    Options(FindOptions),
     /// A replace was made: what it did, and the match it leaves current (by its place: the
     /// first match at or after the replaced words).
     Replaced {
@@ -378,6 +388,7 @@ enum Move {
     },
     Close,
     Words(String),
+    Options(FindOptions),
     /// A selected phrase must not fall back to another occurrence while we count.
     Selected {
         words: String,
@@ -410,13 +421,13 @@ impl Bar {
         match (self, step) {
             (Bar::Closed { words }, Move::Open(from)) => Bar::Open(Open {
                 words,
+                options: FindOptions::default(),
                 current: Current::Counted(Some(0)),
                 reveal: true,
                 take_keyboard: true,
                 held: None,
                 back: from,
                 with: None,
-                options: FindOptions::default(),
                 told: None,
             }),
             (Bar::Open(open), Move::Open(back @ (Origin::Outside(_) | Origin::Editor(_)))) => {
@@ -451,10 +462,15 @@ impl Bar {
                 ..open
             }),
             (Bar::Open(open), Move::Close) => Bar::Closed { words: open.words },
-            (Bar::Open(open), Move::Options(options)) => {
-                let words = open.words.clone();
-                Bar::Open(Open { options, ..open }).step(Move::Words(words))
-            }
+            (Bar::Open(open), Move::Options(options)) => Bar::Open(Open {
+                options,
+                // Keep the selected occurrence if the new rules still match it.
+                // Otherwise start at the first match when its document has none.
+                current: Current::Counted(Some(0)),
+                reveal: true,
+                told: None,
+                ..open
+            }),
             (Bar::Open(open), Move::Words(words)) => Bar::Open(Open {
                 words,
                 current: Current::Counted(Some(0)),
@@ -479,6 +495,8 @@ impl Bar {
                 ..open
             }),
             (Bar::Open(open), Move::Occurrence(at)) => Bar::Open(Open {
+                // An excerpt's occurrence was counted with the default search.
+                options: FindOptions::default(),
                 current: Current::Counted(Some(at)),
                 reveal: true,
                 ..open
@@ -547,8 +565,9 @@ struct State {
     /// made again only when the shown documents or their matches change (`schedule`).
     starts: HashMap<ElementId, usize>,
     total: usize,
-    /// The documents drawn so far in this frame.
+    /// The documents drawn so far in this frame and the number of matches they hold.
     drawing: Vec<Reported>,
+    drawing_total: usize,
     /// This frame's end is scheduled (`schedule`).
     scheduled: bool,
     /// The DM's last left press in the window was in the text (`register`).
@@ -568,8 +587,8 @@ pub(super) struct Marks {
     pub found: Found,
     pub current: Option<usize>,
     pub reveal: bool,
-    /// Place the embed at this source byte so its own reader can scroll to the current
-    /// match (`markdown::FindPart`).
+    /// The current match is in an embed's words, which start at this source byte: the embed
+    /// comes into view, and its own reader brings the match into view (`markdown::FindPart`).
     pub inner: Option<usize>,
 }
 
@@ -653,7 +672,7 @@ impl FindHandle {
         let mut state = self.0.borrow_mut();
         let bar = std::mem::take(&mut state.bar);
         state.bar = bar.step(step);
-        // The query follows the open bar's words: made again only when they change.
+        // Recount only when the words or the matching rules change.
         let words = match &state.bar {
             Bar::Open(open) if !open.words.is_empty() => Some((open.words.as_str(), open.options)),
             _ => None,
@@ -669,10 +688,11 @@ impl FindHandle {
             state.query = words.map(|(words, options)| {
                 Rc::new(Revised::new(Needle::with_options(words, options)))
             });
+            state.source = None;
+            // A key before the next frame must never edit the old query's matches.
             state.shown.clear();
             state.starts.clear();
             state.total = 0;
-            state.source = None;
         }
     }
 
@@ -815,6 +835,29 @@ impl FindHandle {
             .shown
             .iter()
             .any(|reported| reported.replace.is_some())
+    }
+
+    /// A formatted phrase may cross a hidden delimiter. Its first source byte is
+    /// still exact. A whole row or a cell without a map has only a scroll anchor.
+    fn edit_target(&self) -> Option<(EditAt, usize)> {
+        use super::markdown::found::Place;
+        let held = self.held()?;
+        if held.at.source.is_none() && matches!(held.at.place, Place::Whole | Place::Cell { .. }) {
+            return None;
+        }
+        let state = self.0.borrow();
+        let part = state.shown.iter().find(|part| part.id == held.id)?;
+        Some((part.replace.as_ref()?.edit.clone(), held.at.start()))
+    }
+
+    fn edit_match(&self, window: &mut Window, cx: &mut App) {
+        if let Some((edit, start)) = self.edit_target()
+            && edit(start, window, cx)
+        {
+            // The match may be in a different block than the original caret.
+            self.leave();
+            window.refresh();
+        }
     }
 
     /// A further Replace after the last match shows the current count again.
@@ -1073,8 +1116,8 @@ impl FindHandle {
         }
     }
 
-    /// Document `id` drew `found` in this frame: its marks, from where the DM is in the matches
-    /// the last frame counted. The frame's end counts this frame's (`schedule`).
+    /// Document `id` drew `found` in this frame. Draw the current match where it falls
+    /// in this frame's document order. The frame's end publishes all the counts (`schedule`).
     pub(super) fn report(
         &self,
         id: &ElementId,
@@ -1086,16 +1129,20 @@ impl FindHandle {
         let (current, reveal) = {
             let mut state = self.0.borrow_mut();
             let (current, reveal) = match &state.bar {
+                // An option change keeps a specific occurrence. Let the
+                // recount locate it before asking any document to scroll.
+                Bar::Open(open) if open.held.is_some() && state.shown.is_empty() => (None, false),
                 Bar::Open(open) => (open.current.index(), open.reveal),
                 Bar::Closed { .. } => (None, false),
             };
             #[cfg(test)]
             WALKED.with(|walked| walked.set(walked.get() + 1));
-            // Wait for the count before revealing a match. With no offsets yet, every
-            // part of a new query would otherwise claim the first match.
+            // A changed query can move the first match from the note into an
+            // offscreen embed. Only that embed should ask to scroll, even now.
             let current = current
-                .and_then(|at| at.checked_sub(*state.starts.get(id)?))
+                .and_then(|at| at.checked_sub(state.drawing_total))
                 .filter(|at| *at < found.len());
+            state.drawing_total += found.len();
             state.drawing.push(Reported {
                 id: id.clone(),
                 found: found.clone(),
@@ -1129,6 +1176,7 @@ impl FindHandle {
                 let mut state = handle.0.borrow_mut();
                 state.scheduled = false;
                 let drawing = std::mem::take(&mut state.drawing);
+                state.drawing_total = 0;
                 #[cfg(test)]
                 WALKED.with(|walked| walked.set(walked.get() + drawing.len()));
                 let same = drawing.len() == state.shown.len()
@@ -1276,6 +1324,61 @@ impl FindBar {
         self.gap_below = gpui::px(0.);
         self
     }
+
+    fn options(
+        &self,
+        menu: ElementId,
+        button: ElementId,
+        options: FindOptions,
+        editable: bool,
+    ) -> super::MenuButton {
+        let trigger = IconButton::new(button, icons::FILTER, "Find options")
+            .toggled(options != FindOptions::default());
+        let mut menu = super::MenuButton::icon(menu, trigger);
+        for (label, checked, changed) in [
+            (
+                "Match case",
+                options.match_case,
+                FindOptions {
+                    match_case: !options.match_case,
+                    ..options
+                },
+            ),
+            (
+                "Whole word",
+                options.whole_word,
+                FindOptions {
+                    whole_word: !options.whole_word,
+                    ..options
+                },
+            ),
+        ] {
+            let handle = self.handle.clone();
+            menu = menu.item(super::MenuItem::new(label).checked(checked).on_click(
+                move |_, window, _| {
+                    handle.step(Move::Options(changed));
+                    window.refresh();
+                },
+            ));
+        }
+        if editable {
+            let handle = self.handle.clone();
+            menu = menu.items_when_open(move || {
+                let blocked = handle
+                    .edit_target()
+                    .is_none()
+                    .then_some("Find a match in editable text.");
+                vec![
+                    super::MenuItem::new("Edit match")
+                        .key("Ctrl+Enter")
+                        .rule_before()
+                        .blocked(blocked)
+                        .on_click(move |_, window, cx| handle.edit_match(window, cx)),
+                ]
+            });
+        }
+        menu
+    }
 }
 
 impl RenderOnce for FindBar {
@@ -1317,6 +1420,13 @@ impl RenderOnce for FindBar {
         // owns several documents can also report an editable part later.
         let editable =
             self.editable || matches!(open.back, Origin::Editor(_)) || handle.can_replace();
+        let options = self.options(
+            child("options-menu"),
+            child("options"),
+            open.options,
+            editable,
+        );
+        let on_edit = handle.clone();
         let replace = open.with.clone().filter(|_| editable).map(|with| {
             let words = handle.clone();
             let (one, all) = (handle.clone(), handle.clone());
@@ -1333,35 +1443,7 @@ impl RenderOnce for FindBar {
                     .hint("Replace every editable match (Ctrl+Alt+Enter)")
                     .on_click(move |_, window, cx| all.replace_all(window, cx)),
             ];
-            let option = |name, label, checked, options| {
-                let handle = handle.clone();
-                super::Checkbox::new(child(name), label, checked).on_click(move |_, window, _| {
-                    handle.step(Move::Options(options));
-                    window.refresh();
-                })
-            };
-            let opts = open.options;
-            let options = super::wrapping_row()
-                .gap(S)
-                .child(option(
-                    "case",
-                    "Match case",
-                    opts.match_case,
-                    FindOptions {
-                        match_case: !opts.match_case,
-                        ..opts
-                    },
-                ))
-                .child(option(
-                    "whole",
-                    "Whole words",
-                    opts.whole_words,
-                    FindOptions {
-                        whole_words: !opts.whole_words,
-                        ..opts
-                    },
-                ));
-            let fields = if self.stacked {
+            if self.stacked {
                 super::v_flex()
                     .gap(XS)
                     .child(field.w_full())
@@ -1370,14 +1452,10 @@ impl RenderOnce for FindBar {
                 super::h_flex()
                     .gap(XS)
                     .w_full()
+                    .pb(S)
                     .child(field.flex_1().min_w_0())
                     .children(buttons)
-            };
-            super::v_flex()
-                .gap(XS)
-                .child(fields)
-                .child(options)
-                .when(!self.stacked, |row| row.pb(S))
+            }
         });
         let more = handle.clone();
         let expand = (open.with.is_none() && editable).then(|| {
@@ -1405,6 +1483,7 @@ impl RenderOnce for FindBar {
             .on_action(handle.on_replace())
             .on_action(move |_: &NextMatch, window, _| on_next.go(true, window))
             .on_action(move |_: &PreviousMatch, window, _| on_previous.go(false, window))
+            .on_action(move |_: &EditMatch, window, cx| on_edit.edit_match(window, cx))
             .on_action(move |_: &CloseFind, window, cx| on_close.close(window, cx))
             .on_action(move |_: &ReplaceMatch, window, cx| on_one.replace_one(window, cx))
             .on_action(move |_: &ReplaceAll, window, cx| on_all.replace_all(window, cx))
@@ -1426,7 +1505,13 @@ impl RenderOnce for FindBar {
                         .justify_between()
                         .children(expand)
                         .children(count)
-                        .child(super::h_flex().gap(XS).ml_auto().children(navigation)),
+                        .child(
+                            super::h_flex()
+                                .gap(XS)
+                                .ml_auto()
+                                .child(options)
+                                .children(navigation),
+                        ),
                 )
                 .into_any_element();
         }
@@ -1438,15 +1523,32 @@ impl RenderOnce for FindBar {
             .children(expand)
             .children(count);
         let Some(replace) = replace else {
-            return bar.child(row.children(navigation)).into_any_element();
+            return bar
+                .child(row.child(options).children(navigation))
+                .into_any_element();
         };
         // The editor's bar grows upward. Keep the navigation at its lower right.
         // A reader grows downward from its header. Drawing the controls last
         // keeps Tab and Shift+Tab going directly between the two fields.
         let room = (Density::Read.control() + XS) * navigation.len() as f32;
+        // In a bottom bar, keep the options above the navigation so the
+        // replacement field has room even in the narrowest Notes panel.
+        let extra = if self.editable {
+            gpui::px(0.)
+        } else {
+            IconButton::SIZE + XS
+        };
         bar.relative()
-            .child(row.pr(room))
+            .child(row.pr(room + extra))
             .child(replace.when(self.editable, |row| row.pr(room)))
+            .child(
+                super::h_flex()
+                    .absolute()
+                    .top_0()
+                    .right(if self.editable { gpui::px(0.) } else { room })
+                    .h(CONTROL_HEIGHT)
+                    .child(options),
+            )
             .child(
                 super::h_flex()
                     .absolute()
@@ -1660,18 +1762,32 @@ mod tests {
         assert_eq!(words(text, &matches(text, 0..text.len(), "aa")), ["aa"]);
         assert_eq!(matches(text, 0..text.len(), "aa")[0].start, 24);
         assert!(matches(text, 0..text.len(), "").is_empty());
-        let whole = Needle::with_options(
-            "a-a",
-            FindOptions {
-                whole_words: true,
-                match_case: false,
-            },
-        );
-        let overlapping_word = 3..6;
-        assert_eq!(whole.matches("xa-A-a", 0..6), [overlapping_word]);
-        assert!(whole.matches("xa-A-a", 1..4).is_empty());
         // Only inside the given part of the text.
         assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);
+        let whole = FindOptions {
+            whole_word: true,
+            ..FindOptions::default()
+        };
+        let text = "xa-a-a. A-a";
+        let needle = Needle::with_options("a-a", whole);
+        let overlapping_word = 3..6;
+        assert_eq!(needle.matches("xa-A-a", 0..6), [overlapping_word]);
+        assert!(needle.matches("xa-A-a", 1..4).is_empty());
+        assert_eq!(needle.matches(text, 0..text.len()), [3..6, 8..11]);
+        let exact = Needle::with_options(
+            "a-a",
+            FindOptions {
+                match_case: true,
+                ..whole
+            },
+        );
+        assert_eq!(words(text, &exact.matches(text, 0..text.len())), ["a-a"]);
+        let text = "Straße9 Éstraße Straße!";
+        let needle = Needle::with_options("STRAẞE", whole);
+        assert_eq!(
+            words(text, &needle.matches(text, 0..text.len())),
+            ["Straße"]
+        );
     }
 
     #[test]

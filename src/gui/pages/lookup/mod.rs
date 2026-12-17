@@ -77,6 +77,7 @@ fn panel_scope() -> kit::UndoScope {
 pub(crate) struct WrittenView {
     place: crate::lookup::WrittenIn,
     pub(crate) scroll: gpui::ScrollHandle,
+    excerpt: Option<kit::markdown::Excerpt>,
     /// The lines that have the words, made once for each reading of the found notes (their
     /// revision, `Lookup::written_revision`) and the search; and whether the note is long enough
     /// to list them.
@@ -87,6 +88,7 @@ pub(crate) struct Found {
     query: String,
     pub(crate) lines: std::sync::Arc<[(gpui::SharedString, String, usize)]>,
     pub(crate) long: bool,
+    first: Option<std::ops::Range<usize>>,
 }
 
 // The found lines' builds on this thread, for a test that a quiet frame builds none.
@@ -103,7 +105,8 @@ impl State {
         note: &crate::lookup::Written,
         notes: crate::design::memo::Revision,
         query: &str,
-    ) -> (&gpui::ScrollHandle, &Found) {
+        jump: Option<uuid::Uuid>,
+    ) -> (&gpui::ScrollHandle, Option<&kit::markdown::Excerpt>, &Found) {
         if self
             .written
             .as_ref()
@@ -120,6 +123,7 @@ impl State {
                 gpui::ScrollHandle::new,
             ),
             found: Default::default(),
+            excerpt: None,
         });
         if view
             .found
@@ -128,20 +132,29 @@ impl State {
         {
             view.found.forget();
         }
+        if view.found.get(notes).is_none() {
+            view.excerpt = None;
+        }
         let found = view.found.get_or(notes, || {
             #[cfg(test)]
             FOUND_LINES.with(|builds| builds.set(builds.get() + 1));
             let visible = note.visible_words();
             let terms = crate::matching::search_terms(query, false);
             let mut offset = 0;
+            let mut target = None;
             let lines: Vec<_> = visible
                 .split_inclusive('\n')
-                .filter_map(|raw| {
+                .zip(note.text.lines())
+                .filter_map(|(raw, source)| {
                     let start = offset;
                     offset += raw.len();
                     let line = raw.trim_end_matches('\n');
                     let first = crate::matching::first_found(line, &terms)?;
                     let word = &line[first.clone()];
+                    target.get_or_insert_with(|| {
+                        let at = source.as_ptr() as usize - note.text.as_ptr() as usize;
+                        crate::world::Passage::match_bytes(&note.text, at..at + source.len(), word)
+                    });
                     let before = start + first.start;
                     let occurrence =
                         crate::matching::find_ignoring_case(&visible, 0..before, word).len();
@@ -162,9 +175,16 @@ impl State {
                 lines: lines.into(),
                 long: note.text.lines().take(13).count() > 12
                     || note.text.len() > 12 * crate::matching::MATCH_LINE_WIDTH,
+                first: target,
             }
         });
-        (&view.scroll, found)
+        if let Some(id) = jump {
+            view.excerpt = found
+                .first
+                .clone()
+                .map(|range| kit::markdown::Excerpt::new(id, range, &view.scroll));
+        }
+        (&view.scroll, view.excerpt.as_ref(), found)
     }
 }
 

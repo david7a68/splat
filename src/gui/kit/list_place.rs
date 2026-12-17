@@ -126,6 +126,18 @@ impl ListPlaces {
         }
     }
 
+    /// Insert or remove a measured branch and keep the top row in step with GPUI.
+    pub fn splice(
+        &mut self,
+        key: &PlaceKey,
+        state: &ListState,
+        removed: std::ops::Range<usize>,
+        inserted: usize,
+    ) {
+        self.places.splice(key, removed.clone(), inserted);
+        state.splice(removed, inserted);
+    }
+
     /// The page built the list `key` again: its next `keep` brings back its kept place.
     pub fn rebuilt(&mut self, key: &PlaceKey) {
         self.places.rebuilt(key);

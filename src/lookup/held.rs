@@ -64,6 +64,12 @@ impl HeldNpc {
         }
     }
 
+    pub fn set_place(&mut self, place: Option<crate::world::SuggestedPlace>) {
+        if let State::Held(card) = &mut self.0 {
+            card.edit().place = place.map(std::sync::Arc::new);
+        }
+    }
+
     /// A manual change supersedes a previous reroll of this NPC.
     pub fn edit_attribute(&mut self, at: usize, words: &str) {
         if let State::Held(card) = &mut self.0 {

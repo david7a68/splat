@@ -1026,11 +1026,54 @@ fn creation(
                 })),
         );
     }
-    // A wrapped action starts its line at the text edge, as the first does.
-    // Anchor the hint to the whole row so it clears both actions, even when they wrap.
-    let row = kit::button::flush_line(actions)
+    let index = lookup.index()?;
+    let campaign = root.app.campaigns.active_id();
+    let expected = name.clone();
+    let types = kit::world_type::menu_for(
+        "lookup-create-type",
+        kit::world_type::Action::Create {
+            index: &index,
+            name: &name,
+            plain: true,
+        },
+        window,
+        cx,
+        move |root, kind, _, _| {
+            let app = &mut root.app;
+            if app.campaigns.active_id() == campaign
+                && app.lookup.new_name().as_ref() == Some(&expected)
+            {
+                app.lookup
+                    .create_named(&kind, &mut app.world_page.creations);
+                if let Some(reason) = app.lookup.create_error() {
+                    return kit::Answer::Refused(reason.to_owned().into());
+                }
+            }
+            kit::Answer::Took
+        },
+    );
+    let expected = name.clone();
+    let place = super::super::world::reader::creation_place(
+        "lookup-new-place",
+        lookup.search_place(),
+        &index,
+        cx,
+        move |root, place| {
+            if root.app.campaigns.active_id() == campaign
+                && root.app.lookup.new_name().as_ref() == Some(&expected)
+            {
+                root.app.lookup.set_search_place(place);
+            }
+        },
+    );
+    // Anchor the hint to the whole row so it clears all actions, even when they wrap.
+    let row = kit::wrapping_row()
+        .gap(S)
+        .child(kit::button::flush_line(actions))
+        .child(types)
         .relative()
         .children(hint.map(|words| kit::tooltip::anchored("lookup-new-hint", words)));
+    let row = kit::v_flex().gap(XS).children(place).child(row);
     if lookup.match_count() > 0 {
         return Some(
             kit::QuietSection::new("lookup-create", "Create a new note")
@@ -1070,10 +1113,28 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         Some(reason) => Err(reason.to_owned()),
         None => crate::world::npc_destination(lookup.index().as_deref(), &npc.name),
     };
+    let place = lookup.index().and_then(|index| {
+        super::super::world::reader::creation_place(
+            "lookup-generated-place",
+            lookup.generated_place(),
+            &index,
+            cx,
+            |root, place| root.app.lookup.set_generated_place(place),
+        )
+    });
     let mut column = kit::v_flex()
         .gap(XS)
         .child(kit::rule())
         .child(kit::group_heading("Generated NPC", 0, false))
+        .children(place)
+        .children(
+            lookup
+                .index()
+                .and_then(|index| {
+                    crate::world::template_hint(&index, &crate::world::WorldType::NPC)
+                })
+                .map(kit::secondary_text),
+        )
         .children(crate::gui::kit::npc_card::npc_parts(
             ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
             npc,
@@ -1161,6 +1222,7 @@ fn written(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let jump = root.app.lookup.take_written_jump(at);
     let Some(note) = root.app.lookup.written_at(at) else {
         return div().into_any_element();
     };
@@ -1197,10 +1259,15 @@ fn written(
         }
         crate::lookup::WrittenIn::Event(_) => None,
     };
-    let (scroll, found) =
-        pages
-            .lookup
-            .written_view(note, root.app.lookup.written_revision(), query);
+    let (scroll, excerpt, found) = pages.lookup.written_view(
+        note,
+        root.app.lookup.written_revision(),
+        query,
+        document
+            .as_ref()
+            .filter(|_| jump)
+            .map(crate::lookup::NoteFile::id),
+    );
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
         .relative()
@@ -1229,6 +1296,7 @@ fn written(
             .document(document)
             .find(&find)
             .jump_in(scroll)
+            .excerpt(excerpt)
             .when(
                 matches!(note.place, crate::lookup::WrittenIn::Session(_)),
                 |reader| reader.read_note(),

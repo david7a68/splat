@@ -4,54 +4,100 @@
 
 - Open **World** to browse campaign notes. Press Ctrl+K to search from any page.
   Follow Markdown and Obsidian links in the reader. If several files match a
-  link, choose one. If none match, Splat offers to create a note.
+  link, choose one.
+- In an editable note, click a missing link or put the caret in it and press
+  Ctrl+Enter. Use **Choose existing** to search for the right note or **Create**
+  to write a new one. Check its path first. For example, `[[Places/Old Ford]]`
+  creates `Places/Old Ford.md`. Labels and links to headings or blocks stay in
+  place. Escape leaves the link alone. **Things to check → Notes to write**
+  shows where the link occurs. Choose **Repair in** to edit it in that World
+  or Session note.
+- Search by name or alias. An exact match comes before a partial name or a
+  mention in another note. In a field such as **Place**, use the arrows to
+  choose between matching files, then press Enter. If a plain note already
+  has that name, give it a type in World before you assign it.
+- Select an excerpt to open that passage. **Open in World** keeps the passage
+  you found in Lookup. Use **Sections** to see the word count, choose a heading
+  or choose another match by its heading and line number. Alt+Left and Alt+Right
+  also work for jumps within the same note.
+- In **Connections**, **Backlinks** shows links to this note. **Mentions**
+  shows plain references. Select **Show all** to see more excerpts from one
+  source. Use **Link mention** to add a link there. Use **Undo** to remove it.
 - Edit plain notes and typed entries in World or Lookup. Click a line or
   press Tab to edit the formatted words. In an empty note, type at the prompt.
   Editing a plain note keeps its properties and adds no Splat fields.
   Press Ctrl+E to edit the Markdown throughout the note. Press Ctrl+E again to return.
   See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
-  Splat saves the text
-  2 seconds after you stop, when you press Ctrl+S and when you leave the note.
-  Ctrl+Z undoes your typing.
-- **Recent play** shows excerpts from saved notes. When you edit a session,
+  Splat saves the text after two idle seconds or ten seconds from the first
+  edit, whichever comes first. It also saves when you press Ctrl+S or leave the note.
+  Alt+Left returns to the passage and selection you left. Ctrl+Z undoes typing
+  in that note, even after you visit others. Splat keeps this history for
+  the last 32 notes you edited, until the file changes or you close the window.
+- In a note, Ctrl+F finds text. Press Enter to see the next match and
+  Ctrl+Enter to put the caret there. Escape returns to your earlier caret.
+  To replace a name, press Ctrl+H and choose **Whole word** and **Match case**
+  in **Find options**. One Ctrl+Z in the note undoes **Replace all**.
+- **Recent play** shows excerpts from saved notes. Select the source name to
+  open the exact passage, even in a read-only session. When you edit a session,
   you can leave the entry open. The excerpts refresh after each save.
   **Updating…** means Splat is still checking the index.
-- In **Questions**, filter by question or source. Select **Answer…** in a note
-  to keep the text in view. Press Enter or Ctrl+S to save the answer and resolve
-  the question. Escape keeps the draft. Each question has its own draft.
+- In **Questions**, filter by question or source. Select **Answer…** in the
+  list or in a note. Select **Save answer** or press Enter or Ctrl+S to add
+  your answer and tick the task. Escape keeps a separate draft for each
+  question. You can answer another question and then select **Resume…**
+  on the first one.
 - **Add to Log** keeps the session and day from when you started the line.
-  If the current session or day changes, you can select the new stamp
-  before saving. A line from a scene keeps the session that contains it.
+  If either changes, you can choose the new stamp before saving. A line
+  from a scene keeps the session that contains it.
 - Open **⋯** on a note or its row for **Copy link** and **Open in Lookup**.
-  Select **Rename…**, or press F2 on the row. Enter a new
-  name and select **Rename** to move the file and update its links. Escape
-  keeps the new name as a draft. Open **Rename…** again to finish or discard it.
-  If the name cannot change, the dialog stays open and shows the reason.
+  Select **Rename…**, or press F2 on the row. Enter a new name and select
+  **Rename** to move the file and update its links and canvas cards.
+  **Rename and keep alias** lets you find the note by its old name too.
+  Escape keeps the new name as a draft. Open **Rename…** again to finish
+  or discard it. If the name cannot change, the dialog shows the reason.
+  If you moved a note outside Splat, choose **Reconnect** on its card. When
+  the note has a unique ID, Splat suggests its new name. Check the path first.
 - Select **Delete note** on the same menu, or press Delete on the row. Splat
   keeps the note if a link or a draft needs it. Open the linking note from the
   warning. Use **More files** for the next links or **Copy file list** for all
   paths. Use **Undo** in the footer to restore a deleted note while Splat is
   open. Use **Older** and **Newer** to find another deletion.
-- Use **Edit in Obsidian** on the file line or under **⋯** on a typed note.
-  Splat tries to save your text first. If a file is read-only, Splat keeps your words.
-  Make the file writable and select **Retry save**.
-- Change a typed entry where you read it. Use the plus buttons below the
-  existing values for common fields. On an NPC you can add a place, group,
-  status, stat block or home base. Select **Add field** for the other fields
-  for this type. Select **Change** beside a value to edit it. Choosing a result
-  saves that field. **Create location** or **Create organization** saves the link and makes
-  the new note. **Undo** reverses both changes.
-- Select **Change** beside a status. Press Enter or Ctrl+S in that field, or select
-  **Save status**. Escape closes an unchanged field and keeps unfinished
-  words. Your note text saves independently.
-- If the file changed on disk while you had unsaved words, compare your draft
-  with the disk version. **Overwrite with my draft** saves your words and keeps
-  the values on disk. It offers Undo. If the file changed again while you
-  looked, Overwrite writes nothing and shows the new version.
-  **Reload and lose my draft** uses the disk version. **Undo reload** brings
+- Choose **Edit in Obsidian** on the file line or under **⋯** on a typed note.
+  Splat tries to save your text first and checks for changes when you return.
+  If the write fails, Splat keeps your words. Fix the problem and select **Retry save**.
+- A warning above the text tells you if the file or campaign folder is read only.
+  Keep typing in your local draft. Make the file or folder writable and press
+  Ctrl+S. **Text saved to file** confirms the write. **World draft saved locally**
+  means this computer has a recovery copy.
+- Change a typed entry where you read it. Use the plus buttons for common
+  fields. On an NPC you can add a place, group, status, stat block or home
+  base. Select **Add field** for other fields and **Change** to edit a value.
+  Choosing a result saves that field. **Create location** or **Create organization**
+  saves the link and creates the note at the path shown. **Create by type…**
+  keeps the name so you can choose another type, check the template and set
+  a place. **Create and link** saves both changes. **Undo** reverses them together.
+- To fill several values, choose **Add field → Edit text fields**. Press Enter
+  to save and move to the next open field. Ctrl+S saves the field you are
+  typing in. Escape closes an unchanged field and keeps unfinished words.
+- Each text field saves after two seconds without typing or ten seconds from
+  the first change, whichever comes first. The note text saves independently.
+  During play, **Status** stays in a local draft until you press Enter or
+  Ctrl+S or select **Save status**. This adds one Log line. **Undo** restores
+  the old Status and removes that line. Choose relationships and visibility
+  yourself. After a restart, check each restored field and press Enter to
+  save it. Editing a field restarts its timer except for Status during play.
+- If the file changes while you write, keep typing in the local draft.
+  On a card or a screen tile, select **Choose in Lookup** to review your work.
+  **Compare changes** shows the two versions below the editor. If you continue
+  typing, choose **Refresh comparison** to see the latest draft.
+  **Overwrite with my draft** saves your latest words and keeps the properties
+  on disk. It offers Undo. If the file changed again while you looked,
+  Overwrite writes nothing and shows the new version.
+  **Use disk version** opens the file. **Undo reload** brings
   back your draft. If its text still conflicts with the file, Splat asks you
   to choose again before it saves. If the saved status changed while you
-  edited it, Splat asks which value to keep.
+  edited it, Splat asks which value to keep. If Splat cannot read **Status**,
+  review the warning and choose **Overwrite with my draft** to replace it.
   If **Part of** is invalid, fix its group links in Obsidian. You can still save
   other fields.
 
@@ -78,35 +124,45 @@ finds NPCs in the city or its districts whose notes match “reliquary”.
 Choose a suggestion with the arrow keys and Enter. If two notes share a
 name, choose the file by its path. Escape closes the suggestions.
 In World, open **Filter notes** to remove a typed condition under **Edit search**.
-In a Lookup tile, open the filter count to remove a filter. If a plain name has
-no matches in the outline, select **Create note…** to use it for a new note.
+In a Lookup tile, open the filter count to remove a filter. Clear all filters
+before using the search words to [create a note](#create-a-world-note).
 
 ## Arrange notes on a canvas
 
 Open **World** and select **Canvases**. You can start before the first
 session. Select **New canvas**, type a name and press Enter. Choose **Add note**
-and type a name. Pick an existing note, choose **Create note** for a plain
+or press Ctrl+N and type a name. Enter adds a clear name or alias match.
+If several names match equally well, or only the text matches, press Down
+to choose a file before you press Enter. Choose **Create note** for a plain
 note, or open **Create by type** and choose **NPC**, **Location**,
 **Organization**, **Event** or **Storyline**. Choose **Another type…**
 to find a campaign type or enter one of your own. The new card opens for writing
 with the [starter headings or template for that type](#create-a-world-note).
+For an NPC with the built-in headings, type the summary first.
 A World event leaves the play Timeline unchanged.
 
 You can also open **⋯** on a World note or its row and choose **Add to canvas**.
 Double-click empty space to put the top left corner of a new card there.
-When the board fits beside search, an outline shows where the card will go.
-Matches marked **On canvas** take you to the existing card. Search stays
-beside the board when there is room for both.
+An outline shows where the card will go when it fits. You can double-click
+another point while searching. After a detour to another card, **Add note**
+brings back the search words. A filtered search stays available after you
+add a card so you can add another match. **Cancel** clears it.
+Matches marked **On canvas** take you to the existing card.
 
 Drag empty space to pan. Select **Overview** to see how the cards connect.
 Choose a card to return to reading size, or use **Cards** to find it by
 name, type or file. Drag a title to move a card. With the title focused, use the arrow
-keys to move it, or Shift and an arrow key to move it five steps.
+keys to move it, or Shift and an arrow key to move it five steps. Hold
+the key to keep moving. Release it to save one move, or press Escape to
+cancel. Use
+Ctrl+Alt and an arrow key to go to the next card in that direction.
 
-Select the card’s text or press Enter on its title to edit. For the full
-note and its connections, use **Open in World** on the card. Press Alt+Left
+Click the card’s text to edit at that point. Press Enter on its title to
+return to your last position on that card, or to start at the top on your
+first visit. Use **Open in World** for the full note and its connections. Press Alt+Left
 to return. **Draw arrow** connects two cards without changing either
-note’s fields. Select the arrow label to go to the other card.
+note’s fields. Press A on a card’s title to choose the other card by name.
+Select the arrow label to go to the other card.
 
 To plan the session, open [**Canvas** beside the session draft](sessions-and-timeline.md#plan-a-session).
 You can continue on the same canvas and insert links from its cards.
@@ -135,17 +191,34 @@ can open the file or hide any text.
 
 Set a link on one entry. For example, select Mara as the **Leader** of the
 City Watch. Open Mara to see the City Watch under **Relationships**.
-Change or remove the link on the City Watch page. To list members, set
-**Part of** on each member. For a relationship with your own words,
+Change or remove the link on the City Watch page. For a new guild, choose
+**Organization**. On a guild or an existing faction, choose **Add member**
+and select an NPC. Splat adds the guild to that person’s **Part of** list.
+You can undo the change from the guild. For a relationship with your own words,
 select **Add field** → **Relationships** and enter `Mentor of [[Mara]]`.
 You can follow the link from either page.
 
 New notes use the headings above unless you supply a template. A template or
 plain note keeps any status and dates you set. Giving an existing note a type
-also keeps the text you already wrote.
+also keeps the text you already wrote. In World or Lookup, open **Change type**
+on a typed note. Check the proposed type before you confirm. The same file
+keeps all its values, even those the new type hides. Use **Undo** to restore
+the previous type or return to a plain note. Before you give a plain note a
+type or undo that change, finish or discard its answers in **Questions**.
 
-Choose **Note** and leave Type empty for a plain note, or enter a type of
-your own. Existing types such as `faction` keep their names.
+Choose **Note** and leave Type empty for a plain note. Open the menu in
+**Type** to choose a type. Use **Organization** for a guild. Select
+**Another type…** to find a campaign type such as `faction` or enter a new one.
+Check the file and template before you create the note.
+
+In **Directory**, choose a place and **Only here** to add several notes to
+the same place. For example, open Bellhaven and create Beacon Hall, then
+Fog Market. Both belong to Bellhaven. Outside a place in Directory, Splat
+suggests the current location or the place of the open note. Choose another
+place or select **Clear place** to remove it.
+In Lookup and **Add note** on a canvas, choose a place for a typed note
+after you enter its name. A new search clears that choice. A generated NPC
+keeps its place when you leave the card.
 
 For an event, select **+ When** and enter a date such as `120 years ago`.
 Splat counts back from Day 1. Use **+ Until** for the end of a span.
@@ -158,8 +231,11 @@ Creating a World event leaves the play Timeline unchanged.
   In **Things to check**, **New note…** starts the named note. Use **Continue**
   to switch back to a draft you started earlier.
   When Splat makes a note, you can type in its body immediately.
-- Select **New NPC** or **New location** in Lookup to use the search name.
-  Splat saves the note in `NPCs/` or `Locations/`. To give a plain note a type,
+- If an unfiltered World search finds no matching title or alias, select
+  **Create “name”…** or press Ctrl+N to use the search words as the name.
+  This works even when the name appears in the text of another note.
+- In Lookup, select **New NPC**, **New location** or **Create by type**
+  to use the search name. To give a plain note a type,
   use **Give this note a type**.
 - To start each new note of a type with your own headings, put a template
   named for the type, such as `NPC.md`, in the session folder's `Templates`.

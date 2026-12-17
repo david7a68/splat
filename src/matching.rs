@@ -13,24 +13,24 @@ pub fn find_ignoring_case(text: &str, within: Range<usize>, query: &str) -> Vec<
     Needle::new(query).matches(text, within)
 }
 
+/// The two independent choices in a find bar. Ordinary searches keep the defaults.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FindOptions {
     pub match_case: bool,
-    pub whole_words: bool,
+    pub whole_word: bool,
 }
 
-/// The DM's find words, made ready once for each change of them: in lower case, with their
-/// matcher (`memchr::memmem`, Two-Way). A find over many texts (each paragraph of a note) uses
-/// one, so a long pasted query is put in lower case and prepared once, not once per text.
+/// Prepare the DM's words only once for all the paragraphs of a note.
 pub struct Needle {
     words: String,
     options: FindOptions,
-    finder: Matcher,
+    finder: Finder,
 }
 
-enum Matcher {
-    Plain(Box<memchr::memmem::Finder<'static>>),
-    // A rejected partial word can overlap a whole match, e.g. "a-a" in "xa-a-a".
+enum Finder {
+    Anywhere(Box<memchr::memmem::Finder<'static>>),
+    // Check overlapping candidates in one pass. Rejecting "a-a" in "xa-a-a"
+    // still leaves a whole match starting at the second a.
     Whole(aho_corasick::AhoCorasick),
 }
 
@@ -40,30 +40,35 @@ impl Needle {
         &self.words
     }
 
-    pub fn options(&self) -> FindOptions {
-        self.options
-    }
-
     pub fn new(words: &str) -> Self {
         Self::with_options(words, FindOptions::default())
+    }
+
+    pub fn options(&self) -> FindOptions {
+        self.options
     }
 
     pub fn with_options(words: &str, options: FindOptions) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         FIND_NEEDLES.with(|needles| needles.set(needles.get() + 1));
+        let folded;
         let pattern = if options.match_case {
-            words.to_owned()
+            words
         } else {
-            words.chars().flat_map(char::to_lowercase).collect()
+            folded = words
+                .chars()
+                .flat_map(char::to_lowercase)
+                .collect::<String>();
+            folded.as_str()
         };
-        let finder = if options.whole_words
-            && let Ok(finder) = aho_corasick::AhoCorasick::new([&pattern])
+        // The boundary check below also applies if the pattern exceeds the
+        // automaton's limits. The byte finder retries after a rejected start.
+        let finder = if options.whole_word
+            && let Ok(finder) = aho_corasick::AhoCorasick::new([pattern])
         {
-            Matcher::Whole(finder)
+            Finder::Whole(finder)
         } else {
-            // A phrase too large for the automaton can still use the plain finder.
-            // Both paths check the boundaries of every accepted match.
-            Matcher::Plain(Box::new(
+            Finder::Anywhere(Box::new(
                 memchr::memmem::Finder::new(pattern.as_bytes()).into_owned(),
             ))
         };
@@ -74,49 +79,42 @@ impl Needle {
         }
     }
 
-    /// Source ranges, in order, without overlap. Never split a source character when
-    /// matching its lowercase letters. Check boundaries even outside the visible range.
+    /// Non-overlapping matches in `text[within]`. Check word boundaries in the full
+    /// text. When ignoring case, a character that expands must still match as a whole.
     pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        let Some(hay) = text.get(within.clone()).filter(|_| !self.words.is_empty()) else {
+        let (Some(hay), false) = (text.get(within.clone()), self.words.is_empty()) else {
             return found;
         };
         let lower = (!self.options.match_case).then(|| folded(hay));
-        let bytes = lower
-            .as_ref()
-            .map_or(hay, |(words, _)| words.as_str())
-            .as_bytes();
-        let source = |byte: usize| {
-            let at = match &lower {
-                Some((_, map)) => map[byte]?,
-                None => byte,
-            };
-            Some(within.start + at)
-        };
+        let searched = lower.as_ref().map_or(hay, |(text, _)| text.as_str());
+        let byte = |at: usize| lower.as_ref().map_or(Some(at), |(_, source)| source[at]);
         let mut accept = |start, end| {
             #[cfg(any(test, feature = "test-support"))]
             FIND_TRIED.with(|tried| tried.set(tried.get() + 1));
-            if let (Some(first), Some(last)) = (source(start), source(end))
-                && (!self.options.whole_words || whole_words_at(text, first..last))
-            {
-                found.push(first..last);
-                end
-            } else {
-                start + 1
+            let (Some(first), Some(last)) = (byte(start), byte(end)) else {
+                return false;
+            };
+            let range = within.start + first..within.start + last;
+            if self.options.whole_word && !whole_words_at(text, range.clone()) {
+                return false;
             }
+            found.push(range);
+            true
         };
         let mut from = 0;
         match &self.finder {
-            Matcher::Plain(finder) => {
-                while let Some(at) = finder.find(&bytes[from..]) {
+            Finder::Anywhere(finder) => {
+                while let Some(at) = finder.find(&searched.as_bytes()[from..]) {
                     let start = from + at;
-                    from = accept(start, start + finder.needle().len());
+                    let end = start + finder.needle().len();
+                    from = if accept(start, end) { end } else { start + 1 };
                 }
             }
-            Matcher::Whole(finder) => {
-                for hit in finder.find_overlapping_iter(bytes) {
-                    if hit.start() >= from {
-                        from = accept(hit.start(), hit.end());
+            Finder::Whole(finder) => {
+                for hit in finder.find_overlapping_iter(searched) {
+                    if hit.start() >= from && accept(hit.start(), hit.end()) {
+                        from = hit.end();
                     }
                 }
             }

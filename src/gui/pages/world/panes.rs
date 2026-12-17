@@ -34,7 +34,7 @@ pub(super) fn render(
         }
         Pane::Repair => repair(root, campaign, window, cx),
         Pane::Unread => unread(root, campaign, index, cx),
-        Pane::Creation => creation(root, index, cx),
+        Pane::Creation => creation(root, index, window, cx),
         Pane::Checks(view) => checks(root, campaign, index, view, window, cx),
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, campaign, index, window, cx),
@@ -110,12 +110,17 @@ fn empty(
 }
 
 /// A creation form, the held NPC's card, or the page's error with its Dismiss button.
-fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn creation(
+    root: &mut SplatRoot,
+    index: &ContentIndex,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
     let footer = footer::render(root, "world-footer", lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
     if let Some(id) = root.app.world_page.new_id() {
-        column = column.child(new_form(root, id, index, cx));
+        column = column.child(new_form(root, id, index, window, cx));
     }
     if let Some(card) = root.app.world_page.card(index) {
         column = column.child(card_view(
@@ -128,7 +133,8 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
                 .and_then(kit::Copied::owner)
                 .copied()
                 .is_some_and(|id| Some(id) == root.app.campaigns.active_id()),
-            suggested_place(root, cx),
+            suggested_place(root, index, cx),
+            crate::world::template_hint(index, &crate::world::WorldType::NPC),
             cx,
         ));
     }
@@ -148,26 +154,52 @@ fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRo
     pane("world-creation", footer, column)
 }
 
-/// The parent is a suggestion for this draft. Place it below the draft's title.
-fn suggested_place(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-    let place = root.app.world_page.proposed_place()?;
+/// The parent belongs to this draft, even when the reader opens another note.
+fn suggested_place(
+    root: &SplatRoot,
+    index: &ContentIndex,
+    cx: &mut Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    if root
+        .app
+        .world_page
+        .new_type()
+        .is_some_and(|kind| kind.is_none())
+    {
+        return None;
+    }
+    let place = root.app.world_page.proposal();
     let id = root.app.world_page.new_id();
+    let set = move |root: &mut SplatRoot, place: Option<uuid::Uuid>| {
+        let chosen = place.and_then(|place| {
+            let index = root.app.lookup.index()?;
+            crate::world::SuggestedPlace::picked(&index, place)
+        });
+        if let Some(id) = id {
+            let action = chosen.map_or(NewAction::ClearPlace, NewAction::Place);
+            root.app.world_page.new_action(id, action);
+        } else {
+            root.app.world_page.set_card_place(chosen);
+        }
+    };
+    let menu = kit::world_type::place(
+        "world-new-place",
+        place.and_then(|place| place.id(index)),
+        index,
+        super::reader::place_choices(uuid::Uuid::nil()),
+        cx,
+        set,
+    );
     Some(
-        kit::wrapping_row()
+        kit::h_flex()
+            .w_full()
             .gap(theme::S)
-            .child(kit::secondary_text(format!("Place · {place}")))
-            .child(
-                kit::Button::quiet("world-clear-proposed", "Clear place").on_click(kit::clicked(
-                    cx,
-                    move |root| {
-                        if let Some(id) = id {
-                            root.app.world_page.new_action(id, NewAction::ClearPlace);
-                        } else {
-                            root.app.world_page.clear_card_place();
-                        }
-                    },
-                )),
-            ),
+            .child(kit::secondary_text("Place"))
+            .child(div().flex_1().min_w_0().child(menu))
+            .children(place.map(|_| {
+                kit::Button::quiet("world-clear-proposed", "Clear place")
+                    .on_click(kit::clicked(cx, move |root| set(root, None)))
+            })),
     )
 }
 
@@ -176,6 +208,7 @@ fn new_form(
     root: &mut SplatRoot,
     id: NewId,
     index: &ContentIndex,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let page = &root.app.world_page;
@@ -192,13 +225,19 @@ fn new_form(
             (entry.label, entry.command)
         });
     let title = format!("New {subject}");
+    let path = crate::world::new_entry_path(Some(index), &name, &note_kind);
+    let existing = index
+        .campaign
+        .as_ref()
+        .and_then(|campaign| index.campaign_file(campaign.id, &path))
+        .filter(|&at| crate::world::is_world(&index.items[at]))
+        .map(|at| index.items[at].entry.id);
     let destination = if name.trim().is_empty() {
         Err("Type a name first.".to_owned())
     } else {
-        let path = crate::world::new_entry_path(Some(index), &name, &note_kind);
         match crate::world::entry_path_problem(index, &path) {
             Some(reason) => Err(reason),
-            None => Ok(path),
+            None => Ok(path.clone()),
         }
     };
     let create = kit::Button::primary("world-create", label)
@@ -221,7 +260,7 @@ fn new_form(
             root.app.world_page.new_action(id, NewAction::Leave)
         })
     };
-    let cancel = if name.is_empty() && note_type.is_empty() {
+    let cancel = if !page.new_started() {
         kit::Button::quiet("world-new-cancel", "Cancel")
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| {
@@ -273,9 +312,7 @@ fn new_form(
             );
         }
     }
-    form = form
-        .children(suggested_place(root, cx))
-        .child(kit::field("Name", None, None, name_field));
+    form = form.child(kit::field("Name", None, None, name_field));
     if kind == "note" {
         let type_field = kit::TextField::new(
             gpui::ElementId::Name(format!("world-new-type-{}", id.field()).into()),
@@ -287,11 +324,37 @@ fn new_form(
         }))
         .on_enter(enter(cx))
         .on_escape(escape(cx));
-        form = form
-            .child(kit::field("Type (optional)", None, None, type_field))
-            .child(kit::help("Leave the type empty for a plain note, or enter a type such as faction. For a quest, choose New, then Storyline."));
+        let types = kit::world_type::menu_for(
+            "world-new-types",
+            kit::world_type::Action::Field(Box::new(type_field)),
+            window,
+            cx,
+            move |root, kind, _, _| {
+                root.app
+                    .world_page
+                    .new_action(id, NewAction::Type(kind.as_str()));
+                kit::Answer::Took
+            },
+        );
+        form = form.child(kit::field("Type (optional)", None, None, types))
+            .child(kit::help("Choose a type, enter your own or leave this blank for a plain note. For a quest, choose New, then Storyline."));
     }
-    form.child(kit::button::create_actions(cancel, create, destination).pt(theme::S))
+    form.children(suggested_place(root, index, cx))
+        .children(crate::world::template_hint(index, &note_kind).map(kit::secondary_text))
+        .children(existing.map(|note| {
+            kit::Link::new("world-new-existing", "Open existing note").on_click(act(
+                cx,
+                move |root, campaign, index, _, _| {
+                    if root.app.world_page.new_id() == Some(id)
+                        && let Some(at) = index.campaign_file(campaign.id, &path)
+                        && index.items[at].entry.id == note
+                    {
+                        root.app.world_page.press_note(note);
+                    }
+                },
+            ))
+        }))
+        .child(kit::button::create_actions(cancel, create, destination).pt(theme::S))
         .into_any_element()
 }
 
@@ -301,6 +364,7 @@ fn card_view(
     shortcut: bool,
     copied: bool,
     place: Option<gpui::Div>,
+    template: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let act_on = |cx: &mut Context<SplatRoot>, card_act: CardAct| {
@@ -317,6 +381,7 @@ fn card_view(
             column.child(kit::help("Save or discard this NPC to generate another."))
         })
         .children(place)
+        .children(template.map(kit::secondary_text))
         .children(kit::npc_card::npc_parts(
             ("world-npc-name".into(), "world-npc-reroll".into()),
             &card.npc,
@@ -491,9 +556,7 @@ pub(super) fn question_row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let tick = page.question(index, line);
-    let draft = tick.as_ref().and_then(|tick| page.answer_for(tick));
-    let active = draft.filter(|draft| page.answer().is_some_and(|open| open.id() == draft.id()));
-    let tick = tick.filter(|_| draft.is_none());
+    let active = page.inline_answer(index, line);
     let resolved = tick
         .as_ref()
         .is_some_and(crate::world::page::Tick::reopening);
@@ -525,14 +588,13 @@ pub(super) fn question_row(
             row.child(answer_button(tick, at, &line.words, cx))
         })
         .when_some(
-            draft.filter(|_| active.is_none() && page.view() == View::Reader),
-            |row, draft| {
-                let id = draft.id();
+            page.answer_for(index, line).filter(|_| active.is_none()),
+            |row, target| {
                 row.child(
-                    kit::Button::quiet(("world-resume", at), "Resume answer")
-                        .name(format!("Resume answer {}", line.words))
+                    kit::Button::quiet(("world-resume-question", at), "Resume…")
+                        .name(format!("Resume answer to {}", line.words))
                         .on_click(kit::clicked(cx, move |root| {
-                            if root.app.world_page.resume_answer(id) {
+                            if root.app.world_page.resume_answer(&target) {
                                 root.pages.world.focus_answer = true;
                             }
                         })),
@@ -619,9 +681,18 @@ fn checks(
         for group in found.groups_from(current).take(ROWS) {
             let mut source = kit::v_flex().gap(theme::XS).min_w_0().flex_1();
             for line in group {
+                let id = index.items[line.page].entry.id;
+                let excerpt = line.source;
                 let link = kit::Link::new(("world-check-line", place), line.words.clone())
                     .wrap()
-                    .on_click(open(cx, line.page, line.heading.clone()));
+                    .on_click(act(cx, move |root, _, index, _, _| {
+                        if index.position(id).is_some() {
+                            root.app.world_page.open_passage(
+                                id,
+                                Some(crate::world::Passage::Excerpt(excerpt, None)),
+                            );
+                        }
+                    }));
                 let row = if questions {
                     question_row(
                         &root.app.world_page,
@@ -751,18 +822,27 @@ fn checks(
                     )),
             )
             .child(kit::gap(theme::S));
-        for draft in page.unfinished_answers() {
+        if let Some(draft) = page.answer() {
             let (owner, question, _) = draft.words();
-            let id = draft.id();
+            let target = draft.target();
+            if let Some((previous, next)) = page.answer_neighbours() {
+                column = column.child(
+                    kit::Pager::new("world-answer-drafts", previous, next)
+                        .name("Unfinished answers")
+                        .on_turn(kit::on_edit(cx, |root, target| {
+                            root.app.world_page.select_answer(target);
+                        })),
+                );
+            }
             column = column
                 .child(kit::secondary_text(format!("Unfinished answer · {owner}")))
                 .child(kit::body_text(question.to_owned()))
                 .child(kit::button::line([kit::Button::quiet(
-                    ("world-answer-resume", id.field().as_u128() as u64),
+                    "world-answer-resume",
                     "Resume answer",
                 )
                 .on_click(kit::clicked(cx, move |root| {
-                    if root.app.world_page.resume_answer(id) {
+                    if root.app.world_page.resume_answer(&target) {
                         root.pages.world.focus_answer = true;
                     }
                 }))]))
@@ -864,6 +944,19 @@ fn checks(
             }));
         for (row, ((lines, name), from)) in wanted.range(current.clone()..).take(ROWS).enumerate() {
             let name = name.clone();
+            // One source at a time. A commonly missing name can occur across the
+            // whole campaign, so never build a control for every note here.
+            let source_at = root
+                .pages
+                .world
+                .request_source
+                .as_ref()
+                .filter(|(id, key, at)| *id == campaign.id && key == &name && *at < from.len())
+                .map_or(0, |(_, _, at)| *at);
+            let Some(&page) = from.get(source_at) else {
+                continue;
+            };
+            let source = crate::lookup::NoteFile::of(&index.items[page].entry);
             column = column.child(
                 kit::wrapping_row()
                     .gap_x(theme::S)
@@ -873,17 +966,79 @@ fn checks(
                             .name(format!("New note for {name}"))
                             .on_click(act(cx, {
                                 let name = name.clone();
+                                let id = source.id();
                                 move |root, _, index, _, _| {
-                                    root.app.world_page.new_from_link(&name, index)
+                                    let place = crate::world::SuggestedPlace::of(index, id);
+                                    root.app.world_page.begin_named(&name, index, place)
                                 }
                             })),
                     )
-                    .child(note(format!(
-                        "{} in",
-                        crate::design::count(lines.0, "line", "lines")
-                    )))
-                    .child(pages(cx, from)),
+                    .child(note(crate::design::count(lines.0, "line", "lines"))),
             );
+            if let Some(line) = checks
+                .example(page, &name)
+                .and_then(|at| index.items[page].lines.get(at))
+            {
+                column = column.child(note(line.words()));
+            }
+            let link = kit::Link::new(
+                ("world-fix-link", row),
+                format!("Repair in {}", source.path()),
+            )
+            .wrap()
+            .name(format!("Repair {name} in {}", source.path()))
+            .on_click(act(cx, {
+                let name = name.clone();
+                move |root, campaign, index, _, cx| {
+                    let Some(page) = index.position(source.id()) else {
+                        return;
+                    };
+                    let item = &index.items[page];
+                    if item.entry.path != source.path() {
+                        return;
+                    }
+                    if item.note_role() == Some(crate::world::Role::Session) {
+                        let Some(id) = root
+                            .app
+                            .sessions
+                            .gv_notes()
+                            .iter()
+                            .find(|note| {
+                                crate::world::indexed_path(&campaign.path, &note.path)
+                                    == source.path()
+                            })
+                            .map(|note| note.id)
+                        else {
+                            return;
+                        };
+                        root.app.sessions.open(id);
+                        root.show_page(crate::Page::Sessions, cx);
+                    } else {
+                        root.app.world_page.press_open(index, page, None);
+                    }
+                    root.pages.world.link_request = Some(super::LinkRequest {
+                        campaign: campaign.id,
+                        source: source.clone(),
+                        name: name.clone(),
+                    });
+                }
+            }));
+            column = column.child(link);
+            if from.len() > 1 {
+                let campaign_id = campaign.id;
+                column = column.child(
+                    kit::Pager::new(
+                        ("world-link-sources", row),
+                        source_at.checked_sub(1),
+                        (source_at + 1 < from.len()).then_some(source_at + 1),
+                    )
+                    .name(format!("Sources for {name}"))
+                    .count(format!("{} of {}", source_at + 1, from.len()))
+                    .on_turn(kit::on_edit(cx, move |root, &at| {
+                        root.pages.world.request_source = Some((campaign_id, name.clone(), at));
+                    })),
+                );
+            }
         }
     }
     for (section, (title, words, found)) in [
@@ -1080,8 +1235,9 @@ fn repair(
                 ),
                 view.text.clone(),
                 kit::outcome::DraftRisk::Write,
+                None,
                 cx,
-                |root, campaign, _, choice| {
+                |root, campaign, _, choice, _, _| {
                     let texts = root.app.world_notes.texts();
                     if let Some(repair) = root.app.world_page.repair_mut()
                         && repair.press_choice(texts, campaign, choice)
@@ -1204,26 +1360,39 @@ pub(super) fn conflict_message(
     (copy, overwrite, reload): (gpui::ElementId, gpui::ElementId, gpui::ElementId),
     draft: impl Into<SharedString>,
     risk: kit::outcome::DraftRisk,
+    compare: Option<kit::Button>,
     cx: &mut Context<SplatRoot>,
-    choose: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, DiskConflictChoice) + 'static,
+    choose: impl Fn(
+        &mut SplatRoot,
+        &Campaign,
+        &ContentIndex,
+        DiskConflictChoice,
+        &mut Window,
+        &mut Context<SplatRoot>,
+    ) + 'static,
 ) -> kit::Message {
-    kit::Message::new(kit::Tone::Warning, words)
-        .copy_draft(copy, draft)
-        .draft_choices(
-            (overwrite, crate::design::OVERWRITE_DRAFT),
-            (reload, crate::design::RELOAD_DRAFT),
-            risk,
-            cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
+    let message = kit::Message::new(kit::Tone::Warning, words).copy_draft(copy, draft);
+    let message = match compare {
+        Some(button) => message.action(button),
+        None => message,
+    };
+    message.draft_choices(
+        (overwrite, crate::design::OVERWRITE_DRAFT),
+        (reload, crate::design::RELOAD_DRAFT),
+        risk,
+        cx.listener(
+            move |root, choice: &crate::design::DraftChoice, window, cx| {
                 if let Some((campaign, index)) = super::world(root) {
                     let choice = match choice {
                         crate::design::DraftChoice::Keep => DiskConflictChoice::Overwrite,
                         crate::design::DraftChoice::Discard => DiskConflictChoice::Reload,
                     };
-                    choose(root, &campaign, &index, choice);
+                    choose(root, &campaign, &index, choice, window, cx);
                     cx.notify();
                 }
-            }),
-        )
+            },
+        ),
+    )
 }
 
 enum SaveFor {
@@ -1320,8 +1489,9 @@ pub(super) fn review_draft(
                 .collect::<Vec<_>>()
                 .join("\n"),
             kit::outcome::DraftRisk::Undo,
+            None,
             cx,
-            move |root, campaign, index, choice| {
+            move |root, campaign, index, choice, _, _| {
                 if let Some(at) = index.position(id)
                     && let Some(nav) = host.reader(root).resolve_conflict(
                         &index.items[at],

@@ -1,19 +1,19 @@
 //! Typed World properties. A list of names is edited on one line. Links to
 //! other notes have pickers, except when the DM supplies the relationship name.
-use super::{Entry, Item, Value, WorldType, stories, world_field, world_type};
+use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field, world_type};
 
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
 macro_rules! text_fields {
     ($($(#[$attr:meta])* $id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
-        /// One open text field per reader and note. Older drafts hold Status.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        /// Stable order for property editors and keyboard movement.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
         pub enum InlineField { $($(#[$attr])* $id,)+ }
 
         impl InlineField {
             pub(super) const ALL: &'static [Self] = &[$(Self::$id,)+];
 
-            pub(crate) fn of_key(key: &str) -> Option<Self> {
+            pub fn of_key(key: &str) -> Option<Self> {
                 match key {
                     $($key => Some(Self::$id),)+
                     _ => None,
@@ -198,8 +198,17 @@ pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
 }
 
 macro_rules! link_fields {
-    ($($key:literal => $label:literal, $inverse:literal,)+) => {
+    ($($key:literal => $label:literal, $inverse:literal, $suggested:ident,)+) => {
         pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
+        /// Every relationship offers its most common target type first.
+        pub fn field_creation(key: &str) -> Option<WorldDefinition> {
+            Some(match key {
+                "in" | "home" => WorldDefinition::LOCATION,
+                "part_of" => WorldDefinition::ORGANIZATION,
+                $($key => WorldDefinition::$suggested,)+
+                _ => return None,
+            })
+        }
         pub(super) fn inverse_label(key: &str) -> &'static str {
             match key {
                 $($key => $inverse,)+
@@ -220,19 +229,19 @@ macro_rules! link_fields {
 }
 
 link_fields! {
-    "controlled_by" => "Controlled by", "Controls",
-    "connected_locations" => "Connected locations", "Connected location",
-    "leader" => "Leader", "Leads",
-    "allies" => "Allies", "Ally",
-    "rivals" => "Rivals", "Rival",
-    "territory" => "Territory", "Territory of",
-    "participants" => "Participants", "Participated in",
-    "caused_by" => "Caused by", "Caused",
-    "related_storyline" => "Related storyline", "Event in this storyline",
-    "quest_giver" => "Quest giver", "Gave this quest",
-    "involved_parties" => "Involved parties", "Involved in",
-    "relevant_locations" => "Relevant locations", "Location for",
-    "parent_storyline" => "Parent storyline", "Child storyline",
+    "controlled_by" => "Controlled by", "Controls", ORGANIZATION,
+    "connected_locations" => "Connected locations", "Connected location", LOCATION,
+    "leader" => "Leader", "Leads", NPC,
+    "allies" => "Allies", "Ally", ORGANIZATION,
+    "rivals" => "Rivals", "Rival", ORGANIZATION,
+    "territory" => "Territory", "Territory of", LOCATION,
+    "participants" => "Participants", "Participated in", NPC,
+    "caused_by" => "Caused by", "Caused", EVENT,
+    "related_storyline" => "Related storyline", "Event in this storyline", STORYLINE,
+    "quest_giver" => "Quest giver", "Gave this quest", NPC,
+    "involved_parties" => "Involved parties", "Involved in", ORGANIZATION,
+    "relevant_locations" => "Relevant locations", "Location for", LOCATION,
+    "parent_storyline" => "Parent storyline", "Child storyline", STORYLINE,
 }
 
 pub fn field_label(key: &str, item: &Item) -> &'static str {

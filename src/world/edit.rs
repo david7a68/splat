@@ -40,6 +40,37 @@ pub fn editable_text(item: &Item, index: &ContentIndex) -> bool {
             && crate::library::note_path_rule(&item.entry.path).is_none())
 }
 
+impl Reader {
+    /// The result belongs to the source file. Let the same reader show its
+    /// guarded Undo when the connection opens that source.
+    pub fn link_mention(
+        &mut self,
+        campaign: &Campaign,
+        source: &Item,
+        target: &Item,
+        patch: impl FnOnce(&str) -> Result<String, String>,
+    ) -> bool {
+        let entry = &source.entry;
+        let result = self
+            .held
+            .texts
+            .write(campaign, &entry.path, entry.id, |file| {
+                let file = file.replace("\r\n", "\n");
+                let (head, body) = split_text(&file, &entry.name).ok_or("The note changed.")?;
+                Ok(format!("{head}{}", patch(body)?))
+            })
+            .and_then(|written| {
+                written.change(
+                    campaign.id,
+                    &entry.path,
+                    format!("Linked to {}.", target.entry.name),
+                    ChangeKind::Edit,
+                )
+            });
+        self.written(result, (source, campaign)).is_some()
+    }
+}
+
 /// The front matter, and the title line that the reader shows as the entry's name, with the
 /// blank lines around them. The rest is the text the DM edits.
 pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
@@ -53,13 +84,12 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
         None
     };
     let name = entry.as_ref().map_or(name, |entry| entry.name.as_str());
-    let text = editable_words(body, name);
+    let text = editor_body(body, name);
     Some((&file[..file.len() - text.len()], text))
 }
 
-/// The indexed body has no front matter. Previews and the editor need the
-/// same first byte when mapping a click to its position in the draft.
-pub fn editable_words<'a>(body: &'a str, name: &str) -> &'a str {
+/// The index and the editor count passage offsets from the same first byte.
+pub fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
     if text[..end]
@@ -111,6 +141,8 @@ struct Fields {
     field: InlineField,
     #[serde(rename = "status")]
     words: String,
+    #[serde(default)]
+    words_unread: Option<String>,
     creature: Option<Value>,
     place: Option<Value>,
     home: Option<Value>,
@@ -137,6 +169,7 @@ impl Fields {
         Self {
             field,
             words: field.read(entry),
+            words_unread: field.unread(entry).map(str::to_owned),
             creature: set("creature"),
             place: set("in"),
             home: set("home"),
@@ -163,7 +196,8 @@ impl Fields {
 
     fn changed(&self, start: &Self) -> Changed {
         Changed {
-            words: self.words.trim() != start.words.trim(),
+            words: self.words.trim() != start.words.trim()
+                || self.words_unread != start.words_unread,
             creature: self.creature != start.creature,
             place: self.place != start.place,
             home: self.home != start.home,
@@ -339,6 +373,8 @@ impl EditDraft {
         ));
         start.clone_into(&mut draft.start.words);
         words.clone_into(&mut draft.now.words);
+        draft.start.words_unread = None;
+        draft.now.words_unread = None;
         Ok(draft)
     }
 
@@ -406,11 +442,14 @@ impl EditDraft {
         let disk = texts.whole(campaign, &self.path, self.id)?;
         let changed = self.now.changed(&self.start);
         // The form waits for the DM's choice only when what it edits changed under it: the
-        // values on disk are no longer the ones it began from. The note's text, saved or not,
-        // and Splat's own writes are not the form's: they never stop it.
+        // values on disk are no longer the ones it began from. An unread Status can
+        // span several lines. The warning quotes only part of it, so a repair
+        // also checks the exact file the DM reviewed before replacing that value.
         let theirs = Fields::read(&self.path, &disk, self.now.field);
         let moved = theirs.as_ref().is_none_or(|theirs| *theirs != self.start);
-        if moved {
+        let repair_changed =
+            changed.words && self.start.words_unread.is_some() && disk != self.baseline;
+        if moved || repair_changed {
             self.disk = Some((disk, theirs));
             return Ok(Saved::Waiting);
         }
@@ -652,7 +691,19 @@ impl EditDraft {
             let words = splat_campaign::and_list(&parts);
             effects.push(("Part of", format!("Overwrite {words}.")));
         }
-        if self.now.words.trim() != theirs.words.trim() {
+        if let Some(warning) = &theirs.words_unread
+            && changed.words
+        {
+            let action = if self.now.words.trim().is_empty() {
+                "Overwrite clears this value.".to_owned()
+            } else {
+                format!(
+                    "Overwrite replaces this value with “{}”.",
+                    self.now.words.trim()
+                )
+            };
+            effects.push((self.now.field.name(), format!("{warning} {action}")));
+        } else if self.now.words.trim() != theirs.words.trim() {
             let quoted = |value: &str| match status(value) {
                 words if value.trim().is_empty() => words,
                 words => format!("“{words}”"),
@@ -690,6 +741,7 @@ impl EditDraft {
                     let now = &mut self.now;
                     if !changed.words {
                         now.words.clone_from(&theirs.words);
+                        now.words_unread.clone_from(&theirs.words_unread);
                     }
                     if !changed.creature {
                         now.creature.clone_from(&theirs.creature);
@@ -797,15 +849,30 @@ impl Reader {
     }
 
     pub fn unsaved_in(&self, id: Uuid, place: super::texts::Place) -> bool {
-        self.edits.get(&id).is_some_and(EditDraft::dirty)
-            || self.inline_drafts.contains_key(&id)
-            || (self.showing == Some(id) && self.inline_unsaved())
+        self.unsaved_fields(id, None) || self.held.texts.unsaved_at(id, place)
+    }
+
+    fn unsaved_fields(&self, id: Uuid, campaign: Option<Uuid>) -> bool {
+        let here = |owner| campaign.is_none_or(|campaign| campaign == owner);
+        self.edits
+            .get(&id)
+            .is_some_and(|draft| here(draft.campaign) && draft.dirty())
             || self
-                .held
-                .log_fields
-                .iter()
-                .any(|((_, at), open)| *at == id && !open.field.words.trim().is_empty())
-            || self.held.texts.unsaved_at(id, place)
+                .inline
+                .drafts
+                .get(&id)
+                .is_some_and(|drafts| drafts.iter().any(super::InlineDraft::dirty))
+            || self.held.log_fields.iter().any(|((owner, at), open)| {
+                *at == id && here(*owner) && !open.field.words.trim().is_empty()
+            })
+    }
+
+    /// Reader-local drafts survive a move to another note. Both readers
+    /// must agree before a creation receipt can remove the file.
+    pub(super) fn protects_note(&self, campaign: Uuid, id: Uuid) -> bool {
+        self.unsaved_fields(id, Some(campaign))
+            || self.other_types.contains_key(&id)
+            || self.adding.keys().any(|(_, note)| *note == id)
     }
 
     /// An Undo of New must also keep links the DM has not saved yet, including
@@ -817,9 +884,7 @@ impl Reader {
         index: Option<&ContentIndex>,
     ) -> bool {
         let linked = |id, words: &str| target.in_entry(index, id, words);
-        self.unsaved(target.id)
-            || self.other_types.contains_key(&target.id)
-            || self.adding.keys().any(|(_, id)| *id == target.id)
+        self.protects_note(campaign, target.id)
             || self.edits.values().any(|draft| {
                 draft.campaign == campaign
                     && draft.dirty()
@@ -838,14 +903,9 @@ impl Reader {
                 *owner == campaign && !open.field.words.is_empty() && linked(*id, &open.field.words)
             })
             || self
-                .inline_drafts
-                .iter()
-                .any(|(&id, draft)| linked(id, &draft.words))
-            || (self.inline_unsaved()
-                && self
-                    .showing
-                    .zip(self.inline_words())
-                    .is_some_and(|(id, words)| linked(id, words)))
+                .inline
+                .unsaved()
+                .any(|(id, draft)| linked(id, &draft.words))
     }
 
     /// Stop at the first match. A closed rail needs only the first two
@@ -864,13 +924,9 @@ impl Reader {
             .any(|(&id, draft)| draft.dirty() && found(id, &draft.name))
             || self.typed_log_lines().any(|(id, name)| found(id, name))
             || self
-                .inline_drafts
-                .iter()
-                .any(|(&id, draft)| found(id, &draft.name))
-            || self
-                .showing
-                .zip(self.inline.as_ref())
-                .is_some_and(|(id, draft)| self.inline_unsaved() && found(id, &draft.name))
+                .inline
+                .unsaved()
+                .any(|(id, draft)| found(id, &draft.name))
     }
 
     /// Name every pending edit on an explicit request to choose or close.
@@ -908,11 +964,11 @@ impl Reader {
 
     /// Start again with nothing on show. Unsaved changes stay.
     pub fn clear(&mut self) {
-        self.keep_inline();
+        self.inline.leave(self.showing);
         *self = Self {
             // The same forms still own their checkpoint, even between keystrokes and the next save.
             draft_editor: std::mem::take(&mut self.draft_editor),
-            inline_drafts: std::mem::take(&mut self.inline_drafts),
+            inline: std::mem::take(&mut self.inline),
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
             edits: std::mem::take(&mut self.edits),

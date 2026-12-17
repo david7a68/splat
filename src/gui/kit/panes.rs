@@ -257,7 +257,14 @@ impl RenderOnce for Pane {
                     std::sync::Arc::new(self.id.clone()),
                     SharedString::new_static("find"),
                 );
-                let bar = super::FindBar::new(id, &find).placeholder(words);
+                // A side panel can leave too little room for a query next to
+                // Replace, the count and the four navigation controls.
+                let narrow = handle.as_ref().is_some_and(|scroll| {
+                    scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH
+                });
+                let bar = super::FindBar::new(id, &find)
+                    .placeholder(words)
+                    .stacked(narrow);
                 (Some(find), Some(bar), None)
             }
         };

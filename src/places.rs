@@ -16,7 +16,7 @@ use crate::{EncounterSection, Page, PageTab, Splat};
 use uuid::Uuid;
 
 /// How many places the trail keeps; the oldest leave first.
-const KEPT: usize = 200;
+pub(crate) const KEPT: usize = 200;
 
 /// Arrow hints and destination checks share the roster's names until either roster changes.
 pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMap<String, String>>;

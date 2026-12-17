@@ -39,6 +39,8 @@ struct Write {
 enum Receipt {
     Empty,
     One(Option<SettingsForm>),
+    Session,
+    World,
     Several,
 }
 
@@ -46,12 +48,11 @@ impl Receipt {
     fn for_drafts(drafts: &Drafts) -> Self {
         match drafts.len() {
             0 => Self::Empty,
-            1 => Self::One(
-                drafts
-                    .keys("")
-                    .first()
-                    .and_then(|key| SettingsForm::for_key(key)),
-            ),
+            1 => match drafts.keys("").first().map(String::as_str) {
+                Some(splat_content::recovery::key::SESSION_NOTE) => Self::Session,
+                Some(splat_content::recovery::key::WORLD_TEXT) => Self::World,
+                key => Self::One(key.and_then(SettingsForm::for_key)),
+            },
             _ => Self::Several,
         }
     }
@@ -369,6 +370,8 @@ impl Recovery {
                 word: match self.receipt() {
                     Receipt::Empty => return None,
                     Receipt::Several => "Drafts saved locally",
+                    Receipt::Session => "Session draft saved locally",
+                    Receipt::World => "World draft saved locally",
                     Receipt::One(_) => "Draft saved locally",
                 },
                 color: c.muted,
@@ -426,6 +429,43 @@ mod tests {
                 .1
                 .as_deref(),
             Some("third prompt")
+        );
+        // Saving the World file should leave a receipt for the unrelated Session draft.
+        let mut recovery = Recovery {
+            campaign: File::read(&store, Some(Uuid::from_u128(1))),
+            ..Default::default()
+        };
+        let file = recovery.campaign.as_mut().unwrap();
+        file.drafts
+            .claim::<String>(&editor, Kind::WORLD_TEXT)
+            .0
+            .update(&mut file.drafts, "Local text");
+        file.save(None);
+        assert_eq!(recovery.status().unwrap().word, "World draft saved locally");
+        let file = recovery.campaign.as_mut().unwrap();
+        file.drafts
+            .open(&editor, Kind::WORLD_TEXT)
+            .unwrap()
+            .unchanged(&mut file.drafts);
+        file.drafts
+            .claim::<String>(&editor, Kind::SESSION_NOTE)
+            .0
+            .update(&mut file.drafts, "The party waits");
+        file.save(None);
+        assert_eq!(recovery.status().unwrap().word, "Drafts saved locally");
+        let file = recovery.campaign.as_mut().unwrap();
+        file.drafts
+            .open(&editor, Kind::WORLD_TEXT)
+            .unwrap()
+            .resolved(&mut file.drafts);
+        file.drafts
+            .open(&editor, Kind::SESSION_NOTE)
+            .unwrap()
+            .unchanged(&mut file.drafts);
+        file.save(None);
+        assert_eq!(
+            recovery.status().unwrap().word,
+            "Session draft saved locally"
         );
     }
 

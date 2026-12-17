@@ -82,6 +82,7 @@ impl Kind {
     pub const SLASH_NPCS: Self = Self(Cow::Borrowed(key::SLASH_NPCS));
     pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed(key::TRACKER_CHOICES));
     pub const WORLD_ANSWER: Self = Self(Cow::Borrowed("world-answer"));
+    pub const WORLD_ANSWERS_KEPT: Self = Self(Cow::Borrowed("world-answers-kept"));
     pub const WORLD_NEW: Self = Self(Cow::Borrowed("world-new"));
     pub const WORLD_NEW_KEPT: Self = Self(Cow::Borrowed("world-new-kept"));
     pub const WORLD_NEW_PLACE: Self = Self(Cow::Borrowed("world-new-place"));
@@ -192,7 +193,9 @@ enum Access {
 }
 
 impl Claim {
-    fn current(&self, drafts: &Drafts) -> bool {
+    /// Check both claims before moving work between entries. A failed restore
+    /// or a second editor can prevent a write on just one side.
+    pub fn can_write(&self, drafts: &Drafts) -> bool {
         let entry = drafts.entries.get(self.kind.0.as_ref());
         self.pass.ptr_eq(&Arc::downgrade(&drafts.pass))
             && self.editor.strong_count() > 0
@@ -210,7 +213,7 @@ impl Claim {
     }
 
     pub fn unchanged(self, drafts: &mut Drafts) {
-        if self.current(drafts)
+        if self.can_write(drafts)
             && let Some(entry) = drafts.entries.get_mut(self.kind.0.as_ref())
         {
             entry.state = State::Seen(self.editor);
@@ -218,7 +221,7 @@ impl Claim {
     }
 
     pub fn update(self, drafts: &mut Drafts, work: impl Serialize) {
-        if !self.current(drafts) {
+        if !self.can_write(drafts) {
             return;
         }
         let key = self.kind.0;
@@ -268,7 +271,7 @@ impl Claim {
     /// The editor matched its saved value or the DM explicitly discarded
     /// this work. The claim still has to match the entry that was reviewed.
     pub fn resolved(self, drafts: &mut Drafts) {
-        if self.current(drafts) {
+        if self.can_write(drafts) {
             drafts.changed |= drafts.entries.remove(self.kind.0.as_ref()).is_some();
         }
     }

@@ -571,19 +571,34 @@ impl RenderOnce for NoteEditor {
                     claim_press(window, cx);
                 }
             });
-            field::follow_links_in(area, &input, &press, self.links.clone(), whole)
-                .when_some(fresh_line, |area, fresh| {
-                    // The input already occupies one row, even when it follows
-                    // an unterminated line. Reserve the blank above it and,
-                    // before a heading, the blank below it, outside the input.
-                    let blank = Type::Prose.line_px();
-                    div()
-                        .w_full()
-                        .when(fresh.at > 0, |frame| frame.pt(blank))
-                        .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
-                        .child(area)
-                })
-                .into_any_element()
+            let repair = state.clone();
+            let repair: field::RepairLink = Rc::new(move |byte, window, cx| {
+                repair.update(cx, |state, cx| {
+                    if let Some(at) = state.source_byte(byte) {
+                        state.change_link(at, window, cx);
+                    }
+                });
+            });
+            field::follow_links_in(
+                area,
+                &input,
+                &press,
+                self.links.clone(),
+                whole,
+                Some(repair),
+            )
+            .when_some(fresh_line, |area, fresh| {
+                // The input already occupies one row, even when it follows
+                // an unterminated line. Reserve the blank above it and,
+                // before a heading, the blank below it, outside the input.
+                let blank = Type::Prose.line_px();
+                div()
+                    .w_full()
+                    .when(fresh.at > 0, |frame| frame.pt(blank))
+                    .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
+                    .child(area)
+            })
+            .into_any_element()
         });
         let empty = words.is_empty() && seat.is_none();
         let column = if empty {
@@ -762,6 +777,7 @@ impl RenderOnce for NoteEditor {
         // (`hold_drop`). The note under the release takes the drop (`watch`).
         let held = state.clone();
         let held_entry = state.clone();
+        let passage = state.clone();
         let caret_hint = (focused && menu.is_none())
             .then(|| state.read(cx).caret_hint(cx))
             .flatten()
@@ -802,6 +818,9 @@ impl RenderOnce for NoteEditor {
                     held_entry.update(cx, |state, cx| state.hold_drop(drop, cx));
                 },
             )
+            .child(super::on_paint(move |_, window, cx| {
+                passage.read(cx).paint_passage(window, cx);
+            }))
             .child(column)
             .when(menu.is_none(), |area| {
                 area.children(state.read(cx).link_hints(cx))
@@ -1008,7 +1027,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Link,
         chords: &[super::Chord::Ctrl("k")],
-        words: "Link the selected words to a note",
+        words: "Link selected words or change the link at the caret",
     },
     super::KeyRow {
         action: NoteKeyAct::Follow,
@@ -1187,11 +1206,16 @@ fn document(
     ),
 ) -> AnyElement {
     let id = ElementId::NamedChild(std::sync::Arc::new(editor.id.clone()), "document".into());
-    let (pressed, ticked) = (state.clone(), state.clone());
+    let (pressed, ticked, repair) = (state.clone(), state.clone(), state.clone());
     let mut reader = Markdown::new(id, words)
         .start(window.start)
         .end(window.end)
         .editor(view)
+        .on_missing_link(move |at, window, cx| {
+            repair.update(cx, |state, cx| {
+                state.change_link(at, window, cx);
+            });
+        })
         .map(|reader| match editor.prose_measure {
             Some(measure) => reader.prose_width(measure).wide_tables(),
             None => reader.full_width(),
@@ -1203,12 +1227,18 @@ fn document(
         .when_some(landing, |reader, landing| reader.lands(landing))
         .when_some(find, |reader, (find, drawn, input)| {
             let replacing = state.downgrade();
+            let editing = state.downgrade();
             // The matches this frame reports are of these words: their replace carries them.
             reader
                 .find(find)
                 .find_input(input)
                 .replace(super::find::Replacer {
                     editor: state.entity_id(),
+                    edit: Rc::new(move |at, window, cx| {
+                        editing
+                            .update(cx, |state, cx| state.edit_match(&drawn, at, window, cx))
+                            .unwrap_or(false)
+                    }),
                     apply: Rc::new(move |query, ranges, with, window, cx| {
                         replacing
                             .update(cx, |state, cx| {

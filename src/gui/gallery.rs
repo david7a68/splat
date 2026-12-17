@@ -31,6 +31,7 @@ pub fn run() {
 pub(super) trait Host: 'static {
     fn gallery(&self) -> &Gallery;
     fn gallery_mut(&mut self) -> &mut Gallery;
+    fn page_focus(&self) -> &gpui::FocusHandle;
     fn room(&self, window: &Window, _: &gpui::App) -> gpui::Pixels {
         window.viewport_size().width - theme::M * 2.0
     }
@@ -41,6 +42,10 @@ pub(crate) struct Sample(());
 
 #[cfg(test)]
 impl Host for super::SplatRoot {
+    fn page_focus(&self) -> &gpui::FocusHandle {
+        &self.focus
+    }
+
     fn gallery(&self) -> &Gallery {
         self.gallery.as_ref().expect("the gallery page is open")
     }
@@ -72,13 +77,17 @@ pub(crate) struct Gallery {
     campaign: usize,
     spell_open: bool,
     map: Option<tempfile::TempDir>,
+    comparison: kit::comparison::Review,
+    sample_versions: splat_content_ui::note_editor::history::Versions,
     pub name: String,
     pub notes: String,
     pub remember: bool,
     pub sync: bool,
     pub tab: usize,
     pub kind: Option<&'static str>,
+    world_type: crate::world::WorldType,
     pub dialog: bool,
+    dialog_origin: kit::pane_step::Detour<()>,
     #[cfg(test)]
     pub pressed: Vec<&'static str>,
     /// The picker's rows (`Fights`): how many (40 when `None`), the one a sync removed, and
@@ -156,6 +165,29 @@ impl<V: Host> kit::PickerSource<V> for Fights {
             FightMatches::Every(count) => *count,
             FightMatches::Keys(keys) => keys.len(),
         }
+    }
+
+    fn ranked(&self, _: &FightMatches) -> bool {
+        true
+    }
+
+    // Both copies of Bridge Ambush remain visible. For duplicate exact
+    // names, Enter waits until the DM chooses the intended folder.
+    fn preselect(&self, _: &V, matches: &FightMatches, words: &str, _: bool) -> Option<usize> {
+        if let FightMatches::Keys(keys) = matches
+            && let [first, second, ..] = keys.as_slice()
+            && fight(*first).0.eq_ignore_ascii_case(words)
+            && fight(*second).0.eq_ignore_ascii_case(words)
+        {
+            return None;
+        }
+        Some(0)
+    }
+
+    fn create_detail(&self, _: &V, words: &str) -> Option<kit::picker::Detail> {
+        Some(kit::picker::Detail::Path(
+            format!("Encounters/{words}.md").into(),
+        ))
     }
 
     fn rows(
@@ -299,6 +331,11 @@ fn undo_pane<V: Host>(
 
 /// The tab, the open dialog and all examples share one window and one focus path.
 pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Context<V>) -> gpui::Div {
+    let page = root.page_focus().clone();
+    let gallery = root.gallery_mut();
+    gallery
+        .dialog_origin
+        .show((), gallery.dialog, &page, window, cx);
     let width = root.room(window, cx);
     let gallery = root.gallery();
     let tabs = kit::Segmented::new(
@@ -489,6 +526,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .search_name("Find a fight")
             .clear("No fight")
             .create("Create")
+            .create_alternate("Create a rematch", |root, words, _, _| {
+                root.gallery_mut().picked =
+                    Some(kit::Pick::Create(format!("Rematch of {}", words.trim())));
+            })
             .on_pick(|root, pick, _, cx| {
                 // A pick the act refuses: the picker stays open and says why.
                 if pick == kit::Pick::Row(7) {
@@ -534,6 +575,22 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     ));
     let fields = fields.child(fights).child(rematch);
     let choices = row()
+        .child(kit::world_type::with_source(
+            "g-note-types",
+            kit::world_type::Action::Choose("Note type"),
+            |_: &V| None,
+            window,
+            cx,
+            |root, kind, _, _| {
+                root.gallery_mut().world_type = kind;
+                kit::Answer::Took
+            },
+        ))
+        .when(!gallery.world_type.is_none(), |row| {
+            row.child(kit::secondary_text(crate::world::type_label(
+                &gallery.world_type,
+            )))
+        })
         .child(
             kit::tabs::scope(div(), "g-tabs").child(
                 kit::Segmented::new(
@@ -563,6 +620,23 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 },
             )),
         )
+        .child({
+            let entity = cx.weak_entity();
+            kit::note_outline::button("g-outline", "g-sections", 2).items_when_open(move || {
+                let headings =
+                    splat_content_ui::note_draft::headings::headings("## Ford\n\n## Ford");
+                kit::note_outline::choices(&headings, move |at, _, cx| {
+                    let _ = entity.update(cx, |root, cx| {
+                        root.gallery_mut().record(if at == 0 {
+                            "First ford"
+                        } else {
+                            "Second ford"
+                        });
+                        cx.notify();
+                    });
+                })
+            })
+        })
         .child(
             kit::MenuButton::new(
                 "g-menu",
@@ -618,6 +692,9 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         root.gallery_mut().record("Undo save Bridge Ambush");
     });
     let warning = kit::Status::new(icons::WARN, "Session folder not found", c.result.warning);
+    let revision = gallery.sample_versions.revision();
+    let compare = gallery.comparison.action(1, revision);
+    let disk = "Ira\nBridge\nDusk";
     let messages = saved
         .column()
         .gap(theme::S)
@@ -649,6 +726,19 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             "The timeline could not be read.",
         ))
         .child(kit::Message::new(kit::Tone::Info, "Sync is off.").small())
+        .child(kit::button::line([compare.button("g-compare").on_click(
+            kit::clicked(cx, move |root| {
+                root.gallery_mut().comparison =
+                    compare.apply(1, revision, "Mira\nBridge\nDawn".into(), disk);
+            }),
+        )]))
+        .children(gallery.comparison.shown(1).map(|review| {
+            div().h(review.max_height).child(kit::DraftComparison::new(
+                "g-comparison",
+                review.draft.clone(),
+                disk,
+            ))
+        }))
         .child(
             row()
                 .child(kit::secondary_text("HP"))
@@ -687,11 +777,6 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                     ),
             ),
         )
-        .child(div().h(theme::XXL * 4.).child(kit::DraftComparison::new(
-            "g-comparison",
-            "Mira\nBridge\nDawn",
-            "Ira\nBridge\nDusk",
-        )))
         .child(
             row()
                 .child(kit::status(&kit::Status::new(
@@ -826,10 +911,16 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .child(kit::secondary_text(
             "Tab to preview the spell. Press the name to read. Page Down scrolls the card. Escape closes it.",
         ));
+    let repair = cx.weak_entity();
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n",
-    ).read_note()).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
+        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n\nSee [Old Ford](splat-missing:Ford).\n",
+    ).read_note().on_missing_link(move |_, _, cx| {
+        let _ = repair.update(cx, |root, cx| {
+            root.gallery_mut().receipt = Some("Create a note or choose an existing one");
+            cx.notify();
+        });
+    })).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
         "g-map".into(), folder.path().join("Ford.png"), "The ford".into(), theme::XXL * 3.,
     )));
     let preview = div().w(px(276.)).max_w_full().child(kit::markdown::card(

@@ -223,6 +223,20 @@ pub(super) fn dialog(
     Some(
         dialog
             .action(
+                kit::Button::secondary("world-rename-alias", "Rename and keep alias")
+                    .hint("Keep the old name as an alias for this note.")
+                    .blocked(checking.map(str::to_owned).or_else(|| status.clone().err()))
+                    .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                        if let Some(index) = root.app.lookup.index() {
+                            root.app.world_page.files.submit_rename(
+                                index,
+                                &root.ctx,
+                                crate::world::files::OldName::KeepAlias,
+                            );
+                        }
+                    })),
+            )
+            .action(
                 kit::Button::primary("world-rename-save", "Rename")
                     .blocked(checking.map(str::to_owned).or_else(|| status.err()))
                     .on_click(kit::clicked(cx, submit)),

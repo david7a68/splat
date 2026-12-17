@@ -32,12 +32,13 @@ pub(super) fn card_words<'a>(
 ) -> &'a str {
     match held {
         Some(view) => &view.words,
-        None => crate::world::edit::editable_words(&item.entry.body, &item.entry.name),
+        None => crate::world::edit::editor_body(&item.entry.body, &item.entry.name),
     }
 }
 
 pub(super) enum State {
-    Existing(usize),
+    /// A pointer chooses a byte. Enter resumes this card's own selection.
+    Existing(Option<usize>),
     New,
     Open(Editor),
 }
@@ -79,9 +80,14 @@ pub(super) fn render(
     let item = &index.items[at];
     let file = NoteFile::of(&item.entry);
     let texts = root.app.world_notes.texts();
-    let selected = super::selected(root) == Some(card);
-    let state = match &mut root.pages.canvas.mode {
-        super::Mode::Editing(state) if selected => state,
+    let workspace = &mut root.pages.canvas.active;
+    let selected = workspace
+        .current
+        .as_ref()
+        .and_then(|name| workspace.open.get(name))
+        .filter(|tab| tab.selection.as_deref() == Some(card));
+    let (state, opened) = match (&mut root.pages.canvas.mode, selected) {
+        (super::Mode::Editing(state), Some(tab)) => (state, tab.opened),
         _ => {
             let held = texts.held_view(&campaign, &file);
             let words = card_words(item, held.as_ref());
@@ -129,26 +135,40 @@ pub(super) fn render(
                 path: file.path().to_owned(),
                 heading: None,
             };
-            return kit::v_flex()
-                .items_start()
-                .child(kit::secondary_text(
-                    "The file changed on disk. Your draft is safe.",
-                ))
-                .child(
-                    kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(kit::clicked(
-                        cx,
-                        move |root| {
-                            if root.app.campaigns.active_id() == Some(campaign) {
-                                root.app.lookup.open_destination(&to);
-                            }
-                        },
-                    )),
-                )
-                .into_any_element();
+            Some(
+                kit::v_flex()
+                    .items_start()
+                    .child(kit::secondary_text("File changed. Editing a local draft."))
+                    .child(
+                        kit::Link::new("canvas-conflict", "Choose in Lookup").on_click(
+                            kit::clicked(cx, move |root| {
+                                if root.app.campaigns.active_id() == Some(campaign) {
+                                    root.app.lookup.open_destination(&to);
+                                }
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
+            )
         }
-        TextState::Missing => Some("The file is missing. Your draft is safe.".to_owned()),
-        TextState::Failed(words) => Some(words),
-        TextState::Writing => None,
+        TextState::Missing => Some(
+            kit::Message::new(
+                kit::Tone::Warning,
+                "The file is missing. Your draft is safe.",
+            )
+            .small()
+            .into_any_element(),
+        ),
+        TextState::Failed(words) => Some(
+            kit::Message::new(kit::Tone::Error, words)
+                .small()
+                .into_any_element(),
+        ),
+        TextState::Writing => view.read_only.map(|words| {
+            kit::Message::new(kit::Tone::Warning, words)
+                .small()
+                .into_any_element()
+        }),
     };
     let handle = match state {
         State::Open(held)
@@ -157,9 +177,12 @@ pub(super) fn render(
             held.handle.clone()
         }
         _ => {
-            let handle = kit::NoteHandle::new("", window, cx);
+            let handle =
+                workspace
+                    .editors
+                    .open((opened, card.to_owned(), id), &view.snapshot, window, cx);
             handle.follow(&view.snapshot, window, cx);
-            if let State::Existing(at) = *state {
+            if let State::Existing(Some(at)) = *state {
                 handle.set_caret(
                     view.words.floor_char_boundary(at.min(view.words.len())),
                     window,
@@ -171,13 +194,22 @@ pub(super) fn render(
             if !matches!(state, State::New) || root.focus.is_focused(window) {
                 handle.focus(window, cx);
             }
-            // The first words go under the first blank prompt in the campaign’s
-            // template. Opening the card alone writes no blank lines.
+            // Start a built-in NPC at its summary. The DM's own template
+            // and the other note types still start at the first blank prompt.
             if matches!(state, State::New) && !view.words.is_empty() {
-                let next = sessions::empty_sections(&view.snapshot.headings())
-                    .first()
-                    .map_or(view.words.len(), |prompt| prompt.end);
-                handle.open_line(sessions::fresh_line_at(&view.words, next), window, cx);
+                let kind = crate::world::world_type(&item.entry);
+                let line = if kind == crate::world::WorldType::NPC
+                    && view.words.starts_with("## ")
+                    && !crate::world::uses_template(&index, &kind)
+                {
+                    reader::SUMMARY_LINE
+                } else {
+                    let next = sessions::empty_sections(&view.snapshot.headings())
+                        .first()
+                        .map_or(view.words.len(), |prompt| prompt.end);
+                    sessions::fresh_line_at(&view.words, next)
+                };
+                handle.open_line(line, window, cx);
             }
             *state = State::Open(Editor {
                 campaign,
@@ -239,6 +271,6 @@ pub(super) fn render(
             }
         }))
         .child(div().flex_1().min_h_0().child(editor))
-        .children(warning.map(|words| kit::Message::new(kit::Tone::Error, words).small()))
+        .children(warning)
         .into_any_element()
 }

@@ -38,9 +38,83 @@ const STOP_ID: &str = "pane-stop";
 /// The most Tab stops a walk takes.
 const WALK: usize = 4096;
 
+/// An interruption belongs to the view that opened it. Keep its control weakly.
+/// A field or an editor can still exist while its page no longer draws it.
+#[derive(Clone)]
+pub(crate) struct Origin(WeakFocusHandle);
+
+impl Origin {
+    pub(crate) fn here(window: &Window, cx: &App) -> Option<Self> {
+        window.focused(cx).map(|focus| Self(focus.downgrade()))
+    }
+
+    fn trigger(window: &Window, cx: &mut App) -> Option<Self> {
+        if !window.last_input_was_keyboard()
+            && let Some(origin) = drawn(window, cx, |drawn| drawn.writing.take())
+        {
+            return Some(origin);
+        }
+        Self::here(window, cx)
+    }
+
+    /// Wait for the new focus tree. Do not take the keyboard from a surviving control,
+    /// or from a new editor that opened in place of the form.
+    pub(crate) fn resume(self, page: &FocusHandle, window: &mut Window, cx: &mut App) {
+        let page = page.clone();
+        window.defer(cx, move |window, cx| {
+            if let Some(target) = self.0.upgrade()
+                && target.is_rendered(window)
+                && window
+                    .focused(cx)
+                    .is_none_or(|now| now == page || !now.is_rendered(window))
+            {
+                window.focus(&target, cx);
+                // A grid restores its own scroll when the panel closes. Its tile
+                // frame takes the keyboard back without a second reveal. Controls
+                // inside the tile still come into view as usual.
+                if drawn(window, cx, |drawn| {
+                    drawn.own.iter().any(|(_, focus)| *focus == target)
+                }) {
+                    super::focus::restored(&target, window, cx);
+                }
+            }
+        });
+    }
+}
+
+/// Watch one temporary form or panel as part of drawing its host. A change of owner
+/// abandons the previous return, even when the new view displays the same form.
+#[derive(Default)]
+pub(crate) struct Detour<K> {
+    open: Option<(K, Option<Origin>)>,
+}
+
+impl<K: Eq> Detour<K> {
+    pub(crate) fn show(
+        &mut self,
+        owner: K,
+        open: bool,
+        page: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.open.as_ref().is_some_and(|(key, _)| *key != owner) {
+            self.open = None;
+        }
+        if open {
+            self.open
+                .get_or_insert_with(|| (owner, Origin::trigger(window, cx)));
+        } else if let Some((_, Some(origin))) = self.open.take() {
+            origin.resume(page, window, cx);
+        }
+    }
+}
+
 /// What one window painted in its last frame, and where F6 left each pane.
 #[derive(Default)]
 struct Drawn {
+    /// A pointer may move focus to the trigger before its click opens a field.
+    writing: Option<Origin>,
     /// Each pane's name, in paint order (a pane before the panes inside it), once.
     panes: Vec<SharedString>,
     /// The panes that take the keyboard themselves (`takes_keyboard`).
@@ -49,6 +123,17 @@ struct Drawn {
     not_first: Vec<FocusHandle>,
     /// The control each pane had when F6 left it.
     left_at: HashMap<SharedString, WeakFocusHandle>,
+}
+
+/// Keep the field or note that held the keyboard before this press. A menu
+/// item completes the press on its trigger and keeps the same return control.
+pub(crate) fn before_press(window: &Window, cx: &mut App) {
+    if !super::menu::any_open(window, cx) {
+        let writing = super::field::typing(window)
+            .then(|| Origin::here(window, cx))
+            .flatten();
+        drawn(window, cx, |drawn| drawn.writing = writing);
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +149,9 @@ fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) ->
 /// The window starts a frame (`undo_key::begin_frame`): the last frame's panes go.
 pub(super) fn begin_frame(window: &Window, cx: &mut App) {
     drawn(window, cx, |drawn| {
+        if window.last_input_was_keyboard() {
+            drawn.writing = None;
+        }
         drawn.panes.clear();
         drawn.own.clear();
         drawn.not_first.clear();

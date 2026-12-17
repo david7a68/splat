@@ -3,8 +3,10 @@
 //! only; `set_words` changes one entry. The owner makes the list once for each change of what it
 //! lists, never at a frame or a key.
 use super::{NameList, Shown};
-use std::collections::HashMap;
-use std::hash::Hash;
+use imbl::{HashMap, Vector};
+use std::{cmp::Ordering, hash::Hash, sync::Arc};
+
+type Compare<K> = Arc<dyn Fn(&K, &K) -> Ordering + Send + Sync>;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -35,7 +37,10 @@ pub enum ChoiceDetail {
 /// A list a picker offers, in its order, with its name index. See the module's words.
 #[derive(Clone)]
 pub struct ChoiceList<K> {
-    entries: Vec<Entry<K>>,
+    entries: Vector<Entry<K>>,
+    /// Rows in display order point at stable documents in the name index.
+    display: Vector<usize>,
+    compare: Option<Compare<K>>,
     by_key: HashMap<K, usize>,
     /// How many entries have each name, in lower case: a name two have shows its detail.
     count: HashMap<String, usize>,
@@ -53,7 +58,9 @@ struct Entry<K> {
 impl<K> Default for ChoiceList<K> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Vector::new(),
+            display: Vector::new(),
+            compare: None,
             by_key: HashMap::new(),
             count: HashMap::new(),
             names: NameList::default(),
@@ -106,7 +113,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     /// The list of `rows` (key, words, file), in their order. A file is shown only for rows
     /// whose words another row has; with no file, a row's place tells them apart.
     pub fn new(rows: impl IntoIterator<Item = (K, String, Option<String>)>) -> Self {
-        let entries: Vec<Entry<K>> = rows
+        let entries: Vector<Entry<K>> = rows
             .into_iter()
             .map(|(key, words, file)| Entry { key, words, file })
             .collect();
@@ -121,6 +128,8 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             .map(|(place, entry)| (entry.key.clone(), place))
             .collect();
         Self {
+            display: (0..entries.len()).collect(),
+            compare: None,
             entries,
             by_key,
             count,
@@ -142,6 +151,9 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
             return Self::new(rows);
         }
         let mut list = before.clone();
+        if list.compare.take().is_some() {
+            list.display = (0..rows.len()).collect();
+        }
         for (place, (key, words, file)) in rows.into_iter().enumerate() {
             list.entries[place].file = file;
             list.set_words(&key, words);
@@ -157,14 +169,59 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
         self.entries.is_empty()
     }
 
+    /// Follow a new or renamed file. Existing keys keep their positions so that
+    /// other rows' postings are still valid, including in the earlier snapshot.
+    pub fn put_by(
+        &mut self,
+        key: K,
+        words: String,
+        file: Option<String>,
+        compare: impl Fn(&K, &K) -> Ordering + Send + Sync + 'static,
+    ) {
+        if let Some(place) = self.place(&key) {
+            let doc = self.display.remove(place);
+            self.entries[doc].file = file;
+            self.set_words(&key, words);
+        } else {
+            let doc = self.entries.len();
+            self.names.rename(doc, &words);
+            self.by_key.insert(key.clone(), doc);
+            *self.count.entry(words.to_lowercase()).or_default() += 1;
+            self.entries.push_back(Entry {
+                key: key.clone(),
+                words,
+                file,
+            });
+        }
+        let entries = &self.entries;
+        self.display.insert_ord_by(self.by_key[&key], |&a, &b| {
+            compare(&entries[a].key, &entries[b].key)
+        });
+        self.compare = Some(Arc::new(compare));
+    }
+
+    fn display_position(&self, doc: usize) -> usize {
+        let Some(compare) = self.compare.as_ref() else {
+            return doc;
+        };
+        self.display
+            .binary_search_by(|&other| compare(&self.entries[other].key, &self.entries[doc].key))
+            .unwrap_or_else(|slot| slot)
+    }
+
     /// The place of `key` in the list, by a look-up.
     pub fn place(&self, key: &K) -> Option<usize> {
-        self.by_key.get(key).copied()
+        self.by_key.get(key).map(|&doc| self.display_position(doc))
+    }
+
+    /// The key alone, for ranking candidates without constructing display rows.
+    pub fn key_at(&self, place: usize) -> Option<&K> {
+        Some(&self.entries[*self.display.get(place)?].key)
     }
 
     /// The row at `place`, with its detail while another row has its words.
     fn row(&self, place: usize) -> ChoiceRow<K> {
-        let entry = &self.entries[place];
+        let entry = &self.entries[self.display[place]];
         let shared = self
             .count
             .get(&entry.words.to_lowercase())
@@ -187,7 +244,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     /// The words of `key` are now `words`: its entry, its name in the index and the counts of
     /// its old and new words change, and nothing else (`NameList::rename`).
     pub fn set_words(&mut self, key: &K, words: String) {
-        let Some(place) = self.place(key) else {
+        let Some(&place) = self.by_key.get(key) else {
             return;
         };
         let entry = &mut self.entries[place];
@@ -211,11 +268,14 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
     pub fn find(&self, words: &str, leave_out: &[K]) -> Found {
         #[cfg(any(test, feature = "test-support"))]
         SEARCHES.with(|count| count.set(count.get() + 1));
-        let shown = self.names.holding(words);
+        let mut shown = self.names.holding(words);
+        if self.compare.is_some() {
+            shown.in_display_order(|doc| self.display_position(doc));
+        }
         let mut skip: Vec<usize> = leave_out
             .iter()
-            .filter_map(|key| self.by_key.get(key))
-            .filter_map(|&place| shown.row_of(place))
+            .filter_map(|key| self.place(key))
+            .filter_map(|place| shown.row_of(place))
             .collect();
         skip.sort_unstable();
         skip.dedup();
@@ -235,7 +295,7 @@ impl<K: Clone + Eq + Hash> ChoiceList<K> {
 
     /// The found row of `key`: a look-up, then a binary search.
     pub fn position(&self, found: &Found, key: &K) -> Option<usize> {
-        found.row_of(*self.by_key.get(key)?)
+        found.row_of(self.place(key)?)
     }
 }
 

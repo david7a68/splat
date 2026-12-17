@@ -16,38 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
-const FOLDER: &str = "Canvases";
-
-/// Discover only names here. A broken canvas can still have its own tab.
-pub fn list(root: &Path) -> Result<Vec<String>, String> {
-    let folder = root.join(FOLDER);
-    let entries = match fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(FileFault::read(&folder, &error).message()),
-    };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| FileFault::read(&folder, &error).message())?;
-        if let Some(name) = entry
-            .file_name()
-            .to_str()
-            .and_then(|s| s.strip_suffix(".canvas"))
-            && !name.is_empty()
-        {
-            names.push(name.to_owned());
-        }
-    }
-    names.sort();
-    Ok(names)
-}
-
-fn path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    if name.is_empty() || name.contains(['/', '\\', ':']) {
-        return Err("Choose a canvas name without a folder.".into());
-    }
-    Ok(root.join(FOLDER).join(format!("{name}.canvas")))
-}
+pub use crate::world::canvas::list;
+use crate::world::canvas::{path, relative};
 
 /// A JSON Canvas node ID is local to the file. A typed World note can
 /// additionally identify itself if another file takes its former path.
@@ -87,11 +57,6 @@ struct Document {
 }
 
 impl Document {
-    fn source(root: &Path, path: &str) -> Result<String, String> {
-        let file = crate::library::note_path(root, path)?;
-        fs::read_to_string(file).map_err(|error| FileFault::read(path, &error).message())
-    }
-
     fn parse(path: &str, text: &str) -> Result<Self, String> {
         serde_json::from_str(text).map_err(|error| format!("Cannot read {path}. {error}"))
     }
@@ -117,36 +82,6 @@ fn references(node: &Value, file: &str, id: Uuid) -> bool {
                 == Some(id))
 }
 
-pub(crate) fn rename_links(
-    root: &Path,
-    from: &str,
-    id: Uuid,
-    to: &str,
-    edits: &mut crate::link_rename::PlannedEdits,
-) {
-    let names = match list(root) {
-        Ok(names) => names,
-        Err(why) => return edits.include(root, FOLDER.into(), Err(why)),
-    };
-    for name in names {
-        let path = format!("{FOLDER}/{name}.canvas");
-        let edit = Document::source(root, &path).and_then(|before| {
-            let mut document = Document::parse(&path, &before)?;
-            let mut changed = false;
-            for node in &mut document.nodes {
-                if references(node, from, id) {
-                    node["file"] = to.into();
-                    changed = true;
-                }
-            }
-            changed
-                .then(|| document.text().map(|after| (before, after)))
-                .transpose()
-        });
-        edits.include(root, path, edit);
-    }
-}
-
 /// Only the original Add owns the layout before a placement. A later edit
 /// releases it without keeping a copy of each earlier layout in World.
 pub struct Placement(Weak<FileAct>);
@@ -161,7 +96,7 @@ pub(crate) fn stamps(root: &Path) -> Result<Vec<(String, crate::world::Stamp)>, 
     list(root)?
         .into_iter()
         .map(|name| {
-            let path = format!("{FOLDER}/{name}.canvas");
+            let path = relative(&name)?;
             let stamp = crate::world::Stamp::of(&root.join(&path))
                 .ok_or_else(|| format!("Cannot check {path}. The note stays."))?;
             Ok((path, stamp))
@@ -208,7 +143,7 @@ pub(crate) fn check_removal(
 ) -> Result<Option<Change>, String> {
     let mut restore = None;
     for (path, _) in boards {
-        let bytes = Document::source(root, path)?;
+        let bytes = crate::world::file_fault::read_note(root, path)?;
         let document = match Document::parse(path, &bytes) {
             Ok(document) => document,
             Err(_) if !may_reference(&bytes, file, id) => continue,
@@ -419,12 +354,17 @@ impl Board {
         Ok(true)
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    /// A World rename or its Undo can change this file while the tab stays open.
+    /// Check one receipt per frame. Only a completed write causes a disk read.
+    pub fn follow_write(&mut self) -> Result<bool, String> {
+        if self.receipt.ended() {
+            return self.refresh();
+        }
+        Ok(false)
     }
 
-    pub fn changed(&self) -> bool {
-        self.receipt.ended()
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn placement_undo(&self) -> Option<Placement> {
@@ -745,7 +685,10 @@ mod tests {
         }"#;
         outside::write(&board.path, before).unwrap();
         board.refresh().unwrap();
+        let mut open = Board::open(root.path(), "River").unwrap();
         board.reconnect("a", "Places/Bank.md", None).unwrap();
+        open.follow_write().unwrap();
+        assert_eq!(open.card("a").unwrap().file, "Places/Bank.md");
         let mut expected: Value = serde_json::from_str(before).unwrap();
         expected["nodes"][1]["file"] = "Places/Bank.md".into();
         expected["nodes"][1]
@@ -765,6 +708,8 @@ mod tests {
             .ticket_for_caller_test();
         let other = Board::create(root.path(), "Vote").unwrap();
         board.undo(ticket).unwrap();
+        open.follow_write().unwrap();
+        assert_eq!(open.card("a").unwrap().file, "Gone.md");
         assert_eq!(
             (
                 fs::read(&board.path).unwrap(),

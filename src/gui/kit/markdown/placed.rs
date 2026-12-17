@@ -745,7 +745,7 @@ pub(super) struct HoleRow {
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
-    pub want: splat_content_ui::note_draft::headings::LinkHeading,
+    pub want: super::jump::Target,
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,
@@ -1021,6 +1021,13 @@ impl Element for PlacedRows {
         {
             stops.push(row);
         }
+        // Place the target even when it starts off screen. A paragraph
+        // or a table can be taller than the entire pane.
+        if let Some(jump) = &self.jump
+            && matches!(jump.want, super::jump::Target::Excerpt(_))
+        {
+            stops.push(jump.row);
+        }
         let placed = Placed::new(&layout, band, &stops);
         // In row order, wherever a row came from: GPUI's Tab order is the order the frame
         // registers the focus handles in.
@@ -1052,7 +1059,15 @@ impl Element for PlacedRows {
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
         // Land only when all heights up to the requested heading are known.
         if complete && let Some(jump) = &self.jump {
-            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
+            let row_top = bounds.top() + layout.top(layout.slot(jump.row));
+            let top = match &jump.want {
+                super::jump::Target::Heading(_) => row_top + jump.below,
+                super::jump::Target::Excerpt(bytes) => self
+                    .presses
+                    .as_ref()
+                    .and_then(|presses| presses.excerpt_top(bytes.start))
+                    .unwrap_or(row_top),
+            };
             let settled = settled_above
                 && !jump.opening
                 && self.heights.borrow().settled_above(Some(jump.row));

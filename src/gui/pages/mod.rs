@@ -153,9 +153,11 @@ pub(super) fn new_item(page: Page) -> Option<NewItem> {
             open: encounters::new_item,
         },
         Page::World => NewItem {
-            label: "New note",
+            label: "New note or add a note to the canvas",
             open: |root| {
-                if let Some(index) = root.app.lookup.index() {
+                if root.app.world_page.view() == crate::world::page::View::Canvases {
+                    canvas::add_note(root);
+                } else if let Some(index) = root.app.lookup.index() {
                     root.app.world_page.press_new("note", Some(&index));
                 }
             },

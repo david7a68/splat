@@ -102,7 +102,7 @@ fn tabs(
         .into_any_element()
 }
 
-fn name(root: &mut SplatRoot) {
+pub(super) fn name(root: &mut SplatRoot) {
     root.pages.canvas.reset();
     root.pages.canvas.mode = Mode::Form {
         purpose: Purpose::Field(Input::Name),
@@ -129,9 +129,19 @@ fn endpoint(root: &SplatRoot, board: &str, id: &str) -> String {
 /// Keep a draft recoverable even if either endpoint (or the board) is gone.
 fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let state = &root.pages.canvas;
-    let (Input::Arrow { .. }, _) = state.pending.last_key_value()? else {
-        return None;
+    let editing = match &state.mode {
+        Mode::Form { purpose, .. } => Some(purpose.field()),
+        _ => None,
     };
+    // Arrows sort last. At most one entry is the label currently on screen.
+    let last = state
+        .pending
+        .keys()
+        .rev()
+        .find(|key| Some(*key) != editing)?;
+    if !matches!(last, Input::Arrow { .. }) {
+        return None;
+    }
     let mut menu = kit::MenuButton::new(
         "canvas-arrows",
         kit::Button::quiet("canvas-resume", "Resume arrow")
@@ -140,6 +150,9 @@ fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
     );
     if kit::menu::is_open(&"canvas-arrows".into(), window, cx) {
         for (key, words) in state.pending.iter() {
+            if Some(key) == editing {
+                continue;
+            }
             let Input::Arrow {
                 board, from, to, ..
             } = key
@@ -164,6 +177,8 @@ fn parked(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
                     .on_click(kit::clicked(cx, move |root| {
                         if root.pages.canvas.names.binary_search(&board).is_ok() {
                             switch(root, board.clone());
+                        } else {
+                            root.pages.canvas.reset();
                         }
                         root.pages.canvas.mode = Mode::Form {
                             purpose: Purpose::Field(field.clone()),
@@ -296,6 +311,18 @@ fn form(
 
 const REMOVE: &str = "Remove from canvas";
 
+/// Delete and Undo add both take away the card that held the keyboard.
+fn after_removal(state: &mut State, next: Option<String>) {
+    let Some(tab) = state.tab_mut() else { return };
+    tab.selection.clone_from(&next);
+    state.reset();
+    if let Some(next) = next {
+        state.active.viewport.return_to(&next);
+    } else {
+        state.active.viewport.focus_add();
+    }
+}
+
 pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     let state = &mut root.pages.canvas;
     // A context menu can remove a card other than the selected one.
@@ -314,14 +341,15 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
     if tab.board.revision() != revision {
         return;
     }
+    let next = super::viewport::neighbour(&tab.board, id, None);
     match tab.board.remove_card(id) {
         Ok(()) => {
-            let selected = tab.selection.as_deref() == Some(id);
-            if selected {
-                tab.selection = None;
-            }
-            if selected || needs_card {
-                state.reset();
+            if tab.selection.as_deref() == Some(id) || needs_card || tab.selection.is_none() {
+                after_removal(state, next);
+            } else if let Some(id) = tab.selection.clone()
+                && matches!(state.mode, Mode::Browse | Mode::Editing(_))
+            {
+                state.active.viewport.return_to(&id);
             }
         }
         Err(why) => state.error = Some(why),
@@ -415,7 +443,32 @@ pub(super) fn card_menu(
     )
 }
 
-fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn draw_arrow(
+    root: &mut SplatRoot,
+    id: &str,
+    keyboard: bool,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let state = &mut root.pages.canvas;
+    let Some(tab) = state.tab_mut() else { return };
+    if tab.board.card(id).is_none() || tab.board.cards().len() < 2 {
+        return;
+    }
+    tab.selection = Some(id.to_owned());
+    state.reset();
+    state.mode = Mode::Target;
+    if keyboard {
+        kit::picker::open("canvas-cards", window, cx);
+    }
+}
+
+fn card_controls(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let picking = super::connect_mode(root);
     let label = if picking { "Choose target" } else { "Cards" };
     let mut choices = kit::picker::Indexed::new(|root: &SplatRoot| {
@@ -437,9 +490,9 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
         .one_line()
         .search_name("Find by name, type or file")
         .choices_width(crate::gui::theme::FORM_WIDTH)
-        .chosen(label, None)
+        .chosen(if picking { "Target" } else { label }, None)
         .density(Density::Read)
-        .width(if picking { px(128.) } else { px(84.) })
+        .width(px(84.))
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
                 super::jump(root, None, &id);
@@ -448,35 +501,22 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
             kit::Answer::Took
         });
     let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
-    if picking {
-        let source = selected(root).map(|id| title(root, id)).unwrap_or_default();
-        return kit::v_flex()
-            .gap(XS)
-            .flex_none()
-            .child(kit::secondary_text(format!("Arrow from {source}")).truncate())
-            .child(
-                row.child(picker).child(
-                    kit::Button::quiet("canvas-arrow-cancel", "Cancel")
-                        .compact()
-                        .on_click(kit::clicked(cx, super::cancel)),
-                ),
-            )
-            .into_any_element();
-    }
     let add = if matches!(root.pages.canvas.mode, Mode::Search { .. }) {
         kit::Button::quiet("canvas-cancel", "Cancel")
             .icon(icons::CLOSE)
             .reserve_label("Add note")
             .on_click(kit::clicked(cx, super::cancel))
     } else {
+        let focus = kit::focus::own_stop(&"canvas-add".into(), window, cx);
+        if root.pages.canvas.active.viewport.take_add() {
+            window.focus(&focus, cx);
+        }
         kit::Button::quiet("canvas-add", "Add note")
+            .track(&focus)
+            .reserve_label("Cancel")
             .icon(icons::ADD)
             .hint("Double-click empty space to choose where the card goes.")
-            .on_click(kit::clicked(cx, |root| {
-                let room = root.pages.canvas.active.viewport.width();
-                let at = board(root).map(|board| super::viewport::next_position(board, room));
-                super::search(root, super::Placement::Add(at))
-            }))
+            .on_click(kit::clicked(cx, super::add_note))
     };
     row = row.child(add.compact());
     if let Some(board) = board(root)
@@ -531,19 +571,30 @@ fn card_controls(root: &SplatRoot, width: Pixels, cx: &mut Context<SplatRoot>) -
                 );
             }
             let id = id.to_owned();
-            row = row.child(
+            let from = id.clone();
+            let arrow = if picking {
+                kit::Button::quiet("canvas-arrow-cancel", "Cancel")
+                    .reserve_label("Draw arrow")
+                    .hint(format!("Cancel the arrow from {}", title(root, &id)))
+                    .on_click(kit::clicked(cx, super::cancel))
+            } else {
                 kit::Button::quiet("canvas-arrow", "Draw arrow")
-                    .compact()
+                    .reserve_label("Cancel")
                     .blocked((board.cards().len() < 2).then_some("Add a second note first."))
-                    .on_click(cx.listener(|root, event: &gpui::ClickEvent, window, cx| {
-                        root.pages.canvas.reset();
-                        root.pages.canvas.mode = Mode::Target;
-                        if matches!(event, gpui::ClickEvent::Keyboard(_)) {
-                            kit::picker::open("canvas-cards", window, cx);
-                        }
-                        cx.notify();
-                    })),
-            );
+                    .on_click(
+                        cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+                            draw_arrow(
+                                root,
+                                &from,
+                                matches!(event, gpui::ClickEvent::Keyboard(_)),
+                                window,
+                                cx,
+                            );
+                            cx.notify();
+                        }),
+                    )
+            };
+            row = row.child(arrow.compact());
             let name = REMOVE;
             let revision = board.revision();
             let hint = format!("Remove {} and its arrows. Keep the note.", title(root, &id));
@@ -623,7 +674,11 @@ pub(super) fn render(
             )
             .into_any_element();
     }
-    if let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode {
+    // An unavailable board has no viewport to host its saved label.
+    let has_board = board(root).is_some();
+    if let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode
+        && (!has_board || !matches!(purpose.field(), Input::Arrow { .. }))
+    {
         let field = purpose.field().clone();
         let focus = std::mem::take(focus);
         return form(root, field, focus, cx);
@@ -663,6 +718,7 @@ pub(super) fn render(
                     move |root| {
                         let state = &mut root.pages.canvas;
                         if state.active.current.as_ref() == Some(&name) {
+                            state.reset();
                             state.mode = Mode::Form {
                                 purpose: Purpose::Field(Input::Rename(name.clone())),
                                 focus: true,
@@ -698,12 +754,23 @@ pub(super) fn render(
         if kit::menu::is_open(&"canvas-cards".into(), window, cx) {
             index_cards(root);
         }
-        controls = controls.child(card_controls(root, width, cx));
+        controls = controls.child(card_controls(root, width, window, cx));
     }
-    if matches!(root.pages.canvas.mode, Mode::Browse) {
-        controls = controls.children(parked(root, window, cx));
-    }
+    controls = controls.children(parked(root, window, cx));
     controls.into_any_element()
+}
+
+/// The label is a temporary layer on the board. The board and its normal
+/// toolbar stay put through both steps of drawing an arrow.
+pub(super) fn arrow_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let Mode::Form { purpose, focus } = &mut root.pages.canvas.mode else {
+        return None;
+    };
+    let field @ Input::Arrow { .. } = purpose.field().clone() else {
+        return None;
+    };
+    let focus = std::mem::take(focus);
+    Some(form(root, field, focus, cx))
 }
 
 fn undo(
@@ -728,12 +795,21 @@ fn undo(
         return Ok(());
     };
     let before = tab.board.name().to_owned();
+    let next = tab
+        .selection
+        .as_deref()
+        .and_then(|id| super::viewport::neighbour(&tab.board, id, None));
     if tab.board.undo(ticket)? {
         state.reload();
     } else if before != tab.board.name() {
         state.renamed(before);
+    } else if tab
+        .selection
+        .as_deref()
+        .is_some_and(|id| tab.board.card(id).is_none())
+    {
+        after_removal(state, next);
     } else {
-        tab.keep_selection();
         state.reset();
     }
     Ok(())

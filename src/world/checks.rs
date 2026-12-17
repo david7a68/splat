@@ -12,11 +12,96 @@ use std::{
 /// A sentence this long, said on two pages, is a copy and not a chance.
 const SENTENCE_WORDS: usize = 8;
 
-/// What one page still needs, and the heading to open it at.
+/// Local Markdown destinations only. Keep the path as written until it can
+/// be resolved against its source file. Code, embeds and comments are inert.
+pub(super) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
+    use pulldown_cmark::{Event, LinkType, Tag};
+    let comments = crate::note_editor::comments::Commented::of(text);
+    text.contains(']')
+        .then(|| crate::note_editor::parse(text))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(event, range)| {
+            let Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) = event
+            else {
+                return None;
+            };
+            if matches!(link_type, LinkType::WikiLink { .. }) || comments.holds(range.start) {
+                return None;
+            }
+            splat::content::links::RelativePath::of(&dest_url)?;
+            Some((range.start, dest_url.into_string()))
+        })
+}
+
+fn markdown_request(
+    index: &ContentIndex,
+    from: &crate::lookup::NoteFile,
+    path: &str,
+) -> Option<String> {
+    use crate::lookup::RelativeLink;
+    match index.relative_link(path, Some(from))? {
+        RelativeLink::Note(..) => None,
+        RelativeLink::Missing(..) => {
+            let written = splat::content::links::RelativePath::of(path)?;
+            Some(super::repair_name(&written.path, Some(from)))
+        }
+        RelativeLink::Name(name, section) => index
+            .link_is_missing(&format!("{name}{section}"), from)
+            .then_some(name),
+    }
+}
+
+fn wiki_request(
+    index: &ContentIndex,
+    from: &crate::lookup::NoteFile,
+    target: &str,
+) -> Option<String> {
+    let name = splat::content::links::LinkText::of(target).name;
+    let name = super::repair_name(name, Some(from));
+    // A file that is not a note, such as a PDF, is not a page to write.
+    let other_file = name.rsplit_once('.').is_some_and(|(_, extension)| {
+        (2..=4).contains(&extension.len()) && extension.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    (!name.is_empty() && !other_file && index.link_is_missing(target, from)).then_some(name)
+}
+
+/// Locate the request in the draft the DM is actually editing. The saved
+/// excerpt may have moved, or a sync may have resolved the link already.
+pub fn repair_at(
+    index: &ContentIndex,
+    from: &crate::lookup::NoteFile,
+    text: &str,
+    name: &str,
+) -> Option<usize> {
+    let requested = |target: &str| splat::content::links::same_name(target, name);
+    let wiki = super::visible_links(text)
+        .find(|(_, embed, target)| {
+            !embed
+                && wiki_request(index, from, target)
+                    .as_deref()
+                    .is_some_and(requested)
+        })
+        .map(|(at, ..)| at);
+    let markdown = markdown_paths(text)
+        .find(|(_, path)| {
+            markdown_request(index, from, path)
+                .as_deref()
+                .is_some_and(requested)
+        })
+        .map(|(at, _)| at);
+    wiki.into_iter().chain(markdown).min()
+}
+
+/// What one page still needs and the passage to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub page: usize,
-    pub heading: Option<String>,
+    pub source: super::lines::SourceLine,
     pub words: String,
     /// An open question's box: its line in the page's body and that line as read.
     pub open_box: Option<(usize, String)>,
@@ -130,6 +215,8 @@ pub struct Checks {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Words {
     requests: BTreeMap<String, (String, usize)>,
+    /// The first sentence on this page for each requested name.
+    examples: BTreeMap<String, usize>,
     sentences: BTreeSet<String>,
 }
 
@@ -153,6 +240,26 @@ impl Checks {
 
     pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
         &self.wanted
+    }
+
+    /// A new file satisfies requests by path, even when the original link
+    /// was relative to a Session or used percent escapes.
+    pub(crate) fn requesters(&self, key: &str) -> impl Iterator<Item = usize> + '_ {
+        let path = key.strip_suffix(".md").unwrap_or(key);
+        let root = (!path.contains('/')).then(|| format!("./{path}"));
+        self.requests
+            .get(path)
+            .into_iter()
+            .chain(root.as_ref().and_then(|name| self.requests.get(name)))
+            .flat_map(|requests| requests.keys().copied())
+    }
+
+    pub fn example(&self, page: usize, name: &str) -> Option<usize> {
+        self.sources
+            .get(&page)?
+            .examples
+            .get(&name.to_lowercase())
+            .copied()
     }
 
     pub fn problems(&self) -> usize {
@@ -201,6 +308,8 @@ fn entry(index: &ContentIndex, item: &Item) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static PAGES_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[cfg(test)]
+    pub(crate) static REQUESTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The checks of every World page. The content index makes them with itself, on its own thread
@@ -240,6 +349,12 @@ pub fn run(index: &ContentIndex) -> Checks {
     for &at in index.world_pages() {
         checks.check_alone(index, at);
     }
+    for (at, item) in index.items.iter().enumerate() {
+        if item.note_role() == Some(super::Role::Session) {
+            let words = checks.read(index, at);
+            checks.add_words(at, words);
+        }
+    }
     checks.shared_names = names
         .into_iter()
         .filter(|(_, pages)| pages.len() > 1)
@@ -260,6 +375,8 @@ pub fn run(index: &ContentIndex) -> Checks {
 }
 
 fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
+    #[cfg(test)]
+    REQUESTS_COUNTED.set(REQUESTS_COUNTED.get() + requests.len());
     let name = requests
         .values()
         .next()
@@ -283,10 +400,29 @@ impl Checks {
         let mut words = Words::default();
         let dated = super::when(&item.entry).is_some();
         let from = crate::lookup::NoteFile::of(&item.entry);
-        for line in &item.lines {
+        let session = item.note_role() == Some(super::Role::Session);
+        for (row, line) in item.lines.iter().enumerate() {
+            let wiki = line
+                .link_targets()
+                .iter()
+                .filter_map(|target| wiki_request(index, &from, target));
+            let markdown = line
+                .markdown_paths
+                .iter()
+                .filter_map(|target| markdown_request(index, &from, target));
+            for name in wiki.chain(markdown) {
+                let key = name.to_lowercase();
+                words.examples.entry(key.clone()).or_insert(row);
+                let want = words.requests.entry(key).or_insert((name, 0));
+                want.1 += 1;
+            }
+            // Session tasks and questions stay in Sessions.
+            if session {
+                continue;
+            }
             let found = |words: String| Found {
                 page,
-                heading: line.heading.clone(),
+                source: line.source,
                 words,
                 open_box: None,
             };
@@ -300,22 +436,6 @@ impl Checks {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
                 });
-            }
-            for target in line.link_targets() {
-                // A file that is not a note, such as a PDF, is not a page to write.
-                let name = target.split('#').next().unwrap_or(target).trim();
-                let name = name.strip_suffix(".md").unwrap_or(name);
-                let other_file = name.rsplit_once('.').is_some_and(|(_, extension)| {
-                    (2..=4).contains(&extension.len())
-                        && extension.chars().all(|c| c.is_ascii_alphanumeric())
-                });
-                if !other_file && index.link_is_missing(target, &from) {
-                    let want = words
-                        .requests
-                        .entry(name.to_lowercase())
-                        .or_insert_with(|| (name.to_owned(), 0));
-                    want.1 += 1;
-                }
             }
             if line.kind == super::lines::Kind::Heading || line.in_log() {
                 continue;
@@ -372,6 +492,37 @@ impl Checks {
         }
     }
 
+    pub(crate) fn connection_changed(&mut self, index: &ContentIndex, at: usize, linked: bool) {
+        if linked {
+            self.related.insert(at);
+        } else {
+            self.related.remove(&at);
+        }
+        self.check_alone(index, at);
+    }
+
+    pub(crate) fn name_changed(
+        &mut self,
+        index: &ContentIndex,
+        name: String,
+        candidates: impl Iterator<Item = usize>,
+    ) {
+        let pages: Vec<_> = candidates
+            .filter(|&at| {
+                let item = &index.items[at];
+                entry(index, item)
+                    && std::iter::once(item.entry.name.as_str())
+                        .chain(super::aliases(&item.entry))
+                        .any(|words| words.to_lowercase() == name)
+            })
+            .collect();
+        if pages.len() > 1 {
+            self.shared_names.insert(name, pages);
+        } else {
+            self.shared_names.remove(&name);
+        }
+    }
+
     /// The source and the targets it used to mention or mentions now are the only pages
     /// whose connections can change. A load handles changes to names, groups and places.
     pub(crate) fn changed(
@@ -381,11 +532,7 @@ impl Checks {
         targets: &[usize],
         outgoing: &[usize],
     ) {
-        // Sessions contribute connections to World pages, but their tasks and questions
-        // belong to Sessions. A load reads words from World pages alone (`run`).
-        if index.items[at].note_role() != Some(super::Role::Session) {
-            self.words_changed(index, at);
-        }
+        self.words_changed(index, at);
         if outgoing
             .iter()
             .any(|&target| entry(index, &index.items[target]))
@@ -748,5 +895,106 @@ mod tests {
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);
         assert_eq!(checks.problems(), 10);
+
+        // Session links join the requests, but their checkboxes stay in Sessions.
+        let file = "Sessions/Session 1.md";
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let session = format!(
+            "---\nsession_id: {}\nsession_title: Crossing\nsession_date: 2026-01-01\nsession_number: 1\n---\n\n## What happened\n\n- [ ] Ask [[../Places/Old Ford#^ford|the keeper]].\n",
+            Uuid::new_v4()
+        );
+        std::fs::write(&path, &session).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let checks = index.world_checks();
+        let (name, count, pages) = checks
+            .wanted()
+            .find(|(name, _, _)| *name == "Places/Old Ford")
+            .unwrap();
+        assert_eq!((count, pages.len()), (1, 1));
+        let page = pages[0];
+        assert_eq!(index.items[page].entry.path, file);
+        let example = checks.example(page, name).unwrap();
+        assert!(
+            index.items[page].lines[example]
+                .words()
+                .contains("Ask the keeper.")
+        );
+        assert!(checks.questions.iter().all(|task| task.page != page));
+        let from = crate::lookup::NoteFile::of(&index.items[page].entry);
+        assert_eq!(repair_at(&index, &from, &session, name), session.find("[["));
+        let markdown = session.replace(
+            "[[../Places/Old Ford#^ford|the keeper]]",
+            "[the keeper](../Places/Old%20Ford.md#^ford)",
+        );
+        std::fs::write(&path, &markdown).unwrap();
+        let updated = index.followed(&[file.to_owned()].into()).unwrap();
+        assert_eq!(
+            updated
+                .world_checks()
+                .requesters("places/old ford")
+                .collect::<Vec<_>>(),
+            [page]
+        );
+        assert_eq!(
+            repair_at(&updated, &from, &markdown, name),
+            markdown.find("[the keeper]")
+        );
+        let target = "Places/Old Ford.md";
+        std::fs::write(dir.path().join(target), "# Old Ford\n").unwrap();
+        let updated = updated.followed(&[target.to_owned()].into()).unwrap();
+        assert_eq!(repair_at(&updated, &from, &markdown, name), None);
+        assert!(
+            !updated
+                .world_checks()
+                .wanted()
+                .any(|(name, _, _)| name == "Places/Old Ford")
+        );
+        let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let requests = |index: &ContentIndex| {
+            index
+                .world_checks()
+                .wanted()
+                .map(|(name, count, sources)| {
+                    let mut paths = sources
+                        .iter()
+                        .map(|&at| index.items[at].entry.path.clone())
+                        .collect::<Vec<_>>();
+                    paths.sort();
+                    (name.to_owned(), count, paths)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(requests(&updated), requests(&loaded));
+
+        // A definition in another paragraph belongs to its use. An explicit
+        // path stays missing even though Ash names a note and an alias.
+        let reference = session.replace(
+            "[[../Places/Old Ford#^ford|the keeper]]",
+            "[the keeper][route] or [the watch][guard]",
+        ) + "\n[route]: ../Places/Old%20Ford.md#^ford\n[guard]: ../Places/Ash.md\n";
+        std::fs::write(&path, &reference).unwrap();
+        let updated = updated.followed(&[file.to_owned()].into()).unwrap();
+        let checks = updated.world_checks();
+        assert!(
+            checks
+                .example(page, "Places/Ash")
+                .is_some_and(|row| updated.items[page].lines[row].words().contains("Ask "))
+        );
+        assert_eq!(
+            repair_at(&updated, &from, &reference, "Places/Ash"),
+            reference.find("[the watch]")
+        );
+        assert!(
+            updated
+                .lines_about(crate::world::note_id(target))
+                .iter()
+                .any(|mention| mention.source == page
+                    && mention
+                        .line
+                        .is_some_and(|row| updated.items[page].lines[row]
+                            .words()
+                            .contains("Ask ")))
+        );
     }
 }
