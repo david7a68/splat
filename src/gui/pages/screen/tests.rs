@@ -4417,12 +4417,21 @@ fn a_grid_before_play_opens_links_without_starting_a_session() {
         "live controls wait"
     );
     shell.click("Session choices");
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ferry");
+    shell.selected_session().expect("the prepared session");
+    shell.click("DM screen");
+    shell.expect_index();
     let pins = [pin_of(&mut shell, "Setting")];
     write_screen(&mut shell, &entries_screen(&pins, 6, 8));
     shell.expect_index();
     shell.click("View grid");
     let link = link_at(&mut shell);
     shell.click_at(link);
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_explicit_play()),
+        None,
+        "following a link must not start the prepared session"
+    );
     assert_eq!(
         shell.lookup_entry_name().as_deref(),
         Some("Verori"),

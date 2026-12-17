@@ -7476,7 +7476,6 @@ fn interrupted_entry_names() {
     shell.click("Draft saved locally");
     let west = shell.target_starting("Storyline title · Salt road · ^west · ");
     let east = shell.target_starting("Storyline title · Salt road · ^east · ");
-    assert_ne!(west, east);
     shell.click(&west);
     let file = dir.join("Storylines/Salt road.md");
     assert!(

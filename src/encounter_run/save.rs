@@ -456,12 +456,15 @@ mod tests {
                             expected,
                             pending,
                             kept.map(|file| &file.kept),
-                            [Some(footer(expected, kept)), after.map(str::to_owned)]
-                                .into_iter()
-                                .flatten()
-                                .filter(|s| !s.is_empty())
-                                .collect::<Vec<_>>()
-                                .join(" "),
+                            [
+                                Some(footer(expected, kept)),
+                                after.map(|warning| format!("“Ambush” · {warning}")),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" "),
                         );
                         if got != want {
                             failures.push(format!(

@@ -945,8 +945,13 @@ fn lookup_reader_layout() {
             assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(chosen));
         },
         |shell| {
+            let divider = shell.expect_unclipped("Resize Lookup column");
             for action in ["Campaign name", "Add campaign", "id:campaign-browse-add"] {
-                shell.expect_unclipped(action);
+                let control = shell.expect_unclipped(action);
+                assert!(
+                    control.right() <= divider.left(),
+                    "{action} overlaps Lookup"
+                );
             }
             shell.expect_unclipped("Back in Lookup");
             shell.expect_unclipped("Close Lookup");
