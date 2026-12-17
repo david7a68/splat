@@ -3910,6 +3910,80 @@ fn the_encounters_loot_list() {
     shell.click("Save rolls for play");
     assert_eq!(loot(&mut shell).last().unwrap(), "Roll 2× gems");
     shell.click("Undo add loot");
+    // A new choice after Add has no preview to keep its rejected count alive.
+    shell.replace_in("loot rolls", "25");
+    shell.click("Roll now");
+    assert!(
+        !shell.has_target("Add to loot"),
+        "a rejected count cannot draw"
+    );
+    shell.click("Save rolls for play");
+    assert_eq!(
+        loot(&mut shell),
+        before,
+        "a rejected count cannot defer its prefix"
+    );
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.click("loot rolls");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("25"),
+        "recover the rejected roll count"
+    );
+    shell.press("escape");
+    // Roll garnet and pearl, then ten quartz. The next draw must be the ruby.
+    use crate::state_context::Slot;
+    use splat_content::dice::Random;
+    const DICE: Slot<Random> = Slot::new("loot_preview_dice");
+    shell.read(|root| {
+        root.ctx.set(
+            DICE,
+            Random::controlled([1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4]),
+        )
+    });
+    shell.click("Roll now");
+    shell.replace_in("loot rolls", "1");
+    shell.type_text("2");
+    shell.press("enter");
+    let next = shell.read(|root| root.ctx.get(DICE).unwrap().die(4));
+    assert_eq!(next, Ok(4), "typing 12 draws only ten more");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.replace_in("loot rolls", "25");
+    shell.click("Add to loot");
+    assert_eq!(
+        loot(&mut shell),
+        before,
+        "a rejected count cannot add the preview"
+    );
+    shell.replace_in("loot rolls", "12");
+    shell.click("Add to loot");
+    let added = loot(&mut shell);
+    let mut expected = vec!["A smoky quartz (50 gp)"; 12];
+    expected[0] = "A cracked garnet (10 gp)";
+    expected[1] = "A river pearl (50 gp)";
+    assert_eq!(
+        &added[before.len()..],
+        expected,
+        "typing 12 keeps both original rolls after restart"
+    );
+    shell.click("Undo add loot");
+    shell.click("Roll now");
+    shell.replace_in("loot rolls", "2");
+    shell.press("tab");
+    shell.click("Add to loot");
+    assert_eq!(
+        loot(&mut shell).len(),
+        before.len() + 2,
+        "accept only the requested results"
+    );
+    shell.click("Undo add loot");
+    shell.replace_in("loot rolls", "25");
+    shell.click("Clear roll");
     shell.click("Roll on a table for the encounter");
     assert_eq!(loot(&mut shell), before);
     shell.type_in("Add loot to the encounter", "120 gp in a locked coffer");
@@ -4015,6 +4089,23 @@ fn the_encounters_loot_list() {
     ready(&mut shell);
     reads_done(&mut shell);
     shell.click("Review roll for the encounter");
+    shell.replace_in("loot rolls", "25");
+    shell.press("tab");
+    shell.click("Reroll result 1");
+    shell.click("Reroll all");
+    shell.click("Update roll");
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "Roll gems"],
+        "a rejected update leaves both rolls"
+    );
+    shell.click("Replace roll");
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "Roll gems"],
+        "a rejected replacement leaves both rolls"
+    );
+    shell.replace_in("loot rolls", "1");
     shell.click("Replace roll");
     assert_eq!(loot(&mut shell), [gem.as_str(), "Roll gems"]);
     shell.click("Undo change loot");
@@ -4398,6 +4489,59 @@ fn browse_loot_sources() {
             "Undo add loot",
             "the old addition belongs to the previous draft",
         );
+        if width == 1200 {
+            // A rejected quantity by itself must survive a restart, even at the default.
+            shell.click("Add item to the encounter");
+            shell.replace_in("loot quantity", "0");
+            shell = shell.reopen("loot-sources");
+            ready(&mut shell);
+            reads_done(&mut shell);
+            shell.click("loot quantity");
+            shell.press("ctrl-a ctrl-c");
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some("0"),
+                "recover the rejected quantity"
+            );
+            shell.click("Roll on a table for the encounter");
+            shell.click("Choose gems");
+            shell.click("Save rolls for play");
+            assert_eq!(
+                loot(&mut shell).last().unwrap(),
+                "Roll gems",
+                "the other picker still works"
+            );
+            shell.click("Undo add loot");
+            shell.click("Review item for the encounter");
+            shell.click("Clear item");
+            shell.click("Increase loot quantity");
+            shell.type_in("Add loot to the encounter", "Veilglass");
+            shell.replace_in("loot quantity", "0");
+            shell.click("Add Veilglass Lantern to loot");
+            shell.click("Add as text");
+            shell.click("Add loot to the encounter");
+            shell.press("enter");
+            assert_eq!(
+                loot(&mut shell),
+                lines,
+                "no item action may use the earlier quantity"
+            );
+            shell.click("Back to participants");
+            shell.click("Add loot to the encounter");
+            shell.press("enter");
+            assert_eq!(
+                loot(&mut shell),
+                lines,
+                "Quick refuses the rejected quantity"
+            );
+            shell.replace_in("loot quantity", "2");
+            shell.click("Add as text");
+            assert_eq!(
+                loot(&mut shell).last().unwrap(),
+                "2× Veilglass",
+                "the correction keeps the description"
+            );
+        }
     }
 }
 

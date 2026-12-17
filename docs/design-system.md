@@ -4460,10 +4460,15 @@ is selected. Cancel restores the preview and its rolled results.
 `Add item` opens the item search with a quantity and a Rarity menu. It searches only the campaign’s usable items. A name that starts with “Roll” stays an item name.
 The name opens the source. Add or Enter adds the selected link, initially the first match.
 Add as text uses the words in the field. Keep Qty in view and apply it even in quick entry.
+Keep a rejected quantity with the description through a restart. Block adding the item until
+the DM corrects the quantity or presses Escape in the field. The table picker stays available.
 Item, table and outcome pages show more rows in a taller pane.
 
 `Roll on a table` finds the campaign’s marked roll tables by key. Choose a table to see its file, dice and possible
 results. `Roll now` tries the table on separate dice. Use the dice icon for rerolls.
+Reducing the count hides the extra results until the DM raises it again. Draw only missing
+results. Accept only the results shown. A rejected count keeps the preview and the typed words
+through a restart. It blocks rolling, adding results and saving the roll for play until corrected.
 The DM can reroll one result or all of them, clear the
 preview, add its results, or save the rolls for play. A deferred roll shows its count, table and dice. Its
 table button changes the choice, and `Roll now` previews a replacement. The draft changes only on acceptance.

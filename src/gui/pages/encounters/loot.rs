@@ -22,6 +22,38 @@ use uuid::Uuid;
 const ITEM_PROMPT: &str = "Find or describe an item";
 const QUICK_SUGGESTIONS: usize = 6;
 
+/// A valid choice still saves as a number. Keep the last value for Escape,
+/// but only a corrected choice can be used by an action.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Count {
+    Valid(u32),
+    Rejected(u32, String),
+}
+
+impl Count {
+    fn edited(&self, edit: &Result<i64, String>) -> Self {
+        match edit {
+            Ok(n) => Self::Valid(*n as u32),
+            Err(words) => Self::Rejected(self.field().0, words.clone()),
+        }
+    }
+
+    fn field(&self) -> (u32, Option<&str>) {
+        match self {
+            Self::Valid(n) => (*n, None),
+            Self::Rejected(n, words) => (*n, Some(words)),
+        }
+    }
+
+    fn checked(&self) -> Result<u32, &'static str> {
+        match self {
+            Self::Valid(n) => Ok(*n),
+            Self::Rejected(..) => Err("Correct the count first."),
+        }
+    }
+}
+
 struct Undo {
     before: Vec<String>,
     after: Vec<String>,
@@ -46,7 +78,7 @@ pub struct LootState {
     add: String,
     filter: Filter,
     item_page: usize,
-    quantity: Option<u32>,
+    quantity: Option<Count>,
     highlight: Option<String>,
     #[serde(skip)]
     reveal_item: std::cell::Cell<bool>,
@@ -94,7 +126,11 @@ impl LootState {
         }
     }
 
-    // Quick and Add item share the description. Either can submit it as plain text.
+    // Quick and Add item share both the description and the quantity.
+    fn quantity(&self) -> &Count {
+        self.quantity.as_ref().unwrap_or(&Count::Valid(1))
+    }
+
     fn item_pending(&self) -> bool {
         !self.add.is_empty() || self.quantity.is_some()
     }
