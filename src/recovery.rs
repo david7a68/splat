@@ -159,6 +159,19 @@ impl File {
         }
     }
 
+    /// Only a decision to leave needs to recheck a successful local save.
+    /// A missing or replaced copy follows the same path as a failed write.
+    pub fn confirm_copy(&mut self) {
+        if self.failure().is_none()
+            && !self.drafts.is_empty()
+            && let Err(error) = file_batch::FileState::read(&self.path, self.before.as_deref())
+                .verify(file_batch::Action::Write)
+        {
+            self.write_error = Some(error);
+            self.drafts.retry();
+        }
+    }
+
     pub fn save(&mut self, background: Option<&StateContext>) {
         self.finish_write(background.is_none());
         self.drafts.finish();
@@ -241,27 +254,6 @@ impl Recovery {
         self.campaign.as_ref().is_some_and(|file| {
             file.failure().is_none() && file.writing.is_none() && !file.drafts.changed()
         })
-    }
-
-    /// A local receipt can go stale between the last write and the decision
-    /// to leave. Check the bytes only at that decision, never on a frame.
-    pub fn confirm_campaign_copy(&mut self) -> bool {
-        let Some(file) = &mut self.campaign else {
-            return false;
-        };
-        if file
-            .before
-            .as_deref()
-            .is_some_and(|bytes| fs::read(&file.path).as_deref().ok() != Some(bytes))
-        {
-            file.write_error = Some(format!(
-                "The draft file changed outside Splat. Check {}.",
-                file.path.display()
-            ));
-            file.drafts.retry();
-            return false;
-        }
-        self.campaign_saved()
     }
 
     pub fn would_lose_campaign(&self) -> bool {

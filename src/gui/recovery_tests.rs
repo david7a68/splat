@@ -60,6 +60,51 @@ fn keep_a_conflict_until_next_time() {
 }
 
 #[test]
+fn close_rechecks_a_hidden_package_draft() {
+    let mut shell = Shell::new("hidden-package-at-close", Seed::Campaign);
+    shell.click_through(&["Library", "Manage packages…"]);
+    shell.type_in("Package folder", "Sources/Weather");
+    shell.press("escape");
+    shell.update_and_notify(|root| root.checkpoint());
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::write(&local, "another copy").unwrap();
+    assert!(!shell.close_window(), "the hidden package needs a decision");
+    shell.click_through(&["Keep editing", "Package folder"]);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Sources/Weather"));
+    shell.press("ctrl-q");
+    assert!(shell.click_to_close("Close and lose changes"));
+    assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
+}
+
+#[test]
+fn a_session_decision_does_not_cover_a_lost_settings_draft() {
+    for action in ["Keep draft and close", "Close and lose changes"] {
+        let mut shell = Shell::new("settings-at-close", Seed::Campaign);
+        super::pages::sessions::tests::new_session_on_page(&mut shell, "Bridge");
+        shell.update_app(|app| {
+            app.sessions.simulate_conflict();
+            app.processing.set_input(Some("table.mic".into()));
+        });
+        shell.press("ctrl-q");
+        let global = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
+        std::fs::write(&global, "outside").unwrap();
+        assert!(
+            !shell.click_to_close(action),
+            "{action} would lose settings"
+        );
+        shell.settle();
+        shell.click("Keep editing");
+        assert_eq!(shell.page(), crate::Page::Settings, "{action}");
+        assert_eq!(
+            std::fs::read_to_string(global).unwrap(),
+            "outside",
+            "{action}"
+        );
+    }
+}
+
+#[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     use super::pages::{
         lookup::tests::world_entry,

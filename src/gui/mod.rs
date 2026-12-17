@@ -456,7 +456,7 @@ impl SplatRoot {
         }
         let app = &mut self.app;
         app.flush_for_close();
-        self.checkpoint();
+        self.checkpoint_for_close();
         let app = &mut self.app;
         if !app.unsaved_items().is_empty() {
             if !app.close_state.prompting() {
@@ -579,7 +579,8 @@ impl SplatRoot {
                 app.page = Page::Campaign;
                 app.set_campaign_tab(CampaignTab::Packages);
                 cx.notify();
-            } else if crate::unsaved::CloseReview::finish_wait(app) || self.should_close(window, cx)
+            } else if crate::unsaved::CloseReview::finish_wait(self)
+                || self.should_close(window, cx)
             {
                 window.remove_window();
                 return;

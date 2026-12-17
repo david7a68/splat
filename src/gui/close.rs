@@ -153,7 +153,7 @@ pub fn prompt(
     dialog = dialog.on_escape(move |window, cx| keep_on_escape(window, cx));
     let discard = shown.clone();
     let close = cx.listener(move |root, _, window, cx| {
-        if discard.discard(&mut root.app) {
+        if discard.discard(root) {
             window.remove_window();
         } else {
             root.ctx.request_repaint();

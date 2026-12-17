@@ -49,12 +49,9 @@ impl CloseReview {
     }
 
     pub fn keep(&self, root: &mut SplatRoot) -> bool {
-        root.checkpoint();
-        let app = &mut root.app;
-        !app.campaign_content.applying()
-            && self.current(app)
-            && self.can_keep(app)
-            && app.recovery.confirm_campaign_copy()
+        root.checkpoint_for_close();
+        let app = &root.app;
+        !app.campaign_content.applying() && self.current(app) && self.can_keep(app)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -74,7 +71,8 @@ impl CloseReview {
 
     /// Only the wait itself can supply an approval. A cancelled wait and
     /// a stale button have no way to revive an earlier close decision.
-    pub fn finish_wait(app: &mut Splat) -> bool {
+    pub fn finish_wait(root: &mut SplatRoot) -> bool {
+        let app = &mut root.app;
         let CloseState::AfterApply(saved) = &mut app.close_state else {
             return false;
         };
@@ -83,10 +81,12 @@ impl CloseReview {
             return false;
         };
         app.close_state = CloseState::Prompt(review.opening);
-        review.discard(app)
+        review.discard(root)
     }
 
-    pub fn discard(&self, app: &mut Splat) -> bool {
+    pub fn discard(&self, root: &mut SplatRoot) -> bool {
+        root.checkpoint_for_close();
+        let app = &mut root.app;
         if !self.current(app) {
             return false;
         }

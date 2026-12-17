@@ -3689,7 +3689,7 @@ fn discard_and_close_leaves_the_file() {
     shell.press("escape");
     assert!(!shell.close_window());
     assert!(
-        !shell.update_app(|app| earlier.discard(app)),
+        !shell.update(|root, _, _| earlier.discard(root)),
         "a reopened warning needs a fresh decision"
     );
     shell.press("escape");
@@ -3703,7 +3703,7 @@ fn discard_and_close_leaves_the_file() {
     let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
     shell.update_and_notify(|root| root.app.sessions.gv_set_new_template_name("A winter night"));
     assert!(
-        !shell.update_app(|app| library_only.discard(app)),
+        !shell.update(|root, _, _| library_only.discard(root)),
         "approval for the Library alone must not discard a later template"
     );
     assert!(
