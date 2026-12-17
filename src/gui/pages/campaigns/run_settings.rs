@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
 use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
+use splat_encounters_ui::encounters::PartyNumber;
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
@@ -31,7 +32,7 @@ pub(super) fn render(
     let Some(active) = root.app.campaigns.active_campaign() else {
         return div().into_any_element();
     };
-    let Some(form) = root.app.encounters.run_form() else {
+    let Some(mut form) = root.app.encounters.run_form() else {
         return kit::status(&kit::Status::new(
             icons::BUSY,
             "Loading…",
@@ -88,7 +89,7 @@ pub(super) fn render(
             root.app.encounters.set_roster_ties(!ties);
         })),
     );
-    if let Some(choices) = form.inspiration {
+    if let Some(choices) = form.inspiration.take() {
         initiative = initiative.child(kit::gap(L)).child(kit::field(
             "Inspiration rule",
             form.inspiration_unset.then(|| {
@@ -134,41 +135,40 @@ pub(super) fn render(
             .is_none()
             .then_some("Select Use a fallback party first."));
         let (most, highest) = form.weigh_most;
-        let number = |at: i64| u64::try_from(at).unwrap_or(1);
+        let well = kit::stepper::well_for(window, 2);
+        let number = |name: &str, field: PartyNumber, value: u64, max: u64| {
+            kit::Stepper::new(
+                id(name),
+                field.label(),
+                i64::try_from(value).unwrap_or(1),
+                1..=i64::try_from(max).unwrap_or(1),
+            )
+            .well(well)
+            .grouped()
+            .blocked(closed)
+            .review(
+                form.rejected(field),
+                kit::on_edit(cx, move |root, input| {
+                    root.app.encounters.review_party(field, input);
+                }),
+            )
+        };
         weigh = weigh.child(
             kit::h_flex()
                 .gap(S)
-                .child(
-                    kit::Stepper::new(
-                        id("run_weigh_count"),
-                        "Characters",
-                        i64::try_from(count).unwrap_or(1),
-                        1..=i64::try_from(most).unwrap_or(1),
-                    )
-                    .grouped()
-                    .blocked(closed)
-                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
-                        root.app
-                            .encounters
-                            .set_weigh_for(Some((number(*at), level)));
-                    })),
-                )
+                .child(number(
+                    "run_weigh_count",
+                    PartyNumber::Characters,
+                    count,
+                    most,
+                ))
                 .child(kit::body_text("characters at level"))
-                .child(
-                    kit::Stepper::new(
-                        id("run_weigh_level"),
-                        "Level",
-                        i64::try_from(level).unwrap_or(1),
-                        1..=i64::try_from(highest).unwrap_or(1),
-                    )
-                    .grouped()
-                    .blocked(closed)
-                    .on_change(kit::on_edit(cx, move |root, at: &i64| {
-                        root.app
-                            .encounters
-                            .set_weigh_for(Some((count, number(*at))));
-                    })),
-                ),
+                .child(number(
+                    "run_weigh_level",
+                    PartyNumber::Level,
+                    level,
+                    highest,
+                )),
         );
     }
     let mut rules = kit::v_flex().child(kit::field(

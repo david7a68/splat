@@ -336,6 +336,7 @@ mod recovery;
 mod results_key;
 #[path = "encounters/run_settings_view.rs"]
 mod run_settings_view;
+pub use run_settings_view::PartyNumber;
 #[path = "encounters/runs.rs"]
 mod runs;
 #[path = "encounters/settings_drafts.rs"]
@@ -351,8 +352,39 @@ pub(crate) use groups::{
 };
 pub use history::{Template, Templates};
 
+/// Rejected input belongs to its draft. Keep the last usable number for previews
+/// and Escape, but never let a command use it in place of the words on screen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct RejectedNumbers(BTreeMap<String, String>);
+
+impl RejectedNumbers {
+    fn edit(&mut self, field: &str, input: &Result<i64, String>) -> Option<i64> {
+        match input {
+            Ok(value) => {
+                self.0.remove(field);
+                Some(*value)
+            }
+            Err(words) => {
+                self.0.insert(field.to_owned(), words.clone());
+                None
+            }
+        }
+    }
+
+    fn get(&self, field: &str) -> Option<&str> {
+        self.0.get(field).map(String::as_str)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Slot {
+    /// Local only. Recovery stores these by slot key, outside the note's setup.
+    #[serde(skip)]
+    rejected: RejectedNumbers,
     key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     creature: Option<EntryRef>,
@@ -427,6 +459,7 @@ impl Slot {
         if self.side == "enemies"
             && self.party_slot.is_none()
             && self.initial.is_empty()
+            && self.rejected.is_empty()
             && let Some(reference) = self.creature.as_ref()
             && let Some(count) =
                 how.combined_count(id, reference, self.count(), &self.overrides, &self.extra)
@@ -480,6 +513,7 @@ impl Setup {
             self.sides.entry(key).or_insert(value);
         }
         self.roster.push_mut(Slot {
+            rejected: Default::default(),
             key,
             creature: Some(EntryRef::id(id)),
             party_slot: None,
@@ -1600,6 +1634,19 @@ impl Draft {
             let row = || roster_row(index, slot, snapshot);
             // The row's shown name, for Start's typed answer (`Rows`).
             let shown = || shown_row_name(slot, snapshot);
+            if let Some((_, label)) = [
+                ("count", "Count"),
+                ("hp", "Starting HP"),
+                ("temporary_hp", "Temp HP"),
+            ]
+            .into_iter()
+            .find(|(field, _)| slot.rejected.get(field).is_some())
+            {
+                return Err(
+                    Invalid::from(format!("{}: correct {label} before saving.", row()))
+                        .because(RowCause::ChangesInvalid(shown())),
+                );
+            }
             if slot.key.trim().is_empty() || !keys.insert(&slot.key) {
                 return Err(Invalid::from(format!(
                     "{} shares its identity with another row, or has none. {REPAIR_IN_ENTRIES}",

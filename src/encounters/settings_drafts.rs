@@ -31,8 +31,12 @@ impl<T: Clone + PartialEq> Field<T> {
     pub(super) fn set(&mut self, file: &T, value: T) {
         if value == *file {
             self.0 = None;
-            return;
+        } else {
+            self.edit(file, value);
         }
+    }
+
+    fn edit(&mut self, file: &T, value: T) {
         match &mut self.0 {
             Some(edit) => edit.value = value,
             None => {
@@ -78,6 +82,8 @@ pub(super) struct RulesDraft {
     inspiration: Field<Option<Uuid>>,
     in_play: BTreeMap<Uuid, Field<bool>>,
     weigh_for: Field<Option<crate::difficulty::Stated>>,
+    #[serde(default)]
+    pub(super) rejected: super::RejectedNumbers,
     /// The pair hidden by the checkbox, until Save or Discard replaces this draft.
     #[serde(default)]
     pub(super) previous_party: Option<crate::difficulty::Stated>,
@@ -120,8 +126,37 @@ impl RulesDraft {
         } else {
             None
         };
-        self.weigh_for.set(&file.weigh_for, stated);
+        // An unfinished edit can start at the saved value. Remember that original
+        // pair too, so an outside change cannot silently replace it on a read.
+        if stated.is_some() && !self.rejected.is_empty() {
+            self.weigh_for.edit(&file.weigh_for, stated);
+        } else {
+            self.weigh_for.set(&file.weigh_for, stated);
+        }
     }
+    pub(super) fn review_party(
+        &mut self,
+        file: &Rules,
+        field: super::PartyNumber,
+        input: &Result<i64, String>,
+    ) {
+        let Some(mut party) = *self.weigh_for.shown(&file.weigh_for) else {
+            return;
+        };
+        if let Some(number) = self.rejected.edit(field.label(), input) {
+            let value = u64::try_from(number).unwrap_or(1);
+            match field {
+                super::PartyNumber::Characters => party.count = value,
+                super::PartyNumber::Level => party.level = value,
+            }
+        }
+        self.set_weigh_for(file, Some(party));
+    }
+
+    pub(super) fn party_incomplete(&self, file: &Rules) -> bool {
+        self.weigh_for.shown(&file.weigh_for).is_some() && !self.rejected.is_empty()
+    }
+
     pub(super) fn set_in_play(&mut self, file: &Rules, id: Uuid, on: bool) {
         let field = self.in_play.entry(id).or_default();
         field.set(&file.in_play.contains(&id), on);
@@ -144,7 +179,9 @@ impl RulesDraft {
         self.grouping.read(&file.initiative.grouping);
         self.roster_ties.read(&file.initiative.roster_ties);
         self.inspiration.read(&file.inspiration_choice);
-        self.weigh_for.read(&file.weigh_for);
+        if !self.party_incomplete(file) {
+            self.weigh_for.read(&file.weigh_for);
+        }
         self.in_play.retain(|id, field| {
             field.read(&file.in_play.contains(id));
             !field.is_empty()

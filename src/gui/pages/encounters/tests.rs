@@ -2275,6 +2275,50 @@ fn a_new_group_needs_a_creature() {
         "Ctrl+S saves: {lines:?}"
     );
     shell.capture("encounter-groups__09-group-saved__1200x800");
+    // A rejected count follows its member through a move and a restart.
+    shell.click("id:group-back");
+    open_group(&mut shell, "Rival Team");
+    let path = shell.campaign().path.join("Encounter Groups/Rival Team.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let captain = "How many of Rival Captain";
+    shell.replace_in(captain, "101");
+    shell.press("ctrl-s");
+    shell.click("Save group");
+    assert!(text() == original, "group saved a prefix");
+    shell.drag_target("Drag row 1", "Drag row 2");
+    shell.click_through(&[
+        "id:member-menu-1-button",
+        "Remove",
+        "id:member-count-0-more",
+    ]);
+    shell.click_starting("Undo remove ");
+    shell.capture("encounter-groups__09b-moved-count__1200x800");
+    shell = shell.reopen("encounter-groups");
+    ready(&mut shell);
+    shell.click(captain);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("101"),
+        "the moved member keeps its count"
+    );
+    shell.type_text("10");
+    shell.press("ctrl-s");
+    let saved = text();
+    let group =
+        splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &saved).unwrap();
+    let members = &group.fields["splat_encounter_group"]["members"];
+    assert_eq!(
+        members[0]["count"].as_u64(),
+        Some(3),
+        "Undo keeps the other count"
+    );
+    assert_eq!(
+        members[1]["count"].as_u64(),
+        Some(10),
+        "the corrected member saves"
+    );
 }
 
 /// Ordinary results fit beside Add, in one column just inside the scroll lane.
@@ -5789,6 +5833,79 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
 fn reload(shell: &mut Shell) {
     shell.click("Reload from disk");
     ready(shell);
+}
+
+#[test]
+fn unfinished_roster_numbers_wait_for_correction() {
+    let mut shell = Shell::new("roster-numbers", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let path = shell
+        .campaign()
+        .path
+        .join("Encounters/Shrine of Cinders.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let count = "id:roster-count:actor_cultist_2-well";
+    let hp = "id:roster-number:hp:actor_cultist_2-well";
+    let temp = "id:roster-number:temporary_hp:actor_cultist_2-well";
+    let edit = "id:roster-edit:actor_cultist_2";
+    let before = roster_difficulty(&mut shell);
+    shell.replace_in(count, "10");
+    assert_ne!(roster_difficulty(&mut shell), before, "typing updates XP");
+    shell.type_then_press_unsettled("1", "ctrl-s");
+    assert!(text() == original, "roster saved a prefix");
+    shell.capture("roster-numbers__00-count__1200x800");
+    shell.click("id:encounter-start");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "started with a rejected count"
+    );
+    shell.replace_in(count, "10");
+    shell.click_through(&[edit, "id:roster-value:hp:actor_cultist_2"]);
+    shell.replace_in(hp, "7-");
+    shell.click("Done with changes");
+    shell.click("Save encounter");
+    assert!(text() == original, "saved unfinished starting HP");
+    shell = shell.reopen("roster-numbers");
+    ready(&mut shell);
+    shell.click(edit);
+    shell.click(hp);
+    shell.capture("roster-numbers__01-starting-hp__1200x800");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("7-"),
+        "reopen keeps starting HP"
+    );
+    shell.type_text("7");
+    shell.click("id:roster-value:temporary_hp:actor_cultist_2");
+    shell.replace_in(temp, "3-");
+    shell.click("id:encounter-start");
+    assert!(
+        !shell.read_app(|app| app.encounters.has_run()),
+        "started with unfinished temporary HP"
+    );
+    shell.replace_in(temp, "0");
+    shell.click("id:encounter-start");
+    let rivals = shell.read_run(|run| {
+        run.state()
+            .participants
+            .iter()
+            .filter(|p| p.row_key() == "actor_cultist_2")
+            .map(|p| {
+                (
+                    p.hp(),
+                    p.initial.get("temporary_hp").and_then(|v| v.as_i64()),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        rivals,
+        vec![(Some(7), Some(0)); 10],
+        "a fresh fight reads the corrected roster"
+    );
 }
 
 /// The open roster's difficulty, as its heading says it.

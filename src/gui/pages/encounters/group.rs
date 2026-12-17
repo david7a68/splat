@@ -349,7 +349,7 @@ impl kit::PickerSource<SplatRoot> for Belongs {
 fn act(
     cx: &mut Context<SplatRoot>,
     target: MemberTarget,
-    act: MemberAct,
+    act: MemberAct<'static>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |root: &mut SplatRoot, _, _, cx| {
         root.app.encounters.member_act(target, act);
@@ -392,8 +392,9 @@ fn member_row(
     let stepper = super::common::count_stepper(
         member_id(at, "member-count", index),
         &member.name,
-        count,
+        (count, member.rejected_count.as_deref()),
         splat_content::content::encounter_group::MAX_COUNT,
+        window,
         cx,
         move |root, number| {
             root.app

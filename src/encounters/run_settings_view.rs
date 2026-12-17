@@ -17,6 +17,21 @@ use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use uuid::Uuid;
 
+#[derive(Clone, Copy)]
+pub enum PartyNumber {
+    Characters,
+    Level,
+}
+
+impl PartyNumber {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Characters => "Characters",
+            Self::Level => "Level",
+        }
+    }
+}
+
 pub struct InspirationChoices {
     pub rules: Vec<(Uuid, String)>,
     pub chosen: Option<Uuid>,
@@ -36,10 +51,17 @@ pub struct RunForm {
     /// The party fights are weighed for while the campaign has none: how many, at which level.
     pub weigh_for: Option<(u64, u64)>,
     pub previous_party: Option<(u64, u64)>,
+    rejected: super::RejectedNumbers,
     /// The campaign has a party, so a stated one is not used.
     pub has_party: bool,
     /// The most characters and the highest level a stated party can have.
     pub weigh_most: (u64, u64),
+}
+
+impl RunForm {
+    pub fn rejected(&self, field: PartyNumber) -> Option<&str> {
+        self.rejected.get(field.label())
+    }
 }
 
 /// A save row's state, and whether its form changed.
@@ -79,6 +101,7 @@ impl Encounters {
                 .map(|(id, name)| (*id, name.clone(), options.in_play.contains(id)))
                 .collect(),
             weigh_for: options.weigh_for.map(|stated| (stated.count, stated.level)),
+            rejected: self.settings.rules.rejected.clone(),
             previous_party: self
                 .settings
                 .rules
@@ -164,6 +187,10 @@ impl Encounters {
             level: level.clamp(1, highest),
         });
         self.edit_rules(|draft, file| draft.set_weigh_for(file, stated));
+    }
+
+    pub fn review_party(&mut self, field: PartyNumber, input: &Result<i64, String>) {
+        self.edit_rules(|draft, file| draft.review_party(file, field, input));
     }
 
     /// How many house rule notes the campaign can put in play, once its settings are read: the
@@ -311,11 +338,10 @@ impl Encounters {
 
     /// Save only the rules draft, keeping the folders the file names.
     pub fn save_run_settings(&mut self, active: &Campaign) {
-        let Some(snapshot) = self
-            .snapshot
-            .as_ref()
-            .filter(|_| self.change_waits().is_none())
-        else {
+        if !self.run_row(active).is_some_and(|row| row.state.can_save()) {
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
             return;
         };
         let mut written = snapshot.saved_options.clone();
@@ -655,6 +681,8 @@ pub(super) fn run_row_of<'a>(
         state = state.waits(wait);
     } else if draft.conflict(file) {
         state = state.waits(CHOOSE_CONFLICT);
+    } else if draft.party_incomplete(file) {
+        state = state.waits("Correct the fallback party numbers first.");
     }
     if changed {
         *discarded_rules = None;

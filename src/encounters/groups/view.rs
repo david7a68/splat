@@ -510,6 +510,7 @@ pub struct MemberRow {
     pub name: String,
     pub parts: Vec<(String, crate::design::Color, bool)>,
     pub count: u64,
+    pub rejected_count: Option<String>,
     pub missing: bool,
     pub first: bool,
     pub last: bool,
@@ -1089,7 +1090,7 @@ impl Encounters {
     }
 
     /// A member's change from its row, in any group draft.
-    pub fn member_act(&mut self, target: MemberTarget, act: MemberAct) {
+    pub fn member_act(&mut self, target: MemberTarget, act: MemberAct<'_>) {
         let Encounters {
             snapshot,
             group_draft,
@@ -1140,6 +1141,7 @@ impl Encounters {
                     return;
                 }
                 member.id = Default::default();
+                member.rejected = Default::default();
                 self.row_focus = Some(member_key(&member));
                 let name = shown_name(&member.overrides, entry.name.clone());
                 group.member_new.push(MemberUndo::Added {
@@ -1157,7 +1159,10 @@ impl Encounters {
                 remove_member(group, index, snapshot);
             }
             MemberAct::Count(count) => {
-                group.setup.members[index].count = count.clamp(1, MAX_COUNT);
+                let member = &mut group.setup.members[index];
+                if let Some(value) = member.rejected.edit("count", count) {
+                    member.count = u64::try_from(value).unwrap_or(1).clamp(1, MAX_COUNT);
+                }
             }
         }
         group.members_saved = None;
@@ -1435,6 +1440,7 @@ fn member_row(
         name,
         parts,
         count: member.count,
+        rejected_count: member.rejected.get("count").map(str::to_owned),
         missing: entry.is_none(),
         first: index == 0,
         last: index + 1 == total,
@@ -1640,6 +1646,7 @@ impl Encounters {
                 .iter()
                 .map(|member| MemberDraft {
                     id: MemberId::default(),
+                    rejected: Default::default(),
                     creature: EntryRef::id(member.entry.id),
                     count: member.count,
                     overrides: member.overrides.to_mapping(),

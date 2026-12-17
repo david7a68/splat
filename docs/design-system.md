@@ -3067,7 +3067,8 @@ Keep `Save run settings` fixed above the right edge of the scrolling fields. Gro
 then Difficulty and House rules in play. Under Difficulty, show `Using the campaign party`
 or `No campaign party` above `Use a fallback party`. Let the DM edit the fallback even when
 the campaign has a party. Keep the steppers visible and disabled when the switch is off. Keep the
-last size and level when the DM switches the fallback off and on before Save or Discard. Show the
+last size and level, including unfinished input, when the DM switches the fallback off and on
+before Save or Discard. While the fallback is on, both numbers must be valid to save. Show the
 lock once above the fields. Put unread rule warnings above both columns and the reason that making
 a house rule note is blocked beside its button. The saved fallback applies only without a campaign party.
 
@@ -4386,6 +4387,8 @@ For Add, offer Same as the way to remove the change. A zero amount cannot be sav
 Set to accepts zero when the stat allows it.
 Show a changed value’s preview below its stepper. Replace the row’s Edit button with Done
 and omit Edit from its menu while open. Escape in the form closes it as Done does.
+Keep an unfinished Count, Starting HP or Temp HP with its row through a move or restart.
+Update XP as valid counts are typed. Save and starting a new fight wait for correction.
 
 Groups has one level of headings: For any encounter, each encounter, then Encounter deleted. A heading after a
 group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit

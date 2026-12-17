@@ -90,6 +90,8 @@ impl PartialEq for MemberId {
 pub(super) struct MemberDraft {
     #[serde(skip)]
     id: MemberId,
+    #[serde(skip)]
+    rejected: super::RejectedNumbers,
     creature: EntryRef,
     #[serde(default = "one")]
     count: u64,
@@ -114,21 +116,35 @@ struct GroupSetup {
 /// pending effects and loot follow the same member after reopening.
 mod with_member_ids {
     use super::*;
+    use std::collections::BTreeMap;
 
     pub(super) fn serialize<S: serde::Serializer>(
         setup: &GroupSetup,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let keys: Vec<_> = setup.members.iter().map(|member| member.id.0).collect();
-        (setup, keys).serialize(serializer)
+        let numbers: BTreeMap<_, _> = setup
+            .members
+            .iter()
+            .filter(|member| !member.rejected.is_empty())
+            .map(|member| (member.id.0, &member.rejected))
+            .collect();
+        (setup, keys, numbers).serialize(serializer)
     }
 
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         de: D,
     ) -> Result<GroupSetup, D::Error> {
-        let (mut setup, keys) = <(GroupSetup, Vec<Uuid>)>::deserialize(de)?;
+        #[derive(Deserialize)]
+        struct Saved(
+            GroupSetup,
+            Vec<Uuid>,
+            #[serde(default)] BTreeMap<Uuid, super::super::RejectedNumbers>,
+        );
+        let Saved(mut setup, keys, mut numbers) = Saved::deserialize(de)?;
         for (member, key) in setup.members.iter_mut().zip(keys) {
             member.id = MemberId(key);
+            member.rejected = numbers.remove(&key).unwrap_or_default();
         }
         Ok(setup)
     }
@@ -586,7 +602,13 @@ impl GroupDraft {
         if let Some((path, text)) = recovery::file(snapshot, self.id)
             && self.baseline.as_ref() != Some(&text)
         {
-            if self.write_text(snapshot).as_ref() == Ok(&text) {
+            if self
+                .setup
+                .members
+                .iter()
+                .all(|member| member.rejected.is_empty())
+                && self.write_text(snapshot).as_ref() == Ok(&text)
+            {
                 self.path = path.into();
                 self.saved_text(&text);
                 return;
@@ -895,6 +917,7 @@ impl GroupDraft {
         self.members_saved = None;
         // An unchanged member always uses the side of the group taking the Add.
         if let Some(member) = self.setup.members.last_mut()
+            && member.rejected.is_empty()
             && let Some(count) = how.combined_count(
                 id,
                 &member.creature,
@@ -909,6 +932,7 @@ impl GroupDraft {
         }
         self.setup.members.push(MemberDraft {
             id: MemberId::default(),
+            rejected: Default::default(),
             extra: Mapping::new(),
             creature: EntryRef::id(id),
             count: 1,
@@ -952,6 +976,7 @@ impl GroupDraft {
         self.members_saved = None;
         self.setup.members.push(MemberDraft {
             id: MemberId::default(),
+            rejected: Default::default(),
             extra: Mapping::new(),
             creature: EntryRef::id(id),
             count: 1,
@@ -1020,7 +1045,7 @@ impl GroupDraft {
             |text: String, kind: FaultKind| Refusal::in_row(text, kind, member.id.0, &shown);
         let fault = |cause: &str| member_fault(&shown, Some(&base), None, cause);
         let not_in_place = |cause: &str| Refusal::refused(fault(cause), RefusalPlace::Footer);
-        if !(1..=MAX_COUNT).contains(&member.count) {
+        if !member.rejected.is_empty() || !(1..=MAX_COUNT).contains(&member.count) {
             return Err(not_in_place(&format!(
                 "count must be from 1 to {MAX_COUNT}"
             )));
@@ -2213,11 +2238,11 @@ pub struct GroupView {
 
 /// A change to a group's member from its row.
 #[derive(Clone, Copy, Debug)]
-pub enum MemberAct {
+pub enum MemberAct<'a> {
     Duplicate,
     Move(super::model::RowMove<view::MemberTarget>),
     Remove,
-    Count(u64),
+    Count(&'a Result<i64, String>),
 }
 
 /// The edits a view makes to the open group draft.
@@ -2912,11 +2937,11 @@ mod tests {
         encounters.member_act(first, MemberAct::Duplicate);
         let second = encounters.group_frame(None).unwrap().fields.members[1].target;
         encounters.member_act(first, MemberAct::Move(super::super::model::RowMove::Down));
-        encounters.member_act(first, MemberAct::Count(3));
+        encounters.member_act(first, MemberAct::Count(&Ok(3)));
         let rows = encounters.group_frame(None).unwrap().fields.members;
         assert_eq!((rows[0].count, rows[1].count), (1, 3));
         encounters.member_act(first, MemberAct::Remove);
-        encounters.member_act(first, MemberAct::Count(4));
+        encounters.member_act(first, MemberAct::Count(&Ok(4)));
         assert_eq!(encounters.group_members().unwrap()[0].1, 1);
         encounters.member_act(second, MemberAct::Remove);
         assert!(encounters.group_members().unwrap().is_empty());

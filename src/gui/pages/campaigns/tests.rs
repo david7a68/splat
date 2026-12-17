@@ -1064,6 +1064,70 @@ fn note_folder_keys_and_repair() {
     }
 }
 
+#[test]
+fn fallback_party_numbers_survive_a_restart() {
+    let mut shell = campaign("fallback-party");
+    shell.click("Rules and runs");
+    run_settings_read(&mut shell);
+    let path = shell.campaign().path.join("Campaign.md");
+    let text = || std::fs::read_to_string(&path).unwrap();
+    let original = text();
+    let toggle = "Use a fallback party";
+    shell.click(toggle);
+    shell.replace_in("Characters", "11");
+    shell.press("ctrl-s");
+    assert!(text() == original, "the size alone blocks Save");
+    shell.replace_in("Level", "21");
+    shell.capture("fallback-party__01-rejected__1200x800");
+    shell.click("Save run settings");
+    assert!(text() == original, "saved an unfinished fallback");
+    shell.click(toggle);
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    shell.click(toggle);
+    shell.click_through(&["Discard", "Undo discard of Run settings"]);
+    shell.click("Characters");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("11"),
+        "recover the rejected party size"
+    );
+    shell.type_text("1");
+    shell.click("Level");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("21"),
+        "recover the rejected level"
+    );
+    shell.press("ctrl-s");
+    assert!(text() == original, "the level alone blocks Save");
+    shell.replace_in("Level", "2");
+    shell.press("ctrl-s");
+    let saved = text();
+    assert!(
+        saved.contains("splat_weigh_for_characters: 1\n"),
+        "save the corrected party size"
+    );
+    assert!(
+        saved.contains("splat_weigh_for_level: 2\n"),
+        "save the corrected level"
+    );
+    // The empty well alone must keep a draft even when the accepted pair is on disk.
+    run_settings_read(&mut shell);
+    shell.click("Characters");
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("fallback-party");
+    shell.click_through(&["Campaign", "Rules and runs"]);
+    run_settings_read(&mut shell);
+    assert!(
+        shell.shows_text("Enter a whole number."),
+        "recover an empty well on its own"
+    );
+}
+
 /// The rules on Rules and runs and the run folder on Link and folder are two drafts (issue
 /// #1130). An edit makes its own form Unsaved; its Discard brings the saved value back with its
 /// own Undo, which puts the edit back and leaves the other draft as it is; each Save writes its

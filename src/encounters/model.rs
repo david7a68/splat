@@ -1373,6 +1373,7 @@ pub struct RosterRow {
     pub name: String,
     /// How many of its creature the row brings to a fight (the Roster's Count).
     pub count: u64,
+    pub rejected_count: Option<String>,
     pub can_repeat: bool,
     pub extra_character: bool,
     /// The row's unread roster rows above it (`Line N: …`).
@@ -1442,6 +1443,7 @@ pub struct StartingValue {
     pub label: &'static str,
     pub value: Option<i64>,
     pub initial: Option<i64>,
+    pub rejected: Option<String>,
 }
 
 pub struct SyncView {
@@ -1592,6 +1594,7 @@ impl Draft {
             RosterAct::Duplicate => {
                 let mut slot = slot.repeatable(snapshot)?.clone();
                 slot.key = format!("actor_{}", Uuid::new_v4().simple());
+                slot.rejected = Default::default();
                 self.new_results.push(DraftUndo::Added {
                     name: Addition::Named(name),
                     rows: vec![slot.clone()],
@@ -2608,8 +2611,17 @@ impl DraftEdit<'_> {
             slot.side = side.trim().to_lowercase();
         }
     }
+    pub fn review_count(&mut self, key: &str, input: &Result<i64, String>) {
+        if let Some(value) = self
+            .slot(key)
+            .and_then(|slot| slot.rejected.edit("count", input))
+        {
+            self.count(key, u64::try_from(value).unwrap_or(1));
+        }
+    }
+
     /// How many of a row's creature come to the fight, from 1 to a group member's most.
-    pub fn count(&mut self, key: &str, count: u64) {
+    pub(super) fn count(&mut self, key: &str, count: u64) {
         let snapshot = self.1;
         if let Some(slot) = self.slot(key)
             && count <= count_limit(slot.count(), slot.repeatable(snapshot).is_some())
@@ -2628,13 +2640,16 @@ impl DraftEdit<'_> {
         }
     }
     /// A row's starting value (`hp`, `temporary_hp`): on with a value, or off.
-    pub fn value(&mut self, key: &str, field: &str, value: Option<i64>) {
+    pub fn value(&mut self, key: &str, field: &str, value: Option<&Result<i64, String>>) {
         if let Some(slot) = self.slot(key) {
             match value {
-                Some(value) => {
-                    slot.initial.insert(field.into(), value.max(0).into());
+                Some(input) => {
+                    if let Some(value) = slot.rejected.edit(field, input) {
+                        slot.initial.insert(field.into(), value.max(0).into());
+                    }
                 }
                 None => {
+                    slot.rejected.0.remove(field);
                     slot.initial.remove(field);
                 }
             }
@@ -2815,6 +2830,7 @@ fn roster_row(
                 field,
                 label,
                 initial,
+                rejected: slot.rejected.get(field).map(str::to_owned),
                 value: slot
                     .initial
                     .get(field)
@@ -2839,6 +2855,7 @@ fn roster_row(
         index: i,
         name,
         count: slot.count(),
+        rejected_count: slot.rejected.get("count").map(str::to_owned),
         can_repeat: creature.is_some_and(Creature::can_repeat),
         extra_character: false,
         faults_before,

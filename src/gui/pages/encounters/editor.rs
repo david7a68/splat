@@ -1048,7 +1048,7 @@ pub(super) fn facts_width(window: &Window, row: &RosterRow) -> Pixels {
     let count = if row.party() || row.missing.is_some() {
         px(0.0)
     } else {
-        kit::stepper::MIN_WELL + Density::Read.control() * 2.0 + XS + S
+        super::common::count_well(window) + Density::Read.control() * 2.0 + XS + S
     };
     name.max(line) + count + px(1.0)
 }
@@ -1117,13 +1117,14 @@ fn roster_row(
             facts.child(super::common::count_stepper(
                 ElementId::Name(format!("roster-count:{key}").into()),
                 &row.name,
-                row.count,
+                (row.count, row.rejected_count.as_deref()),
                 row.max_count(),
+                window,
                 cx,
                 move |root, number| {
                     root.app
                         .encounters
-                        .edit_draft(|draft| draft.count(&count_key, number))
+                        .edit_draft(|draft| draft.review_count(&count_key, number))
                 },
             ))
         })
@@ -1323,7 +1324,7 @@ fn starting_values(
                 .on_click(kit::clicked(cx, move |root| {
                     root.app
                         .encounters
-                        .edit_draft(|draft| draft.value(&toggle_key, field, next));
+                        .edit_draft(|draft| draft.value(&toggle_key, field, next.map(Ok).as_ref()));
                 })),
             ),
         );
@@ -1338,11 +1339,14 @@ fn starting_values(
                     0..=i64::MAX,
                 )
                 .well(px(64.0))
-                .on_change(kit::on_edit(cx, move |root, number: &i64| {
-                    root.app
-                        .encounters
-                        .edit_draft(|draft| draft.value(&value_key, field, Some(*number)));
-                })),
+                .review(
+                    input.rejected.as_deref(),
+                    kit::on_edit(cx, move |root, number| {
+                        root.app
+                            .encounters
+                            .edit_draft(|draft| draft.value(&value_key, field, Some(number)));
+                    }),
+                ),
             );
         }
         values = values.child(pair);
