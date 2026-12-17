@@ -89,6 +89,17 @@ enum Layout {
     Wrapped { detail: bool },
 }
 
+impl Layout {
+    fn height(self) -> Pixels {
+        Density::Scan.row()
+            * match self {
+                Self::Table => 1.,
+                Self::Wrapped { detail: false } => 2.,
+                Self::Wrapped { detail: true } => 3.,
+            }
+    }
+}
+
 /// The least room for a short condition name.
 const CONDITIONS_LEAST: f32 = 64.0;
 
@@ -176,11 +187,7 @@ pub(super) fn view(
         };
     }
     let name = room.key.tile().0.clone();
-    let height = match projection.layout {
-        Layout::Table => Density::Scan.row(),
-        Layout::Wrapped { detail: false } => Density::Scan.row() * 2.0,
-        Layout::Wrapped { detail: true } => Density::Scan.row() * 3.0,
-    };
+    let height = projection.layout.height();
     let list = projection.rows.clone();
     let room_key = room.key.clone();
     let asked_in = asked_in(&room.key);
@@ -238,6 +245,26 @@ fn ask(rest: Rest, who: Who, asked_in: &AskedIn) -> tile::RowAct {
         root.app.ask_rest(rest, who.clone(), asked_in.clone());
         cx.notify();
     })
+}
+
+pub(in crate::gui::pages::screen) fn rest_menu(
+    mut menu: kit::MenuButton,
+    root: &mut SplatRoot,
+    key: &crate::screen::TabKey,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let blocked = root.app.tile_rest_blocker(&Who::Party);
+    for rest in Rest::BOTH {
+        let act = ask(rest, Who::Party, &asked_in(key));
+        menu = menu.item(
+            kit::MenuItem::new(party_rest_label(root, rest))
+                .blocked(blocked.clone())
+                .on_click(tile::on(root, key, cx, move |root, _, window, cx| {
+                    act(root, window, cx)
+                })),
+        );
+    }
+    menu
 }
 
 /// The foot: the party's `Short rest` and `Long rest`, off with the reason when the party
@@ -504,6 +531,10 @@ fn project(
                     .unwrap_or_default();
                 px(columns.width(step) + beside + S_F * 2.0) + conditions
             });
+            // The title menu keeps both rests. Give a complete party priority
+            // when the footer alone would force the last player off screen.
+            let all = layout.height() * glances.len() as f32;
+            let foot = foot.filter(|_| all <= rows_height || all > px(inputs.height as f32));
             Arc::new(Projection {
                 layout,
                 conditions_fit: free >= CONDITIONS_LEAST,
@@ -826,11 +857,15 @@ fn wrapped(mut parts: bar::Parts, mut conditions: Option<AnyElement>, inline: bo
 fn source_status(source: &party_bar::Source, room: Pixels, window: &mut Window) -> Vec<AnyElement> {
     // Muted `Small` words with no icon, so the status does not read as a button.
     let width = |words: &str| kit::measure::width(window, Type::Small, words);
-    let Some(words) = [source.word.as_str(), source.short]
-        .into_iter()
-        .find(|words| width(words) <= room)
-        .map(str::to_owned)
-    else {
+    let Some(words) = [
+        Some(source.word.as_str()),
+        source.compact.as_deref(),
+        Some(source.short),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|words| width(words) <= room)
+    .map(str::to_owned) else {
         return Vec::new();
     };
     let status = div()

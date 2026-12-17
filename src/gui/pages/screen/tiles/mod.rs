@@ -12,7 +12,7 @@ mod encounters;
 pub(super) use encounters::result as encounter_result;
 pub(super) mod entries;
 pub(super) mod lookup;
-mod party;
+pub(super) mod party;
 pub(super) mod quick;
 mod run;
 pub(super) mod section;
@@ -79,6 +79,9 @@ pub(super) fn footer<'f>(
     lines: &mut super::tile::TileMessages<'f>,
     cx: &mut Context<SplatRoot>,
 ) {
+    if waits_for_play(root, kind) {
+        return;
+    }
     match kind {
         Kind::Party => party::footer(root, key, frame, lines),
         Kind::QuickActions(quick) if !quick.is_empty() => {
@@ -169,6 +172,9 @@ pub(super) fn press(
     press: crate::design::outcome::Press<super::tile::TileAct>,
     cx: &mut Context<SplatRoot>,
 ) {
+    if waits_for_play(root, kind) {
+        return;
+    }
     match kind {
         Kind::QuickActions(_) | Kind::Due => {
             if let (super::tile::TileAct::Tracker(action), Some(ticket)) = (press.id, &press.ticket)
@@ -193,6 +199,20 @@ pub(super) fn press(
     }
 }
 
+/// Before play only the campaign readers and Lookup take input.
+fn waits_for_play(root: &SplatRoot, kind: &Kind) -> bool {
+    super::rehearsing(root)
+        && !matches!(
+            kind,
+            Kind::Entry(_)
+                | Kind::Lookup
+                | Kind::Section(crate::screen::Section {
+                    target: crate::screen::Target::Note(_),
+                    ..
+                })
+        )
+}
+
 /// What `tile`'s kind shows in `room`.
 pub(super) fn view(
     root: &mut SplatRoot,
@@ -201,6 +221,12 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
+    if !room.arranging && waits_for_play(root, kind) {
+        return View::body(Body::Empty {
+            words: "Play a session to use this tile.".into(),
+            action: None,
+        });
+    }
     match kind {
         Kind::Party => party::view(root, room, window, cx),
         Kind::Encounters => encounters::view(root, room, window, cx),
@@ -282,6 +308,9 @@ pub(super) fn key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
+    if waits_for_play(root, kind) {
+        return false;
+    }
     match kind {
         // Lists and Lookup own their navigation. Every other body scrolls
         // with the tile focused, without taking keys from a field or button.

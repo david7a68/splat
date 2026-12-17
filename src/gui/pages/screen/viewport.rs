@@ -115,11 +115,27 @@ impl GridState {
 
 /// A wide tile keeps its cells. Its reading area fits the viewport and follows
 /// the visible part of the tile, so one line never needs a sideways scroll.
-pub(super) fn reading_area(mut tile: Rect, width: Pixels, offset: Pixels) -> Rect {
+/// Beside a panel, a neighbour can also use the visible part if its controls
+/// still fit. Keep the original cells for reveal and the panel’s return offset.
+pub(super) fn reading_area(
+    mut tile: Rect,
+    width: Pixels,
+    offset: Pixels,
+    least: Option<f32>,
+) -> Rect {
+    let left = -f32::from(offset);
     let width = f32::from(width);
     if tile.width > width {
-        tile.x = (-f32::from(offset)).clamp(tile.x, tile.x + tile.width - width);
+        tile.x = left.clamp(tile.x, tile.x + tile.width - width);
         tile.width = width;
+    } else if let Some(least) = least {
+        // Protect the beginning of an adjacent row. Trimming its other end
+        // can give the selected notice a shorter summary.
+        let cut = left - tile.x;
+        if cut > 0. && tile.width - cut >= least {
+            tile.x = left;
+            tile.width -= cut;
+        }
     }
     tile
 }

@@ -98,11 +98,26 @@ pub(super) fn render(
             root.app.screen.temporary(),
             cx,
         ));
-    band.child(div().flex_1().min_w_0().child(name))
-        .when(compact && grid_width >= theme::MIN_TARGET * 20., |band| {
-            band.child(kit::secondary_text("Alt+wheel pans"))
-        })
-        .child(actions)
+    let band = band
+        .child(div().flex_1().min_w_0().child(name))
+        .child(actions);
+    if !compact {
+        return band.into_any_element();
+    }
+    let scroll = &root.pages.screen.grid(&shown.grid.id).scroll;
+    let before = scroll.offset().x < px(0.);
+    let after = -scroll.offset().x < scroll.max_offset().x;
+    let direction = match (before, after) {
+        (true, false) => "←",
+        (true, true) => "↔",
+        _ => "→",
+    };
+    kit::v_flex()
+        .flex_none()
+        .child(kit::secondary_text(format!(
+            "{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down"
+        )))
+        .child(band)
         .into_any_element()
 }
 

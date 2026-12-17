@@ -791,13 +791,8 @@ fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
     let blocked = sessions.resume_blocked(offer.session);
     let shown = offer.clone();
     let prompt = kit::h_flex()
-        .pl(L)
         .gap(S)
-        .child(
-            kit::text::one_line(Type::Body, colors().text, words)
-                .min_w_0()
-                .flex_1(),
-        )
+        .child(kit::text::one_line(Type::Body, colors().text, words).min_w_0())
         .child(
             kit::Button::secondary("resume-session", "Resume session")
                 .density(Density::Read)
@@ -876,6 +871,8 @@ pub(crate) fn has_current_section(root: &mut SplatRoot) -> bool {
 
 /// The reader keeps the whole source so Markdown references outside the section resolve.
 pub(crate) struct LiveSection {
+    pub(crate) label: String,
+    pub(crate) revision: BodyRevision,
     pub(crate) scene: Scene,
     pub(crate) words: Arc<str>,
     pub(crate) body: std::ops::Range<usize>,
@@ -903,6 +900,8 @@ pub(crate) fn live_section(
         )
     });
     Ok(LiveSection {
+        label: model.label(at),
+        revision: model.revision,
         scene: model.scene(at),
         words: model.words.clone(),
         body,

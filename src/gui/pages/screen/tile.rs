@@ -948,14 +948,9 @@ pub(super) fn render(
         view.actions.clear();
     } else if !root.app.screen.temporary() {
         if let Some((tab, kind)) = &active {
-            let (menu, overflow) = tabs::tab_actions(
-                root,
-                tab,
-                super::live_title(root, kind).words(),
-                tile.tabs(),
-                compact,
-                cx,
-            );
+            let title = super::live_title(root, kind);
+            let (menu, overflow) =
+                tabs::tab_actions(root, tab, title.words(), tile.tabs(), compact, cx);
             if let Some(button) = settings_button {
                 controls.push((button, false));
             }

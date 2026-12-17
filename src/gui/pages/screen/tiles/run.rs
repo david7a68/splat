@@ -88,6 +88,7 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
                 root.show_page(crate::Page::Run, cx);
             },
         ));
+    let back = crate::gui::pages::run::back_label(run);
     let open = kit::IconButton::new(
         ElementId::Name(
             format!(
@@ -98,9 +99,9 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
             .into(),
         ),
         icons::OPEN_OUT,
-        crate::encounters::BACK_TO_FIGHT,
+        back,
     )
-    .hint("Back to fight (Enter)")
+    .hint(format!("{back} (Enter)"))
     .on_click(super::super::tile::on(
         root,
         &room.key,

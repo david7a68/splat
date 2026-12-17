@@ -67,6 +67,9 @@ pub(crate) struct Loaded {
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
+    rehearsing: bool,
+    /// A control in any live reader can undo this task until the draft changes.
+    task: Option<splat_content_ui::note_editor::history::BodyRevision>,
 }
 
 impl Loaded {
@@ -80,6 +83,8 @@ impl Loaded {
             tiles: HashMap::new(),
             tabs: HashMap::new(),
             edits: Default::default(),
+            rehearsing: false,
+            task: None,
         }
     }
 }
@@ -148,6 +153,25 @@ impl FormOwner {
             Form::Settings(open) => open.owner,
         };
         (owner == self).then_some(form)
+    }
+
+    /// Leave a refused edit in recovery. Only an explicit choice may discard it.
+    fn escape(self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
+        if root.app.page != crate::Page::Screen {
+            return;
+        }
+        let mode = mode(root, window, cx);
+        let refused = match self.current(mode) {
+            Some(Form::Settings(open)) => &open.refused,
+            Some(Form::Rename(open)) => &open.refused,
+            None => return,
+        };
+        if refused.is_some() {
+            mode.close();
+            cx.notify();
+        } else {
+            self.close(root, window, cx);
+        }
     }
 
     fn close(self, root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
@@ -353,7 +377,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 /// What the page shows now: the one decision that drawing and the keys both take. The grid
-/// shows while a session is played, and in Arrange (`Mode::holds_grid`), which needs none.
+/// shows in play, rehearsal and Arrange. The last two need no active session.
 pub(crate) fn view(root: &mut SplatRoot) -> Option<View> {
     let arranging = root.pages.screen.mode.last().holds_grid();
     view_with(root, arranging)
@@ -369,12 +393,23 @@ pub(crate) fn reveal_lookup(root: &mut SplatRoot) {
     }
 }
 
+fn rehearsing(root: &SplatRoot) -> bool {
+    root.pages
+        .screen
+        .loaded
+        .as_ref()
+        .is_some_and(|loaded| loaded.rehearsing)
+}
+
 /// The view as it is with Arrange on (`arranging`) or as the mode is.
 fn view_with(root: &mut SplatRoot, arranging: bool) -> Option<View> {
     let played = root.app.sessions.played_session() != crate::sessions::page::Played::No;
+    if played && let Some(loaded) = &mut root.pages.screen.loaded {
+        loaded.rehearsing = false;
+    }
     root.app.screen.view(
         root.app.campaigns.active_id(),
-        played || arranging,
+        played || arranging || rehearsing(root),
         &root.app.screen_kept,
     )
 }
@@ -715,16 +750,18 @@ fn fit_rows(root: &SplatRoot, grid: Option<&screen::Grid>, window: &Window) -> s
         return screen::settings(kept).row_height;
     }
     let room = window.viewport_size().height - theme::Density::Read.row() * 4. - S * 2.;
-    let starter = root.app.screen.fits_window();
+    let occupied = grid
+        .into_iter()
+        .flat_map(|g| g.tiles())
+        .map(|tile| tile.place.end_row())
+        .max()
+        .unwrap_or(0);
+    // A new empty grid starts at the same pitch as the built-in screen.
+    let starter = occupied == 0 || grid.is_some_and(screen::Grid::has_starter_layout);
     let rows = if starter {
         screen::STARTER_ROWS
     } else {
-        grid.into_iter()
-            .flat_map(|g| g.tiles())
-            .map(|tile| tile.place.end_row())
-            .max()
-            .unwrap_or(0)
-            .max(12)
+        occupied.max(12)
     };
     let cell = f32::from((room + L) / rows as f32 - L) as i64;
     RowHeight::new(if starter {
@@ -948,6 +985,26 @@ pub(crate) fn render(
         .size_full()
         .children(if arranging {
             arrange::guidance(root, cx)
+        } else if rehearsing(root) {
+            Some(
+                kit::h_flex()
+                    .gap(S)
+                    .flex_none()
+                    .child(
+                        kit::Button::secondary("screen-choices", "Session choices")
+                            .density(theme::Density::Read)
+                            .on_click(cx.listener(|root, _, window, cx| {
+                                if let Some(loaded) = &mut root.pages.screen.loaded {
+                                    loaded.rehearsing = false;
+                                }
+                                tiles_hidden(root, &Left::All);
+                                root.place_lookup(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(kit::secondary_text("Viewing the grid before play"))
+                    .into_any_element(),
+            )
         } else {
             let height = root.pages.screen.play_height.clone();
             let bar = super::sessions::planner::play_bar(root, cx);
@@ -1053,18 +1110,17 @@ pub(super) fn resume_button(
 }
 
 /// Without an active session, offer the current note before creating another one.
-/// The first available action takes priority: resume, play, create.
+/// Give priority to playing a named session, then a paused fight or a new session.
 fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
     let waits = fault.is_some().then_some(ARRANGE_WAITS_FOR_FILE);
-    let resume = resume_button(root, true, cx);
-    let resumes = resume.is_some();
-    let mut steps = Vec::with_capacity(4);
-    steps.extend(resume);
+    let mut steps = Vec::with_capacity(5);
     let prepared = root.app.sessions.gv_list_playing().and_then(|id| {
         let note = root.app.sessions.gv_note_of(id)?;
         Some((id, note.label(), note.date.clone()))
     });
+    let resume = resume_button(root, prepared.is_none(), cx);
+    let resumes = resume.is_some();
     let new = kit::Button::primary_when(
         !resumes && prepared.is_none(),
         "screen-new-session",
@@ -1073,7 +1129,8 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     .opens_form();
     let rule = if let Some((id, name, date)) = prepared {
         steps.push(
-            kit::Button::primary_when(!resumes, "screen-play", "Play session")
+            kit::Button::primary("screen-play", format!("Play session · {name}"))
+                .fit()
                 .icon(icons::RUN)
                 .name(format!("Play {name}"))
                 .hint("Play without changing the session date")
@@ -1087,10 +1144,19 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                     super::sessions::planner::play_prepared(root, id, cx);
                 })),
         );
-        format!("“{name}” is dated {date}. Play it now or start a new session.")
+        if resumes {
+            format!(
+                "“{name}” is dated {date}. A fight resumed here records events in this session."
+            )
+        } else {
+            format!("“{name}” is dated {date}. Play it now or start a new session.")
+        }
+    } else if resumes {
+        format!("{NOT_PLAYED_RULE} A fight resumed here has no session for its events.")
     } else {
         NOT_PLAYED_RULE.to_owned()
     };
+    steps.extend(resume);
     steps.extend([
         new.icon(icons::ADD)
             .blocked(
@@ -1102,6 +1168,15 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.gv_start_new_session();
                 root.show_page(crate::Page::Sessions, cx);
+            })),
+        kit::Button::secondary("screen-view-grid", "View grid")
+            .blocked(waits)
+            .on_click(cx.listener(|root, _, window, cx| {
+                if let Some(loaded) = &mut root.pages.screen.loaded {
+                    loaded.rehearsing = true;
+                }
+                root.place_lookup(window, cx);
+                cx.notify();
             })),
         kit::Button::secondary("screen-empty-state-arrange", "Arrange")
             .name("Arrange the DM screen")
@@ -1547,7 +1622,8 @@ fn grid(
         row_height,
         arranging,
     );
-    let geometry = arrange::Geometry::new(gauge_of(width, row_height));
+    let gauge = gauge_of(width, row_height);
+    let geometry = arrange::Geometry::new(gauge);
     let focused = order.iter().find_map(|(key, tile)| {
         root.pages
             .screen
@@ -1574,7 +1650,17 @@ fn grid(
         })
     });
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
-        let reading = viewport::reading_area(rect, width, handle.offset().x);
+        let least = if panel_open && !arranging && reveal.as_ref() != Some(&tile.id) {
+            selected(root, key, tile).and_then(|selected| match selected.tab().kind() {
+                kind @ (screen::Kind::QuickActions(_) | screen::Kind::Due) => {
+                    Some(f32::from(kind.spec().least.cols) * (gauge.column + gap) - gap)
+                }
+                _ => None,
+            })
+        } else {
+            None
+        };
+        let reading = viewport::reading_area(rect, width, handle.offset().x, least);
         let rect = if arranging { rect } else { reading };
         let drawn = tile::render(
             root,
