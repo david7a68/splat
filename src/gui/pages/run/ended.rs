@@ -567,7 +567,7 @@ pub(crate) fn reward_row(
     let review = shown.offer.review().is_some();
     if add || shown.can_undo() {
         let order = shown.undo_order();
-        let press = super::plain(cx, move |root, _, cx| {
+        let press = kit::on_window_act(cx, move |root, _, cx| {
             let app = &mut root.app;
             let run = app.encounters.run().filter(|run| run.id() == id);
             if add && !run.is_none_or(ready) {

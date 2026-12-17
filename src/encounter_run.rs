@@ -2364,8 +2364,8 @@ impl Run {
             Command::AddCreature(group, _) => (Kind::Creature, &group.name),
             Command::MemberJoins(group, ..) => (Kind::Character, &group.name),
             _ => {
-                let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
-                self.commit_step(staged, cast);
+                let staged = self.stage_step(command).map_err(JoinRefused::Words)?;
+                self.commit_step(staged);
                 return Ok(None);
             }
         };
@@ -2394,18 +2394,16 @@ impl Run {
         }
         // The add is worked out, written with the run, and only then is it the run's: a file
         // that changed on disk refuses it, and the roster and the history stay as they were.
-        let (staged, cast) = self.stage_step(command).map_err(JoinRefused::Words)?;
-        self.on_disk_first(act, staged, Self::with_step, |run, staged| {
-            run.commit_step(staged, cast);
-        })
-        .map_err(JoinRefused::Typed)
+        let staged = self.stage_step(command).map_err(JoinRefused::Words)?;
+        self.on_disk_first(act, staged, Self::with_step, Self::commit_step)
+            .map_err(JoinRefused::Typed)
     }
 
     /// A step worked out on a copy of the state, with what its commit needs: nothing of the run
     /// shows it yet (`commit_step` makes it the run's). A failed command changes nothing but
     /// the roster's read on Begin and the merge of typed initiative digits, neither a step of
     /// the DM's.
-    fn stage_step(&mut self, command: Command) -> Result<(Staged, Option<rolling::Cast>), String> {
+    fn stage_step(&mut self, command: Command) -> Result<Staged, String> {
         if matches!(command, Command::Begin) {
             self.roster_stamp = None;
             self.refresh_roster_faults();
@@ -2431,18 +2429,18 @@ impl Run {
                 before
             });
         let results = self.save_results(&command);
-        let cast = self
-            .finished_cast(&results)
-            .or_else(|| self.retired_cast(&command));
+        let cast = self.cast_for_step(&command, &results);
         let mut staged = self.fight.stage(command, results)?;
+        staged.cast = cast;
         staged.merged = merged;
         staged.initiative_edit = initiative_edit;
-        Ok((staged, cast))
+        Ok(staged)
     }
 }
 
 impl Run {
-    fn commit_step(&mut self, mut staged: Staged, cast: Option<rolling::Cast>) {
+    fn commit_step(&mut self, mut staged: Staged) {
+        let cast = staged.cast.take();
         let recharged = staged.recharged.take();
         let began = staged.began;
         let follow_turn = staged.follow_turn;
@@ -2469,10 +2467,7 @@ impl Run {
                 step: self.fight.dm_steps(),
             });
         }
-        if let Some(cast) = cast {
-            self.casts.insert(id, cast);
-            self.end_cast();
-        }
+        self.finish_cast(id, cast);
         if began {
             self.page.show(Panel::Reference);
         }
@@ -2667,10 +2662,8 @@ impl Run {
                 step,
                 follow_turn,
             } => {
-                if let Some(cast) = self.casts.remove(&previous) {
-                    self.casts.insert(step, cast);
-                    self.end_cast();
-                }
+                let cast = self.casts.remove(&previous);
+                self.finish_cast(step, cast);
                 if follow_turn {
                     self.follow_turn();
                 }
@@ -3422,6 +3415,8 @@ struct PlanJoin {
 struct Staged {
     next: State,
     named: Named,
+    /// The action this step ends. Only the page needs it for Undo.
+    cast: Option<rolling::Cast>,
     recharged: Option<effect::RechargeRoll>,
     began: bool,
     follow_turn: bool,

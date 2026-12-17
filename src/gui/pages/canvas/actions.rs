@@ -147,7 +147,6 @@ pub(super) fn render(
         // a row the DM explicitly chose with the arrows.
         keys.suggest(root, clear.then_some(0), true);
     }
-    let close = cx.weak_entity();
     let adding = matches!(
         root.pages.canvas.mode,
         super::Mode::Search {
@@ -173,12 +172,7 @@ pub(super) fn render(
         },
     )
     .focus(focus)
-    .on_escape(move |_, cx| {
-        let _ = close.update(cx, |root, cx| {
-            super::cancel(root);
-            cx.notify();
-        });
-    });
+    .on_escape(kit::on_act(cx, super::cancel));
     let actions = creation_actions(root, &index, window, cx);
     let can_create = actions.is_some();
     let content = kit::v_flex()

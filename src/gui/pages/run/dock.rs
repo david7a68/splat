@@ -276,17 +276,14 @@ fn amount_keys(
 /// The dice field, Roll and the last roll's total (`dock::dice`).
 pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let roll = move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            let expression = if run.dice.trim().is_empty() {
-                "1d20".to_owned()
-            } else {
-                run.dice.trim().to_owned()
-            };
-            // Keep Enter in Dice for another roll, even if Amount still holds a number.
-            run.dice_error = run.roll_dice(&expression).err();
-        }
-        cx.notify();
+    let roll = |run: &mut Run| {
+        let expression = if run.dice.trim().is_empty() {
+            "1d20".to_owned()
+        } else {
+            run.dice.trim().to_owned()
+        };
+        // Keep Enter in Dice for another roll, even if Amount still holds a number.
+        run.dice_error = run.roll_dice(&expression).err();
     };
     let result = run
         .dock_roll()
@@ -325,13 +322,13 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                     run.dice_error = None;
                 }
             }))
-            .on_enter(super::plain(cx, move |root, _, cx| roll(root, cx))),
+            .on_enter(super::on_run_plain(cx, roll)),
     );
     let button = kit::Button::secondary("run-roll-dice", "Roll")
         .name("Roll dice")
         .density(Density::Read)
         .hint("Roll this expression. The result goes in the log.")
-        .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| roll(root, cx)));
+        .on_click(on_run(cx, roll));
     kit::h_flex()
         .gap(theme::S)
         .flex_none()
@@ -481,11 +478,8 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                             .edit(words);
                     }
                 }))
-                .on_enter(super::plain(cx, move |root, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.submit_effect(&entering, true);
-                    }
-                    cx.notify();
+                .on_enter(super::on_run_plain(cx, move |run| {
+                    run.submit_effect(&entering, true)
                 })),
         )
         .children(error.map(|words| kit::text(Type::Small, colors().result.warning, words)))

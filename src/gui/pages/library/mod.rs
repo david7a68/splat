@@ -246,7 +246,7 @@ pub(crate) fn render(
             line.ticket_order(),
             kit::Button::quiet("library-undo-add", "Undo add")
                 .name(line.undo.as_ref()?.label.clone()),
-            act(cx, move |root, _, cx| {
+            kit::on_window_act(cx, move |root, _, cx| {
                 let app = &mut root.app;
                 if app
                     .encounters
@@ -513,17 +513,6 @@ fn body(
     // The splitter group always has the full page width. Constrain only the
     // reader so opening a wide table cannot resize the other two columns.
     columns.detail(reader).into_any_element()
-}
-
-/// A handler with no event (a field's Enter, a dialog's Escape) that acts on the root.
-pub(super) fn act(
-    cx: &mut Context<SplatRoot>,
-    f: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let root = cx.entity().downgrade();
-    move |window, cx| {
-        let _ = root.update(cx, |root, cx| f(root, window, cx));
-    }
 }
 
 /// The copy dialog (`copy_dialog::CopyDialog`), while `root.app.copy_dialog` is open.

@@ -60,10 +60,9 @@ impl Splat {
         use splat_content::recovery::key;
         let mut rows = Vec::new();
         let open = |key: &str| {
-            self.recovery.files().any(|file| {
-                (!failed_only || file.failure().is_some() && file.drafts.changed())
-                    && file.drafts.is_open(key)
-            })
+            self.recovery
+                .files()
+                .any(|file| (!failed_only || file.at_risk()) && file.drafts.is_open(key))
         };
         if !failed_only && open(key::CAMPAIGN_ADD) {
             rows.push((
@@ -90,7 +89,7 @@ impl Splat {
                 .recovery
                 .campaign
                 .as_ref()
-                .is_some_and(|f| f.failure().is_some() && f.drafts.changed())
+                .is_some_and(crate::recovery::File::at_risk)
         {
             return rows;
         }
@@ -136,25 +135,23 @@ impl Splat {
                 |at| format!("Timeline · How long · {}", self.timeline.events()[at].title),
             );
             let id = id.to_owned();
-            let title = label.clone();
-            rows.push((
-                if at.is_none() {
-                    format!("Review {label}")
-                } else {
-                    label
-                },
-                CloseWork::local("Timeline", key::JOURNEY_LENGTHS, id.clone(), move |root| {
+            let missing = at.is_none();
+            rows.push(campaign_draft(
+                campaign,
+                "Timeline",
+                key::JOURNEY_LENGTHS,
+                id.clone(),
+                label,
+                missing,
+                move |root, title| {
                     let app = &mut root.app;
-                    if app.campaigns.active_id() != Some(campaign) {
-                        return;
-                    }
-                    if at.is_none() {
-                        root.review_length(&id, title.clone());
+                    if missing {
+                        root.review_length(&id, title.to_owned());
                     } else if app.timeline.position(&id).is_some() {
                         app.page = Page::Timeline;
                         app.timeline_page.reveal(&id, &app.timeline);
                     }
-                }),
+                },
             ));
         }
         if open(key::TRACKER_CHOICES) {
@@ -184,47 +181,21 @@ impl Splat {
             let missing = subject.is_none();
             let name = subject.unwrap_or_else(|| format!("Missing World note {entry}"));
             let label = format!("Thread · {name} · {}", session_name(self, session));
-            rows.push((
-                if missing {
-                    format!("Review {label}")
-                } else {
-                    label.clone()
+            rows.push(campaign_draft(
+                campaign,
+                "World",
+                key::WORLD_THREADS,
+                format!("{entry}-{session}"),
+                label,
+                missing,
+                move |root, title| {
+                    pages::world::State::resume_thread(
+                        root,
+                        (campaign, entry, session),
+                        missing,
+                        title,
+                    )
                 },
-                CloseWork::local(
-                    "World",
-                    key::WORLD_THREADS,
-                    format!("{entry}-{session}"),
-                    move |root| {
-                        if root.app.campaigns.active_id() != Some(campaign) {
-                            return;
-                        }
-                        if !root
-                            .pages
-                            .world
-                            .thread_drafts(campaign)
-                            .any(|pair| pair == (entry, session))
-                            || missing
-                                == root
-                                    .app
-                                    .lookup
-                                    .index()
-                                    .is_some_and(|index| index.position(entry).is_some())
-                        {
-                            return;
-                        }
-                        if missing {
-                            pages::world::State::review_thread(
-                                root,
-                                (campaign, entry, session),
-                                label.clone(),
-                            );
-                            return;
-                        }
-                        root.app.page = Page::World;
-                        root.app.world_page.press_note(entry);
-                        root.pages.world.focus_thread(campaign, entry, session);
-                    },
-                ),
             ));
         }
         for held in pages.editor_drafts.held(campaign) {
@@ -272,72 +243,89 @@ impl Splat {
                 format!("{draft} · {place} · {name}")
             };
             let missing = held.name.is_none() && !host.available(self);
-            rows.push((
-                if missing {
-                    format!("Review {label}")
-                } else {
-                    label.clone()
+            rows.push(campaign_draft(
+                campaign,
+                place,
+                key,
+                format!("{host:?}-{:?}", held.name),
+                label,
+                missing,
+                move |root, label| {
+                    if missing {
+                        root.review_npc(campaign, host.clone(), label.to_owned());
+                        return;
+                    }
+                    let app = &mut root.app;
+                    if let Some((kind, task)) = &held.name {
+                        root.pages.editor_drafts.request_name(
+                            campaign,
+                            (host.clone(), kind.clone(), task.clone()),
+                            label.to_owned(),
+                        );
+                        app.lookup.close();
+                        app.sessions.notes_open = false;
+                    }
+                    app.page = match &host {
+                        Host::Session(id) => {
+                            if let Some(id) = id {
+                                app.sessions.open(*id);
+                            }
+                            Page::Sessions
+                        }
+                        Host::World(id) => {
+                            app.world_page.press_note(*id);
+                            Page::World
+                        }
+                        Host::Template(_) => {
+                            app.sessions
+                                .keep_editing(crate::sessions::page::CloseWork::Template);
+                            app.sessions.gv_choose_template(&name);
+                            Page::Sessions
+                        }
+                        Host::Event(id) => {
+                            app.timeline_page.reveal(id, &app.timeline);
+                            Page::Timeline
+                        }
+                        Host::Encounter(id) => {
+                            if let Some(active) = app.campaigns.active_campaign() {
+                                if app.encounters.group_name(*id).is_some() {
+                                    app.encounters.return_to_group(*id, &active);
+                                } else {
+                                    let _ = app.encounters.edit_from_plan(*id, None, &active);
+                                }
+                            }
+                            Page::Encounters
+                        }
+                    };
                 },
-                CloseWork::local(
-                    place,
-                    key,
-                    format!("{host:?}-{:?}", held.name),
-                    move |root| {
-                        if root.app.campaigns.active_id() != Some(campaign) {
-                            return;
-                        }
-                        if missing {
-                            root.review_npc(campaign, host.clone(), label.clone());
-                            return;
-                        }
-                        let app = &mut root.app;
-                        if let Some((kind, task)) = &held.name {
-                            root.pages.editor_drafts.request_name(
-                                campaign,
-                                (host.clone(), kind.clone(), task.clone()),
-                                label.clone(),
-                            );
-                            app.lookup.close();
-                            app.sessions.notes_open = false;
-                        }
-                        app.page = match &host {
-                            Host::Session(id) => {
-                                if let Some(id) = id {
-                                    app.sessions.open(*id);
-                                }
-                                Page::Sessions
-                            }
-                            Host::World(id) => {
-                                app.world_page.press_note(*id);
-                                Page::World
-                            }
-                            Host::Template(_) => {
-                                app.sessions
-                                    .keep_editing(crate::sessions::page::CloseWork::Template);
-                                app.sessions.gv_choose_template(&name);
-                                Page::Sessions
-                            }
-                            Host::Event(id) => {
-                                app.timeline_page.reveal(id, &app.timeline);
-                                Page::Timeline
-                            }
-                            Host::Encounter(id) => {
-                                if let Some(active) = app.campaigns.active_campaign() {
-                                    if app.encounters.group_name(*id).is_some() {
-                                        app.encounters.return_to_group(*id, &active);
-                                    } else {
-                                        let _ = app.encounters.edit_from_plan(*id, None, &active);
-                                    }
-                                }
-                                Page::Encounters
-                            }
-                        };
-                    },
-                ),
             ));
         }
         rows
     }
+}
+
+/// The rail and the close prompt can outlive the campaign that supplied the row.
+/// Only the row gets the “Review” prefix. The dialog uses the original title.
+fn campaign_draft(
+    campaign: uuid::Uuid,
+    place: &'static str,
+    key: &'static str,
+    id: String,
+    title: String,
+    missing: bool,
+    open: impl Fn(&mut SplatRoot, &str) + 'static,
+) -> (String, CloseWork) {
+    let label = if missing {
+        format!("Review {title}")
+    } else {
+        title.clone()
+    };
+    let work = CloseWork::local(place, key, id, move |root| {
+        if root.app.campaigns.active_id() == Some(campaign) {
+            open(root, &title);
+        }
+    });
+    (label, work)
 }
 
 impl SplatRoot {
@@ -350,7 +338,7 @@ impl SplatRoot {
         };
         let id = id.to_owned();
         self.review_draft(
-            format!("length:{id}"),
+            super::DraftId::Journey(id.clone()),
             label,
             "Restore this journey to edit its length.".into(),
             draft.0.clone(),
@@ -363,13 +351,8 @@ impl SplatRoot {
                 let target = id.clone();
                 let draft = draft.clone();
                 Some(super::DiscardedDraft::new(
-                    move |root| !root.app.timeline.length.pending(&owner),
-                    move |root| {
-                        root.app
-                            .timeline
-                            .length
-                            .restore(target.clone(), draft.clone())
-                    },
+                    move |app, _| !app.timeline.length.pending(&owner),
+                    move |app, _| app.timeline.length.restore(target.clone(), draft.clone()),
                 ))
             },
         );

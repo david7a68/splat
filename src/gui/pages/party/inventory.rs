@@ -913,7 +913,6 @@ fn question(
         }
         cx.notify();
     };
-    let escape = cx.listener(move |root, _: &(), window, cx| cancel(root, window, cx));
     let send = cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
         if let Some(shown) = &shown
             && let Some(session) = root.app.settings.campaign_session().1
@@ -943,7 +942,7 @@ fn question(
         format!("Remove {} from party inventory?", change.name())
     };
     let mut dialog = kit::Dialog::new("inventory-question", title)
-        .on_escape(move |window, cx| escape(&(), window, cx))
+        .on_escape(kit::on_window_act(cx, cancel))
         .action(
             Button::secondary(
                 "inventory-cancel",

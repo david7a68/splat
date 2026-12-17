@@ -73,12 +73,10 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     };
     let focus_name = root.app.library.take_focus_new_name();
     let folder = folder_field(root, &view.folder, window, cx);
+    let create_entry = |root: &mut SplatRoot| root.app.library.create_entry(&root.app.campaigns);
     let create = kit::Button::primary("library-create-entry", "Create entry")
         .key_when("Ctrl+S", owns_save(root))
-        .on_click(kit::clicked(cx, |root| {
-            let app = &mut root.app;
-            app.library.create_entry(&app.campaigns);
-        }));
+        .on_click(kit::clicked(cx, create_entry));
     let dismiss = view.dismiss;
     let cancel = kit::Button::quiet("library-new-cancel", dismiss.label())
         .fit()
@@ -108,11 +106,7 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     root.app.library.set_new_name(words);
                 }))
-                .on_enter(super::act(cx, |root, _, cx| {
-                    let app = &mut root.app;
-                    app.library.create_entry(&app.campaigns);
-                    cx.notify();
-                })),
+                .on_enter(kit::on_act(cx, create_entry)),
         ))
         .child(kit::field(
             "Kind",
@@ -314,7 +308,7 @@ fn package_form(
             kit::TextField::new("library-package-folder", view.path.clone())
                 .focus(focus == Some(PackageFocus::Folder))
                 .name("Package folder")
-                .on_enter(super::act(cx, |root, _, cx| {
+                .on_enter(kit::on_act(cx, |root| {
                     let app = &mut root.app;
                     if app
                         .library
@@ -324,7 +318,6 @@ fn package_form(
                     {
                         app.library.add_package_folder(&mut app.campaigns);
                     }
-                    cx.notify();
                 }))
                 .on_change(kit::on_edit(cx, |root, words: &str| {
                     root.app.library.set_package_path(words);
@@ -387,7 +380,7 @@ fn package_form(
                         div().flex_1().min_w_0().child(
                             kit::TextField::new("library-copy-name", copy.name.clone())
                                 .name("New package name")
-                                .on_enter(super::act(cx, |root, _, cx| {
+                                .on_enter(kit::on_act(cx, |root| {
                                     let app = &mut root.app;
                                     if app
                                         .library
@@ -399,7 +392,6 @@ fn package_form(
                                     {
                                         app.library.register_copied_package(&mut app.campaigns);
                                     }
-                                    cx.notify();
                                 }))
                                 .on_change(kit::on_edit(cx, |root, words: &str| {
                                     root.app.library.set_copy_name(words);
@@ -439,6 +431,18 @@ fn package_form(
             );
     }
     if view.copy.as_ref().is_none_or(|copy| !copy.naming) {
+        let submit = |root: &mut SplatRoot| {
+            let app = &mut root.app;
+            if app
+                .library
+                .package_form_view(&app.campaigns)
+                .creation
+                .reason()
+                .is_none()
+            {
+                app.library.create_package(&mut app.campaigns);
+            }
+        };
         let create = kit::Button::primary("library-create-package", "Create package")
             .blocked(view.creation.reason())
             .on_click(kit::clicked(cx, |root| {
@@ -454,19 +458,7 @@ fn package_form(
                 kit::TextField::new("library-package-name", view.name.clone())
                     .focus(focus == Some(PackageFocus::Name))
                     .name("Name")
-                    .on_enter(super::act(cx, |root, _, cx| {
-                        let app = &mut root.app;
-                        if app
-                            .library
-                            .package_form_view(&app.campaigns)
-                            .creation
-                            .reason()
-                            .is_none()
-                        {
-                            app.library.create_package(&mut app.campaigns);
-                        }
-                        cx.notify();
-                    }))
+                    .on_enter(kit::on_act(cx, submit))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.app.library.set_package_name(words);
                     })),
@@ -486,19 +478,7 @@ fn package_form(
             .child(
                 kit::TextField::new("library-package-parent", view.folder.clone())
                     .name("Parent folder")
-                    .on_enter(super::act(cx, |root, _, cx| {
-                        let app = &mut root.app;
-                        if app
-                            .library
-                            .package_form_view(&app.campaigns)
-                            .creation
-                            .reason()
-                            .is_none()
-                        {
-                            app.library.create_package(&mut app.campaigns);
-                        }
-                        cx.notify();
-                    }))
+                    .on_enter(kit::on_act(cx, submit))
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         let app = &mut root.app;
                         app.library.set_package_folder(words, &app.campaigns);
@@ -585,6 +565,9 @@ pub(super) fn unregister_dialog(
 ) -> Option<AnyElement> {
     let view = root.app.library.unregister_view()?;
     let question = view.question;
+    let keep = move |root: &mut SplatRoot| {
+        root.app.library.keep_package(question);
+    };
     Some(
         kit::Dialog::new("library-unregister", view.title)
             .child(kit::body_text(view.words))
@@ -599,16 +582,10 @@ pub(super) fn unregister_dialog(
                 ),
             )
             .action(
-                kit::Button::secondary("library-unregister-keep", "Keep the package").on_click(
-                    kit::clicked(cx, move |root| {
-                        root.app.library.keep_package(question);
-                    }),
-                ),
+                kit::Button::secondary("library-unregister-keep", "Keep the package")
+                    .on_click(kit::clicked(cx, keep)),
             )
-            .on_escape(super::act(cx, move |root, _, cx| {
-                root.app.library.keep_package(question);
-                cx.notify();
-            }))
+            .on_escape(kit::on_act(cx, keep))
             .present(window, cx),
     )
 }

@@ -312,13 +312,7 @@ pub(crate) fn add_form(
         crate::design::layout::Creation::new(locked.or(reason), || campaigns.form_preview());
     let action = campaigns.add_action();
     let remote = campaigns.import_id().map(str::to_owned);
-    let enter = {
-        let remote = remote.clone();
-        move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-            submit(root, action, remote.as_deref());
-            cx.notify();
-        }
-    };
+    let add = move |root: &mut SplatRoot| submit(root, action, remote.as_deref());
     let name_field = if let Some(saved) = existing {
         TextField::new("campaign_saved_name-add", saved.to_owned())
             .name("Saved campaign name")
@@ -330,14 +324,14 @@ pub(crate) fn add_form(
             .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.campaigns.set_form_name(words);
             }))
-            .on_enter(super::act(cx, enter.clone()))
+            .on_enter(kit::on_act(cx, add.clone()))
     };
     let folder_field = TextField::new("campaign_folder-add", path.to_owned())
         .name("Folder")
         .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
             root.app.campaigns.set_form_path(words);
         }))
-        .on_enter(super::act(cx, enter));
+        .on_enter(kit::on_act(cx, add.clone()));
     let connect_ready = root.app.page == crate::Page::Settings && root.app.settings.connect_ready();
     let create = Button::primary_when(
         primary && creation.reason().is_none() && !connect_ready,
@@ -345,9 +339,7 @@ pub(crate) fn add_form(
         action.label(),
     )
     .blocked(creation.reason())
-    .on_click(kit::clicked(cx, move |root| {
-        submit(root, action, remote.as_deref());
-    }));
+    .on_click(kit::clicked(cx, add));
     let folder = folder_field.with_browse("campaign-browse-add", |button| {
         button
             .density(Density::Read)
@@ -395,9 +387,8 @@ pub(crate) fn add_form(
                     &scope,
                     None,
                     Button::quiet("campaign-undo-clear", "Undo clear"),
-                    super::act(cx, move |root, _, cx| {
+                    kit::on_act(cx, move |root| {
                         root.app.campaigns.undo_clear(ticket);
-                        cx.notify();
                     }),
                 ),
             ),

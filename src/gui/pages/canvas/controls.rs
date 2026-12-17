@@ -260,8 +260,6 @@ fn form(
     } else {
         label
     };
-    let enter = cx.weak_entity();
-    let leave = cx.weak_entity();
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
         .placeholder(placeholder)
@@ -301,21 +299,13 @@ fn form(
                 }
             },
         ))
-        .on_enter(move |_, cx| {
-            if !can_submit {
-                return;
-            }
-            let _ = enter.update(cx, |root, cx| {
+        .on_enter(kit::on_window_act(cx, move |root, _, cx| {
+            if can_submit {
                 submit(root);
                 cx.notify();
-            });
-        })
-        .on_escape(move |_, cx| {
-            let _ = leave.update(cx, |root, cx| {
-                super::cancel(root);
-                cx.notify();
-            });
-        });
+            }
+        }))
+        .on_escape(kit::on_act(cx, super::cancel));
     let back = kit::Button::quiet("canvas-cancel", "Cancel")
         .compact()
         .hint("Keep the draft for next time")

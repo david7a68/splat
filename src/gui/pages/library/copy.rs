@@ -1,6 +1,5 @@
 //! The copy dialog (`copy_dialog::CopyDialog`): where a copy of an entry goes, its name and
 //! folder, what it also copies, then its result with the next steps.
-use super::act;
 use crate::copy_dialog::{Approval, CopyDialog};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, XS, colors};
@@ -34,10 +33,9 @@ pub(super) fn render(
     } else {
         format!("Copy “{}” to…", dialog.source_name())
     };
-    let mut frame = kit::Dialog::new("copy-entry", title).on_escape(act(cx, |root, _, cx| {
+    let mut frame = kit::Dialog::new("copy-entry", title).on_escape(kit::on_act(cx, |root| {
         let ctx = root.ctx.clone();
         root.app.follow_copy_dialog(&ctx, false);
-        cx.notify();
     }));
     let discarded = root.app.copy_drafts.discard_result(dialog);
     if let Some((message, path, add_to)) = dialog.completed() {
@@ -165,7 +163,7 @@ pub(super) fn render(
                     dialog.set_name(words);
                 }
             }))
-            .on_enter(act(cx, move |root, _, cx| {
+            .on_enter(kit::on_window_act(cx, move |root, _, cx| {
                 if let Some(approval) = &enter {
                     create(root, approval);
                     cx.notify();
@@ -207,7 +205,7 @@ pub(super) fn render(
             &kit::UndoScope::new("copy-entry"),
             line.ticket_order(),
             kit::Button::quiet("copy-undo-discard", "Undo discard"),
-            act(cx, move |root, _, cx| {
+            kit::on_window_act(cx, move |root, _, cx| {
                 if let Some(dialog) = &mut root.app.copy_dialog
                     && let Some(ticket) = line.press_undo().and_then(|press| press.ticket)
                 {

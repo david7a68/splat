@@ -313,10 +313,7 @@ pub(super) fn dialog(
                         &[],
                         cx,
                     )
-                    .on_escape(super::act(cx, |root, _, cx| {
-                        close(root);
-                        cx.notify();
-                    }))
+                    .on_escape(kit::on_act(cx, close))
                     .present(window, cx),
                 );
             };
@@ -418,14 +415,7 @@ pub(super) fn dialog(
             }
         }
     };
-    Some(
-        frame
-            .on_escape(super::act(cx, |root, _, cx| {
-                close(root);
-                cx.notify();
-            }))
-            .present(window, cx),
-    )
+    Some(frame.on_escape(kit::on_act(cx, close)).present(window, cx))
 }
 
 /// Bound the work of each frame, and make every file and fault reachable by keyboard.

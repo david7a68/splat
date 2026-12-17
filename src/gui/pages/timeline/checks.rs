@@ -100,16 +100,13 @@ pub(crate) fn result_message(
         .density(Density::Read);
     let message = kit::Message::new(line.tone, line.words.clone());
     let locked = undo.lock.reason().map(str::to_owned);
-    let press = cx.listener(move |root, _: &(), _, cx| {
+    let press = kit::on_window_act(cx, move |root, _, cx| {
         if let Some(ticket) = line.press_undo().and_then(|press| press.ticket) {
             root.app.timeline.undo_checks(ticket);
             cx.notify();
         }
     });
-    let action = kit::Undo::new(scope, order, button, move |window, cx| {
-        press(&(), window, cx);
-    })
-    .blocked(locked);
+    let action = kit::Undo::new(scope, order, button, press).blocked(locked);
     Some(
         div()
             // A wrapped Undo hangs its icon to the left of the message text.
@@ -457,16 +454,11 @@ fn check_line(
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     state(root, host).set_typed(&editing, at, words);
                 }))
-                .on_enter({
-                    let root = cx.entity().downgrade();
-                    move |_, cx| {
-                        let _ = root.update(cx, |root, cx| {
-                            if !state(root, host).typed(at).trim().is_empty() {
-                                submit(root, cx);
-                            }
-                        });
+                .on_enter(kit::on_window_act(cx, move |root, _, cx| {
+                    if !state(root, host).typed(at).trim().is_empty() {
+                        submit(root, cx);
                     }
-                });
+                }));
             line.items_center().child(roll).child(field)
         }
     }

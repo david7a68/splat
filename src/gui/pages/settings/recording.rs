@@ -284,10 +284,7 @@ fn dialog(
     };
     Some(
         content
-            .on_escape(super::act(cx, |root, _, cx| {
-                close_dialog(root);
-                cx.notify();
-            }))
+            .on_escape(kit::on_act(cx, close_dialog))
             .present(window, cx),
     )
 }
@@ -739,7 +736,7 @@ fn key_row(
         .name(label)
         .masked()
         .focus(focus)
-        .on_enter(super::act(cx, move |root, _, cx| {
+        .on_enter(kit::on_window_act(cx, move |root, _, cx| {
             if root.app.processing.key_can_submit(key.input) {
                 save(root);
                 cx.notify();

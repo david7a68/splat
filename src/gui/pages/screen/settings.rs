@@ -502,7 +502,6 @@ pub(super) fn dialog(
         _ => "tile",
     };
     let owner = open.owner;
-    let entity = cx.entity().downgrade();
     let picker = if let Draft::Section(draft, SectionForm::Headings(_)) = &open.draft {
         let title = match draft {
             SectionDraft::Add { .. } | SectionDraft::NewTile { .. } => "Add section",
@@ -602,14 +601,11 @@ pub(super) fn dialog(
                 let button = if unresolved.is_some() {
                     kit::Button::primary("screen-settings-save", "Save without a matching note")
                 } else {
-                    let target = entity.clone();
-                    dialog = dialog.on_save(move |window, cx| {
-                        let _ = target.update(cx, |root, cx| {
-                            if unresolved_path(root).is_none() {
-                                save(root, owner, None, window, cx)
-                            }
-                        });
-                    });
+                    dialog = dialog.on_save(kit::on_window_act(cx, move |root, window, cx| {
+                        if unresolved_path(root).is_none() {
+                            save(root, owner, None, window, cx)
+                        }
+                    }));
                     kit::Button::primary("screen-settings-save", "Save")
                         .name(save_name)
                         .hint(save_name)
@@ -629,18 +625,16 @@ pub(super) fn dialog(
     }
     Some(
         dialog
-            .on_escape(move |window, cx| {
-                let _ = entity.update(cx, |root, cx| {
-                    if let Some(open) = current(root, owner, window, cx)
-                        && matches!(open.draft, Draft::Section(_, SectionForm::Picking(_)))
-                    {
-                        open.show_section(SectionForm::Settings);
-                        cx.notify();
-                    } else {
-                        owner.escape(root, window, cx)
-                    }
-                });
-            })
+            .on_escape(kit::on_window_act(cx, move |root, window, cx| {
+                if let Some(open) = current(root, owner, window, cx)
+                    && matches!(open.draft, Draft::Section(_, SectionForm::Picking(_)))
+                {
+                    open.show_section(SectionForm::Settings);
+                    cx.notify();
+                } else {
+                    owner.escape(root, window, cx)
+                }
+            }))
             .present(window, cx),
     )
 }

@@ -169,15 +169,6 @@ fn account_lines(root: &SplatRoot) -> Vec<PlainLine<CampaignAct>> {
     messages.into_plain()
 }
 
-/// A root handler for a kit part that gives no event (Enter in a field, Escape in a dialog).
-pub(crate) fn act(
-    cx: &mut Context<SplatRoot>,
-    handler: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
-) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let listener = cx.listener(move |root, _: &(), window, cx| handler(root, window, cx));
-    move |window, cx| listener(&(), window, cx)
-}
-
 /// The lines as footer messages; a press goes to `Campaigns::footer_act`.
 pub(crate) fn footer(
     id: impl Into<kit::messages::Footer>,

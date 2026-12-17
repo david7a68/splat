@@ -3759,8 +3759,7 @@ fn lookup_follows_the_grid_and_the_page() {
         "Pin keeps the chosen heading"
     );
     shell.click("id:pin-cancel");
-    shell.click("id:lookup-world-sections");
-    shell.click(Query::menu("Floodgate"));
+    shell.choose_menu("id:lookup-world-sections", "Floodgate");
     shell.expect_unclipped("Pin section…");
     shell.click("Open in World");
     assert_eq!(shell.page(), Page::World);
@@ -3813,13 +3812,7 @@ fn lookup_follows_the_grid_and_the_page() {
         if name == "Gate" {
             let id = crate::world::note_id("Gate.md");
             let campaign = shell.campaign().id;
-            let caret = shell.update(|root, window, cx| {
-                root.pages
-                    .world
-                    .jump
-                    .editor(campaign, id, window, cx)
-                    .caret(cx)
-            });
+            let caret = shell.world_caret(campaign, id);
             let words = shell.read_app(|app| {
                 app.world_notes
                     .texts()
@@ -8977,8 +8970,10 @@ fn a_tile_kind_makes_no_handler_of_its_own() {
         ".entity()",
         ".weak_entity()",
         "on_mouse_event(",
-        "settings::act",
-        "trackers::act",
+        "kit::on_window_act",
+        "kit::on_act",
+        "kit::clicked",
+        "kit::on_edit",
         "world::act",
     ];
     /// (file, way, count, why).

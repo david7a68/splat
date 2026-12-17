@@ -123,12 +123,7 @@ macro_rules! checkpoint {
     };
     (ActiveOrGlobal(|$app:ident, $d:ident, $ctx:tt| $visit:expr)) => {
         |$app, _, $ctx, _| {
-            if let Some(file) = $app
-                .recovery
-                .campaign
-                .as_mut()
-                .or($app.recovery.global.as_mut())
-            {
+            if let Some(file) = $app.recovery.active_or_global_mut() {
                 let $d = &mut file.drafts;
                 $visit
             }
@@ -283,8 +278,7 @@ fn register(editor: Editor) -> Registration {
             forms: |_, _, _| {},
             close: |app, rows| {
                 if let Some(file) = &app.recovery.global
-                    && file.failure().is_some()
-                    && file.drafts.changed()
+                    && file.at_risk()
                     && file.drafts.is_open(key::CAMPAIGN_ADD)
                 {
                     rows.at(Close::AddCampaign).push((
