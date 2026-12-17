@@ -738,6 +738,8 @@ impl ProcessingSettings {
             Some("A session is recording.")
         } else if self.probing() {
             Some("Looking for recording devices.")
+        } else if self.missing_input(self.chosen_input()) {
+            Some("The selected input is unavailable. Refresh the device list.")
         } else if matches!(self.sound, Some(SoundCheck::Listening(_))) {
             Some("Already checking this input.")
         } else {
@@ -830,9 +832,15 @@ impl ProcessingSettings {
 
     /// The chosen input is gone. Recording stops here, not on another microphone.
     pub fn input_missing(&self) -> bool {
-        let chosen = self.input();
+        self.missing_input(self.input())
+    }
+
+    fn missing_input(&self, chosen: Option<&str>) -> bool {
         let inputs = self.probe.as_ref().map_or(&[][..], |probe| &probe.inputs);
-        chosen.is_some_and(|name| !inputs.iter().any(|input| input.name == name))
+        chosen.is_some_and(|name| {
+            self.tool().is_some_and(|tool| !tool.can_choose_input())
+                || !inputs.iter().any(|input| input.name == name)
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]

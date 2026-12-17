@@ -424,7 +424,7 @@ fn campaign_form(actions: impl IntoElement, name_field: TextField, folder: gpui:
 /// The lock of the campaign list's acts (`Campaigns::list_lock`): a blocked campaign change, or
 /// settings that cannot be written. Each act that can change the active campaign checks it when
 /// it runs, so a form opened before the block cannot commit under it.
-fn list_lock(root: &SplatRoot) -> Option<&'static str> {
+pub(super) fn list_lock(root: &SplatRoot) -> Option<&'static str> {
     root.app.campaigns.list_lock(root.app.blocked_switch())
 }
 
