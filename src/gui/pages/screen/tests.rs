@@ -19,6 +19,8 @@ use std::fs;
 /// The sizes for a workflow: half a 1080p screen, where rows wrap and controls fold, and a whole
 /// one. The `*_layout` tests compare the look at all six sizes.
 const SIZES: [(f32, f32); 2] = [(960.0, 1080.0), (1920.0, 1080.0)];
+/// A workflow adds this size when one of its steps acts differently in a tall window.
+const TALL_WINDOW: (f32, f32) = (1920.0, 2160.0);
 
 fn at(name: &str, (width, height): (f32, f32)) -> Shell {
     Shell::sized(name, Seed::Campaign, width, height)
@@ -472,7 +474,7 @@ fn no_session_played_is_the_empty_state() {
     for window in
         SIZES
             .into_iter()
-            .chain([(960., 640.), (1200., 800.), (1920., 2160.), (3840., 2160.)])
+            .chain([TALL_WINDOW, (960., 640.), (1200., 800.), (3840., 2160.)])
     {
         let name = sized("screen-empty", window);
         let mut shell = at(&name, window);
@@ -496,7 +498,7 @@ fn no_session_played_is_the_empty_state() {
             L + HAIRLINE_WIDTH,
             "first steps keep their gap inside the empty pane"
         );
-        if !SIZES.contains(&window) {
+        if window != TALL_WINDOW && !SIZES.contains(&window) {
             continue;
         }
         if window == SIZES[0] {
@@ -610,14 +612,15 @@ fn no_session_played_is_the_empty_state() {
         // Open the note without asking Write to add a line under What happened.
         shell.update_app(|app| app.sessions.gv_hide_panel());
         shell.settle();
-        if window == SIZES[1] {
+        if window.0 == 1920. {
             shell.press("ctrl-\\");
             shell.expect_bounds(
                 "Session 1: Harbor raid · 2025-12-24 · Takes new events",
                 "no longer in play",
             );
-            shell.click("Play this one");
-        } else {
+        }
+        if window == TALL_WINDOW {
+            // The DM plays the session from a recording.
             shell.update_and_notify(|root| {
                 root.app.processing.simulate_keys();
                 root.app.processing.simulate_input("table.mic");
@@ -626,10 +629,12 @@ fn no_session_played_is_the_empty_state() {
             shell.expect_bounds("Start recording", "play preserves recording consent");
             assert!(!shell.read_app(|app| app.sessions.recording()));
             shell.click("Not now");
+        } else {
+            shell.click("Play this one");
         }
         shell.settle();
         shell.expect_no_target("Play this one", "deliberate play clears the warning");
-        if window == SIZES[1] {
+        if window.0 == 1920. {
             shell.expect_bounds(
                 "Session 1: Harbor raid · 2025-12-24 · Playing",
                 "now playing",
@@ -779,12 +784,13 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
             Type::Body.line_px() - reader.bounds().size.height,
             "PageDown keeps one line of context"
         );
-        for key in ["end", "pagedown"] {
-            shell.press(key);
+        // The last page down is a part of a page.
+        for keys in ["end", "pagedown", "up pagedown"] {
+            shell.press(keys);
             assert_eq!(
                 reader.offset().y,
                 end,
-                "{key} stops at the last line of the current section"
+                "{keys} stops at the last line of the current section"
             );
         }
         shell.press("home down");
@@ -1511,7 +1517,7 @@ fn harbour(shell: &mut Shell) {
 /// The sides' HP stays ahead of the round in a short Fight tile.
 #[test]
 fn combat_tiles_layout() {
-    let views = crate::gui::harness::layout_resized(
+    let views = crate::gui::harness::layout(
         "screen-combat-tiles",
         Seed::Campaign,
         |shell| {
@@ -1903,7 +1909,7 @@ fn grid_choice_layout() {
       { "id": "notes", "name": "Notes", "tiles": [
         { "id": "log", "col": 0, "row": 0, "cols": 12, "rows": 4, "tabs": [
           { "id": "log", "kind": "section", "heading": "What happened" }] }] } ] }"#;
-    let views = crate::gui::harness::layout_resized(
+    let views = crate::gui::harness::layout(
         "screen-grid-choice",
         Seed::Campaign,
         |shell| {
@@ -2239,7 +2245,7 @@ fn plans_file(root: &crate::gui::SplatRoot, path: &str) -> bool {
 /// The quick actions keep their words under the planned names at minimum width.
 #[test]
 fn encounter_actions_layout() {
-    let views = crate::gui::harness::layout_resized(
+    let views = crate::gui::harness::layout(
         "screen-fight-actions",
         Seed::Groups,
         |shell| {
@@ -4090,7 +4096,7 @@ fn lookup_tile_spans_and_a_second_one() {
         SIZES[0],
         crate::gui::WINDOW_SIZE,
         SIZES[1],
-        (1920., 2160.),
+        TALL_WINDOW,
         (3840., 2160.),
     ] {
         let suffix = dims(window);
@@ -4263,7 +4269,7 @@ fn pinned_prose_layout() {
         tasks: usize,
     }
     let line = Type::Prose.line_px();
-    let views = crate::gui::harness::layout_resized(
+    let views = crate::gui::harness::layout(
         "screen-pinned-prose",
         Seed::World,
         |shell| {
@@ -9845,7 +9851,8 @@ fn the_due_tile_is_the_trackers_due_list() {
 #[test]
 fn trackers_in_the_lookup_tile() {
     use crate::gui::pages::trackers::tests::expect_focus;
-    for window in SIZES {
+    // The actions fit a tall tile, so Trackers adds room below them to keep their place.
+    for window in SIZES.into_iter().chain([TALL_WINDOW]) {
         let suffix = dims(window);
         let mut shell = trackers_screen(&sized("screen-trackers-lookup", window), window);
         write_screen(
@@ -12490,7 +12497,7 @@ fn resting_after_recording_keeps_the_session_in_play() {
 
 #[test]
 fn placement_map_layout() {
-    let views = crate::gui::harness::layout_resized(
+    let views = crate::gui::harness::layout(
         "screen-pin-places",
         Seed::World,
         |shell| {

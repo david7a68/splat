@@ -755,7 +755,7 @@ fn expect_package_highlight(shell: &mut Shell, image: &image::RgbaImage) {
 /// stop widening when their fields reach the design system's form width.
 #[test]
 fn campaign_tab_layouts() {
-    use crate::gui::harness::{layout_pixels, layout_resized};
+    use crate::gui::harness::{layout, layout_pixels};
     let entries = layout_pixels(
         "campaign-package-entries",
         Seed::Campaign,
@@ -943,7 +943,7 @@ fn campaign_tab_layouts() {
             "Use a fallback party",
         ),
     ] {
-        let fields = layout_resized(
+        let fields = layout(
             name,
             Seed::Campaign,
             |shell| {

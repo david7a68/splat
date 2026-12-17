@@ -44,19 +44,6 @@ pub(crate) struct Layout<T> {
 }
 
 impl<T> Layout<T> {
-    /// Measure each size. The default size comes first, so one window that takes the sizes in
-    /// turn opens as the DM's does.
-    fn at_each(mut at: impl FnMut((f32, f32)) -> T) -> Self {
-        Self {
-            compact: at(super::WINDOW_SIZE),
-            minimum: at(super::WINDOW_MIN_SIZE),
-            narrow: at((960., 1080.)),
-            desktop: at((1920., 1080.)),
-            tall: at((1920., 2160.)),
-            full_4k: at((3840., 2160.)),
-        }
-    }
-
     /// Compare one step of a multi-step layout across the same six windows.
     pub(crate) fn map<U>(&self, get: impl Fn(&T) -> U) -> Layout<U> {
         Layout {
@@ -85,35 +72,6 @@ pub(crate) fn layout<T>(
     })
 }
 
-/// As `layout`, for a `measure` that leaves the page as it found it: one window takes each size
-/// in turn. The app opens and `prepare` runs once, at the default size, so `prepare` can hold no
-/// capture and no `expect_unclipped`. The words and controls must stay as they were through each
-/// `measure`, and from the first size back to it. If a test needs more, use `layout`.
-#[track_caller]
-pub(crate) fn layout_resized<T>(
-    name: &str,
-    seed: Seed,
-    prepare: impl Fn(&mut Shell),
-    measure: impl Fn(&mut Shell) -> T,
-) -> Layout<T> {
-    let mut shell = Shell::new(name, seed);
-    shell.at_one_size = true;
-    prepare(&mut shell);
-    shell.at_one_size = false;
-    let opened = shell.shown();
-    let views = Layout::at_each(|window| {
-        shell.resize(window);
-        shell.capture_layout(name);
-        let before = shell.shown();
-        let view = measure(&mut shell);
-        shell.expect_shown(&before, &format!("measuring at {window:?}"));
-        view
-    });
-    shell.resize(super::WINDOW_SIZE);
-    shell.expect_shown(&opened, "taking each size");
-    views
-}
-
 /// A measurement that needs the very pixels the reviewer sees.
 pub(crate) fn layout_pixels<T>(
     name: &str,
@@ -132,10 +90,18 @@ pub(crate) fn layout_pixels<T>(
 /// Use one fresh fixture per size. Related states can each call `capture_layout`
 /// and return their measurements together, without reopening the whole app.
 pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T) -> Layout<T> {
-    Layout::at_each(|(width, height)| {
+    let at = |(width, height)| {
         let mut shell = Shell::sized(name, seed, width, height);
         steps(&mut shell)
-    })
+    };
+    Layout {
+        minimum: at(super::WINDOW_MIN_SIZE),
+        narrow: at((960., 1080.)),
+        compact: at(super::WINDOW_SIZE),
+        desktop: at((1920., 1080.)),
+        tall: at((1920., 2160.)),
+        full_4k: at((3840., 2160.)),
+    }
 }
 
 /// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
@@ -328,8 +294,6 @@ pub(crate) struct Shell {
     root: Entity<SplatRoot>,
     _home: tempfile::TempDir,
     profile: profile::Profile,
-    /// `layout_resized` prepares the page: a check of its size would run at one size of six.
-    at_one_size: bool,
 }
 
 pub(crate) enum Exit {
@@ -509,7 +473,6 @@ impl Shell {
             root: root.expect("the root view"),
             _home: home,
             profile: profile::Profile::default(),
-            at_one_size: false,
         };
         shell.profile.window_us = profile::micros(started);
         shell.after_action();
@@ -546,38 +509,6 @@ impl Shell {
         drop(self);
         let app = World::existing(&home.path().join(name)).app();
         Self::over(app, home, window)
-    }
-
-    /// The DM drags the window to another size.
-    fn resize(&mut self, (width, height): (f32, f32)) {
-        self.in_window(|window, cx| {
-            window.resize(size(px(width), px(height)));
-            window.bounds_changed(cx);
-        });
-    }
-
-    /// The words and controls of this frame, with their places.
-    fn shown(&mut self) -> Vec<(String, Bounds<Pixels>)> {
-        let mut shown = self.texts();
-        kit::probe::for_each_target(|name, bounds| shown.push((name.to_owned(), bounds)));
-        shown
-    }
-
-    /// The page shows what it showed `before`, so one window can stand for six.
-    #[track_caller]
-    fn expect_shown(&mut self, before: &[(String, Bounds<Pixels>)], act: &str) {
-        let now = self.shown();
-        let only = |these: &[(String, Bounds<Pixels>)], those: &[(String, Bounds<Pixels>)]| {
-            let these = these.iter().filter(|shown| !those.contains(shown));
-            these.cloned().collect::<Vec<_>>()
-        };
-        assert!(
-            now == before,
-            "{act} changed the page, so the sizes do not show one state: use `layout`. \
-             Gone: {:?}. New: {:?}",
-            only(before, &now),
-            only(&now, before)
-        );
     }
 
     /// Press the platform close button. A veto can open the save dialog.
@@ -1201,19 +1132,10 @@ impl Shell {
         kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
     }
 
-    #[track_caller]
-    fn expect_each_size(&self) {
-        assert!(
-            !self.at_one_size,
-            "`layout_resized` prepares the page at one size: check it in `measure`, or use `layout`"
-        );
-    }
-
     /// Require the whole control in the current view. Never scroll to make it fit.
     #[track_caller]
     pub(crate) fn expect_unclipped<'a>(&mut self, name: impl Into<Query<'a>>) -> Bounds<Pixels> {
         let name = name.into();
-        self.expect_each_size();
         self.own_frame();
         let (bounds, mask) = name.control();
         let room = mask.intersect(&Bounds::new(Default::default(), self.size()));

@@ -408,11 +408,6 @@ gallery tests run with `devenv shell -- gui-test gui::gallery -- gui::tests::the
 Use [`gui::harness::layout`](../src/gui/harness.rs) for each changed layout. The first closure
 opens the same populated state at six sizes. The harness settles and captures each window,
 then calls the second closure to measure it. Keep the data, selection and open panels the same.
-Use `layout_resized` when the first closure only opens the state and the second leaves the page
-as it found it. One window takes each size in turn, which costs about half as much. The first
-closure runs once, at 1200 × 800, so a capture or an `expect_unclipped` in it fails. The test also
-fails if a size or a measurement changes the page. Use `layout` when the page decides something
-from its size as it opens.
 Use `layout_pixels` when a measurement also reads the image. For successive states of
 one fixture, use `layouts` and `shell.capture_layout(name)` at each step. Return all
 measurements together and use `Layout::map` to compare each step across sizes.
@@ -519,9 +514,8 @@ fn library_browse() {
 ```
 
 - `Shell::new(name, Seed)` builds the fixture of that seed (`fixtures::World`). Use
-  `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size. Only
-  [`layout_resized`](#test-a-layout) changes the size of an open window. Use
-  `Shell::over(app, tempdir, size)` for a `Splat` that you built.
+  `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
+  size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
 - When a window closes, the test's next window with the same name and seed gets the files that
   the first one started from, at the same paths. That is faster than a new build. Use the same
   name for each size, and `Seed::Empty` for a control that reads no campaign.

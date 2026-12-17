@@ -9620,7 +9620,7 @@ fn cuts_no_pair(words: &str, range: &Range<usize>) -> Result<(), String> {
 fn the_held_pointer_review_cases() {
     use crate::gui::harness::MouseInput::{Down, Move, Up};
     let none = gpui::Modifiers::default();
-    let mut shell = Shell::new("gpui-note-editor-held-review", Seed::Empty);
+    let mut shell = Shell::new("gpui-note-editor-held-review", Seed::Campaign);
     // (1)
     let words = "| Name | Where |\n| --- | --- |\n| Wolf | Beside the narrow river below the distant gate |\n| Oak | Field |\n\nThe ferryman waits.";
     let pair = show(&mut shell, words);

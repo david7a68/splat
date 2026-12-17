@@ -1014,7 +1014,7 @@ fn checked_folder_layout() {
 
 #[test]
 fn campaign_and_account_layout() {
-    let sizes = crate::gui::harness::layout_resized(
+    let sizes = crate::gui::harness::layout(
         "settings-account",
         Seed::Empty,
         |shell| {

@@ -1048,14 +1048,14 @@ impl RenderOnce for IconButton {
 mod tests {
     use super::*;
     use crate::fixtures::Seed;
-    use crate::gui::{harness::layout_resized, icons, kit, theme::L};
+    use crate::gui::{harness::layout, icons, kit, theme::L};
     use std::rc::Rc;
 
     /// The same controls on their own, at a scroll mask and after another
     /// control. The second action moves onto the first line as the pane grows.
     #[test]
     fn action_rows_own_their_edges() {
-        let views = layout_resized(
+        let views = layout(
             "kit-action-rows",
             Seed::Empty,
             |shell| {

@@ -2819,11 +2819,12 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
     );
     shell.click_through(&["More actions for adding events", "Major event"]);
     let footer = shell.expect_unclipped("Undo add Major event").top();
+    let back = shell.expect_unclipped("All events").bottom();
     let title = shell.expect_unclipped("Title").bottom();
     let kind = shell.expect_unclipped("Kind of event");
     assert!(
-        kind.top() >= title && kind.bottom() <= footer,
-        "m-p0-short-detail-footer: {kind:?} between the title at {title:?} and {footer:?}"
+        kind.top() >= title.max(back) && kind.bottom() <= footer,
+        "m-p0-short-detail-footer: {kind:?} between {back:?}, the title at {title:?} and {footer:?}"
     );
     shell.capture("timeline-narrow__01-added-event__960x640");
 }
