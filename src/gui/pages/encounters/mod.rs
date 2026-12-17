@@ -96,6 +96,7 @@ pub struct State {
     group_words: String,
     party_words: String,
     group_preview: Option<(usize, uuid::Uuid)>,
+    group_list: Option<gpui::ListState>,
     /// The search results' keys and scroll (`kit::KeyList`).
     pub results: crate::gui::kit::KeyList,
     /// The results by their creatures (`editor::results_index`).

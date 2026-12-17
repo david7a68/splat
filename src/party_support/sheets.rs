@@ -714,7 +714,7 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
         .min_by_key(|record| record.source.fetched_at)?;
     let now: Vec<SheetNow> = sheets.iter().map(|record| SheetNow::of(record)).collect();
     let mut parts = vec![format!(
-        "Party now: HP {}",
+        "Saved sheets · HP {}",
         crate::combat_sync::fraction(
             now.iter().map(|sheet| sheet.hp).sum::<i64>(),
             now.iter().map(|sheet| sheet.max_hp).sum::<i64>(),
@@ -1667,7 +1667,7 @@ mod sheet_now_tests {
         let older = wizard(5);
         let line = party_line(&[&record, &older], false).unwrap();
         assert!(
-            line.starts_with("Party now: HP 34/50 · Slots 2/4 · Not connected"),
+            line.starts_with("Saved sheets · HP 34/50 · Slots 2/4 · Not connected"),
             "{line}"
         );
         assert_eq!(party_line(&[], true), None);

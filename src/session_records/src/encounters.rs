@@ -325,6 +325,9 @@ impl PlanNames {
     }
 }
 
+type SessionKey = (u32, Uuid);
+type SessionCounts<K> = std::collections::HashMap<String, std::collections::BTreeMap<K, usize>>;
+
 /// Which sessions plan each fight, kept for each session note: a note's fight lines
 /// (`PlanForm::may_plan`), by the folded names they link. The session folder puts a
 /// note's lines when its file changed and takes them out when the note goes (`put`, `keep_only`),
@@ -337,9 +340,9 @@ pub struct PlannedIn {
     notes: std::collections::HashMap<Uuid, (u32, std::sync::Arc<[PlanForm]>)>,
     /// A name that a list line links, or that a task line starts with: its sessions, with the
     /// count of such lines.
-    direct: std::collections::HashMap<String, std::collections::BTreeMap<u32, usize>>,
+    direct: SessionCounts<SessionKey>,
     /// A name that a task line links after its lead: its sessions and the lead, with the count.
-    led: std::collections::HashMap<String, std::collections::BTreeMap<(u32, String), usize>>,
+    led: SessionCounts<(SessionKey, String)>,
 }
 
 impl PlannedIn {
@@ -353,7 +356,7 @@ impl PlannedIn {
             return false;
         }
         self.take_out(note);
-        self.count(number, &forms, 1);
+        self.count((number, note), &forms, 1);
         self.notes.insert(note, (number, forms));
         true
     }
@@ -376,12 +379,12 @@ impl PlannedIn {
 
     fn take_out(&mut self, note: Uuid) {
         if let Some((number, forms)) = self.notes.remove(&note) {
-            self.count(number, &forms, -1);
+            self.count((number, note), &forms, -1);
         }
     }
 
     /// Add (`by` 1) or take out (`by` -1) one note's lines. Each name once per line.
-    fn count(&mut self, number: u32, forms: &[PlanForm], by: isize) {
+    fn count(&mut self, number: SessionKey, forms: &[PlanForm], by: isize) {
         fn step<K: Ord>(map: &mut std::collections::BTreeMap<K, usize>, key: K, by: isize) {
             let count = map.entry(key).or_default();
             *count = count.saturating_add_signed(by);
@@ -419,12 +422,15 @@ impl PlannedIn {
         self.led.retain(|_, sessions| !sessions.is_empty());
     }
 
-    /// The numbers of the sessions whose fight lines link `name`, smallest first, once each:
+    /// Session numbers and identities whose fight lines link `name`:
     /// `known` says whether a fight or a group has a name (a task line's lead must).
-    pub fn sessions_of(&self, name: &str, known: impl Fn(&str) -> bool) -> Vec<u32> {
+    fn sessions_of(
+        &self,
+        name: &str,
+        known: impl Fn(&str) -> bool,
+    ) -> impl Iterator<Item = SessionKey> {
         let name = bare_path(name);
-        let mut numbers: Vec<u32> = self
-            .direct
+        self.direct
             .get(&name)
             .into_iter()
             .flat_map(|sessions| sessions.keys().copied())
@@ -433,13 +439,9 @@ impl PlannedIn {
                     .get(&name)
                     .into_iter()
                     .flatten()
-                    .filter(|((_, lead), _)| known(lead))
+                    .filter(move |((_, lead), _)| known(lead))
                     .map(|((number, _), _)| *number),
             )
-            .collect();
-        numbers.sort_unstable();
-        numbers.dedup();
-        numbers
     }
 
     /// `Planned in Session 4`, `Planned in Sessions 4 and 7`, `Planned in Sessions 4, 7, 9 and
@@ -453,20 +455,33 @@ impl PlannedIn {
         path: &str,
         names: &PlanNames,
     ) -> Option<String> {
+        self.links_of(fight, name, path, names).0
+    }
+
+    /// Build the badge and its destinations from the same resolved plan lines.
+    pub fn links_of(
+        &self,
+        fight: Uuid,
+        name: &str,
+        path: &str,
+        names: &PlanNames,
+    ) -> (Option<String>, Vec<(u32, Uuid)>) {
         let id = fight.to_string();
         let stem = path
             .rsplit('/')
             .next()
             .unwrap_or(path)
             .trim_end_matches(".md");
-        let mut numbers: Vec<u32> = [name, path, stem, &id]
+        let mut links: Vec<_> = [name, path, stem, &id]
             .into_iter()
             .filter(|target| names.one_fight(target) == Some(fight))
             .flat_map(|target| self.sessions_of(target, |lead| names.knows(lead)))
             .collect();
-        numbers.sort_unstable();
+        links.sort_unstable();
+        links.dedup();
+        let mut numbers: Vec<_> = links.iter().map(|(number, _)| *number).collect();
         numbers.dedup();
-        planned_words(&numbers)
+        (planned_words(&numbers), links)
     }
 }
 

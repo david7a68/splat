@@ -1152,13 +1152,14 @@ impl Draft {
                 });
             }
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
+            DraftUndo::MovedRow { row, place, .. } => {
+                if let Some(at) = self.slot_index(&row.key) {
+                    let slot = self.setup.roster.remove(at);
+                    place.restore(&mut self.setup.roster, slot, |s| &s.key);
+                }
+            }
             DraftUndo::RemovedRow {
-                index,
-                before,
-                after,
-                slot,
-                sides,
-                ..
+                place, slot, sides, ..
             } => {
                 // Undo of the Add that introduced a side may have removed it.
                 for (key, value) in sides {
@@ -1167,12 +1168,7 @@ impl Draft {
                         .entry(key.clone())
                         .or_insert_with(|| value.clone());
                 }
-                let at_key =
-                    |key: &Option<String>| key.as_ref().and_then(|key| self.slot_index(key));
-                let at = at_key(after)
-                    .or_else(|| at_key(before).map(|at| at + 1))
-                    .unwrap_or((*index).min(self.setup.roster.len()));
-                self.setup.roster.insert(at, (**slot).clone());
+                place.restore(&mut self.setup.roster, (**slot).clone(), |s| &s.key);
             }
             DraftUndo::CopiedGroup { key, .. } => {
                 if let Some(at) = self.groups.iter().position(|g| g.results_key() == *key) {
@@ -2273,7 +2269,10 @@ fn creature_detail(
         }
     }
     if let Some(hp) = max_hp(entry, changed) {
-        parts.push(format!("HP {hp}"));
+        parts.push(format!(
+            "HP {}",
+            model::starting_hp(hp, None, member.is_some())
+        ));
     } else {
         parts.push(format!("{} {HP_NOT_SET}", design::icons::WARN));
     }
@@ -3386,7 +3385,7 @@ thread_local! {
 /// One of a draft's own results in the editor's footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
-    Added,
+    Row,
     Group,
     Replacement,
     RemovedRow,
@@ -3420,6 +3419,40 @@ enum Addition {
     Named(String),
     Party,
     Group(String),
+}
+
+/// A position survives edits and removals of other rows. Prefer the next surviving
+/// neighbour, then the previous one, then the old index if both have gone.
+#[derive(Clone)]
+struct RowPlace<K> {
+    index: usize,
+    before: Option<K>,
+    after: Option<K>,
+}
+
+impl<K: Clone + Eq> RowPlace<K> {
+    fn at<R>(rows: &[R], index: usize, key: impl Fn(&R) -> &K) -> Self {
+        Self {
+            index,
+            before: index
+                .checked_sub(1)
+                .and_then(|at| rows.get(at))
+                .map(&key)
+                .cloned(),
+            after: rows.get(index + 1).map(key).cloned(),
+        }
+    }
+
+    fn restore<R>(&self, rows: &mut Vec<R>, row: R, key: impl Fn(&R) -> &K) {
+        let find = |id: &K| rows.iter().position(|row| key(row) == id);
+        let at = self
+            .after
+            .as_ref()
+            .and_then(find)
+            .or_else(|| self.before.as_ref().and_then(find).map(|at| at + 1))
+            .unwrap_or(self.index.min(rows.len()));
+        rows.insert(at, row);
+    }
 }
 
 /// What an encounter draft's result's Undo gives back, held in the page's store with its ticket.
@@ -3459,22 +3492,22 @@ enum DraftUndo {
         /// The replaced creature, as the rows named it: its Undo names it.
         replaced: String,
     },
-    /// A roster row the row menu's Remove took out, with the name it showed. Its place is
-    /// kept by its neighbours' keys, so it comes back at its place after other rows were
-    /// removed or put back; `index` only when both neighbours are gone.
+    MovedRow {
+        place: RowPlace<String>,
+        row: Box<Slot>,
+        name: String,
+    },
     RemovedRow {
-        index: usize,
-        before: Option<String>,
-        after: Option<String>,
+        place: RowPlace<String>,
         slot: Box<Slot>,
         sides: Mapping,
         name: String,
     },
 }
 
-/// Row numbers belong to this frame. Match equal Add labels by the row's key
+/// Row numbers belong to this frame. Match equal labels by the row's key
 /// so an earlier Undo or a move cannot leave a stale number on the button.
-fn add_places<'a, K: Copy + Eq + std::hash::Hash>(
+fn row_places<'a, K: Copy + Eq + std::hash::Hash>(
     adds: impl Iterator<Item = (K, &'a str)>,
     rows: impl Iterator<Item = (K, usize, Option<&'a GroupDraft>)>,
 ) -> std::collections::HashMap<K, String> {
@@ -3501,9 +3534,12 @@ fn add_places<'a, K: Copy + Eq + std::hash::Hash>(
     places
 }
 
-fn add_step(name: &str, place: Option<String>) -> design::outcome::UndoStep {
-    use design::outcome::{UndoStep, Verb};
-    let step = UndoStep::of(Verb::Add, name);
+fn row_step(
+    verb: design::outcome::Verb,
+    name: &str,
+    place: Option<String>,
+) -> design::outcome::UndoStep {
+    let step = design::outcome::UndoStep::of(verb, name);
     match place {
         Some(place) => step.tell_apart(place),
         None => step,
@@ -3511,20 +3547,22 @@ fn add_step(name: &str, place: Option<String>) -> design::outcome::UndoStep {
 }
 
 impl DraftUndo {
-    fn added_row(&self) -> Option<(&str, &str)> {
+    fn named_row(&self) -> Option<(&str, &str)> {
         match self {
             Self::Added {
                 name: Addition::Named(name),
                 rows,
             } => Some((&rows[0].key, name)),
-            Self::Increased { name, row } => Some((&row.key, name)),
+            Self::Increased { name, row } | Self::MovedRow { name, row, .. } => {
+                Some((&row.key, name))
+            }
             _ => None,
         }
     }
 
     fn kind(&self) -> DraftResult {
         match self {
-            Self::Added { .. } | Self::Increased { .. } => DraftResult::Added,
+            Self::Added { .. } | Self::Increased { .. } | Self::MovedRow { .. } => DraftResult::Row,
             Self::CopiedGroup { .. } | Self::RemovedGroup { .. } | Self::MovedGroup { .. } => {
                 DraftResult::Group
             }
@@ -3536,7 +3574,7 @@ impl DraftUndo {
     fn slot(&self) -> Option<String> {
         match self {
             Self::Added { rows, .. } => Some(rows[0].key.clone()),
-            Self::Increased { row, .. } => Some(row.key.clone()),
+            Self::Increased { row, .. } | Self::MovedRow { row, .. } => Some(row.key.clone()),
             Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
             Self::RemovedGroup { group, .. } => Some(group.results_key().to_string()),
             Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => Some(key.to_string()),
@@ -3547,7 +3585,9 @@ impl DraftUndo {
     fn holds(&self, draft: &Draft) -> bool {
         match self {
             Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
-            Self::Increased { row, .. } => draft.setup.roster.contains(row),
+            Self::Increased { row, .. } | Self::MovedRow { row, .. } => {
+                draft.setup.roster.contains(row)
+            }
             Self::Replacement { after, .. } => *after == draft.setup.roster,
             Self::CopiedGroup { untouched, .. } => untouched.strong_count() > 0,
             Self::MovedGroup { watch, .. } => watch.alive(),
@@ -3610,7 +3650,7 @@ impl DraftUndo {
                 name,
                 row.count()
             ))
-            .undo(add_step(name, place).pressed_as(FooterPress::UndoEditor))
+            .undo(row_step(Verb::Add, name, place).pressed_as(FooterPress::UndoEditor))
             .into(),
             Self::Added { name, .. } => {
                 let (words, object) = match name {
@@ -3622,9 +3662,12 @@ impl DraftUndo {
                     ),
                 };
                 Said::new(words)
-                    .undo(add_step(&object, place).pressed_as(FooterPress::UndoEditor))
+                    .undo(row_step(Verb::Add, &object, place).pressed_as(FooterPress::UndoEditor))
                     .into()
             }
+            Self::MovedRow { name, .. } => Said::new(crate::sentence!("Moved “{}”.", name))
+                .undo(row_step(Verb::Move, name, place).pressed_as(FooterPress::UndoEditor))
+                .into(),
             // As a removed group member says it: nothing is on disk until Save.
             Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed “{}”.", name))
                 .undo(UndoStep::of(Verb::Remove, name.clone()).pressed_as(FooterPress::UndoEditor))
@@ -4000,6 +4043,7 @@ pub enum FooterPress {
     UndoMember,
     /// The Undo of a copied note's separation (`separations`).
     UndoSeparation,
+    UndoPackageChoice,
     /// Rules and runs: the run folder warning's choices (ruling M4). `Save run settings` waits
     /// in its place while the folder change leaves saved runs.
     MoveRuns,
@@ -4009,10 +4053,10 @@ pub enum FooterPress {
 }
 
 /// Whose member result it is: the campaign and the group draft's content (`results_key`). A
-/// draft keeps one removal or replacement, and an Add per member.
+/// draft keeps one removal or replacement, and an Add or move per member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MemberOwner {
-    added: Option<Uuid>,
+    row: Option<Uuid>,
     root: std::path::PathBuf,
     draft: Uuid,
 }
@@ -4315,6 +4359,7 @@ pub struct Encounters {
     /// draft drops the discard of its kind (`expire_discards`); a successful Undo takes its data
     /// back. A campaign switch hides the other campaign's lines (the owner's scope).
     kept: design::Results<KeptOwner, KeptMark>,
+    package_choices: design::Results<forms::ChoiceOwner, forms::Chosen>,
     /// FF8: the creature search's separations of copied notes, each with its Undo (`Separation`).
     /// It lives with the page, so both editors show it and a reload does not drop it; the disk
     /// check ends one whose note changed (`refresh_file_results`).
@@ -4567,6 +4612,7 @@ impl Encounters {
             kept_seen: None,
             kept: Default::default(),
             separations: Default::default(),
+            package_choices: Default::default(),
             separation_error: None,
             dead_keys_seen: 0,
             member_results: Default::default(),
@@ -7272,10 +7318,10 @@ impl Encounters {
             .newest_first(root.path.as_path())
             .filter(|shown| shown.value().owner.draft == key)
             .collect();
-        let mut places = add_places(
+        let mut places = row_places(
             results
                 .iter()
-                .filter_map(|shown| shown.value().undo.added_row()),
+                .filter_map(|shown| shown.value().undo.named_row()),
             draft
                 .setup
                 .roster
@@ -7321,6 +7367,7 @@ impl Encounters {
         }
         let id = self.draft.as_ref().map(|draft| Removal(draft.id));
         self.removal_lines(messages, frame, root, RemovalView::Editor(id));
+        self.choice_line(messages, frame, root);
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
@@ -7383,8 +7430,9 @@ impl Encounters {
         ctx: &StateContext,
         press: design::outcome::Press<FooterPress>,
         active: &Campaign,
-        modules: &[Module],
+        campaigns: &Campaigns,
     ) {
+        let modules = campaigns.modules();
         let Some(ticket) = press.ticket else {
             return;
         };
@@ -7392,6 +7440,7 @@ impl Encounters {
             FooterPress::Undo => self.undo_by_ticket(ticket, Some((active, modules))),
             FooterPress::UndoRemoval => self.undo_removal(ticket, Some((active, modules))),
             FooterPress::UndoSeparation => self.undo_separation(ctx, ticket, active),
+            FooterPress::UndoPackageChoice => self.undo_package_choice(active, campaigns, ticket),
             FooterPress::UndoMember => self.undo_member(ticket),
             FooterPress::UndoEditor => self.undo_editor(ticket),
             // The run folder's own choices (`folder_press`).
@@ -7448,7 +7497,7 @@ impl Encounters {
                     owner: MemberOwner {
                         root: root.clone(),
                         draft: key,
-                        added: undo.added_id(),
+                        row: undo.row_id(),
                     },
                     draft: draft.results_watch(),
                     undo,
@@ -7473,13 +7522,15 @@ impl Encounters {
             .newest_first(root)
             .filter(|shown| drafts.contains_key(&shown.value().owner.draft))
             .collect();
-        let mut places = add_places(
+        let mut places = row_places(
             results.iter().filter_map(|shown| {
                 let mark = shown.value();
-                let groups::MemberUndo::Added { name, .. } = &mark.undo else {
+                let (groups::MemberUndo::Added { name, .. }
+                | groups::MemberUndo::Moved { name, .. }) = &mark.undo
+                else {
                     return None;
                 };
-                Some((mark.owner.added?, name.as_str()))
+                Some((mark.owner.row?, name.as_str()))
             }),
             drafts.values().flat_map(|&draft| {
                 let group = (drafts.len() > 1).then_some(draft);
@@ -7492,7 +7543,7 @@ impl Encounters {
         for shown in results {
             messages.kept(shown.outcome(frame, |mark| {
                 mark.outcome(
-                    mark.owner.added.and_then(|id| places.remove(&id)),
+                    mark.owner.row.and_then(|id| places.remove(&id)),
                     &drafts[&mark.owner.draft].name(),
                 )
             }));
@@ -7576,6 +7627,7 @@ impl Encounters {
             );
         }
         self.separations.sweep_files(event);
+        self.package_choices.sweep_files(event);
     }
 
     /// A separation of this copy, or its Undo, worked: that copy's failure ends (another copy's
@@ -10535,6 +10587,23 @@ mod tests {
         );
         page.edit_draft(|draft| draft.count(&key, 1));
         assert_eq!(page.draft.as_ref().unwrap().setup.roster[0].count(), 1);
+        let row = page.roster_slots()[1].0.clone();
+        page.edit_draft(|draft| draft.count(&row, 3));
+        let before = page.draft.as_ref().unwrap().setup.roster.clone();
+        page.roster_act(&row, model::RosterAct::Duplicate);
+        let draft = page.draft.as_mut().unwrap();
+        assert_eq!(
+            draft.setup.roster[2].count(),
+            3,
+            "Duplicate copies the whole count"
+        );
+        let undo = draft.take_new_results().pop().unwrap();
+        draft.undo_result(&undo);
+        assert_eq!(
+            draft.setup.roster, before,
+            "Undo removes all three copies together"
+        );
+        page.edit_draft(|draft| draft.count(&row, 1));
         page.roster_act(&key, model::RosterAct::Duplicate);
         page.edit_draft(|draft| draft.side(&key, "party"));
         // A note edited by hand can use a link in place of the saved id.
@@ -12430,6 +12499,20 @@ mod tests {
         let saved = d.baseline.clone().unwrap();
         let key = d.setup.roster[0].key.clone();
         assert!(key.starts_with("actor_"));
+        use groups::view::{ChangeEdit, ChangeHow, apply_change};
+        let unfinished = ChangeEdit::How("Speed", ChangeHow::Set, None);
+        apply_change(&mut d.setup.roster[0].overrides, unfinished);
+        let refusal = d.save(&campaign, &[]).unwrap_err().into_text();
+        assert!(refusal.contains("speed"), "{refusal}");
+        apply_change(
+            &mut d.setup.roster[0].overrides,
+            ChangeEdit::SetText("Speed", "0".into()),
+        );
+        assert_eq!(
+            d.setup.roster[0].overrides["speed"]["set"].as_i64(),
+            Some(0),
+            "an explicit zero is valid"
+        );
         for (block, words) in [
             ("{hit_points: 3}", "unknown override"),
             ("{max_hp: {set: 0}}", "from 1 to"),

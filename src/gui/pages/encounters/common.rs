@@ -419,10 +419,12 @@ pub(super) fn hostility(
     Some(
         kit::Checkbox::new(
             ElementId::Name(format!("{id}:hostile").into()),
-            "Hostile to the party",
+            format!(
+                "All members of {} are hostile to the party",
+                crate::design::reader::human_label(&side)
+            ),
             hostile,
         )
-        .name(format!("Hostile to the party: {side}"))
         .on_click(kit::clicked(cx, move |root| {
             root.app.encounters.set_hostility(group, &side, !hostile);
         })),
@@ -591,6 +593,7 @@ pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128, narro
         state.group_words.clear();
         state.party_words.clear();
         state.group_preview = None;
+        state.group_list = None;
         root.ctx.set(super::editor::PARTY_OPEN, false);
         state
             .roster_scroll
@@ -744,6 +747,7 @@ impl RowOrder {
     pub(super) fn menu(
         &self,
         edit_word: Option<&'static str>,
+        creature: Option<uuid::Uuid>,
         first: bool,
         last: bool,
         cx: &mut Context<SplatRoot>,
@@ -753,6 +757,13 @@ impl RowOrder {
             let edit = self.clone();
             items.push(
                 kit::MenuItem::new(word).on_click(kit::clicked(cx, move |root| edit.toggle(root))),
+            );
+        }
+        if let Some(id) = creature {
+            items.push(
+                kit::MenuItem::new("Open in Lookup").on_click(kit::clicked(cx, move |root| {
+                    root.app.encounters.peek = Some(id)
+                })),
             );
         }
         for (up, edge) in [(true, first), (false, last)] {
