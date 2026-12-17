@@ -784,10 +784,14 @@ fn campaign_tab_layouts() {
             if list.size.width >= crate::gui::theme::LIST_MEASURE {
                 let path = shell.expect_unclipped(&source);
                 if shell.size().width >= gpui::px(1920.) {
+                    let long = "definitions/rules/create_your_character_adjust_ability_scores.md";
+                    let width = shell.update(|_, window, _| {
+                        crate::gui::kit::text::width(window, Type::Small, long)
+                    });
                     assert!(
-                        shell.shows_text(
-                            "definitions/rules/create_your_character_adjust_ability_scores.md"
-                        ),
+                        shell
+                            .text_bounds(|words| words == long)
+                            .is_some_and(|shown| shown.size.width.ceil() >= width),
                         "wide rows draw the complete source path"
                     );
                 }
