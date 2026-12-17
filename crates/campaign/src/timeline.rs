@@ -113,13 +113,6 @@ pub struct Event {
     pub extra: serde_yaml_ng::Mapping,
 }
 
-/// The only fields that moving a fight changes. Keep even a continuation that also
-/// names the first session, which `Event::sessions` would leave out.
-pub struct RunSessions {
-    session: Option<Uuid>,
-    continued_in: BTreeSet<Uuid>,
-}
-
 /// Where a fight inside a journey is played: the journey's event and the check's offset from
 /// its start, in hours. The clock puts the fight there; the journey keeps its length.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -245,17 +238,9 @@ impl Event {
     }
 
     /// The plan's “Move it here” moves the whole fight, including any continuations.
-    pub fn move_run_to(&mut self, session: Uuid) -> RunSessions {
-        RunSessions {
-            session: self.session.replace(session),
-            continued_in: std::mem::take(&mut self.continued_in),
-        }
-    }
-
-    /// Undo the move without replacing any of the fight's other fields.
-    pub fn restore_run_sessions(&mut self, previous: RunSessions) {
-        self.session = previous.session;
-        self.continued_in = previous.continued_in;
+    pub fn move_run_to(&mut self, session: Uuid) {
+        self.session = Some(session);
+        self.continued_in.clear();
     }
 
     /// Each membership once, even if the DM changes the first session to a later one.
@@ -702,16 +687,6 @@ impl Marker {
         ])
         .to_string()
     }
-
-    /// Older Timeline files only identified a marker by these four fields.
-    pub fn legacy_key(&self, recording: &str) -> String {
-        format!(
-            "{recording} {} {} {}",
-            self.at,
-            self.kind.wire(),
-            self.title
-        )
-    }
 }
 
 const MARKER_START: &str = "<!-- splat:event ";
@@ -787,22 +762,21 @@ pub fn markers_for_reading_with_ranges(text: &str) -> (String, Vec<std::ops::Ran
 }
 
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {
-    let (front, _) = crate::note::split_note(text).ok_or("Missing timeline properties.")?;
-    let fields: serde_yaml_ng::Value = serde_yaml_ng::from_str(
-        front
-            .trim()
-            .trim_start_matches("---")
-            .trim_end_matches("---"),
-    )
-    .map_err(|e| format!("Invalid YAML: {e}"))?;
-    match fields
-        .get("timeline_version")
-        .and_then(serde_yaml_ng::Value::as_u64)
-    {
-        Some(2) => {}
-        _ => return Err("Unsupported timeline version (expected 2).".into()),
-    }
+    check_version(text)?;
     Ok(formats::parse(text).0)
+}
+
+pub fn check_version(text: &str) -> Result<(), String> {
+    let (front, _) = crate::note::split_note(text).ok_or("Missing timeline properties.")?;
+    let front = front.trim_start_matches('\u{feff}').trim();
+    let front = front.trim_start_matches("---").trim_end_matches("---");
+    let fields: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(front).map_err(|e| format!("Invalid YAML: {e}"))?;
+    let version = fields.get("timeline_version");
+    if version.and_then(serde_yaml_ng::Value::as_u64) != Some(2) {
+        return Err("Unsupported timeline version (expected 2).".into());
+    }
+    Ok(())
 }
 
 /// What prevents a closed fight from continuing.

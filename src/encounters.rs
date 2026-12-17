@@ -2339,7 +2339,7 @@ impl Creature {
 }
 
 fn continue_rule(timeline: &crate::timeline::Book, id: Uuid) -> Option<&'static str> {
-    if timeline.unsaved() && timeline.moved_under_edit.is_some() {
+    if timeline.conflict() {
         return Some(crate::encounter_run::Run::UNSETTLED);
     }
     crate::encounter_run::continue_blocked(timeline.events(), timeline.unreadable().is_none(), id)
@@ -5534,7 +5534,7 @@ impl Encounters {
             .and_then(|read| self.runs_now().at(&read.path)?.id);
         // An edit that waits for its save over a file that changed on disk: the rule cannot say
         // which fight was played last, as `Run::unend` finds (review of PR 666).
-        let unsettled = timeline.unsaved() && timeline.moved_under_edit.is_some();
+        let unsettled = timeline.conflict();
         let key = (timeline.changes(), ended, read, unsettled);
         if self.continue_key == Some(key) {
             // A restored or deleted encounter changes no key: the answer checks it each frame.
@@ -12790,7 +12790,7 @@ mod tests {
         }));
         // Review of PR 666 (P1): with an edit that waits for its save over a Timeline.md that
         // changed on disk, the refusal says so, and the app's next working-out (the new run
-        // changed its key) keeps it until the save settles the file.
+        // changed its key) keeps it until the DM settles the file.
         let reason = |editor: &Encounters| {
             editor
                 .run()
@@ -12816,12 +12816,15 @@ mod tests {
             Some(crate::encounter_run::Run::UNSETTLED),
             "the refresh keeps the refusal while the edit waits over the changed file"
         );
+        // The save asks too. The DM's choice (here the file's version) settles it.
         timeline.save();
+        assert!(timeline.conflict(), "a save merges nothing");
+        timeline.reload_keeping_undo();
         editor.follow_continue_rule(&timeline);
         assert_eq!(
             reason(&editor),
             None,
-            "the save settles it, and the answer ends"
+            "the DM's choice settles it, and the answer ends"
         );
         // Review of PR 733 (P2): with the content index the app gives the run, the answer says
         // the encounter was deleted while no encounter has its id. A change to another
@@ -13406,7 +13409,7 @@ mod tests {
         drop(run);
         page.draft = None;
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
-        let mut book = crate::timeline::Book::default();
+        let book = crate::timeline::Book::default();
         let story = Story {
             events: book.run_events(),
             sessions: &Vec::new,

@@ -3,10 +3,12 @@
 //! than a short one. Each row has the spine and the kind's icon, the title (a day's in capitals),
 //! and its second line in `Small` with each status part in its own colour; an open fight's result
 //! is a link back to its run.
-use crate::gui::kit::{RowIds as _, list_place::Scroller as _};
+use crate::gui::kit::list_place::Scroller as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{RowTint, RowWords, SessionGroup, long_rest_status, short_session};
+use crate::timeline::page::{
+    ListView, RowTint, RowWords, SessionGroup, long_rest_status, short_session,
+};
 use crate::timeline::{Kind, kind_icon, time_of_day};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -37,6 +39,13 @@ pub(super) fn top_session(root: &mut SplatRoot) -> Option<String> {
         .map(|label| format!("At top · {}", short_session(&label)))
 }
 
+/// The open event's row in `view`, when the filters show it.
+pub(super) fn open_row(app: &crate::Splat, view: &ListView) -> Option<usize> {
+    let open = app.timeline_page.selected.as_deref()?;
+    let at = app.timeline.position(open)?;
+    view.rows.binary_search(&at).ok()
+}
+
 /// Search and the list start from the same visible row.
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let view = root.app.timeline_page.view(&root.app.timeline);
@@ -44,13 +53,7 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     let count = view.rows.len();
     let page = list.page(ROW + ROW_GAP, 10);
     let first = list.scroll().top(Some(count)).map_or(0, |(row, _)| row);
-    let start = root
-        .app
-        .timeline_page
-        .selected
-        .as_ref()
-        .and_then(|id| root.app.timeline.position(id))
-        .and_then(|at| view.rows.binary_search(&at).ok())
+    let start = open_row(&root.app, &view)
         .filter(|row| (first..first + page).contains(row))
         .unwrap_or(first);
     let open = event_id(root, start);
@@ -89,13 +92,7 @@ pub(crate) fn render(
             .and_then(|(row, _)| rows.rows.get(row))
             .copied();
         state.list.reset();
-        let selected = root
-            .app
-            .timeline_page
-            .selected
-            .as_ref()
-            .and_then(|id| root.app.timeline.position(id))
-            .filter(|at| view.rows.binary_search(at).is_ok());
+        let selected = open_row(&root.app, &view).map(|row| view.rows[row]);
         // A matching open event leads. Otherwise return to this view's saved
         // row and offset. Only a new view needs the nearest event.
         if root.app.timeline_page.scroll_to.is_none()
@@ -246,9 +243,7 @@ pub(crate) fn render(
             let row = scroll
                 .top(Some(count))
                 .map_or(0, |(row, cut)| row + usize::from(cut > 0.));
-            if first.replace(row) != row {
-                window.refresh();
-            }
+            super::keep_measured(&first, row, window);
         }))
         .into_any_element()
 }
@@ -336,86 +331,63 @@ pub(super) fn delete_event(
     if let Some(row) = row {
         keys(root).set_active(root, row.min(count - 1));
     }
-    let focus = root.pages.timeline.list.focus_handle(cx, true);
-    window.focus(&focus, cx);
+    super::focus_list(root, window, cx);
 }
 
 /// What event `id` offers from its row's keys and its menu: the open event's Copy link and
 /// Remove, for any row. Nothing when the event is gone or the filters hide it.
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let Some(row) = index(root).row_of(id) else {
-        return Vec::new();
-    };
     let view = root.app.timeline_page.view(&root.app.timeline);
-    let Some(&index) = view.rows.get(row) else {
-        return Vec::new();
-    };
-    let Some(event) = root
-        .app
-        .timeline
-        .events()
-        .get(index)
-        .filter(|event| event.id == id)
+    let book = &root.app.timeline;
+    let Some(index) = book
+        .position(id)
+        .filter(|at| view.rows.binary_search(at).is_ok())
     else {
         return Vec::new();
     };
+    let event = &book.events()[index];
     let link = crate::timeline::reference(event, view.days[index]);
     let open_run = event.run.is_some() && event.run == root.app.timeline_page.open_run;
-    let removed = root.app.timeline.of_event(id);
+    let removed = book.of_event(id);
     let copied = removed.clone();
     let shown = event.clone();
-    let move_one = |up: bool| {
+    let count = book.events().len();
+    let move_one = |up: bool, action, words| {
         let id = id.to_owned();
         let adjacent = if up {
             index.checked_sub(1)
         } else {
             Some(index + 1)
         };
-        let blocked = kit::key_list::move_blocked(
-            up,
-            adjacent.is_none_or(|at| at >= root.app.timeline.events().len()),
-        );
-        kit::RowCommand::keyed(
-            if up {
-                kit::RowAction::Earlier
+        let blocked = kit::key_list::move_blocked(up, adjacent.is_none_or(|at| at >= count));
+        kit::RowCommand::keyed(action, words, move |root: &mut SplatRoot, _, cx| {
+            use crate::timeline::{Place, page::DetailAct};
+            let book = &root.app.timeline;
+            let visible = root.app.timeline_page.view(book);
+            if book.position(&id) != Some(index) || visible.rows.binary_search(&index).is_err() {
+                return;
+            }
+            if adjacent.is_some_and(|to| visible.rows.binary_search(&to).is_err()) {
+                root.pages.timeline.hidden_move = Some(super::HiddenMove {
+                    id: id.clone(),
+                    revision: book.revision(),
+                    filters: root.app.timeline_page.list_filters().clone(),
+                });
+                cx.notify();
+                return;
+            }
+            root.pages.timeline.hidden_move = None;
+            let place = if up && index == 1 {
+                Place::Start
             } else {
-                kit::RowAction::Later
-            },
-            if up { "Move up" } else { "Move down" },
-            move |root: &mut SplatRoot, _, cx| {
-                use crate::timeline::{Place, page::DetailAct};
-                let book = &root.app.timeline;
-                let Some(at) = book.position(&id) else { return };
-                let visible = root.app.timeline_page.view(book);
-                if at != index || visible.rows.binary_search(&at).is_err() {
+                let after = if up { index.checked_sub(2) } else { adjacent };
+                let Some(after) = after.and_then(|at| book.events().get(at)) else {
                     return;
-                }
-                if adjacent.is_some_and(|to| visible.rows.binary_search(&to).is_err()) {
-                    root.pages.timeline.hidden_move = Some(super::HiddenMove {
-                        id: id.clone(),
-                        revision: book.revision(),
-                        filters: root.app.timeline_page.list_filters().clone(),
-                    });
-                    cx.notify();
-                    return;
-                }
-                root.pages.timeline.hidden_move = None;
-                let place = if up && at == 1 {
-                    Place::Start
-                } else {
-                    let target = if up {
-                        at.checked_sub(2)
-                    } else {
-                        at.checked_add(1)
-                    };
-                    let Some(after) = target.and_then(|at| book.events().get(at)) else {
-                        return;
-                    };
-                    Place::After(after.id.clone())
                 };
-                super::detail::apply(root, &id, DetailAct::Place(place), cx);
-            },
-        )
+                Place::After(after.id.clone())
+            };
+            super::detail::apply(root, &id, DetailAct::Place(place), cx);
+        })
         .blocked(blocked)
     };
     vec![
@@ -426,8 +398,8 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
                 super::copy_link(root, &copied, &link, window, cx);
             },
         ),
-        move_one(true),
-        move_one(false),
+        move_one(true, kit::RowAction::Earlier, "Move up"),
+        move_one(false, kit::RowAction::Later, "Move down"),
         kit::RowCommand::keyed(
             kit::RowAction::Delete,
             "Delete event",

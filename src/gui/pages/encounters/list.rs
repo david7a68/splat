@@ -516,7 +516,7 @@ fn ledger_body(
         let timeline = &root.app.timeline;
         let key = (
             timeline.changes(),
-            timeline.unsaved() && timeline.moved_under_edit.is_some(),
+            timeline.conflict(),
             row.template.is_some(),
             row.continue_blocked,
         );

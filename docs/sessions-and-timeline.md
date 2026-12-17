@@ -439,17 +439,19 @@ either side of the comparison.
   - **Overwrite with my draft** saves your latest edits. **Undo overwrite**
     restores the previous file if it has not changed again and keeps your
     local draft.
-- On Timeline, **Use disk version** reloads the file. **Undo reload Timeline.md**
-  restores your draft and keeps unrelated changes on disk. If the edits
-  still conflict, choose again. To replace the file, select **Overwrite with
+- On Timeline, any change on disk under an unsaved edit asks: Splat merges
+  nothing. **Use disk version** reloads the file. **Undo reload Timeline.md**
+  restores your draft as it was, while the file has not changed again, and you
+  choose again. To replace the file, select **Overwrite with
   my draft…**. Choose **Cancel** to return to the comparison, or confirm
   with **Overwrite with my draft**. You cannot undo this write. If either version
   changes before you confirm, review the new comparison and choose again.
-  After a repair, Splat reads the file again and applies the open fight's
-  latest result.
+  The open fight's own updates never ask: after a change or a repair, Splat
+  reads the file again and applies the fight's latest result.
 
-Timeline saves preserve unknown properties and fields and comments outside the
-event list. Saving may remove comments inside the rewritten list. See
+Timeline saves keep unknown properties, fields and your own lines, around and
+inside each event. Splat rewrites only the field lines it changes. Deleting an
+event also takes the lines nested under it, and **Undo** puts them back. See
 [Timeline's file format](obsidian-file-layouts.md#timeline).
 
 A moved draft can save at its new path. If you copy a session file, choose

@@ -9,6 +9,7 @@ pub mod folder_check;
 pub mod former;
 pub mod loot;
 pub mod note;
+pub mod pieces;
 pub mod roll_table;
 pub mod timeline;
 pub mod trackers;

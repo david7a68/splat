@@ -3319,11 +3319,8 @@ impl Sessions {
         frame: &PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
     ) -> Vec<FooterLine> {
-        let session = self.selected;
-        let projection = self.plan_projection(book, session, plan, index);
-        let messages = self.plan_footer_messages(frame, book, plan, &projection.planned_results);
+        let messages = self.plan_footer_messages(frame, book, plan);
         messages.into_plain()
     }
 

@@ -102,7 +102,7 @@ pub(crate) fn result_message(
     let locked = undo.lock.reason().map(str::to_owned);
     let press = kit::on_window_act(cx, move |root, _, cx| {
         if let Some(ticket) = line.press_undo().and_then(|press| press.ticket) {
-            root.app.timeline.undo_checks(ticket);
+            root.app.timeline.undo(&ticket);
             cx.notify();
         }
     });
@@ -132,19 +132,15 @@ pub(crate) fn render(
     let plan = app
         .sessions
         .journey_plan(&app.timeline, id, &app.timeline_page.plan_names);
-    let tables = app
-        .timeline_page
-        .tables
-        .clone()
-        .map(|sources| sources.tables.clone())
-        .unwrap_or_default();
+    let sources = app.timeline_page.tables.clone();
+    let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
     render_in(
         root,
         Host::Timeline,
         id,
         index,
         (length, start),
-        (&tables, &|name: &str| plan.get(name)),
+        (tables, &|name: &str| plan.get(name)),
         window,
         cx,
     )
@@ -192,12 +188,11 @@ pub(crate) fn render_in(
         }
         Host::Plan => None,
     };
-    let tables = tables.to_vec();
     let view = View {
         event: &event,
         start,
         length,
-        tables: &tables,
+        tables,
         planned,
         reveal: None,
     };
@@ -211,7 +206,7 @@ pub(crate) fn render_in(
     let trigger = kit::Button::quiet(part(host, id, "table-button"), word).density(Density::Read);
     let trigger = trigger.icon_after(icons::DOWN).fit();
     let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
-    let mut names: Vec<_> = tables.iter().zip(logic::table_labels(&tables)).collect();
+    let mut names: Vec<_> = tables.iter().zip(logic::table_labels(tables)).collect();
     names.sort_by(|(a, _), (b, _)| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
     for (table, label) in names {
         let (key, owner) = (table.key.clone(), id.to_owned());
@@ -287,20 +282,23 @@ pub(crate) fn render_in(
         matches!(reveal, Some(DetailReveal::SavedCheck(index))
             if event.checks.get(index).is_some_and(|found| std::ptr::eq(found, check)))
     };
-    for (label, check, at) in &block.rows {
-        let line = check_line(
+    let line = |root: &mut SplatRoot, label: &str, check, at, cx: &mut Context<SplatRoot>| {
+        check_line(
             root,
             host,
             id,
             label,
-            *check,
-            Some(*at),
+            check,
+            at,
             &view,
             block.blocked,
             label_width,
             cx,
         )
-        .into_any_element();
+        .into_any_element()
+    };
+    for (label, check, at) in &block.rows {
+        let line = line(root, label, *check, Some(*at), cx);
         let align = (reveal == Some(DetailReveal::Result(*at)) || check.is_some_and(saved))
             .then_some(kit::reveal::Align::Least);
         // When Undo immediately follows the rolled day, reveal the two together.
@@ -370,18 +368,7 @@ pub(crate) fn render_in(
             .child(kit::gap(XS))
             .child(kit::secondary_text("Outside this journey now"));
         for (label, check) in &block.outside {
-            let line = check_line(
-                root,
-                host,
-                id,
-                label,
-                Some(check),
-                None,
-                &view,
-                block.blocked,
-                label_width,
-                cx,
-            );
+            let line = line(root, label, Some(check), None, cx);
             column = column.child(kit::reveal::revealed(
                 line,
                 saved(check).then_some(kit::reveal::Align::Least),
@@ -492,29 +479,13 @@ fn result(
                 );
             } else {
                 let owner = root.app.timeline.of_event(id);
+                let choose = move |root: &mut SplatRoot, to| {
+                    let change = crate::timeline::EventChoice::Session { from: None, to };
+                    root.app.timeline.choose(&owner, change);
+                };
                 words = words.child(
-                    kit::Picker::new(
-                        key,
-                        "Assign session",
-                        super::pickers::sessions()
-                            .excluding(crate::timeline::page::Session::Unassigned),
-                        cx,
-                    )
-                    .search_name("Find a session")
-                    .placeholder("Assign session")
-                    .on_pick(move |root, pick, _, cx| {
-                        if let kit::Pick::Row(session) = pick {
-                            root.app.timeline.choose(
-                                &owner,
-                                crate::timeline::EventChoice::Session {
-                                    from: None,
-                                    to: session.id(),
-                                },
-                            );
-                            cx.notify();
-                        }
-                        kit::Answer::Took
-                    }),
+                    super::pickers::one_session(key, "Assign session", choose, cx)
+                        .placeholder("Assign session"),
                 );
             }
             break;

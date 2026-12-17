@@ -7,12 +7,12 @@ pub enum TestUndo {
     Remove,
     Reload,
     Ruling,
-    /// A Place after's `Undo move` (`Book::undo_placed`).
+    /// A Place after's `Undo move`.
     Placed,
 }
 
 /// Press that result's Undo in a footer made from the book's store, as the pages make it: the
-/// line comes from the store's view and the press acts by its ticket. Returns what `undo_remove`
+/// line comes from the store's view and the press acts by its ticket. Returns what `Book::undo`
 /// returns (the event put back), else `None`. With no such result, no Undo shows: `None`.
 pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
     use crate::design::outcome::{Messages, PaneFrame, Said, UndoStep, Verb};
@@ -37,7 +37,12 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         };
     }
     let kept = match which {
-        TestUndo::Remove => line!(book.results.removal.newest_first(&file.0).next()),
+        TestUndo::Remove => line!(
+            book.results
+                .acts
+                .newest_first(&file.0)
+                .find(|shown| shown.value().removal().is_some())
+        ),
         TestUndo::Reload => line!(book.results.reloaded.get(&file)),
         TestUndo::Ruling => line!(
             book.results
@@ -56,15 +61,11 @@ pub fn press_footer_undo(book: &mut Book, which: TestUndo) -> Option<String> {
         .find_map(|line| line.press_undo())
         .and_then(|press| press.ticket)?;
     match which {
-        TestUndo::Remove => book.undo_remove(ticket),
         TestUndo::Reload => {
             book.undo_reload(ticket);
             None
         }
-        TestUndo::Ruling => {
-            book.undo_restores(ticket);
-            None
-        }
-        TestUndo::Placed => book.undo_placed(ticket),
+        TestUndo::Ruling => book.undo(&ticket).and(None),
+        TestUndo::Remove | TestUndo::Placed => book.undo(&ticket),
     }
 }

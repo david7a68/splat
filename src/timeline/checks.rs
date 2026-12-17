@@ -324,37 +324,14 @@ const UNDO_CHECKS: design::outcome::UndoStep = design::outcome::UndoStep::words(
 /// The event owns this result in the book. Both pages read that one entry and
 /// send back its ticket, so an old button cannot undo a newer roll.
 pub struct Done {
-    before: Checks,
     words: Sentence,
     undo: design::outcome::UndoStep,
 }
 
-/// The complete set of fields a checks action can write or restore.
+/// The fields a checks action writes.
 struct Checks {
     table: Option<String>,
     rolls: Vec<Check>,
-}
-
-impl Checks {
-    fn of(event: &Event) -> Self {
-        Self {
-            table: event.checks_table.clone(),
-            rolls: event.checks.clone(),
-        }
-    }
-
-    fn replace(self, event: &mut Event) -> Self {
-        Self {
-            table: std::mem::replace(&mut event.checks_table, self.table),
-            rolls: std::mem::replace(&mut event.checks, self.rolls),
-        }
-    }
-}
-
-impl Done {
-    pub(super) fn restore(self, event: &mut Event) {
-        self.before.replace(event);
-    }
 }
 
 /// The whole label is the button's name. The block shows its short form.
@@ -387,7 +364,10 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
         return Err("This event is no longer a journey.".into());
     }
     // Stage the whole change. A failed roll cannot leave a half-written batch.
-    let mut next = Checks::of(event);
+    let mut next = Checks {
+        table: event.checks_table.clone(),
+        rolls: event.checks.clone(),
+    };
     let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
     let mut add = |table: &Table, at: u64, typed: Option<i64>| -> Result<(), String> {
         let (value, row) = table.roll(typed)?.draw(&mut random)?;
@@ -473,16 +453,10 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     if event.checks_table == next.table && event.checks == next.rolls {
         return Ok(false);
     }
-    let before = next.replace(&mut book.events[index]);
-    book.touch();
-    book.record_checks(
-        id,
-        Done {
-            before,
-            words,
-            undo,
-        },
-    );
+    book.act(index, super::Act::Checks(Done { words, undo }), |event| {
+        event.checks_table = next.table;
+        event.checks = next.rolls;
+    });
     book.save();
     Ok(true)
 }
@@ -773,133 +747,69 @@ pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
 }
 
-/// **How long** keeps the words and original length for each journey. Opening
-/// the app does not give a recovered field focus or trigger its blur action.
+/// **How long** of one journey while the DM types in it, with the length the journey had when
+/// the typing began. It lives in memory only: a close starts the field fresh.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct LengthDraft {
-    typing: Option<String>,
-    lines: BTreeMap<String, (String, String)>,
-}
+pub struct LengthDraft(Option<Typed>);
 
-impl Book {
-    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        if self.path().is_none() {
-            return;
-        }
-        self.recover_failed_edits(drafts);
-        let (lengths, saved) = drafts.claim(
-            &self.draft_editor,
-            splat_content::recovery::Kind::JOURNEY_LENGTHS,
-        );
-        if let Some(lines) = saved {
-            self.length.lines = lines;
-        }
-        lengths.changes(drafts, !self.length.lines.is_empty(), || &self.length.lines);
-    }
-}
-
-/// What a length's field did to its event this frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Taken {
-    /// Nothing reached the event.
-    Nothing,
-    /// The event took the typed length.
-    Length,
-    /// The event took the typed length, but the file had changed its length meanwhile: saving
-    /// waits for the DM's choice, as for any edit made on both sides.
-    OverDisk,
+#[derive(Clone, Debug, PartialEq)]
+struct Typed {
+    id: String,
+    words: String,
+    base: String,
 }
 
 impl LengthDraft {
-    pub fn draft(&self, id: &str) -> Option<&(String, String)> {
-        self.lines.get(id)
-    }
-
-    pub fn discard(&mut self, id: &str, seen: &(String, String)) -> bool {
-        if self.draft(id) != Some(seen) {
-            return false;
-        }
-        self.lines.remove(id);
-        if self.typing.as_deref() == Some(id) {
-            self.typing = None;
-        }
-        true
-    }
-
-    pub fn restore(&mut self, id: String, draft: (String, String)) -> bool {
-        if self.pending(&id) {
-            return false;
-        }
-        self.lines.insert(id, draft);
-        true
-    }
-
-    pub fn journeys(&self) -> impl Iterator<Item = &str> {
-        self.lines.keys().map(String::as_str)
+    /// The field of `id` holds typed words that its event has not taken.
+    pub fn pending(&self, id: &str) -> bool {
+        self.0.as_ref().is_some_and(|typed| typed.id == id)
     }
 
     /// The words in view for this event: the typed ones while it has a draft.
-    pub fn pending(&self, id: &str) -> bool {
-        self.lines.contains_key(id)
-    }
-
     pub fn words(&self, event: &Event) -> String {
-        self.lines
-            .get(&event.id)
-            .map_or(&event.duration, |(words, _)| words)
-            .clone()
-    }
-
-    /// The event takes the typed words.
-    fn take(&mut self, event: &mut Event) -> Taken {
-        let Some((words, base)) = self.lines.remove(&event.id) else {
-            return Taken::Nothing;
-        };
-        if self.typing.as_ref() == Some(&event.id) {
-            self.typing = None;
-        }
-        if words == event.duration {
-            return Taken::Nothing;
-        }
-        let outside = event.duration != base;
-        event.duration = words;
-        if outside {
-            Taken::OverDisk
-        } else {
-            Taken::Length
+        match &self.0 {
+            Some(typed) if typed.id == event.id => typed.words.clone(),
+            _ => event.duration.clone(),
         }
     }
 
-    /// Words typed in **How long** of `event` while it has focus: the draft holds them, with the
-    /// length the event had when the typing began (for a field drawn by another UI).
+    /// Words typed in **How long** of `event` while it has focus. Another journey's typing is
+    /// settled first (`settle_length`).
     pub fn type_words(&mut self, event: &Event, words: &str) {
-        self.typing = Some(event.id.clone());
-        let (typed, _) = self
-            .lines
-            .entry(event.id.clone())
-            .or_insert_with(|| (String::new(), event.duration.clone()));
-        words.clone_into(typed);
+        match &mut self.0 {
+            Some(typed) if typed.id == event.id => words.clone_into(&mut typed.words),
+            draft => {
+                *draft = Some(Typed {
+                    id: event.id.clone(),
+                    words: words.to_owned(),
+                    base: event.duration.clone(),
+                });
+            }
+        }
     }
 }
 
 /// Enter in **How long** of the journey `id`, or focus gone elsewhere: the event takes the typed
-/// length, as the field does when it loses focus.
+/// length, as the field does when it loses focus. A length typed over a newer one from the file
+/// waits for the DM's choice, as for any edit made on both sides.
 pub fn commit_length(book: &mut Book, id: &str) {
-    if book.length.lines.contains_key(id)
-        && let Some(at) = book.position(id)
-    {
-        let taken = book.length.take(&mut book.events[at]);
-        note_taken(book, taken);
+    if !book.length.pending(id) {
+        return;
     }
-}
-
-/// Note what a length's field did: a new length is an edit; one typed over a newer length
-/// from the file waits for the DM's choice.
-fn note_taken(book: &mut Book, taken: Taken) {
-    match taken {
-        Taken::Nothing => {}
-        Taken::Length => book.touch(),
-        Taken::OverDisk => book.edited_over_disk(),
+    let typed = book.length.0.take().expect("a pending length");
+    let Some(at) = book.position(id) else {
+        return;
+    };
+    let event = &mut book.events[at];
+    if typed.words == event.duration {
+        return;
+    }
+    let outside = event.duration != typed.base;
+    event.duration = typed.words;
+    if outside {
+        book.edited_over_disk();
+    } else {
+        book.touch();
     }
 }
 
@@ -913,10 +823,10 @@ pub fn settle_length(book: &mut Book, open: Option<usize>) {
         .and_then(|at| book.events().get(at))
         .filter(|event| shown(event))
         .map(|event| event.id.as_str());
-    if let Some(id) = book.length.typing.as_deref()
-        && Some(id) != held
+    if let Some(typed) = &book.length.0
+        && Some(typed.id.as_str()) != held
     {
-        let id = id.to_owned();
+        let id = typed.id.clone();
         commit_length(book, &id);
     }
 }
@@ -1110,40 +1020,13 @@ mod tests {
         book.open(Some(dir.path()));
         let id = book.add(Kind::Travel, None);
         book.save();
-        let mut draft = LengthDraft::default();
-        draft.type_words(&book.events()[0], "2 days");
-        // Typed against the length the event had: an edit.
-        let taken = draft.clone().take(&mut book.events()[0].clone());
-        book.length = draft;
-        assert_eq!(taken, Taken::Length);
-        // Recovery restores the field. Only the DM commits the recovered words.
-        let mut drafts = splat_content::recovery::Drafts::default();
-        book.recover(&mut drafts);
-        drafts.restart();
-        let mut book = Book::default();
-        book.open(Some(dir.path()));
-        book.recover(&mut drafts);
-        drafts.finish();
-        let moved = tempfile::tempdir().unwrap();
-        splat_campaign::file_batch::move_new(
-            book.path().unwrap(),
-            &moved.path().join(super::super::FILE),
-        )
-        .unwrap();
-        book.open(Some(moved.path()));
+        let journey = book.events()[0].clone();
+        book.length.type_words(&journey, "2 days");
+        assert!(book.length.pending(&id));
+        assert_eq!(book.length.words(&journey), "2 days");
+        // Meanwhile the file gives the journey another length.
         book.events_mut()[0].duration = "3 days".into();
-        book.recover(&mut drafts);
-        settle_length(&mut book, None);
-        assert_eq!(book.length.words(&book.events()[0]), "2 days");
-        assert_eq!(book.events()[0].duration, "3 days");
-        assert!(!book.unsaved());
         commit_length(&mut book, &id);
-        book.recover(&mut drafts);
-        // The held field is gone. Its words now belong to the unresolved file edit.
-        assert_eq!(
-            drafts.keys(""),
-            [splat_content::recovery::key::TIMELINE_FAILED]
-        );
         assert_eq!(book.length, LengthDraft::default());
         assert!(book.conflict() && book.events()[0].duration == "2 days");
         // With its form open, a journey that shows its checks holds the typed length. One whose
@@ -1270,7 +1153,7 @@ mod tests {
         commit_length(&mut book, &id);
         assert_eq!(result(&book).words, "2 travel checks rolled.");
         assert_ne!(started, rolled, "a later act ends the earlier Undo");
-        book.undo_checks(started);
+        book.undo(&started);
         assert_eq!(
             book.events()[0].checks.len(),
             2,
@@ -1294,7 +1177,7 @@ mod tests {
         assert!(apply(&mut book, &other, &roll, &tables).is_err());
         assert!(book.events()[1].checks.is_empty());
         assert_eq!(ticket(&book), entered);
-        book.undo_checks(entered);
+        book.undo(&entered);
         assert_eq!(book.events()[0].checks.len(), 2);
         assert_eq!(book.events()[1].checks_table.as_deref(), Some("road"));
         // A shorter journey deletes no result, also through the file; the result past its end
@@ -1341,7 +1224,7 @@ mod tests {
         assert!(!shown(&book.events()[0]));
         assert!(offered(&book.events()[0], &tables) && !offered(&book.events()[0], &[]));
         let disabled = ticket(&book);
-        book.undo_checks(disabled);
+        book.undo(&disabled);
         assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(result_line(&book, &id).is_none());
@@ -1369,7 +1252,7 @@ mod tests {
         outside.save();
         let changed = std::fs::read(&path).unwrap();
         assert_ne!(changed, before);
-        book.undo_checks(choice);
+        book.undo(&choice);
         assert_eq!(
             std::fs::read(&path).unwrap(),
             changed,

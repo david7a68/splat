@@ -294,7 +294,7 @@ mod iter_2_c_tests {
         let rows = super::super::runs::Rows::new(runs.to_vec());
         let now = super::super::runs::RunsNow::new(None, &rows);
         let templates = Templates::new(templates.into());
-        let mut book = Book::default();
+        let book = Book::default();
         let told = history::Told::new(book.run_events(), &[]);
         let page = history::arrange(&templates, now.rows(), None, &told);
         let offered: Vec<_> = page

@@ -5440,7 +5440,7 @@ impl Sessions {
             return;
         };
         let shape = book.shape();
-        if book.run_move_view(&moved.ticket).is_none()
+        if book.act_view(&moved.ticket).is_none()
             || (moved.revision != book.shape_revision() && moved.shape != shape)
             || self.draft.as_ref().is_none_or(|draft| {
                 !draft
@@ -6249,7 +6249,7 @@ impl Sessions {
         &self,
         book: &'a Book,
     ) -> Option<design::results::Shown<'a, timeline::EventAct>> {
-        book.added_view(self.marker_add.as_ref()?)
+        book.act_view(self.marker_add.as_ref()?)
             .filter(|shown| shown.value().event().own_session() == self.selected)
     }
 
@@ -6316,7 +6316,7 @@ impl Sessions {
             .moves
             .get(&page)
             .filter(|moved| Some(moved.session) == self.selected)
-            && let Some(shown) = book.run_move_view(&moved.ticket)
+            && let Some(shown) = book.act_view(&moved.ticket)
         {
             messages.kept(shown.outcome(frame, |_| {
                 Said::new(crate::sentence!(
@@ -6381,7 +6381,7 @@ impl Sessions {
                     && let Some(moved) = self.moves.get(&page)
                     && moved.ticket == ticket
                     && Some(moved.session) == self.selected
-                    && let Some(id) = book.undo_run_move(&ticket)
+                    && let Some(id) = book.undo(&ticket)
                 {
                     if self.open_run_id == Some(moved.run)
                         && let Some((_, session)) = &mut self.open_run
@@ -6422,7 +6422,7 @@ impl Sessions {
                 if let Some(ticket) = press.ticket
                     && self.marker_add.as_ref() == Some(&ticket)
                     && self.marker_result(book).is_some()
-                    && book.undo_added(&ticket).is_some()
+                    && book.undo(&ticket).is_some()
                 {
                     self.marker_add = None;
                 }
@@ -7669,50 +7669,16 @@ mod tests {
         ];
         book.remove("a");
         assert_eq!(
-            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
-        );
-        // A same-name fight in another session is not in this plan.
-        assert_eq!(
-            removed_event_words(
-                &book,
-                Some(Uuid::new_v4()),
-                book.removals().next().unwrap(),
-                &[]
-            ),
+            removed_event_words(book.removals().next().unwrap()),
             "Deleted “Bridge Ambush” (Round 2 · Paused)."
         );
-        // A removal from another session (made on the Timeline page) is not "the other" fight of
-        // a same-name fight in the session shown.
-        let other = Some(Uuid::new_v4());
-        book.events_mut()[0].set_own_session(other);
-        assert_eq!(
-            removed_event_words(&book, other, book.removals().next().unwrap(), &[]),
-            "Deleted “Bridge Ambush” (Round 2 · Paused).",
-            "iter10-lead-other-session"
-        );
-        book.events_mut()[0].set_own_session(session);
-        // A remaining fight with no result yet stays, with no result to name.
+        // A fight with no result names none.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
-        book.events_mut()[1].result.clear();
+        book.events_mut()[0].result.clear();
         book.remove("a");
         assert_eq!(
-            removed_event_words(&book, session, book.removals().next().unwrap(), &[]),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” stays."
-        );
-        // A planned fight of the same name counts too, with its ended run as its result.
-        book.events_mut().remove(0);
-        assert_eq!(
-            removed_event_words(
-                &book,
-                session,
-                book.removals().next().unwrap(),
-                &[
-                    ("Bridge Ambush".to_owned(), true),
-                    ("Shrine".to_owned(), true)
-                ]
-            ),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
+            removed_event_words(book.removals().next().unwrap()),
+            "Deleted “Bridge Ambush”."
         );
         // Neither session note owns the deleted event.
         let dir = tempfile::tempdir().unwrap();
@@ -7745,7 +7711,7 @@ mod tests {
             ..Default::default()
         };
         book.remove("a");
-        let words = removed_event_words(&book, Some(a), book.removals().next().unwrap(), &[]);
+        let words = removed_event_words(book.removals().next().unwrap());
         assert_eq!(words, "Deleted “Bridge Ambush” (Round 2 · Paused).");
         let draft = sessions.draft.as_mut().unwrap();
         draft.body.own(|body| body.push_str("B’s words.\n"));
@@ -10476,18 +10442,14 @@ mod tests {
         fs::write(&file, &changed).unwrap();
         let _ = page.kept_press(previous, &mut book);
         let moved = &page.moves[&page.page()];
-        assert!(
-            book.run_move_view(&moved.ticket)
-                .unwrap()
-                .refusal()
-                .is_some()
-        );
+        assert!(book.act_view(&moved.ticket).unwrap().refusal().is_some());
         assert_eq!(book.events()[0].own_session(), Some(new));
         assert_eq!(page.open_run.as_ref().unwrap().1, new);
         assert_eq!(fs::read_to_string(&file).unwrap(), changed);
 
-        // A retry after the sync is resolved puts back only the fight's memberships.
+        // A retry after the DM settles the sync puts back only the fight's memberships.
         fs::write(&file, saved).unwrap();
+        book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
         let retry = press(&page, &book);
         let _ = page.kept_press(retry, &mut book);
         assert!(page.moves.is_empty());
@@ -10496,7 +10458,12 @@ mod tests {
         let disk = book.on_disk().unwrap();
         assert_eq!(disk[0].own_session(), Some(old));
         assert_eq!(disk[1].place, "North ford");
-        let row = |text: &str| timeline::formats::original_row(text, &fight).unwrap();
+        let row = |text: &str| {
+            timeline::parse(text)
+                .unwrap()
+                .into_iter()
+                .find(|e| e.id == fight)
+        };
         assert_eq!(row(&fs::read_to_string(&file).unwrap()), row(&original));
     }
 }

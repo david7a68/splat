@@ -15,7 +15,6 @@ pub(super) enum DraftId {
     Import(String),
     EntryName(links::NameKey),
     Npc(links::Host),
-    Journey(String),
     Thread(Uuid, Uuid),
     Screen(String),
     Library(String),

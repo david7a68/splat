@@ -39,20 +39,29 @@ to them, and to no stricter bar.
 
 - **Splat keeps words it did not write.** It replaces a file only while the file still holds the bytes Splat
   read. When the file holds other bytes, Splat keeps them and says so. Line endings are not words: Splat
-  reads `\r\n` as `\n`, and a note that Splat saves has `\n` line endings.
+  reads `\r\n` as `\n`, and a note that Splat saves has `\n` line endings. When a file changed under an
+  unsaved edit, Splat merges nothing: it keeps both versions, and the DM chooses. Splat's own updates (a
+  fight's round) are made again on the new file and never ask.
 - **A wrong file stops only itself.** A note that does not parse, a second copy of a note (a sync conflict
   can leave two files with one id) and a mistyped field are ordinary states. Splat names the file, blocks
   only what that file can affect, and keeps the rest of the campaign working.
 - **Saved work stays saved.** Write each file whole (a temporary file, then a rename). A crash can lose
   edits since the last write. Save the DM's words automatically after 2 seconds idle or within 10 seconds
   of the first unsaved edit, whichever comes first. A minute is the outer limit. Judge unfinished work by
-  what the DM would have to recreate. Keep it as a [local draft](docs/design-system.md#keeping-a-draft)
-  through a close or crash, even for one field or an invalid value. Recovery never submits an action.
+  what the DM would have to recreate. Keep text and large forms as a
+  [local draft](docs/design-system.md#keeping-a-draft) through a close or crash, even with an invalid
+  value. A short value that the DM can enter again in a moment (a name, a folder, a number, a menu
+  choice) need not survive a close. Recovery never submits an action.
   Keep credentials out of drafts. Searches and temporary commands can wait for the DM to act.
   Ask before closing only when the DM could lose work or an operation needs a decision.
 - **Not guaranteed:** an operation over several files that is whole after a kill (it needs no journal and
   no recovery); two people in one campaign at the same time; a file made to mislead Splat; a kill together
-  with an outside change. A review finding needs a path that one DM, an editor and a sync tool can take.
+  with an outside change; a folder change that the system cannot confirm after a write. A review finding
+  needs a path that one DM, an editor and a sync tool can take.
+- **Sort an edge case by what it costs the DM.** A: it can lose the DM's words. Make it impossible by
+  structure, else handle and test it. B: it gives a wrong result. Use the one shared answer: stop, keep
+  both versions, name the file. C: it needs two faults at once, a race of milliseconds, or input that no
+  DM types. Write no code and no test for it, and remove such code when you find it.
 
 ## What Splat is built for
 
@@ -93,8 +102,9 @@ creatures in one fight) is exempt, and needs no test for it.
 - **Undo.** In a text field, Ctrl+Z and Ctrl+Shift+Z step through that field's own edits while it is open;
   a write by the app into the field ends that history. An action on an object (delete, move, apply,
   discard) leaves a result with Undo: one per object, for its last action, until the next action on it, a
-  change of its files, or the end of the session. Undo puts back the exact bytes, and refuses with its
-  reason when a file changed since. An action that has no Undo asks before it acts.
+  change of it, or the end of the session. Undo puts back the object's exact words, and refuses with its
+  reason when the object changed since. A change to another object in the same file (another event in
+  `Timeline.md`) leaves it. An action that has no Undo asks before it acts.
 
 ## Saved formats
 

@@ -309,7 +309,7 @@ pub(super) fn render(
     }
     let history = kit::messages::Footer::new("plan-footer", window, cx);
     let mut lines = with_plan(root, |sessions, _, book, plan| {
-        sessions.gv_plan_footer(&history.frame, book, plan, index.as_deref())
+        sessions.gv_plan_footer(&history.frame, book, plan)
     })
     .unwrap_or_default();
     let on_press: footer::OnPress = Rc::new(|root, press, _, cx| {

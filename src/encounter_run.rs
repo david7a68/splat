@@ -11041,7 +11041,7 @@ mod tests {
         assert!(again.ended(), "the act must read the disk first");
         assert_eq!(answer(&again), later("B did not go on."));
         // The file changed under the note, so that copy cannot be sure which fight was played
-        // last. The act refuses and keeps the note; the Timeline's save settles it.
+        // last. The act refuses and keeps the note; the DM's choice on the Timeline settles it.
         again.unend(Unend::Continue, &mut noted);
         assert!(
             again.ended(),
@@ -11059,15 +11059,16 @@ mod tests {
             ))
         );
         assert_eq!(noted.events()[0].notes, "A note waiting to save");
+        // The save asks too, and the DM's choice settles it: here the file's version, with
+        // the note kept for Undo reload.
         noted.save();
+        assert!(noted.conflict(), "a save merges nothing");
+        noted.reload_keeping_undo();
+        assert!(noted.dropped().is_some());
         again.unend(Unend::Continue, &mut noted);
         assert!(again.ended());
         assert_eq!(answer(&again), later("B did not go on."));
-        assert!(
-            fs::read_to_string(&timeline)
-                .unwrap()
-                .contains("A note waiting to save")
-        ); // #507: a Timeline.md Splat cannot read is an error, fixed on the Timeline page.
+        // #507: a Timeline.md Splat cannot read is an error, fixed on the Timeline page.
         fs::write(&timeline, "---\ntimeline_version: [broken\n---\n").unwrap();
         noted.reload();
         assert!(noted.unreadable().is_some());
