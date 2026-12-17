@@ -30,23 +30,6 @@ use gpui_component::input::{
 use std::ops::Range;
 use std::rc::Rc;
 
-/// A physical die result beside its roll action.
-pub fn roll(id: impl Into<ElementId>, typed: String, label: &str) -> TextField {
-    TextField::new(id, typed)
-        .placeholder("Enter a roll")
-        .name(format!("Enter a roll for {label}"))
-        .width(crate::gui::theme::XXL * 3.0)
-}
-
-pub fn roll_label(typed: &str, automatic: &str) -> String {
-    if typed.trim().is_empty() {
-        automatic
-    } else {
-        "Use roll"
-    }
-    .to_owned()
-}
-
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnReplace = Rc<dyn Fn(&str, &str, &mut App) -> bool>;
 

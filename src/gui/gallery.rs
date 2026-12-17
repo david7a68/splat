@@ -1011,11 +1011,7 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     let rook_pane = undo_pane(gallery, "Rook", px(420.0), "Undo remove Rook", cx);
     let submit = |root: &mut V| {
         let gallery = root.gallery_mut();
-        gallery.receipt = Some(if gallery.roll.trim().is_empty() {
-            "Roll"
-        } else {
-            "Use roll"
-        });
+        gallery.receipt = Some(kit::field::roll_label(&gallery.roll, "Roll").into());
         gallery.roll.clear();
     };
     let entity = cx.weak_entity();
