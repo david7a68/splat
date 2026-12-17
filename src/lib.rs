@@ -801,6 +801,11 @@ impl Splat {
         if texts.timer_busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
+        // A field due on the frame that starts play must see the new session.
+        let played = self.sessions.current_link();
+        for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
+            reader.played.clone_from(&played);
+        }
         // Keep the same explicit clock control as the body editor in tests.
         // A field continues to save while its reader shows another note.
         #[cfg(not(test))]
@@ -818,7 +823,6 @@ impl Splat {
                 }
             }
         }
-        let played = self.sessions.current_link();
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
         let day = timeline::day_now(self.timeline.events());
@@ -856,7 +860,6 @@ impl Splat {
             if let Some(fight) = reader.add_to_fight.take() {
                 add_to_fight = Some((at, fight));
             }
-            reader.played.clone_from(&played);
             reader.day = day;
             reader.sides = sides.clone();
             reader.run_owner = run_owner;

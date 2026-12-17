@@ -74,9 +74,12 @@
   next open field. Ctrl+S saves the field you are typing in. Escape closes an
   unchanged field and keeps unfinished words.
 - Each text field saves after two seconds without typing or ten seconds from
-  the first change. You can keep writing during a save. Choose relationships
+  the first change. During play, **Status** stays in a local draft until you
+  press Enter or Ctrl+S or select **Save**. This adds one Log line. **Undo**
+  restores the old Status and removes that line. Choose relationships
   and visibility yourself. After a restart, check each restored field and
-  press Enter to save it or edit it to start automatic saving again.
+  press Enter to save it. Editing a field restarts its timer except for Status
+  during play.
 - **Text saved to file** confirms that Splat wrote the note. **World draft
   saved locally** means this computer has a recovery copy. If the file is
   read only, make it writable and press Ctrl+S to save the draft to the file.

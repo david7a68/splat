@@ -385,6 +385,11 @@ impl Reader {
             return refresh;
         }
         while let Some((id, field)) = self.inline.pop_due(now) {
+            // A pause is not an event in play. Keep the local draft until the
+            // DM saves the field and its Log line as one action.
+            if self.played.is_some() && logged_in_play(field.key()) {
+                continue;
+            }
             if self.editing(id, campaign) {
                 // Only one field can be compared to disk at a time. Other
                 // typed fields resume after that decision.

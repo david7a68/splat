@@ -2697,6 +2697,10 @@ fn set_world_field(
     )
 }
 
+fn logged_in_play(key: &str) -> bool {
+    matches!(key, "in" | "home" | "part_of" | "status")
+}
+
 /// What a Log line says about one changed value. A place and a group are links, so the line
 /// also shows on their pages.
 fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
@@ -2777,7 +2781,7 @@ fn set_value(
         });
     }
     let mut after = fields::patch(text, key, stored)?;
-    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
+    if let Some(stamp) = stamp.filter(|_| logged_in_play(key)) {
         let words = log_words(index, key, before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
@@ -9546,6 +9550,47 @@ mod tests {
             assert!(after.ends_with(&format!("## Log\n\n{line}\n")), "{after}");
             fs::write(&path, &before).unwrap();
         }
+
+        // A pause in one Status edit must not become a separate event in play.
+        fs::write(&path, &original).unwrap();
+        reader.played = Some("[[Session 1]]".into());
+        reader.day = Some(2);
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(hob).unwrap()];
+        reader.open_item(item);
+        reader.press_change("status", item);
+        let field = InlineField::Status;
+        reader.set_field_text(field, "captured by");
+        reader.save_fields_due(reader.next_field_save().unwrap(), &index, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "pause in play"
+        );
+        assert_eq!(reader.field_words(field), Some("captured by"));
+        reader.set_field_text(field, "captured by the Iron Factors");
+        reader.save_field(field, item, &index, &campaign);
+        let changed = original.replace(
+            "splat_status: alive",
+            "splat_status: captured by the Iron Factors",
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "{changed}\n- [[Session 1]], Day 2: Status alive → captured by the Iron Factors.\n"
+            ),
+            "save the complete Status and one Log line"
+        );
+        reader
+            .last_change()
+            .unwrap()
+            .undo(reader.texts(), &campaign)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "undo the entire edit"
+        );
     }
 
     /// Layout PR 9b-R1c: a change's result reads its file on disk only when the index's load
