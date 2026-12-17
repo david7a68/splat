@@ -22,6 +22,14 @@ struct Source {
 }
 
 impl Library {
+    /// The incoming campaign must start with its own forms, even when it has
+    /// never had a draft. The outgoing one was checkpointed before switching.
+    pub fn release_forms(&mut self) {
+        self.form = Form::Closed;
+        self.package = Packages::default();
+        self.new_entry = NewEntry::default();
+    }
+
     pub fn recover(&mut self, drafts: &mut Drafts, campaigns: &Campaigns) {
         let (forms, forms_work) = drafts.claim(&self.draft_editor, Kind::LIBRARY_FORMS);
         if let Some((form, entry, package)) = forms_work {

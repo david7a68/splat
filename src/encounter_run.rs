@@ -1491,11 +1491,9 @@ impl Run {
         !self.draft_inputs().is_empty()
     }
 
-    pub fn draft_fields(&self) -> String {
-        let fields = self
-            .draft_inputs()
-            .into_iter()
-            .map(|input| match input {
+    pub fn draft_locations(&self) -> impl Iterator<Item = (String, impl Fn(&mut Run) + use<>)> {
+        self.draft_inputs().into_iter().map(|input| {
+            let label = match input {
                 DraftInput::Row(index, field) => {
                     let name = self.fight.rows()[index].shown_name();
                     let field = match field {
@@ -1539,19 +1537,48 @@ impl Run {
                     label
                 }
                 DraftInput::Outcome => "outcome".to_owned(),
+            };
+            // A delayed press must still point to the same participant after initiative changes.
+            let participant = match input {
+                DraftInput::Row(index, field) => {
+                    Some((self.fight.rows()[index].key.clone(), field))
+                }
+                _ => None,
+            };
+            (label, move |run: &mut Run| {
+                if let Some((key, field)) = &participant {
+                    if let Some(index) = run.fight.rows().iter().position(|row| &row.key == key) {
+                        run.review_input(DraftInput::Row(index, *field));
+                    }
+                } else {
+                    run.review_input(input);
+                }
             })
+        })
+    }
+
+    pub fn draft_fields(&self) -> String {
+        let fields = self
+            .draft_locations()
+            .map(|(label, _)| label)
             .collect::<Vec<_>>();
         splat_campaign::and_list(&fields)
     }
 
     /// Return to a draft only on an explicit Keep running. Never act on it.
     pub fn review_draft(&mut self) {
+        if let Some(input) = self.draft_inputs().first().copied() {
+            self.review_input(input);
+        }
+    }
+
+    fn review_input(&mut self, input: DraftInput) {
         if self.ended() {
             return;
         }
         self.page.request_close_lookup();
-        match self.draft_inputs().first().copied() {
-            Some(DraftInput::Row(index, field)) => {
+        match input {
+            DraftInput::Row(index, field) => {
                 self.select(index);
                 self.page.focus = None;
                 self.page.show(Panel::Record);
@@ -1574,8 +1601,8 @@ impl Run {
                     RowDraft::Rest => {}
                 }
             }
-            Some(DraftInput::Creature) => self.show_arrivals(),
-            Some(DraftInput::Outcome) if self.fight.state().phase == Phase::Running => {
+            DraftInput::Creature => self.show_arrivals(),
+            DraftInput::Outcome if self.fight.state().phase == Phase::Running => {
                 self.move_dialog(DialogMove::End);
             }
             _ => {}

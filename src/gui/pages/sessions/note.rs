@@ -32,6 +32,7 @@ pub(crate) struct State {
     /// The draft captured at Compare. Editing marks it stale without
     /// aligning the whole note or moving the editor on each keystroke.
     comparison: Option<Comparison>,
+    template_comparison: Option<Comparison>,
     /// Each view searches its own session note independently.
     find: OwnedFind,
     left_find: OwnedFind,
@@ -613,8 +614,13 @@ fn drawn_editor(
                 drawn,
                 &handle,
                 revision,
-                view == NoteView::Panel,
-                beside,
+                if view == NoteView::Panel {
+                    CompareIn::Panel
+                } else if beside {
+                    CompareIn::Beside
+                } else {
+                    CompareIn::Page
+                },
                 cx,
             )
         },
@@ -713,14 +719,19 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
 
 /// Only a snapshot of the current conflict can take the free column beside the draft.
 pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
-    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts()?;
-    let view = root
-        .pages
-        .sessions
-        .note
-        .comparison
-        .as_ref()
-        .filter(|view| view.seen_at == seen_at)?;
+    comparison_view(root, false, beside)
+}
+
+fn comparison_view(root: &SplatRoot, template: bool, beside: bool) -> Option<AnyElement> {
+    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts(template)?;
+    let state = &root.pages.sessions.note;
+    let view = if template {
+        &state.template_comparison
+    } else {
+        &state.comparison
+    }
+    .as_ref()
+    .filter(|view| view.seen_at == seen_at)?;
     let frame = if beside {
         div().size_full()
     } else {
@@ -729,32 +740,55 @@ pub(super) fn versions(root: &SplatRoot, beside: bool) -> Option<AnyElement> {
     Some(
         kit::target(
             frame.child(kit::DraftComparison::new(
-                ElementId::Name(format!("session-conflict-{seen_at}").into()),
+                ElementId::Name(format!("session-conflict-{template}-{seen_at}").into()),
                 view.draft.clone(),
                 disk,
             )),
-            "Session note comparison",
+            if template {
+                "Template comparison"
+            } else {
+                "Session note comparison"
+            },
         )
         .into_any_element(),
     )
 }
 
 /// Keep the editor, caret and input target alive while the DM compares a local draft.
-fn with_comparison(
+pub(super) enum CompareIn {
+    Page,
+    Beside,
+    Panel,
+    Template,
+}
+
+impl State {
+    fn comparison_mut(&mut self, template: bool) -> &mut Option<Comparison> {
+        if template {
+            &mut self.template_comparison
+        } else {
+            &mut self.comparison
+        }
+    }
+}
+
+pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
     handle: &kit::NoteHandle,
     revision: BodyRevision,
-    panel: bool,
-    beside: bool,
+    host: CompareIn,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     use theme::TypeFace as _;
-    let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts() else {
-        root.pages.sessions.note.comparison = None;
+    let template = matches!(host, CompareIn::Template);
+    let beside = matches!(host, CompareIn::Beside);
+    let panel = matches!(host, CompareIn::Panel);
+    let comparison = root.pages.sessions.note.comparison_mut(template);
+    let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts(template) else {
+        *comparison = None;
         return editor;
     };
-    let comparison = &mut root.pages.sessions.note.comparison;
     if comparison
         .as_ref()
         .is_some_and(|view| view.seen_at != seen_at)
@@ -765,7 +799,11 @@ fn with_comparison(
         .as_ref()
         .is_some_and(|view| view.shown_at != revision);
     let shown = comparison.is_some();
-    let versions = if beside { None } else { versions(root, false) };
+    let versions = if beside {
+        None
+    } else {
+        comparison_view(root, template, false)
+    };
     let handle = handle.clone();
     let toggle = kit::Button::quiet(
         "session-draft-compare",
@@ -782,12 +820,12 @@ fn with_comparison(
         if root
             .app
             .sessions
-            .gv_conflict_texts()
+            .gv_conflict_texts(template)
             .is_none_or(|(current, _, _)| current != seen_at)
         {
             return;
         }
-        root.pages.sessions.note.comparison = (!shown || stale).then(|| {
+        *root.pages.sessions.note.comparison_mut(template) = (!shown || stale).then(|| {
             // Compare once per request. Leave enough context to read a short
             // change without using half the screen for a few lines.
             let lines = [draft.lines().count(), disk.lines().count()];

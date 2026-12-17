@@ -67,6 +67,7 @@ pub(crate) struct Loaded {
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
+    resume: Option<settings::Field>,
 }
 
 impl Loaded {
@@ -80,6 +81,7 @@ impl Loaded {
             tiles: HashMap::new(),
             tabs: HashMap::new(),
             edits: Default::default(),
+            resume: None,
         }
     }
 }
@@ -350,6 +352,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             .at(&ground, &root.app.screen)
             .go(screen::Move::Read, &root.app.screen);
     }
+    State::open_draft(root, window, cx);
 }
 
 /// What the page shows now: the one decision that drawing and the keys both take. The grid

@@ -136,27 +136,63 @@ impl Message {
         self
     }
 
-    /// The two choices for a draft and a conflicting file. The owner supplies
-    /// the exact operations and keeps their IDs across a change of state.
+    /// Copy, take the file, then write the draft. An irreversible choice
+    /// opens a menu with Cancel first. The owner still checks the reviewed bytes.
     pub fn draft_choices(
         self,
         keep: (impl Into<gpui::ElementId>, impl Into<SharedString>),
         discard: (impl Into<gpui::ElementId>, impl Into<SharedString>),
+        risk: DraftRisk,
         choose: impl Fn(&crate::design::DraftChoice, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> Self {
         use crate::design::DraftChoice;
         let choose = std::rc::Rc::new(choose);
-        let save = choose.clone();
-        self.action(
-            super::Button::secondary(keep.0, keep.1)
-                .density(Density::Read)
-                .on_click(move |_, window, cx| save(&DraftChoice::Keep, window, cx)),
-        )
-        .action(
-            super::Button::destructive(discard.0, discard.1)
-                .density(Density::Read)
-                .on_click(move |_, window, cx| choose(&DraftChoice::Discard, window, cx)),
-        )
+        let mut message = match risk {
+            DraftRisk::ConfirmNext => self,
+            DraftRisk::Undo => self.detail(super::secondary_text("You can undo a reload.")),
+            DraftRisk::Missing => self.detail(super::secondary_text("You can undo a discard.")),
+            DraftRisk::Write => self.detail(super::secondary_text(
+                "You can undo a reload. Replacing the file cannot be undone.",
+            )),
+            DraftRisk::Both => self.detail(super::secondary_text(
+                "Copy the words you want to keep. You cannot undo either choice.",
+            )),
+        };
+        for (id, label, choice, confirm) in [
+            (
+                discard.0.into(),
+                discard.1.into(),
+                DraftChoice::Discard,
+                matches!(risk, DraftRisk::Both).then_some("Discard my draft"),
+            ),
+            (
+                keep.0.into(),
+                keep.1.into(),
+                DraftChoice::Keep,
+                (matches!(risk, DraftRisk::Write | DraftRisk::Both)).then_some("Replace file"),
+            ),
+        ] {
+            let choose = choose.clone();
+            let button = super::Button::secondary(id.clone(), label).density(Density::Read);
+            message = if let Some(confirm) = confirm {
+                message.action(
+                    super::MenuButton::new(
+                        gpui::ElementId::NamedChild(std::sync::Arc::new(id), "confirm".into()),
+                        button,
+                    )
+                    .heading("You cannot undo this.")
+                    .item(super::MenuItem::new("Cancel").on_click(|_, _, _| {}))
+                    .item(
+                        super::MenuItem::new(confirm)
+                            .destructive()
+                            .on_click(move |_, window, cx| choose(&choice, window, cx)),
+                    ),
+                )
+            } else {
+                message.action(button.on_click(move |_, window, cx| choose(&choice, window, cx)))
+            };
+        }
+        message
     }
 
     /// Keep both texts available before a reload. Copy exactly the version in the comparison.
@@ -165,8 +201,10 @@ impl Message {
         id: impl Into<gpui::ElementId>,
         draft: impl Into<SharedString>,
     ) -> Self {
-        self.detail(super::secondary_text("Overwrite replaces the changed text in the file. To keep both edits, copy your draft, reload, then paste the words you want."))
-            .action(CopyDraft { id: id.into(), draft: draft.into() })
+        self.action(CopyDraft {
+            id: id.into(),
+            draft: draft.into(),
+        })
     }
 
     /// A line under the actions, at the words' edge (a blocked Undo's reason).
@@ -311,6 +349,20 @@ impl Placement for super::Button {
     fn hang(&self) -> gpui::Pixels {
         super::Button::hang(self)
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum DraftRisk {
+    /// The owner shows a separate confirmation bound to the reviewed file.
+    ConfirmNext,
+    /// Reload can be undone. The owner also keeps Undo for its writes.
+    Undo,
+    /// No file to reload. Removal keeps an Undo.
+    Missing,
+    /// Only replacing the file needs confirmation.
+    Write,
+    /// Neither choice can be undone.
+    Both,
 }
 
 #[derive(IntoElement)]

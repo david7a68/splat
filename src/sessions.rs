@@ -2098,7 +2098,7 @@ impl std::ops::DerefMut for Draft {
 /// How a note's draft was lost. Its Undo names the same action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
-    /// `Reload and lose my draft` after the file changed on disk.
+    /// `Use disk version` after the file changed on disk.
     Reloaded(ReloadUndo),
     /// `Discard` after the file was moved or deleted.
     Discarded(ReloadUndo),

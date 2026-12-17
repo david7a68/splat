@@ -4441,7 +4441,7 @@ impl Reader {
             .record(ReaderResult::TextOverwritten(campaign, id, change));
     }
 
-    /// `Reload and lose my draft` of a world entry's text: its notice, with `Undo reload`.
+    /// `Use disk version` of a world entry's text: its notice, with `Undo reload`.
     pub fn text_reloaded(&mut self, campaign: Uuid, id: Uuid) {
         self.error = None;
         self.held

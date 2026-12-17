@@ -903,8 +903,8 @@ fn session_conflict_layout() {
                 let toggle = shell.expect_unclipped("Compare changes");
                 let choices = [
                     "Copy my draft",
+                    "Use disk version",
                     "Overwrite with my draft",
-                    "Reload and lose my draft",
                 ]
                 .map(|choice| (choice, shell.expect_unclipped(choice)));
                 shell.click("Compare changes");
@@ -2914,6 +2914,64 @@ fn recording_banner_priority() {
     );
 }
 
+/// Both drafts can be compared and copied without taking the other file’s words.
+#[test]
+fn template_conflict_layout() {
+    let views = crate::gui::harness::layout(
+        "template-conflict",
+        Seed::Campaign,
+        |shell| {
+            new_session_on_page(shell, TITLE);
+            shell.click_through(&["Templates", "New template"]);
+            shell.type_text("Journey");
+            shell.press("ctrl-s");
+            let file = shell.update_app(|app| app.sessions.gv_template().unwrap().file.unwrap().0);
+            shell.click("Template text");
+            shell.press("ctrl-end");
+            shell.type_text("The road forks.");
+            let original = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(
+                file,
+                format!(
+                    "{original}
+A new crossing."
+                ),
+            )
+            .unwrap();
+            shell.update_and_notify(|root| {
+                root.app.sessions.gv_save_template();
+                root.app.sessions.simulate_conflict();
+            });
+            shell.click("Compare changes");
+        },
+        |shell| {
+            let room = shell.expect_unclipped("Template comparison").size;
+            shell.expect_unclipped("Template text");
+            assert!(shell.has_text(|line| line.contains("Template “Journey” changed on disk.")));
+            let (mine, outside) = shell.read_app(|app| {
+                let (_, mine, outside) = app.sessions.gv_conflict_texts(true).unwrap();
+                (mine, outside)
+            });
+            assert!(mine.contains("The road forks.") && outside.contains("A new crossing."));
+            shell.click("Copy my draft");
+            assert_eq!(shell.clipboard_text().as_deref(), Some(mine.as_ref()));
+            shell.click("Use disk version");
+            assert!(shell.read_app(|app| {
+                app.sessions.gv_conflict() && app.sessions.gv_conflict_texts(true).is_none()
+            }));
+            shell.click("Notes changed");
+            let note = note_words(shell);
+            shell.click("Copy my draft");
+            assert_eq!(shell.clipboard_text(), Some(note));
+            room
+        },
+    );
+    assert!(
+        views.narrow.height >= views.minimum.height && views.tall.height >= views.desktop.height
+    );
+    assert!(views.desktop.width > views.narrow.width && views.full_4k.width >= views.tall.width);
+}
+
 /// A failed note and template both retry. A second failure leaves that draft alone.
 #[test]
 fn close_retries_the_note_and_template() {
@@ -2965,23 +3023,26 @@ fn close_retries_the_note_and_template() {
             shell.bounds("Save and close").is_some(),
             "both failed drafts can retry"
         );
-        for prefix in ["Notes in ", "Template “Journey”"] {
-            assert!(
-                shell.has_text(|text| text.starts_with(prefix)
-                    && text.contains("Disk is full.")
-                    && text.contains("Free some space")),
-                "name the disk failure beside {prefix}"
-            );
-        }
+        assert!(
+            shell.has_text(
+                |text| text.starts_with("Disk is full.") && text.contains("Free some space")
+            )
+        );
+        shell.expect_unclipped("Template “Journey” is not saved.");
+        shell.expect_unclipped("Notes in “Session 1: Ash on the Road” are not saved.");
+        shell.capture(&format!("session-close__01-retry__{w}x{h}"));
+        let later = shell.expect_unclipped("Keep drafts and close");
         let stay = shell.expect_unclipped("Stay here");
         let edit = shell.expect_unclipped("Keep editing in Session");
         let save = shell.expect_unclipped("Save and close");
         let lose = shell.expect_unclipped("Close and lose changes");
         assert!(
-            stay.right() < edit.left() && edit.right() < save.left() && save.right() < lose.left(),
-            "staying, editing, saving and discarding are separate choices in order"
+            stay.right() < edit.left()
+                && edit.right() < later.left()
+                && later.right() < save.left()
+                && save.right() < lose.left(),
+            "the close choices stay in order: {stay:?} {edit:?} {later:?} {save:?} {lose:?}"
         );
-        shell.capture(&format!("session-close__01-retry__{w}x{h}"));
         shell.press("escape");
         shell.click("Notes not saved");
         assert!(!shell.read_app(|app| app.sessions.gv_templates_shown()));
@@ -6518,7 +6579,7 @@ fn notes_panel_beside_another_page() {
     assert!(shell.has_text(|words| words.contains("Keep writing in your local draft")));
     shell.expect_unclipped("Copy my draft");
     shell.expect_unclipped("Overwrite with my draft");
-    shell.expect_unclipped("Reload and lose my draft");
+    shell.expect_unclipped("Use disk version");
     shell.press("ctrl-j");
     shell.click("Compare changes");
     shell.expect_unclipped("Session note comparison");
@@ -6541,10 +6602,10 @@ fn notes_panel_beside_another_page() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
     assert!(shell.read_app(|app| app.sessions.gv_conflict()));
     shell.press("tab");
-    assert!(focused("Overwrite with my draft"));
+    assert!(focused("Use disk version"));
     shell.press("tab");
-    assert!(focused("Reload and lose my draft"));
-    shell.press("enter");
+    assert!(focused("Overwrite with my draft"));
+    shell.press("shift-tab enter");
     assert!(note_words(&mut shell).contains("Written in Obsidian."));
     let owner = selected_label(&mut shell).unwrap();
     let undo = crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Reload, owner);
@@ -7586,7 +7647,16 @@ fn link_picker_in_the_note() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     std::fs::write(&path, &outside).unwrap();
     let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
-    shell.click("Session");
+    shell.click("Draft saved locally");
+    let card = shell.target_starting("NPC · Mey Thistle · Session 5:");
+    let other = shell.target_starting("NPC · Aldous Venn · Session 1:");
+    let first = shell.expect_unclipped(&card).top() < shell.expect_unclipped(&other).top();
+    shell.capture("session-notes__55a-saved-drafts__1200x800");
+    shell.press(if first { "end enter" } else { "home enter" });
+    assert_ne!(session_file(&mut shell), path);
+    shell.click("Draft saved locally");
+    shell.press(if first { "home enter" } else { "end enter" });
+    assert_eq!(shell.page(), Page::Sessions);
     assert_eq!(session_file(&mut shell), path);
     assert!(
         shell.has_target(resume),
@@ -7610,6 +7680,10 @@ fn link_picker_in_the_note() {
     assert!(current.ends_with("A new trail."));
     assert_eq!(note_words(&mut shell), format!("{current} [[Mey Thistle]]"));
     assert!(!shell.has_target(resume), "Save ends the draft");
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.expect_no_target(&card, "Mey’s draft is saved");
+    shell.expect_unclipped(&other);
+    shell.press("escape");
     // A sync conflict gives the NPC two files with the same ID. A retry
     // after the copy goes must still use the original receipt.
     let target = npcs.join("Mey Thistle.md");
@@ -9899,7 +9973,7 @@ fn the_note_editor_on_the_page() {
     shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     // The save finds the file changed: the DM chooses.
     shell.press("ctrl-s");
-    shell.click("Reload and lose my draft");
+    shell.click("Use disk version");
     let reloaded = note_words(&mut shell);
     assert!(
         reloaded.contains("Rain all week."),

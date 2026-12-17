@@ -264,6 +264,7 @@ Read the part's doc comment and its callers. See
 
 | Task | Shared behaviour | Page decision |
 | --- | --- | --- |
+| Resolve a changed file | [`Message::draft_choices`](../src/gui/kit/outcome.rs) orders the actions and asks before irreversible changes. [`DraftComparison`](../src/gui/kit/comparison.rs) aligns, navigates and copies changed lines | Supply the reviewed texts, the choices with their Undo support and the checked writes |
 | Show copy confirmation | [`Button::copied`](../src/gui/kit/button.rs) reserves both labels and keeps the action name | Which object's `Copied` receipt still applies |
 | Copy text or a saved file | [`Copied`](../src/gui/kit/copied.rs) writes text or a native file list and times the confirmation | Supply the owner and the text or file |
 | Open a menu at a point | [`LayerMenu::at`](../src/gui/kit/menu.rs) fits the menu inside the window | Supply a point relative to the parent and the actions |
@@ -399,7 +400,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
 | Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f).previews(Previews).on_embed(f).on_destination(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | Edit [formatted words in place](#notes-and-templates). A filled note sits directly on the page and shows its frame on focus. The caller's draft (`NoteBody`) owns the Markdown, revision and typing history. Each editor follows its `NoteSnapshot` by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `NoteRead` gives the Markdown and selection at one revision. Keep a `Place` to track a position across events. Every editor takes `NoteLinks` from `gui::links::note_links` for the [link picker](#links-in-a-note). `previews` supplies read-only content for whole blocks at one revision. `on_embed` opens the note named by `From` and `on_destination` follows a link from its own file. `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment. Up and Down skip it. A press opens it whole. Draw it as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
 | Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the note's Markdown, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
-| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
+| Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, Previous and Next, a copy button on each side of the selected change, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it: a plan row after an add, a check's result after a roll. It is an ask that the scroll takes (`scroll::takes_asks`). See [Motion and scrolling](#motion-and-scrolling) |
 | Editable value row | `world::reader::value_row` with `Button::quiet` | Keep the label, value and visible Change action level. Group empty values on one line of add actions. |
 | Field block | `field(caption, Option<help>, Option<error>, control) -> Div`, `help(words) -> Div` | Use `TextField::field(caption, warning, help)` for a warning that blocks work. The input reads the warning and uses the caption as its default name. Show the caption, control, warning, help, error, then `L`. See [Fields and help](#fields-and-help) |
@@ -425,7 +426,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Section (`section`) | `Section::new(id, title, open).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
 | Quiet section | `QuietSection::new(id, title).default_open(bool).child(..)`, or caller-kept `.open(bool).on_toggle(\|&bool, window, cx\|)` | A caret and muted `Small` words that open what most readers skip (Technical details), at a page's end. It keeps its own open state, unless the caller gives `open` and `on_toggle` (to build a costly body only while it is open). `.children_when_open(\|window, cx\| ..)` makes a costly body only while it is open, with the section's own state |
 | Dialog (`dialog`) | `Dialog::new(id, title).child(..).action(safe).action(commit).action(Button::destructive(..)).on_escape(f).present(window, cx)` | Use for modal tasks only. The safe choice comes first and takes keyboard focus. Put the commit next. Leave `L` before each destructive action at the end. The title and actions stay visible while long content scrolls. Use `.wide(width)` for comparisons within the window insets. Keep platform dialogs native. A picker can give its list the keyboard with `.initial_focus(handle)`. Tab and Shift+Tab stay inside it. A menu opened in it draws above it |
-| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Give `action` a control such as a button, Undo, link or menu. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. Use `after` for the reason an action is blocked. |
+| Message (`outcome`) | `Message::new(Tone::{Info, Success, Warning, Error}, words).small().whole(id, words).detail(element).action(control).after(element)` (`whole`: the words are a fitted form; the whole words are its name and hover) | A message that no footer owns. Give `action` a control such as a button, Undo, link or menu. For a changed file, use `copy_draft` then `draft_choices(keep, discard, risk, choose)`. The kit puts reload before overwrite. The kit aligns the first quiet action with the text when it wraps and keeps `L` after the words when it fits. Use `after` for the reason an action is blocked. |
 | Footer messages (`messages`) | `kit::messages::lines(id, scope, lines, kit::messages::handler(cx, \|root, press, window, cx\| { … }))`, `kit::messages::message(id, scope, line, on_press, small)`; use `lines_in(id, scope, lines, Room { width, widths }, window, cx, on_press)` to fit Undo labels to the footer. Keep `UndoWidths` in the window state to reuse measurements | Every pane footer's and save row's messages, from `design::outcome`'s plain lines. See [Messages and results](#messages-and-results) |
 | Status (`status`) | `Status::new(glyph, word, color).icon_color(c)`, `status(&Status)`, `status_link(id, Status).hint(..).on_click(f)` | Icon, word and colour; a status link's word is underlined. See [Status, HP and facts](#status-hp-and-facts) |
 | HP (`hp`) | `hp::readout(hp, max, max_role: Type)`, `hp::readout_in_slot(.., slot)` (the maximum's slot as measured, for a line fitted by measured widths), `hp::bar(hp, max, temp, width)`, `hp::word(hp, max) -> Option<(icon, word, Hsla)>`, `hp::temp(temp, Type)`, `hp::hp_color(HpState)`, `hp::current_color(HpState)` | Measure current HP with `hp::current_type(hp, max)`. The run uses the same `hp::emphasize(state)` rule at its own scale. Colour is never the only sign |
@@ -1392,12 +1393,18 @@ for Add, or a new campaign name or folder. Say where `Keep editing` will open th
 and how to stay here. In this prompt, Enter on `Stay here` and Escape both return the
 keyboard to the previous control. Tab to `Keep editing` to open the named draft. Offer `Save and close`
 only when each item has a Save that can run now. Use each item's own save checks. After a failed
-retry, name the files saved and show the cause and next step beside each remaining file.
+retry, name the files saved. Show each common cause and next step once above the affected items.
+Link each editor separately when several need attention. Name the participant and field for a fight draft.
+Offer `Keep draft and close` only when every remaining decision is about a failed direct write
+and its current draft is saved locally. Recheck the drafts and their file before closing.
+The next launch restores the unsaved words and leaves the campaign files alone.
 Reserve `Close and lose changes` for actual loss. Name each running operation that stops and
 each sheet change that stays on this computer. Closing never presses Create or Add for the DM.
 
-A campaign switch waits for the DM to submit, clear or cancel a changed session form, a new
-template name or a new scene. It also waits for the session note, template and Timeline to save.
+Keep unfinished session details, template names, scenes, characters, packages and entries
+with their original campaign. Let the DM switch once those forms are saved locally.
+Check the latest edits before leaving. A failed write, a pending file save or an active
+operation that needs the campaign still blocks the switch.
 
 An open menu or drop-down measures its rows from the words, fonts, width and scale. A closed one measures
 no rows.
@@ -1652,12 +1659,14 @@ than a form with many fields.
   If a note reaches disk but the system cannot confirm the folder change, show a warning and
   offer a retry. Keep the warning beside any later save error until a write or reload succeeds.
   `Draft saved locally` in the rail means a copy is safe on this computer. For a single settings
-  draft, put that confirmation in its link’s hint. Keep all fields of a form together until Save writes them to the
+  draft, put that confirmation in its link’s hint. Otherwise open a list from the receipt.
+  Name the object and the editor, including the host note of an NPC and the subject of a thread. Keep all fields of a form together until Save writes them to the
   file. Its row can still say `Unsaved` or `Invalid`. Only a successful file save earns `Saved`. In the rail, `Draft not read` and `Draft not saved` open
   a panel over the page at reading width. Name the campaign or the settings the draft protects.
   Show the file path with the filename visible at the end. Give the full path and system error
   on hover. `Copy path` copies the full file path and briefly says `Copied` on that row.
-  For a read error, advise keeping a copy and checking the file.
+  For a read error, advise keeping a copy and checking the file. Keep that advice through a
+  later write failure and after the new edit ends, until the damaged file is read or repaired.
   For a write error, advise keeping Splat open and saving or copying the work while Splat retries.
   If both errors occur, protect the open work first. Keep both paths available and wait for a
   successful write before suggesting a restart. Retry window settings separately. Show a quiet
@@ -1670,11 +1679,13 @@ than a form with many fields.
   keep both versions. Recovery never publishes source, appends a line, runs a command or sends a sheet
   change. After a successful submission or discard, end only that draft. An unrelated draft stays.
 
-In Library and World comparisons, `Copy my draft` copies the draft shown. Explain that Overwrite
-replaces the file’s text. To keep both changes, copy, reload and paste the wanted words.
+`Copy my draft` copies the full draft, even when a Library file is missing or unreadable.
+To keep one change, copy it from the desired side of the comparison. Reload and paste it
+where it belongs. Copying a change leaves out the blank spaces for missing lines.
 Draft comparisons align unchanged lines before drawing. Blank rows mark actual additions
 and deletions. Highlights and line counts use these aligned rows. Adjacent changed rows form one group.
-`Next difference` moves to the start of the next group, wraps to the first, and stays hidden for one group.
+Show `Change 1 of 3` between Previous and Next. Both wrap and move by group, even under
+a repeated heading. Hide the navigation for one group. The copy buttons use the same groups.
 Encounter and group conflict comparisons use disk layout and include outside properties and prose that
 Overwrite keeps.
 
@@ -1686,10 +1697,10 @@ Keep the editor still as the draft changes. Keeping a draft in the close dialog 
 its editor focus and cursor.
 
 A changed file stops saving. Name the thing in the message. “Bridge Ambush changed on disk. Your draft is safe until you choose.” For an unnamed note in World repair, use “This note changed on disk.”
-World, Library and Encounters use `Message::draft_choices`. Start at the message text. Put the
-secondary action first, then an `L` gap and the red action. Neither has accent fill. The message stays
-until the DM chooses. On a changed file the actions are `Overwrite with my draft` and `Reload and lose my draft`.
-On a missing encounter, group or encounter creature, the red action is `Remove <what> and lose draft`.
+Start at the message text. Give Session, World, Library, Encounters and Timeline the same order.
+Use `Copy my draft`, `Use disk version` and `Overwrite with my draft`. Explain when reload has
+Undo. Ask before an irreversible choice and put Cancel first. Reserve red for the final confirmation.
+On a missing encounter, group or encounter creature, offer removal with Undo.
 The result says `<name> removed. Its draft was discarded.` and offers `Undo remove`.
 Library offers `Try again` for an unreadable file, `Save my draft again` for a missing one,
 and names the new path for a moved file. Its note about entries that need a deleted file sits in the same
@@ -1697,7 +1708,8 @@ column, above the choices. World Overwrite saves valid text; invalid text return
 editor without a write. World Reload keeps the replaced draft for one `Undo reload` on its message line until
 the next edit. If the note changes again on disk before that edit, the held draft comes back as unsaved work and
 the choices show again: Overwrite writes only the DM's own changes over the newest file, with Undo, and Reload
-holds the draft again for `Undo reload`. A deleted note does not bring the held draft back. A run offers `Save as a new file`, then an `L` gap (16 px in all) and red `Replace the file with this fight`, a typed message's choices (`MessageChoice::Lose` for the red one): both start at the message text. An encounter, group or encounter creature draft (`src/encounters/disk.rs`) draws `Overwrite with my draft`, an `L` gap and red `Reload and lose my draft` (or `Remove <what> and lose draft` when the file is gone) the same way, under the last of its messages: a note that another file uses the same identity comes before the choices.
+holds the draft again for `Undo reload`. A deleted note does not bring the held draft back. A run offers `Save as a new file`, then an `L` gap (16 px in all) and red `Replace the file with this fight`, a typed message's choices (`MessageChoice::Lose` for the red one): both start at the message text.
+For encounters, groups and creatures keep any warning about a duplicate identity above the actions.
 Below the choices, as World's lines do, one `Small` line for each part that differs says it in the DM's words, with a
 muted label: `Name: your draft says “…”; the file says “…”.`, `Notes: your draft adds “Ash on the water.”; the file adds
 “Written outside Splat.”`, and for a table by its heading, `Roster: the file names the same 8 rows in another form.` A
@@ -1706,7 +1718,7 @@ row that holds an id is the same row whatever form its link takes. The compariso
 In prose comparisons, give each side up to `READER_MEASURE` for text. Keep matching lines
 close together on a wide screen. A source comparison uses the available width.
 
-Session conflicts call the item a note in the warning. Keep Record available because audio uses its own file.
+Name the session note or template in its own warning. Keep separate comparisons for the two drafts. Keep Record available because audio uses its own file.
 Keep the notebook panel and its selector in place. Pause the plan. On Session and in the
 Notes panel, keep the warning and its choices in the bottom banner through **Compare changes**.
 Keep the toggle still. Show the draft and disk text side by side in the note’s prose face.
@@ -2003,7 +2015,7 @@ Notes/Broken.md as text.`), then the recovery in plain words, then quiet `Try ag
 Technical details holds the system's words. Source is blocked with its reason, and the reader offers no
 `Fix in editor` or manifest replacement, until a read succeeds. Try again reads every file again. When an
 open entry's file stops reading, a draft stays: the message names the file and says the draft is safe, with
-`Try again` and red `Reload and lose my draft` (with Undo discard), never a save over the file. With a draft
+`Copy my draft`, `Use disk version` (with Undo discard) and `Try again`, never a save over the file. With a draft
 open, the reader's `Try again` reads the file at once and compares it with the draft, as any outside change. Splat never
 changes that file. Until the DM chooses, the header counts that file and its owner line says `Cannot be read`,
 as without a draft.
@@ -3527,7 +3539,7 @@ draft, puts back exactly the bytes the act's write replaced, and refuses while t
 typed before the act were saved before its write, so the bytes its Undo puts back hold them. When
 the file changed on disk under unsaved words, the text's place shows `<name> changed on disk. Your draft is safe
 until you choose.` with `Overwrite with my draft` (the draft's words, the file's properties kept; its result
-`Changes saved.` has its Undo) and `Reload and lose my draft` (`Undo reload` while the DM has not typed again), then
+`Changes saved.` has its Undo) and `Use disk version` (`Undo reload` while the DM has not typed again), then
 the draft beside the file (`DraftComparison`, a scrollable comparison that grows with the window). Overwrite replaces only the bytes the
 comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
 Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
@@ -6304,7 +6316,7 @@ a colon. Preserve outside prose, unknown properties and event fields. Keep the o
 an event for Undo. Restore it only if the event still has the words and formatting the action left.
 Separate app and outside event edits
 save together with an info message in the list column, as other results there; same-event edits need a choice. Compare at the first difference, with
-reversible `Keep file and reload` first. Confirm `Replace file with my timeline…` separately
+`Copy my draft` and reversible `Use disk version` first. Confirm `Overwrite with my draft…` separately
 and explain that it cannot be undone. Bind confirmation to the two versions shown.
 If either changes, show the new comparison and wait for a new press. Offer replacement
 only when Splat can compare both versions. Read and check the file before replacing the draft.
@@ -6333,7 +6345,7 @@ keeps its identity and the File gone state, and the warning says why above the c
 words stay recoverable when the draft follows a later outside edit; their Undo then meets the conflict choice. When Splat found the note under a new name, the warning
 says so: `The note of <session> was moved or renamed. It is now <file>. Your draft is still here.`; `gone from the folder`
 is only for a note with no new place; Discard says `Draft discarded.` with `Undo discard of <note>`. After
-`Reload and lose my draft`, a note says `Reloaded from disk.` with `Undo reload <note>`, as World does; each Undo
+`Use disk version`, a note says `Reloaded from disk.` with `Undo reload <note>`, as World does; each Undo
 names the note (or template) whose draft it brings back, as its warnings name it. Missing folders offer `Edit session folder` or `Edit run folder`.
 
 A session notice that arrives on its own normally sits in the bottom banner. Include processing
@@ -6343,8 +6355,8 @@ Keep the note’s warning and choices in the banner throughout the
 [session note comparison](#keeping-a-draft). Put **Compare changes** below the draft.
 Show the two versions only on request. Keep each cause and its tone. Name the note in the warning,
 such as `The note of <session> changed on disk. …`, `… is gone from
-the folder. …`, `… was moved or renamed. …`, `… was not saved. <reason>` (an error). A template's warning keeps
-`This note`. In the banner they follow the recording alerts, whose order and one primary stay as they are, and each
+the folder. …`, `… was moved or renamed. …`, `… was not saved. <reason>` (an error). A template’s warning names the template. When both need a decision, show choices for the
+visible editor and keep a rail link to each. In the banner they follow the recording alerts, whose order and one primary stay as they are, and each
 wraps at `LIST_MEASURE`. A recording alert is a typed fault with its choices and its close icon; it holds at most
 one primary (`Choose an input` when no input is chosen, else `Continue processing`, else `Record again`), and only the
 alert the banner gives its primary shows it filled. A blocked `Continue processing` says why under the alert, as every

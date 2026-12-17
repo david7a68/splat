@@ -116,7 +116,7 @@ fn message(
             }
         }
         let copy = match &act {
-            BannerAct::CopyDraft(revision) => Some(copied == Some(*revision)),
+            BannerAct::CopyDraft { revision, .. } => Some(copied == Some(*revision)),
             _ => None,
         };
         let id = ElementId::Name(SharedString::from(format!("banner-{at}-{label}")));

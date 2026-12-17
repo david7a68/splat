@@ -1160,7 +1160,10 @@ pub enum BannerAct {
     /// `Make <file> a separate session`.
     Separate(crate::sessions::SessionCopy),
     /// The exact Markdown shown on the draft side of the comparison.
-    CopyDraft(BodyRevision),
+    CopyDraft {
+        template: bool,
+        revision: BodyRevision,
+    },
     /// The note's warning's choices; `true` for the template's.
     Draft {
         template: bool,
@@ -1211,17 +1214,13 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
     use super::{DraftAct, Dropped};
     use crate::design::Tone;
     use plain::ChoiceForm as Kind;
-    let words = |text: &str| {
-        if template && matches!(draft.state, DraftState::Failed(_)) {
-            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            format!(
-                "Template “{name}” was not saved. {}",
-                text.strip_prefix("Not saved. ").unwrap_or(text)
-            )
-        } else {
-            super::owned_words(name, text)
-        }
+    let subject = if template {
+        let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
+        Some(format!("Template “{name}”"))
+    } else {
+        name.map(|name| format!("The note of {name}"))
     };
+    let words = |text: &str| super::owned_words(subject.as_deref(), text);
     let mut messages = Vec::new();
     if let Some(error) = draft.save_again_error() {
         messages.push(BannerMessage {
@@ -1238,34 +1237,34 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
     };
     let message = match &draft.state {
         DraftState::Conflict { .. } => {
-            let mut choices = Vec::new();
-            if !template {
-                choices.push(choice(
-                    "Copy my draft",
-                    Kind::Choice,
-                    BannerAct::CopyDraft(draft.body.revision()),
-                ));
-            }
-            choices.extend([
-                choice(
-                    "Overwrite with my draft",
-                    Kind::Choice,
-                    act(DraftAct::Overwrite),
-                ),
-                choice(
-                    "Reload and lose my draft",
-                    Kind::Lose,
-                    act(DraftAct::Reload),
-                ),
-            ]);
+            let message = words(if template {
+                "This note changed on disk. Compare both copies. You can undo a reload."
+            } else {
+                "This note changed on disk. Keep writing in your local draft. You can undo a reload. Choose before you open another session."
+            });
             Some((
                 Tone::Warning,
-                words(if template {
-                    "This note changed on disk. Your draft is safe until you choose. Other sessions open after that."
-                } else {
-                    "This note changed on disk. Keep writing in your local draft. Choose before you open another session."
-                }),
-                choices,
+                message,
+                vec![
+                    choice(
+                        "Copy my draft",
+                        Kind::Choice,
+                        BannerAct::CopyDraft {
+                            template,
+                            revision: draft.body.revision(),
+                        },
+                    ),
+                    choice(
+                        crate::design::RELOAD_DRAFT,
+                        Kind::Choice,
+                        act(DraftAct::Reload),
+                    ),
+                    choice(
+                        crate::design::OVERWRITE_DRAFT,
+                        Kind::Choice,
+                        act(DraftAct::Overwrite),
+                    ),
+                ],
             ))
         }
         DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
@@ -1579,9 +1578,8 @@ impl Sessions {
                 choices: Vec::new(),
             });
         }
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
-            messages.extend(draft_warning(draft, self.note_name().as_deref(), false));
-        }
+        // Only the visible editor owns the conflict controls. The rail still
+        // links both files when the note and the template need a decision.
         if self.on_page
             && self.view == View::Templates
             && let Some(draft) = self
@@ -1590,6 +1588,8 @@ impl Sessions {
                 .filter(|draft| draft.needs_attention())
         {
             messages.extend(draft_warning(draft, None, true));
+        } else if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
+            messages.extend(draft_warning(draft, self.note_name().as_deref(), false));
         }
         Some(Banner { other, messages })
     }
@@ -1658,10 +1658,14 @@ impl Sessions {
                     Err(error) => self.say(crate::design::Tone::Error, error, None),
                 }
             }
-            BannerAct::CopyDraft(revision) => {
-                return self
-                    .gv_note_snapshot()
-                    .filter(|note| note.revision == revision);
+            BannerAct::CopyDraft { template, revision } => {
+                let draft = if template {
+                    &self.template_draft
+                } else {
+                    &self.draft
+                };
+                let body = &draft.as_ref()?.body;
+                return (body.revision() == revision).then(|| body.snapshot());
             }
             BannerAct::Draft {
                 template,
@@ -2099,8 +2103,13 @@ impl Sessions {
     }
 
     /// The version that stopped the save, the local draft and the file's words.
-    pub fn gv_conflict_texts(&self) -> Option<(u64, Arc<str>, Arc<str>)> {
-        let draft = self.draft.as_ref()?;
+    pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
+        let draft = if template {
+            &self.template_draft
+        } else {
+            &self.draft
+        }
+        .as_ref()?;
         let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
             return None;
         };
@@ -4528,8 +4537,13 @@ mod tests {
                 "{state:?} (discarded {discarded}) names its note: {cause}"
             );
         }
-        let (named, unnamed) = shows(conflict, false, None, "This note changed on disk.");
-        assert!(named && unnamed, "a template's warning keeps its words");
+        let (named, unnamed) = shows(
+            conflict,
+            false,
+            None,
+            "Template “Session 1 - Ash” changed on disk.",
+        );
+        assert!(named && !unnamed, "a conflict names its template");
         assert!(
             shows(
                 DraftState::Failed(splat_content_ui::note_draft::Failure::Write(

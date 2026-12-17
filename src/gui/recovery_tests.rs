@@ -33,6 +33,33 @@ fn a_failed_first_campaign_draft_leads_back_to_its_name() {
 }
 
 #[test]
+fn keep_a_conflict_until_next_time() {
+    use super::pages::sessions::tests::{new_session_on_page, note_words, session_file};
+    const NAME: &str = "keep-conflict";
+    let mut shell = Shell::small(NAME, Seed::Campaign);
+    new_session_on_page(&mut shell, "Bridge");
+    let path = session_file(&mut shell);
+    shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+    let outside = std::fs::read(&path).unwrap();
+    let mine = note_words(&mut shell);
+    shell.press("ctrl-q");
+    let size = shell.size();
+    assert!(shell.click_to_close("Keep draft and close"));
+    let mut shell = shell.restart_after_close(NAME, size);
+    shell.show_page(crate::Page::Sessions);
+    assert_eq!(note_words(&mut shell), mine);
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    assert_eq!(std::fs::read(&path).unwrap(), outside);
+    shell.press("ctrl-q");
+    let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::write(&local, "another copy").unwrap();
+    assert!(!shell.click_to_close("Keep draft and close"));
+    shell.settle();
+    shell.expect_no_target("Keep draft and close", "the reviewed local copy is gone");
+    assert_eq!(std::fs::read_to_string(local).unwrap(), "another copy");
+}
+
+#[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     use super::pages::{
         lookup::tests::world_entry,
@@ -105,7 +132,9 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.update_app(|app| app.recovery.finish_writes(true));
     let mut shell = shell.restart(NAME, Exit::Crash);
     shell.click_through(&["DM screen", "Resume session"]);
-    show(&mut shell, ira);
+    shell.reload_index(None);
+    shell.click("Draft saved locally");
+    shell.click_starting("Thread · Ira · ");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -122,7 +151,12 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    show(&mut shell, esen);
+    shell.click("Draft saved locally");
+    shell.expect_bounds(
+        "Thread · Esen · Session 1: The crossing",
+        "Esen’s session is named",
+    );
+    shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
     assert!(
@@ -175,6 +209,9 @@ fn a_recovered_length_follows_the_moved_folder_and_only_its_current_editor() {
             file.save(None);
         });
         let mut shell = shell.restart(name, Exit::Crash);
+        shell.click("Draft saved locally");
+        shell.click_starting("Timeline · How long · ");
+        shell.expect_unclipped("How long");
         let path = shell.read_app(|app| {
             let book = &app.timeline;
             let path = book.path().unwrap();

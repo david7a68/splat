@@ -9127,7 +9127,7 @@ mod tests {
         for words in [
             "Splat cannot read this file as text. Your draft is safe here until you choose.",
             "Try again",
-            "Reload and lose my draft",
+            "Use disk version",
             "Technical details",
         ] {
             assert!(
@@ -9166,7 +9166,7 @@ mod tests {
         assert!(library.disk_change.is_none(), "SD1-fault-ends");
         assert_eq!(library.draft.as_str(), draft);
 
-        // Reload and lose my draft: the note becomes the unreadable file; Undo keeps the draft.
+        // Use disk version: the note becomes the unreadable file; Undo keeps the draft.
         fs::write(&file, NOT_TEXT).unwrap();
         library.refresh_destination(&module.path, &ctx, &Campaigns::default());
         let selected = library.selected().unwrap();

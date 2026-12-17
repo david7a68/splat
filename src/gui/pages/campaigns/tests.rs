@@ -2123,7 +2123,7 @@ fn data_integrity() {
     fs::write(&path, format!("{disk}\nDM's outside account.\n")).unwrap();
     shell.press("ctrl-s");
     assert!(
-        shell.has_target("Overwrite with my draft") && shell.has_target("Reload and lose my draft"),
+        shell.has_target("Overwrite with my draft") && shell.has_target("Use disk version"),
         "the two ways on"
     );
     assert!(shown(&mut shell, "your draft says “Cinders at dawn”"));
@@ -2135,7 +2135,7 @@ fn data_integrity() {
     );
     shell.capture("data-integrity__01-encounter-disk-comparison__1200x800");
     // Keeping the draft keeps the disk's own properties.
-    shell.click("Overwrite with my draft");
+    shell.click_through(&["Overwrite with my draft", "Replace file"]);
     let saved = fs::read_to_string(&path).unwrap();
     assert!(
         saved.contains("tags: [dawn]") && saved.contains("Cinders at dawn"),

@@ -82,6 +82,96 @@ impl Form {
 }
 
 impl State {
+    pub(crate) fn draft_fields(
+        &self,
+        campaign: uuid::Uuid,
+    ) -> impl Iterator<Item = (&GridId, &'static str, crate::unsaved::CloseWork)> {
+        use crate::unsaved::CloseWork;
+        self.loaded
+            .as_ref()
+            .filter(|loaded| loaded.campaign == Some(campaign))
+            .into_iter()
+            .flat_map(|loaded| loaded.edits.keys())
+            .map(move |field| {
+                let label = match field {
+                    Field::Name(_) => "Grid name",
+                    Field::NewSection(_)
+                    | Field::AddSection(..)
+                    | Field::Tab(.., SettingsKind::Section) => "Section settings",
+                    Field::Tab(.., SettingsKind::QuickActions) => "Quick actions",
+                };
+                let requested = field.clone();
+                let work = CloseWork::local(
+                    "DM screen",
+                    splat_content::recovery::key::SCREEN_SETTINGS,
+                    move |root| {
+                        if let Some(loaded) = &mut root.pages.screen.loaded
+                            && loaded.campaign == Some(campaign)
+                            && loaded.edits.contains_key(&requested)
+                        {
+                            loaded.resume = Some(requested.clone());
+                            root.app.page = crate::Page::Screen;
+                        }
+                    },
+                );
+                (field.grid(), label, work)
+            })
+    }
+
+    /// Wait until the close prompt or rail menu releases the keyboard, then
+    /// reopen the original form through the same checks as its ordinary button.
+    pub(in crate::gui::pages::screen) fn open_draft(
+        root: &mut crate::gui::SplatRoot,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<crate::gui::SplatRoot>,
+    ) {
+        use super::{SectionFor, arrange, tabs};
+        use crate::gui::pages::screen;
+        let Some(loaded) = &mut root.pages.screen.loaded else {
+            return;
+        };
+        let (Some(field), Some(campaign)) = (loaded.resume.take(), loaded.campaign) else {
+            return;
+        };
+        screen::show_grid(root, campaign, field.grid());
+        arrange::go(root, crate::screen::Move::Arrange, window, cx);
+        let Some(crate::screen::View::Grid(shown)) = screen::view(root) else {
+            return;
+        };
+        if &shown.grid.id != field.grid() {
+            return;
+        }
+        match &field {
+            Field::Name(_) => arrange::open_rename(root, shown.grid_key(), false, window, cx),
+            Field::NewSection(_) => {
+                super::choose_section(root, SectionFor::NewTile(&shown.grid_key()), window, cx)
+            }
+            Field::AddSection(_, tile) => {
+                if let Some(key) = shown.tile_key(tile) {
+                    super::choose_section(root, SectionFor::Add(&key), window, cx);
+                }
+            }
+            Field::Tab(_, tile, id, kind) => {
+                if let Some(key) = shown.tile_key(tile)
+                    && let Some(tab) = shown
+                        .grid
+                        .tile(tile)
+                        .and_then(|t| t.tabs().as_slice().iter().find(|tab| tab.id() == id))
+                    && SettingsKind::of(tab.kind()) == Some(*kind)
+                    && tabs::choose(root, &key.tab_key(tab), window, cx)
+                {
+                    super::open(
+                        root,
+                        &key.tab_key(tab),
+                        tab.kind().title().to_string(),
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(loaded) = &mut self.loaded else {
             return;

@@ -866,7 +866,7 @@ impl Texts {
         })
     }
 
-    /// `Reload and lose my draft`: the file's words; the draft's wait for `Undo reload` until the
+    /// `Use disk version`: the file's words; the draft's wait for `Undo reload` until the
     /// DM types again.
     pub fn reload(&self, campaign: Uuid, id: Uuid) -> Result<(), String> {
         let mut store = self.store.borrow_mut();

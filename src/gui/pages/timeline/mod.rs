@@ -702,6 +702,15 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         || "timeline-problem".into(),
         |_| ElementId::Name(format!("timeline-problem-{sequence}").into()),
     );
+    let resolve = move |root: &mut SplatRoot, choice: Repair| {
+        let state = &mut root.pages.timeline;
+        if sequence == state.comparison_sequence {
+            state.comparison = state
+                .comparison
+                .take()
+                .and_then(|kept| kept.resolve(choice, &mut root.app.timeline));
+        }
+    };
     let message = if let Some(error) = book.unreadable() {
         let mut message = FaultMessage::new(&Unread(error.to_owned())).choice(Choice::new(
             MessageChoice::Choice("Try again"),
@@ -716,26 +725,43 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
         message
     } else if book.conflict() {
         let review = &comparison?.review;
+        if let Review::Comparing(shown) = review {
+            let choose = kit::on_edit(cx, move |root, choice| {
+                resolve(
+                    root,
+                    match choice {
+                        crate::design::DraftChoice::Keep => Repair::Ask,
+                        crate::design::DraftChoice::Discard => Repair::Reload,
+                    },
+                )
+            });
+            let message = kit::Message::new(
+                kit::Tone::Warning,
+                crate::design::outcome::fault_words(&Changed(false)).to_string(),
+            )
+            .copy_draft("timeline-copy-draft", shown.texts().0.clone())
+            .draft_choices(
+                ("timeline-overwrite", "Overwrite with my draft…"),
+                ("timeline-reload", crate::design::RELOAD_DRAFT),
+                kit::outcome::DraftRisk::ConfirmNext,
+                choose,
+            );
+            return Some(div().pb(L).child(message).into_any_element());
+        }
         let confirming = matches!(review, Review::Confirming(_));
         let mut message = FaultMessage::new(&Changed(confirming));
         if confirming {
             message = message
                 .choice(Choice::new(MessageChoice::Choice("Cancel"), Repair::Cancel))
                 .choice(Choice::new(
-                    MessageChoice::Lose("Replace file with my timeline"),
+                    MessageChoice::Lose(crate::design::OVERWRITE_DRAFT),
                     Repair::Overwrite,
                 ));
         } else {
             message = message.choice(Choice::new(
-                MessageChoice::Choice("Keep file and reload"),
+                MessageChoice::Choice(crate::design::RELOAD_DRAFT),
                 Repair::Reload,
             ));
-            if matches!(review, Review::Comparing(_)) {
-                message = message.choice(Choice::new(
-                    MessageChoice::Lose("Replace file with my timeline…"),
-                    Repair::Ask,
-                ));
-            }
         }
         message
     } else {
@@ -749,18 +775,10 @@ fn problems(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElem
                 &notices_scope(),
                 vec![message.into_plain()],
                 kit::messages::handler(cx, move |root, press, _, cx| {
-                    let book = &mut root.app.timeline;
-                    let state = &mut root.pages.timeline;
                     match press.id {
-                        Repair::ReadAgain => book.retry_read(),
-                        Repair::SaveAgain => book.save_again(),
-                        choice if sequence == state.comparison_sequence => {
-                            state.comparison = state
-                                .comparison
-                                .take()
-                                .and_then(|kept| kept.resolve(choice, book));
-                        }
-                        _ => {}
+                        Repair::ReadAgain => root.app.timeline.retry_read(),
+                        Repair::SaveAgain => root.app.timeline.save_again(),
+                        choice => resolve(root, choice),
                     }
                     cx.notify();
                 }),
@@ -793,7 +811,7 @@ impl crate::design::outcome::Fault for Changed {
             crate::sentence!("Replace Timeline.md with your draft? You cannot undo this.")
         } else {
             crate::sentence!(
-                "Timeline.md changed on disk. Reload replaces your draft with the file. You can undo the reload."
+                "Timeline.md changed on disk. Choose “Use disk version” to reload the file. You can undo the reload."
             )
         }
     }

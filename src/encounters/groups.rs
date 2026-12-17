@@ -4685,7 +4685,7 @@ mod tests {
     }
 
     /// Review 2 of PR 347 (P2-2): an encounter's group changes outside Splat while it has a member
-    /// result, and another group of the encounter has its own. `Reload and lose my draft` reads the
+    /// result, and another group of the encounter has its own. `Use disk version` reads the
     /// group again (`*self = GroupDraft::open(…)`): its old result ends at the next `poll`; the
     /// other group's result stays. Twenty rounds leave no entry behind: the store holds the kept
     /// group's one result and nothing else.
@@ -4733,7 +4733,7 @@ mod tests {
             page.poll(&ctx, &campaigns);
             assert!(has(&page, gone) && has(&page, kept), "both recorded");
             // The group's file changes outside Splat: Save refuses, and the conflict offers
-            // `Reload and lose my draft`.
+            // `Use disk version`.
             let outside = format!(
                 "{}\nFrom outside, round {round}.\n",
                 fs::read_to_string(&note).unwrap()
@@ -4746,7 +4746,7 @@ mod tests {
             );
             assert_eq!(
                 page.encounter_disk().map(|view| view.lose),
-                Some("Reload and lose my draft".to_owned())
+                Some("Use disk version".to_owned())
             );
             page.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Discard);
             page.poll(&ctx, &campaigns);

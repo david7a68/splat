@@ -48,6 +48,20 @@ type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
 pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>, splat_content::recovery::Editor);
 
 impl NpcDrafts {
+    pub(crate) fn held(&self, campaign: Uuid) -> Vec<(Host, String)> {
+        let Some(cards) = self.0.get(&campaign) else {
+            return Vec::new();
+        };
+        cards
+            .borrow()
+            .iter()
+            .filter_map(|(host, card)| {
+                let Card::Held(card) = card else { return None };
+                Some((host.clone(), card.draft.borrow().current().name.clone()))
+            })
+            .collect()
+    }
+
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(campaign) = drafts.campaign() else {
             return;

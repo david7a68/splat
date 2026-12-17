@@ -1083,13 +1083,18 @@ fn disk_body(
             .choose_disk(&shown, *choice, &root.ctx, &app.campaigns);
         cx.notify();
     });
-    let mut message = kit::Message::new(disk.tone, disk.words.clone());
-    if disk.disk_text().is_some() {
-        message = message.copy_draft("library-copy-draft", view.draft.clone());
-    }
+    let message = kit::Message::new(disk.tone, disk.words.clone())
+        .copy_draft("library-copy-draft", view.draft.clone());
     let message = message.draft_choices(
         ("library-disk-keep", disk.keep()),
         ("library-disk-lose", disk.lose()),
+        if disk.disk_text().is_some() {
+            kit::outcome::DraftRisk::Write
+        } else if disk.details().is_some() {
+            kit::outcome::DraftRisk::Undo
+        } else {
+            kit::outcome::DraftRisk::Missing
+        },
         choose,
     );
     let mut body = kit::v_flex().w_full().gap(S).child(message);

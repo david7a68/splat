@@ -326,7 +326,7 @@ fn register(editor: Editor) -> Registration {
             forms: |app, _, forms| {
                 if app.library.package_draft() {
                     forms.at(Forms::Library).push((
-                        CloseWork::new("Library", Decision, |root| {
+                        CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
                             if !root.app.library.forms().0 {
                                 root.app.library.toggle_package_form();
@@ -338,7 +338,7 @@ fn register(editor: Editor) -> Registration {
                 }
                 if app.library.entry_draft() {
                     forms.at(Forms::Library).push((
-                        CloseWork::new("Library", Decision, |root| {
+                        CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
                             root.app.library.open_new_entry();
                         }),
@@ -426,7 +426,7 @@ fn register(editor: Editor) -> Registration {
                         "Resolve the unsaved session file to change campaigns.",
                     ))
                 } else {
-                    changes(switching && app.sessions.holds_campaign())
+                    changes(switching && app.sessions.holds_files())
                 }
             },
             forms: |app, switching, forms| {
@@ -462,7 +462,7 @@ fn register(editor: Editor) -> Registration {
                     app.sessions
                         .close_items()
                         .into_iter()
-                        .map(|(line, work)| (line, session(work))),
+                        .map(|(line, work, remedy)| (line, session(work).remedy(remedy))),
                 );
                 if app.sessions.recording() {
                     rows.at(Close::Jobs).push((
@@ -882,13 +882,8 @@ fn register(editor: Editor) -> Registration {
                 }
                 for sheet in app.party.pending_sheets() {
                     rows.at(Close::Party).push((
-                        format!(
-                            "{} · {}. {}",
-                            sheet.name,
-                            sheet.values.join(" · "),
-                            sheet.advice
-                        ),
-                        review_sheet(),
+                        format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
+                        review_sheet().remedy(Some(sheet.advice.to_owned())),
                     ));
                 }
             },
@@ -952,7 +947,11 @@ fn timeline_file() -> CloseWork {
     )
 }
 
-fn add_campaign() -> CloseWork {
+pub(crate) fn recording_settings() -> CloseWork {
+    SettingsForm::Recording.destination(Draft(key::RECORDING))
+}
+
+pub(crate) fn add_campaign() -> CloseWork {
     CloseWork::new(
         "Add campaign in Settings",
         Draft(key::CAMPAIGN_ADD),
@@ -1123,6 +1122,14 @@ impl Splat {
         forms.finish()
     }
 
+    pub(crate) fn library_forms(&self) -> Lines {
+        self.pending_forms(true)
+            .into_iter()
+            .filter(|(work, _, _)| work.place() == Some("Library"))
+            .map(|(work, label, _)| (label.to_owned(), work))
+            .collect()
+    }
+
     pub(crate) fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         let block = registrations()
             .filter_map(|editor| (editor.lock)(self, switching))
@@ -1134,7 +1141,7 @@ impl Splat {
         }
         self.pending_forms(switching)
             .into_iter()
-            .next()
+            .find(|(work, _, _)| !switching || !work.parked(self))
             .map(|(_, _, reason)| reason)
             .or_else(|| block.map(|(_, words)| words))
     }

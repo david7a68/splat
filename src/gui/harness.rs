@@ -459,6 +459,11 @@ impl Shell {
             }
             Exit::Crash => {}
         }
+        self.restart_after_close(name, window)
+    }
+
+    /// Reopen after a choice in the close prompt has already closed the window.
+    pub(crate) fn restart_after_close(mut self, name: &str, window: Size<Pixels>) -> Self {
         let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
         drop(self);
         let app = World::existing(&home.path().join(name)).app();

@@ -881,7 +881,7 @@ fn text_editor(
 
 /// The text's file changed on disk under unsaved words: the DM's choice, then the draft beside
 /// the file (`grouped_draft_comparison`). `Overwrite with my draft` writes the draft's words with
-/// the file's head; `Reload and lose my draft` takes the file's, with `Undo reload`.
+/// the file's head; `Use disk version` takes the file's, with `Undo reload`.
 fn text_conflict(
     host: Host,
     item: &Item,
@@ -905,6 +905,7 @@ fn text_conflict(
                 host.id("world-text-reload"),
             ),
             draft.clone(),
+            kit::outcome::DraftRisk::Undo,
             cx,
             move |root, campaign, _, choice| {
                 let texts = root.app.world_notes.texts();
