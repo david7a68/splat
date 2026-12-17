@@ -309,7 +309,28 @@ fn add_to_keeps_the_live_session() {
             shell.update_app(|app| app.sessions.timeline_destination()),
             Some(other)
         );
+        shell.screen_reader();
+        let clock = shell.read_app(|app| app.sessions.recording_detail().unwrap());
+        assert!(
+            shell.accessible("Link", &clock)["description"]
+                .as_str()
+                .unwrap()
+                .contains("Session 2: Watch"),
+            "the rail names Watch while filing to Harbor"
+        );
         try_switch(&mut shell);
+        shell.update_and_notify(|root| {
+            root.app
+                .sessions
+                .simulate_recorder_health(crate::recording::Health::Silent)
+        });
+        assert!(
+            shell.accessible("Link", "Recording silence")["description"]
+                .as_str()
+                .unwrap()
+                .contains("Session 2: Watch"),
+            "the silent rail names Watch with no destination"
+        );
 
         // Filing an individual event and filtering the list remain independent of Add to.
         shell.type_in("Session of this event", "harbor");

@@ -1010,7 +1010,7 @@ impl Sessions {
         let microphone = settings.recording_input_label();
         RecordLine::Confirm {
             words: format!(
-                "{other} Tell everyone first. Microphone: {microphone}. Audio stays in Recordings until you choose Process."
+                "{other} Tell everyone first. Microphone: {microphone}. Audio stays in Recordings until you choose Process. Press Ctrl+Shift+R to stop."
             ),
             storage: folder
                 .join(crate::sessions::RECORDINGS)
@@ -1076,6 +1076,10 @@ impl Sessions {
     ) -> Result<(), String> {
         if let Some(live) = &self.live {
             if live.session == session && live.recorder.stalled() {
+                if self.folder_missing() || !live.recorder.path().is_file() {
+                    return Err("Stop recording and check the session folder.".into());
+                }
+                settings.ready_recorder()?;
                 self.gv_stop_recording(ctx);
                 return self.start_recording(settings, session);
             }
@@ -1181,8 +1185,8 @@ pub enum BannerAct {
         destination: Option<String>,
         settings_link: Option<SettingsLink>,
     },
+    ChooseInput,
     /// An alert's choice, by its index in the alerts.
-    AlertInput(usize),
     AlertRecord(usize),
     AlertOpen(Uuid, Option<PathBuf>),
     AlertDismiss(usize),
@@ -1385,9 +1389,18 @@ impl Sessions {
                 } else {
                     Kind::Choice
                 };
-                choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                let advice = match settings.ready_recorder() {
+                    Ok(_) => {
+                        choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                        "Record again starts a new file."
+                    }
+                    Err(reason) => {
+                        choices.push(choice("Choose an input", record, BannerAct::ChooseInput));
+                        reason
+                    }
+                };
                 format!(
-                    "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
+                    "The recording of “{}” stopped saving audio. The first {} are kept. {advice}",
                     live.label,
                     super::spoken_length(live.recorder.seconds())
                 )
@@ -1495,7 +1508,7 @@ impl Sessions {
                 choices.push(choice(
                     "Choose an input",
                     kind(Primary::Input),
-                    BannerAct::AlertInput(index),
+                    BannerAct::ChooseInput,
                 ));
             }
             if let Some(retry) = &alert.retry {
@@ -1643,7 +1656,7 @@ impl Sessions {
                     .map(|live| (live.session, Some(live.recorder.path().to_owned())))
             }
             BannerAct::StalledStop => self.gv_stop_recording(ctx),
-            BannerAct::AlertInput(_) => self.gv_choose_recording_input(),
+            BannerAct::ChooseInput => self.gv_choose_recording_input(),
             BannerAct::AlertRetry {
                 path, destination, ..
             } => {
@@ -3616,6 +3629,7 @@ pub enum RecordingAct {
 /// The text of a recording being read (`reading_view`).
 pub struct ReadingView {
     pub opened: bool,
+    pub audio: Option<PathBuf>,
     pub error: Option<String>,
     pub marker: Option<MarkerLine>,
     pub name: String,
@@ -3827,8 +3841,9 @@ impl Sessions {
                 if let Some(rec) = stalled {
                     sentences.push((
                         format!(
-                            "Splat stopped saving audio after {}. What was saved is kept. Record again starts a new file.",
-                            super::spoken_length(rec.recorder.seconds())
+                            "Splat stopped saving audio after {}. What was saved is kept. {}",
+                            super::spoken_length(rec.recorder.seconds()),
+                            settings.ready_recorder().err().unwrap_or("Record again starts a new file.")
                         ),
                         None,
                     ));
@@ -3860,43 +3875,29 @@ impl Sessions {
                     .as_ref()
                     .is_some_and(|words| words.starts_with("Stopped by itself:"));
                 let mut actions = Vec::new();
-                let mut reason_link = None;
-                if finished && stopped_by_itself && record_again_here {
-                    if missing_input {
+                if record_again_here && (stalled || finished && stopped_by_itself) {
+                    let blocked = if stalled {
+                        settings.ready_recorder().err().map(str::to_owned)
+                    } else {
+                        self.record_blocked(settings)
+                    };
+                    let choose = missing_input || stalled && blocked.is_some();
+                    if choose {
                         actions.push(RecordingChoice {
                             words: "Choose an input",
-                            kind: if primary {
-                                Kind::Primary
-                            } else {
-                                Kind::Choice
-                            },
+                            kind: if primary { Kind::Primary } else { Kind::Choice },
                             blocked: None,
                             act: RecordingAct::ChooseInput,
                         });
                     }
-                        let blocked = self.record_blocked(settings);
+                    if !stalled || blocked.is_none() {
                         actions.push(RecordingChoice {
                             words: "Record again",
-                            kind: if primary && !missing_input && blocked.is_none() {
-                                Kind::Primary
-                            } else {
-                                Kind::Choice
-                            },
+                            kind: if primary && !choose && blocked.is_none() { Kind::Primary } else { Kind::Choice },
                             blocked,
                             act: RecordingAct::RecordAgain,
                         });
-                }
-                if stalled && record_again_here {
-                        actions.push(RecordingChoice {
-                            words: "Record again",
-                            kind: if !primary {
-                                Kind::Choice
-                            } else {
-                                Kind::Primary
-                            },
-                            blocked: None,
-                            act: RecordingAct::RecordAgain,
-                        });
+                    }
                 }
                 let reason = block.as_ref().map(ProcessBlock::words);
                 if finished && !recording.summary {
@@ -3919,8 +3920,8 @@ impl Sessions {
                         blocked: reason.clone(),
                         act: RecordingAct::Process(disclosure),
                     });
-                    reason_link = block.and_then(ProcessBlock::settings_link);
                 }
+                let reason_link = block.and_then(ProcessBlock::settings_link);
                 let confirm_again = self
                     .confirm_again
                     .as_ref()
@@ -3977,7 +3978,7 @@ impl Sessions {
                     sentences,
                     views,
                     process_again: recording.summary.then_some(reason),
-                    open_audio: !self.recorder_may_write(&recording.path) && recording.path.is_file(),
+                    open_audio: self.can_open_audio(&recording.path),
                     delete_blocked: busy.then_some("This recording is in use."),
                     actions,
                     reason_link,
@@ -4105,9 +4106,10 @@ impl Sessions {
 
     /// The recording text being read (`reading_view`).
     pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
+        let path = self.reading.as_ref()?.recording.clone();
+        let audio = self.can_open_audio(&path).then(|| path.clone());
         let recordings = &self.recordings;
         let reading = self.reading.as_mut()?;
-        let path = reading.recording.clone();
         let views = recordings
             .iter()
             .find(|recording| recording.path == path)
@@ -4153,6 +4155,7 @@ impl Sessions {
                 .is_some_and(|draft| draft.body.as_str().contains(summary.trim()))
         });
         Some(ReadingView {
+            audio,
             opened: opened && !std::mem::take(&mut reading.resumed),
             error: reading.error.clone(),
             marker,
@@ -4221,6 +4224,50 @@ impl Sessions {
                 .min()
                 .map_or(0, |(_, part)| part);
         }
+    }
+
+    /// Accept the current Find result. A marker is actionable only in the exact revision read.
+    /// Ordinary text returns the file and position for the reader’s passage jump.
+    pub fn gv_go_to_match(&mut self, byte: usize) -> Option<(PathBuf, std::ops::Range<usize>)> {
+        let reading = self.reading.as_mut()?;
+        let (part, offset) = super::part_at(&reading.parts, byte)?;
+        if !reading.parts[part].1.is_char_boundary(offset) {
+            return None;
+        }
+        reading.part = part;
+        reading.resumed = false;
+        reading.shown = None;
+        reading.marker = reading
+            .marker_ranges
+            .iter()
+            .enumerate()
+            .find_map(|(nth, range)| {
+                if !range.contains(&byte) {
+                    return None;
+                }
+                let suggestion = self
+                    .recordings
+                    .iter()
+                    .find(|row| row.path == reading.recording)?
+                    .markers
+                    .iter()
+                    .find(|s| {
+                        s.made == reading.made && s.revision == reading.revision && s.nth == nth
+                    })?;
+                Some(super::ReadingMarker {
+                    suggestion: suggestion.clone(),
+                    part,
+                    offset: offset.checked_sub(byte - range.start)?,
+                })
+            });
+        if reading.marker.is_some() {
+            return None;
+        }
+        let shown = super::ShownPart::of(reading);
+        let at = super::ShownPart::offset(&reading.parts[part].1, shown.body.len(), offset);
+        let end = at + shown.body.get(at..)?.chars().next()?.len_utf8();
+        reading.shown = Some(shown);
+        Some((reading.made.path(&reading.recording), at..end))
     }
 
     /// Earlier, Later, or a time.

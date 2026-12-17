@@ -273,19 +273,21 @@ fn status_slot(
         };
         let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
             .icon_color(theme::color(status.icon_color()));
-        let recording = app.sessions.recording();
-        let stop = if recording {
-            "Ctrl+Shift+R to stop recording. "
-        } else {
-            ""
+        let recording = app.sessions.recording_label();
+        let hint = match recording {
+            Some(session) => format!(
+                "{session} · {full} · Ctrl+Shift+R to stop recording. Open the recording in Session."
+            ),
+            None => format!("{full} · Open the recording in Session."),
         };
         let line = kit::status_link("rail-recording", shown)
-            .hint(format!("{full} · {stop}Open the recording in Session."))
+            .hint(hint)
+            .show_hint_on_focus()
             .on_click(cx.listener(|root, _, _, cx| {
                 root.app.sessions.open_live_recording();
                 root.show_page(Page::Sessions, cx);
             }));
-        if recording {
+        if recording.is_some() {
             live = Some(line);
         } else if app.sessions.job_warned() || state == "Failed" {
             slot = slot.child(line);

@@ -663,6 +663,16 @@ impl Suggestion {
     }
 }
 
+fn part_at(parts: &[(String, String)], mut byte: usize) -> Option<(usize, usize)> {
+    for (part, (_, words)) in parts.iter().enumerate() {
+        if byte < words.len() {
+            return Some((part, byte));
+        }
+        byte -= words.len();
+    }
+    None
+}
+
 struct ReadingMarker {
     suggestion: std::sync::Arc<Suggestion>,
     part: usize,
@@ -706,6 +716,7 @@ struct Reading {
     made: Made,
     parts: Vec<(String, String)>,
     full_text: std::sync::Arc<str>,
+    marker_ranges: Vec<std::ops::Range<usize>>,
     part: usize,
     /// A raw transcript that stops early: parts done, and parts in all.
     short_of: Option<(u64, u64)>,
@@ -736,13 +747,20 @@ thread_local! {
 }
 
 impl ShownPart {
+    const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
+
+    /// Convert a position in Find’s full text to the part without its heading or draft warning.
+    fn offset(text: &str, body_len: usize, offset: usize) -> usize {
+        let rest = &text[offset..];
+        let visible = rest.len() - rest.matches(Self::WARNING).count() * Self::WARNING.len();
+        body_len.saturating_sub(visible)
+    }
+
     fn of(reading: &Reading) -> Self {
         #[cfg(test)]
         SHOWN_PARTS_MADE.with(|made| made.set(made.get() + 1));
         let (time, text) = &reading.parts[reading.part];
-        const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
-        let cleaned = text.replace(WARNING, "");
-        let cleaned_len = cleaned.len();
+        let cleaned = text.replace(Self::WARNING, "");
         let heading = format!("## {time}");
         let body = if reading.parts.len() > 1 {
             cleaned
@@ -759,9 +777,7 @@ impl ShownPart {
             .as_ref()
             .filter(|marker| marker.part == reading.part)
             .and_then(|marker| {
-                let prefix = &text[..marker.offset];
-                let start = (marker.offset - prefix.matches(WARNING).count() * WARNING.len())
-                    .checked_sub(cleaned_len - body.len())?;
+                let start = Self::offset(text, body.len(), marker.offset);
                 let words = marker.suggestion.source.marker().reading_words();
                 let after = body.get(start..)?.strip_prefix(&words)?;
                 before = &body[..start];
@@ -4858,6 +4874,10 @@ impl Sessions {
         })
     }
 
+    pub fn can_open_audio(&self, path: &Path) -> bool {
+        !self.recorder_may_write(path) && path.is_file()
+    }
+
     fn require_idle_recording(&mut self, path: &Path) -> bool {
         if self
             .job
@@ -5988,26 +6008,20 @@ impl Sessions {
                 ),
             },
         };
-        let (body, offset) =
-            timeline::markers_for_reading_at(body_of(&text), suggestion.as_ref().map(|s| s.nth));
+        let (body, marker_ranges) = timeline::markers_for_reading_with_ranges(body_of(&text));
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", path.display()));
         }
         let summary = (made == Made::Summary && error.is_none())
             .then(|| crate::sessions::nested_in_note(body.trim()));
         let parts = parts_of(&body);
-        let marker = suggestion.zip(offset).and_then(|(suggestion, mut offset)| {
-            for (part, (_, words)) in parts.iter().enumerate() {
-                if offset < words.len() {
-                    return Some(ReadingMarker {
-                        suggestion,
-                        part,
-                        offset,
-                    });
-                }
-                offset -= words.len();
-            }
-            None
+        let marker = suggestion.and_then(|suggestion| {
+            let (part, offset) = part_at(&parts, marker_ranges.get(suggestion.nth)?.start)?;
+            Some(ReadingMarker {
+                suggestion,
+                part,
+                offset,
+            })
         });
         self.clear_success();
         let part = marker.as_ref().map_or(0, |marker| marker.part);
@@ -6023,6 +6037,7 @@ impl Sessions {
             made,
             parts,
             full_text: body.into(),
+            marker_ranges,
             part,
             short_of: matches!(made, Made::Transcript)
                 .then(|| processing::transcript_short_of(&recording.path))
@@ -7311,6 +7326,10 @@ impl Sessions {
         .expect("the note");
     }
 
+    pub fn simulated_recording_input(&self) -> Option<&str> {
+        self.live.as_ref()?.recorder.simulated_input.as_deref()
+    }
+
     pub fn simulate_recorder_health(&mut self, health: Health) {
         if let Some(live) = &mut self.live {
             live.recorder.simulate_health(health);
@@ -7421,6 +7440,68 @@ mod tests {
             assert_eq!(list_recordings(dir.path(), session).len(), 2);
             assert!(list_recordings(dir.path(), other).is_empty());
         }
+    }
+
+    #[test]
+    fn a_stalled_recorder_keeps_its_file_until_a_replacement_is_ready() {
+        use super::gpui_facade::{BannerAct, RecordingAct};
+        let ctx = StateContext::new();
+        let mut settings = ProcessingSettings::default();
+        settings.poll(&ctx);
+        settings.simulate_input("table.mic");
+        let dir = tempfile::tempdir().unwrap();
+        let session = Uuid::new_v4();
+        let mut sessions = Sessions {
+            folder: Some(dir.path().to_owned()),
+            selected: Some(session),
+            ..Sessions::default()
+        };
+        let mut book = Book::default();
+        sessions.start_recording(&settings, session).unwrap();
+        sessions.simulate_recorder_health(Health::Stalled);
+        let private = sessions.live.as_ref().unwrap().recorder.path().to_owned();
+        settings.look_again();
+        for phase in ["refreshing", "unplugged"] {
+            let row = sessions.gv_recording_rows(&settings, &book).remove(0);
+            assert_eq!(
+                row.actions.iter().map(|a| a.words).collect::<Vec<_>>(),
+                ["Choose an input"],
+                "row recovery while {phase}"
+            );
+            let banner = sessions.gv_banner(&settings).unwrap();
+            assert_eq!(
+                banner.messages[0]
+                    .choices
+                    .iter()
+                    .map(|a| a.words.as_str())
+                    .collect::<Vec<_>>(),
+                ["Choose an input", "Open in Session", "Stop recording"],
+                "banner recovery while {phase}"
+            );
+            sessions.gv_recording_act(
+                &private,
+                RecordingAct::RecordAgain,
+                &settings,
+                &mut book,
+                &ctx,
+            );
+            assert!(
+                private.exists(),
+                "a stale row press keeps the recorder while {phase}"
+            );
+            sessions.gv_banner_act(BannerAct::StalledRecord, &ctx, &settings, &book);
+            assert!(
+                private.exists(),
+                "a stale banner press keeps the recorder while {phase}"
+            );
+            settings.poll(&ctx);
+            settings.simulate_input("unplugged.mic");
+        }
+        sessions.gv_banner_act(BannerAct::StalledStop, &ctx, &settings, &book);
+        assert!(
+            !sessions.recording(),
+            "Stop remains available without a replacement"
+        );
     }
 
     #[cfg(unix)]

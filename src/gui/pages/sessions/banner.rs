@@ -72,13 +72,17 @@ fn message(
             blocked,
             act,
         } = choice;
+        let mut name = None;
         if let BannerAct::AlertRetry {
             session,
+            path,
             destination,
             settings_link,
-            ..
         } = &act
         {
+            let clip = crate::sessions::recording_title(path);
+            name = Some(format!("{label}: {clip}"));
+            shown = shown.detail(kit::secondary_text(clip));
             if let Some(destination) = destination {
                 shown = shown.detail(kit::help(destination.clone())).after(
                     super::recordings::preview_button(
@@ -145,7 +149,10 @@ fn message(
                 );
             }
             _ => {
-                let button = kit::Button::primary_when(kind == Kind::Primary, id, label);
+                let mut button = kit::Button::primary_when(kind == Kind::Primary, id, label);
+                if let Some(name) = name {
+                    button = button.name(name);
+                }
                 shown = shown.action(
                     button
                         .density(theme::Density::Read)

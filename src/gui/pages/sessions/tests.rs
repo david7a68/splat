@@ -1504,6 +1504,10 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         assert!(shell.has_text(|text| text.contains("Table microphone")));
         assert!(shell.has_text(|text| text.contains("Ferry")));
         assert!(shell.has_text(|text| text.contains("Tower")));
+        assert!(
+            shell.has_text(|text| text.contains("Ctrl+Shift+R")),
+            "consent teaches immediate Stop"
+        );
         let note = shell.expect_unclipped("Note text");
         shell.expect_unclipped("Copy recording folder");
         let consent = crate::gui::kit::probe::layout::menu_bounds().expect("recording consent");
@@ -1611,6 +1615,19 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
                 shell.press("ctrl-k");
                 shell.expect_unclipped("Resize Lookup column");
                 check_recording(shell, "compact-lookup");
+                shell.click("Close Lookup");
+                shell.update_and_notify(|root| root.app.processing.simulate_matching_microphones());
+                shell.click("Record");
+                shell.capture_layout("record-matching-inputs");
+                shell.click("Change input");
+                // Entering Settings scans again. Supply the same devices for that scan.
+                shell.update_and_notify(|root| root.app.processing.simulate_matching_microphones());
+                shell.press("enter end");
+                shell.capture_layout("choose-matching-inputs");
+                assert!(
+                    shell.has_target("table.mic · USB microphone (checked)"),
+                    "the matching microphone stays checked on return to Settings"
+                );
             }
             if shell.size().width == px(1200.) {
                 let split = shell.expect_unclipped("Resize sessions column").center();
@@ -2255,6 +2272,18 @@ fn session_recording_states() {
         "the reader keeps the DM’s own scroll"
     );
     let scrolled = shell.expect_bounds("Marker line", "the selected line");
+    shell.click("Open audio");
+    assert_eq!(
+        shell.read(|root| root.opened_files.last().cloned()),
+        crate::design::outcome::file_url(&recording),
+        "the reader opens its own WAV"
+    );
+    shell.focus_window_again();
+    assert_eq!(
+        shell.bounds("Marker line"),
+        Some(scrolled),
+        "playback keeps the selected passage"
+    );
     shell.click_at(scrolled.origin + gpui::point(px(2.), px(2.)));
     shell.press("ctrl-f");
     shell.type_text("Before");
@@ -2647,6 +2676,9 @@ fn session_recording_states() {
     shell.expect_unclipped("Stop recording");
     shell.expect_unclipped("Hide left panel");
     assert!(shell.shows_text("Waiting for sound"));
+    let path = session_file(&mut shell);
+    let disk = std::fs::read(&path).unwrap();
+    let draft = note_words(&mut shell);
     shell.capture("session-recording__37-conflict-live__1200x800");
     shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
     assert!(shell.has_text(|words| words.contains("stopped saving audio")));
@@ -2680,6 +2712,48 @@ fn session_recording_states() {
     );
     shell.click_through(&["Settings", "Recording and processing"]);
     assert!(shell.has_text(|words| words.contains("Recordings in the session folder")));
+
+    // Neither consent nor a stalled restart settles the outstanding note conflict.
+    shell.click_through(&["Recording input", "Desk microphone"]);
+    shell.press("ctrl-s");
+    shell.click("id:nav-Session");
+    shell.click("Record");
+    assert!(
+        shell.has_text(|text| text.contains("Desk microphone")),
+        "conflict consent names the saved device"
+    );
+    shell.click("Start recording");
+    assert!(
+        shell.read_app(|app| app.sessions.simulated_recording_input() == Some("desk.mic")),
+        "consent starts the named device"
+    );
+    shell.update_and_notify(|root| {
+        root.app.processing.set_input(Some("table.mic".into()));
+        root.app.processing.save_settings();
+        root.app.processing.set_input(Some("desk.mic".into()));
+        root.app.sessions.simulate_recorder_health(Health::Stalled);
+    });
+    shell.click_starting("Record again:");
+    assert!(
+        shell.read_app(|app| app.sessions.simulated_recording_input() == Some("table.mic")),
+        "restart uses the saved input despite unsaved settings"
+    );
+    shell.press("ctrl-shift-r");
+    assert_eq!(
+        shell.selected_session(),
+        Some(session),
+        "restart keeps the selected session"
+    );
+    assert_eq!(
+        note_words(&mut shell),
+        draft,
+        "restart keeps the selected draft"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        disk,
+        "restart keeps the outside edit"
+    );
 
     // With the note gone, only its draft is shown. The header must still offer Stop.
     let mut shell = Shell::new("session-recording-missing", Seed::Campaign);
@@ -2964,6 +3038,230 @@ fn session_carry_over_offered() {
         narrow.selected_session(),
         from,
         "the shortened link opens the full note"
+    );
+}
+
+#[test]
+fn recording_find_and_reprocess() {
+    let views = crate::gui::harness::layouts("recording-passage", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Night watch");
+        shell.update_and_notify(|root| root.app.processing.simulate_keys());
+        shell.click_through(&[
+            "Record",
+            "Start recording",
+            "Stop recording",
+            "Show recordings",
+        ]);
+        shell.click_starting("Process:");
+        let path = shell.update_app(|app| {
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)[0]
+                .path
+                .clone()
+        });
+        let marker = |place: &str| {
+            format!(
+                r#"<!-- splat:event kind="short_rest" at="00:12:00" title="Camp" place="{place}" duration="1 hour" -->"#
+            )
+        };
+        let river = "Along the river.\n\n".repeat(80);
+        std::fs::write(crate::processing::marked_path(&path), format!(
+            "## 00:00:00\n\n{}\nFirst watch.\n\n## 00:10:00\n\n{river}{}\nSecond watch.\n\n{river}The ferry arrived.\n\n{river}",
+            marker("Mill"), marker("Ford")
+        )).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+        shell.click_through(&["Final transcript", "Find in recording"]);
+        shell.type_text("Camp");
+        shell.press("enter");
+        shell.capture_layout("recording-find");
+        shell.click("Go to match");
+        shell.capture_layout("recording-match");
+        assert!(
+            shell.shows_text("00:12:00 · Ford · 1 hour"),
+            "Find opens the second Camp at the ford"
+        );
+        let marker_y = |shell: &mut Shell| {
+            shell
+                .bounds("Marker line")
+                .map(|line| line.top() - shell.bounds("Recording text").unwrap().top())
+        };
+        let position = marker_y(shell).unwrap();
+        let away = path.with_extension("away");
+        std::fs::rename(&path, &away).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+        assert!(
+            !shell.has_target("Open audio"),
+            "the missing WAV has no player link"
+        );
+        assert_eq!(
+            marker_y(shell),
+            Some(position),
+            "missing audio keeps the selected passage"
+        );
+        std::fs::rename(&away, &path).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+        shell.click("Add this event to the Timeline");
+        assert!(
+            shell.read_app(|app| app
+                .timeline
+                .events()
+                .iter()
+                .any(|event| event.place == "Ford")),
+            "Add uses the matched marker"
+        );
+        shell.click("Find in recording");
+        shell.press("ctrl-a");
+        shell.type_text("ferry");
+        shell.click("Go to match");
+        shell.settle();
+        assert!(
+            shell
+                .visible_words()
+                .any(|words| words.contains("The ferry arrived.")),
+            "the prose match is in view"
+        );
+        let height = shell.expect_unclipped("Recording text").size.height;
+        shell.click("Back to recordings");
+        shell.update_and_notify(|root| {
+            root.app
+                .processing
+                .choose_service(crate::credentials::KeySlot::Llm, "Anthropic");
+            root.app.processing.save_settings();
+        });
+        shell.capture_layout("recording-reprocess");
+        shell.click("Save a key for Anthropic in Settings");
+        let field = shell.bounds("Transcript and summary API key").unwrap();
+        assert!(
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| field.contains(&focus.center())),
+            "the finished clip focuses the summary key"
+        );
+        shell.update_and_notify(|root| root.app.processing.simulate_keys());
+        shell.click("id:nav-Session");
+        let menu = shell.target_starting("id:recording-menu-button-");
+        shell.click_through(&[&menu, "Process again…"]);
+        assert!(
+            shell.has_target("Replace the results"),
+            "returning still requires replacement review"
+        );
+        shell.click("Not now");
+        height
+    });
+    assert!(
+        views.compact < views.desktop,
+        "desktop shows more transcript"
+    );
+    assert!(views.desktop < views.full_4k, "4K shows more transcript");
+}
+
+#[test]
+fn recording_shortcut_keeps_the_active_field_and_pending_choice() {
+    let mut shell = Shell::new("recording-shortcut", Seed::Campaign);
+    new_session_on_page(&mut shell, "Watch");
+    shell.click_through(&["Record", "Start recording"]);
+    shell.press("ctrl-k");
+    shell.type_text("Ash");
+    shell.press("ctrl-q");
+    assert!(
+        shell.has_target("Keep recording"),
+        "recording holds the close prompt"
+    );
+    shell.press("ctrl-shift-r");
+    shell.settle();
+    shell.type_text("es");
+    assert_eq!(
+        shell.lookup_query(),
+        "Ashes",
+        "automatic close returns typing to Lookup"
+    );
+    shell.press("ctrl-k");
+    shell.click_through(&["Record", "Start recording"]);
+    set_note(&mut shell, "Forest ");
+    let note = note_handle(&mut shell);
+    shell.update(|_, window, cx| {
+        note.focus(window, cx);
+        note.set_caret("Forest ".len(), window, cx);
+        note.compose("fi", window, cx);
+    });
+    shell.press("ctrl-shift-r ctrl-shift-r");
+    assert!(
+        !shell.read_app(|app| app.sessions.recording()),
+        "Stop acts during composition"
+    );
+    shell.update(|_, window, cx| note.commit("fi", window, cx));
+    shell.type_text("re");
+    assert_eq!(
+        note_words(&mut shell),
+        "Forest fire",
+        "Stop keeps the composition and typing focus"
+    );
+    shell.choose_menu("Left panel view", "Recordings");
+    let menu = shell.update_app(|app| {
+        format!(
+            "id:recording-menu-button-{}",
+            app.sessions
+                .gv_recording_rows(&app.processing, &app.timeline)[0]
+                .path
+                .display()
+        )
+    });
+    shell.click_through(&["Record", "Start recording", &menu, "Delete…"]);
+    let pending = shell.read_window(|window, cx| window.focused(cx).unwrap());
+    shell.press("ctrl-shift-r ctrl-shift-r");
+    assert!(
+        shell.read_window(|window, _| pending.is_focused(window)),
+        "Stop leaves the confirmation focused"
+    );
+    assert!(
+        shell.has_target("Keep the recording"),
+        "Stop leaves deletion pending"
+    );
+    assert!(
+        !shell.read_app(|app| app.sessions.recording()),
+        "a repeated Stop cannot restart"
+    );
+}
+
+#[test]
+fn recording_retry_names_the_clip() {
+    let views = crate::gui::harness::layouts("recording-clips", Seed::Campaign, |shell| {
+        new_session_on_page(shell, "Night watch");
+        shell.update_and_notify(|root| root.app.processing.simulate_keys());
+        let fail = |shell: &mut Shell, reason: &str| {
+            shell.update_and_notify(|root| {
+                root.app
+                    .sessions
+                    .simulate_job(crate::processing::Progress::Asking {
+                        pass: crate::processing::Pass::Review,
+                        seconds: 9,
+                    });
+                root.app.sessions.simulate_job_end(Err(reason.into()));
+            });
+        };
+        for _ in 0..2 {
+            shell.click_through(&["Record", "Start recording", "Stop recording"]);
+            fail(shell, "Service busy.");
+        }
+        shell.capture_layout("recording-failed");
+        assert!(
+            shell.shows_text("2026-01-01 19:00 (2)"),
+            "the alert identifies the later same-minute clip"
+        );
+        fail(shell, crate::processing::CANCELLED);
+        shell.capture_layout("recording-cancelled");
+        assert!(
+            shell.has_target("Continue processing: 2026-01-01 19:00 (2)"),
+            "the cancelled retry names its clip for the keyboard"
+        );
+        shell.expect_unclipped("Note text").size.height
+    });
+    assert!(
+        views.compact < views.desktop,
+        "the retry leaves more draft on desktop"
+    );
+    assert!(
+        views.desktop < views.full_4k,
+        "the retry leaves more draft on 4K"
     );
 }
 

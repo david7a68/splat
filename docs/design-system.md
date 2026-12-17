@@ -8001,7 +8001,7 @@ Allow one line for the name of another session. Switching play can remove that n
 recording starts. Shorten a long name with an ellipsis. Show the full name on hover
 and when Stop has the keyboard. Keep the microphone detail separate.
 Record opens a popover over the page without moving the draft. Name the session and microphone,
-using the same microphone name as Settings. Remind the DM to tell the table and explain that audio
+using the same microphone name as Settings. Show Ctrl+Shift+R to stop. Remind the DM to tell the table and explain that audio
 stays local until Process. Where the recorder supports it, Change input opens the Settings chooser.
 Returning to Session shows consent again with the saved choice. It never starts capture. Put the folder
 path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
@@ -8022,7 +8022,9 @@ Recording, Recording silence or Not saving audio consistently on rail and sessio
 everywhere after a minute, including the run notice, and no banner. On the session page, only the icon and
 status word use warning colour; detail stays Small and muted. The header names the session by Stop even when the DM reads a different session.
 Do not repeat the clock in a lower banner. The stall banner says `The recording of “<session>” stopped saving audio. The first <time> are kept.
-Record again starts a new file.` Rail silence omits time. Hover and accessibility say `Recording silence · 2:14:05 recorded`.
+Record again starts a new file.` If the input is unavailable, give the reason and offer Choose an input
+in place of Record again. Keep Stop available. Rail silence omits time. Start the hover and accessible
+description with the recorded session, even in silence or when the Timeline files an event elsewhere.
 
 On Session, show the live status, elapsed time and microphone detail once beside Stop recording
 in the header. During silence, put the time in the detail (`Silent for over a minute · 2:14:05 recorded`).
@@ -8102,12 +8104,13 @@ again. Skip the speech service checks and key lookup for this job.
 With a partial transcript, name the remaining audio parts, starting with the first unsent part.
 With no transcript, describe sending the full audio. When the speech model accepts a prompt, disclose
 the session and campaign names and up to 500 characters of earlier text sent with each part.
-For a missing key, use the same service name and Settings link in the banner and row.
+For a missing key, use the same service name and Settings link in the banner and row, including for Process again.
 Carry the purpose, provider and address with the link. Give the matching key field the keyboard.
 If the draft uses a different service, keep it and focus the service choice. Explain the difference
 before offering a key field.
 
-The retry banner shows the destination and data for its own recording. Say `the recorded session’s
+The retry banner shows the destination and data for its own recording. Include the clip time and
+number in the banner and the action’s accessible name. Say `the recorded session’s
 name, notes and events` in processing disclosures because another session can be open. Check the file, current
 service settings and any job in progress for every processing action, including Process again.
 Open in Session leaves any reader and reveals the alert’s clip. A retry can process a different
@@ -8153,12 +8156,13 @@ An empty or unreadable file shows its name and Retry. Only a nonempty summary of
 or shows In notes.
 
 The viewer uses compact prose from the first frame so a jump to a marker stays in place.
-The back link, muted date and Add to notes on
+The back link, muted date, Open audio for a finished WAV and Add to notes on
 Summary sit above the view choices. Put part number, count and time in one picker between
 Earlier part and Later part arrows. Use one segmented control for Summary, Final transcript,
 What the check changed, First pass (unchecked) and Raw transcript.
 Find (Ctrl+F) searches the open text across parts. Enter and Shift+Enter move between matches.
-Escape restores the previous part, marker and scroll position. When tight, replace it with one dropdown naming the current view.
+Go to match opens the part at the passage and shows the matching marker’s action. Escape restores
+the previous part, marker and scroll position. When tight, replace the view choices with one dropdown naming the current view.
 The Small automatic draft notice scrolls with the text. The row
 states an empty check once: in the warning line, or, while processing again hides that line, as `The check
 returned nothing` beside Raw transcript. Never both. Keep `L` between the row's actions and the events heading.
@@ -8307,7 +8311,9 @@ with `XS` above and between them. Align Save with the widest service and instruc
 A hairline separates them from Recording. Align the form and footer with Campaigns.
 Scan for inputs on entry. Offer `Refresh` beside Recording and put input help under its chooser.
 A missing recorder gets an explanation under Recording. `Check input` listens locally for two
-seconds on the selected input without saving settings or audio. Changing the input ends its result.
+seconds on the selected input without saving settings or audio. Distinguish equal descriptions by device
+name. Keep the check across a refresh while that input and recorder remain available.
+Changing the input ends its result.
 If the installed recorder cannot use the saved microphone, block recording and any restart.
 Keep the input chooser available so the DM can choose System default and save that choice.
 When saved settings lack a required address or model, link to the first missing field beside the

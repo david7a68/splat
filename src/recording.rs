@@ -197,6 +197,35 @@ pub struct Probe {
     pub inputs: Vec<Input>,
 }
 
+impl Probe {
+    /// Keep the device key intact. Show the distinguishing part first, even in a narrow menu.
+    pub(crate) fn label_inputs(&mut self) {
+        let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+        for input in &mut self.inputs {
+            groups
+                .entry(input.description.clone())
+                .or_default()
+                .push(input);
+        }
+        for group in groups.values_mut().filter(|group| group.len() > 1) {
+            group.sort_by(|a, b| a.name.cmp(&b.name));
+            let first = &group[0].name;
+            let last = &group[group.len() - 1].name;
+            let start = first
+                .bytes()
+                .zip(last.bytes())
+                .take_while(|(a, b)| a == b)
+                .enumerate()
+                .filter_map(|(i, (c, _))| matches!(c, b'.' | b'-' | b'_').then_some(i + 1))
+                .last()
+                .unwrap_or(0);
+            for input in group {
+                input.description = format!("{} · {}", &input.name[start..], input.description);
+            }
+        }
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn probe() -> mpsc::Receiver<Probe> {
     let (tx, rx) = mpsc::channel();
@@ -278,21 +307,59 @@ enum Capture {
 /// recording is still on that list. Only this private file ever reaches a recorder or
 /// the header repair. Its final name is a request, never a reservation.
 struct RecordingFile {
+    base: PathBuf,
     private: tempfile::TempPath,
     destination: PathBuf,
 }
 
+/// A result without audio still owns its recording name, both in the list and on disk.
+pub(crate) const EXTENSIONS: &[&str] = &[
+    ".wav",
+    ".transcript.md",
+    ".summary.md",
+    ".marked.md",
+    ".cleaned.md",
+    ".review.md",
+    ".warning.md",
+    ".state.txt",
+];
+
+fn vacant_names(base: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
+    let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+    (1..=u64::MAX).filter_map(move |n| {
+        let name = if n == 1 {
+            stem.to_string()
+        } else {
+            format!("{stem} ({n})")
+        };
+        for suffix in EXTENSIONS {
+            match base.with_file_name(format!("{name}{suffix}")).try_exists() {
+                Ok(true) => return None,
+                Ok(false) => (),
+                Err(error) => return Some(Err(error)),
+            }
+        }
+        Some(Ok(base.with_file_name(format!("{name}.wav"))))
+    })
+}
+
 impl RecordingFile {
-    fn new(destination: PathBuf) -> Result<Self, String> {
-        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    fn new(base: PathBuf) -> Result<Self, String> {
+        let parent = base.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
         let private = tempfile::Builder::new()
             .prefix(".splat-recording-")
             .suffix(".wav")
             .tempfile_in(parent)
-            .map_err(splat_content::file_fault::on_write(&destination))?
+            .map_err(splat_content::file_fault::on_write(&base))?
             .into_temp_path();
+        let destination = vacant_names(&base)
+            .next()
+            .transpose()
+            .map_err(splat_content::file_fault::on_write(&base))?
+            .ok_or("No free recording name.")?;
         Ok(Self {
+            base,
             private,
             destination,
         })
@@ -302,16 +369,7 @@ impl RecordingFile {
     /// name. On any other failure the private WAV itself stays in the recording list.
     fn publish(&self) -> PathBuf {
         let _ = repair_header(&self.private);
-        let mut path = self.destination.clone();
-        let stem = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        for number in 1..=u64::MAX {
-            if number > 1 {
-                path.set_file_name(format!("{stem} ({number}).wav"));
-            }
+        for path in vacant_names(&self.base).map_while(Result::ok) {
             match splat_campaign::file_batch::move_new(&self.private, &path) {
                 Ok(()) => return path,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -335,6 +393,8 @@ pub(crate) struct Finished {
 }
 
 pub struct Recorder {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) simulated_input: Option<String>,
     capture: Capture,
     file: RecordingFile,
     health: Health,
@@ -386,7 +446,9 @@ impl Recorder {
                 wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]),
             )
             .map_err(splat_content::file_fault::on_write(&file.destination))?;
-            return Ok(Self::with(Capture::Simulated, file));
+            let mut recorder = Self::with(Capture::Simulated, file);
+            recorder.simulated_input = input.map(str::to_owned);
+            return Ok(recorder);
         }
         let command = tool.command(input, &file.private);
         Self::spawn(command, file).map_err(|fault| match fault {
@@ -421,6 +483,8 @@ impl Recorder {
         file.private.disable_cleanup(true);
         let now = Instant::now();
         Self {
+            #[cfg(any(test, feature = "test-support"))]
+            simulated_input: None,
             capture,
             file,
             health: Health::Starting,
@@ -1339,6 +1403,26 @@ mod tests {
         assert_eq!(
             fs::read(path.with_file_name("next (2).wav")).unwrap(),
             fs::read(path).unwrap()
+        );
+
+        let base = next.with_file_name("2026-01-01 19-00.wav");
+        let second = next.with_file_name("2026-01-01 19-00 (2).wav");
+        fs::write(
+            crate::processing::transcript_path(&base),
+            "Previous recording",
+        )
+        .unwrap();
+        let recorder = Recorder::start(Tool::Simulated, None, base).unwrap();
+        assert_eq!(
+            recorder.destination(),
+            second,
+            "an orphan transcript reserves its name"
+        );
+        fs::write(second.with_extension("state.txt"), "Failed earlier").unwrap();
+        assert_eq!(
+            recorder.stop(),
+            next.with_file_name("2026-01-01 19-00 (3).wav"),
+            "a late status also reserves its name"
         );
     }
 }

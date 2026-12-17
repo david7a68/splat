@@ -154,6 +154,19 @@ pub(super) fn render(
     .into_any_element()
 }
 
+fn open_audio(
+    cx: &Context<SplatRoot>,
+    path: PathBuf,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, _, _, cx| {
+        if root.app.sessions.can_open_audio(&path) {
+            root.open_file(&kit::OpenFile::Show(path.clone()), cx);
+        } else {
+            cx.notify();
+        }
+    })
+}
+
 fn row(
     row: RecordingRow,
     session: Option<uuid::Uuid>,
@@ -174,7 +187,7 @@ fn row(
         views,
         process_again,
         delete_blocked,
-        open_audio,
+        open_audio: playable,
         actions,
         reason_link,
         confirm_again,
@@ -189,12 +202,8 @@ fn row(
         id(format!("recording-menu-button-{key}")),
         &title,
     );
-    if open_audio {
-        let file = kit::OpenFile::Show(path.clone());
-        menu = menu.item(
-            kit::MenuItem::new("Open audio")
-                .on_click(cx.listener(move |root, _, _, cx| root.open_file(&file, cx))),
-        );
+    if playable {
+        menu = menu.item(kit::MenuItem::new("Open audio").on_click(open_audio(cx, path.clone())));
     }
     if !matches!(state, RecordingState::Live(_)) {
         let audio = path.clone();
@@ -533,6 +542,7 @@ fn reading(
     };
     let ReadingView {
         opened,
+        audio,
         error,
         marker,
         name,
@@ -549,6 +559,7 @@ fn reading(
     if opened {
         root.pages.sessions.reading[usize::from(made)] = gpui::ScrollHandle::new();
         root.pages.sessions.recording_find.leave();
+        root.pages.sessions.recording_excerpt[usize::from(made)] = None;
     }
     let find = root.pages.sessions.recording_find.clone();
     let back = kit::Button::quiet("reading-back", "All recordings")
@@ -576,6 +587,11 @@ fn reading(
         .flex_wrap()
         .max_w(READER_MEASURE)
         .child(kit::secondary_text(name).min_w_0().flex_grow(1.0))
+        .children(audio.map(|path| {
+            kit::Link::new("reading-audio", "Open audio")
+                .small()
+                .on_click(open_audio(cx, path))
+        }))
         .children(notes)
         .child(
             kit::IconButton::new("reading-find", icons::SEARCH, "Find in recording")
@@ -666,6 +682,37 @@ fn reading(
                     })),
             )
     });
+    let jump = if find.is_open() {
+        let find = find.clone();
+        Some(
+            kit::Button::secondary("reading-jump", "Go to match")
+                .density(Density::Read)
+                .blocked(
+                    find.current_source()
+                        .is_none()
+                        .then_some("Find a match first."),
+                )
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    let Some(byte) = find.current_source() else {
+                        return;
+                    };
+                    find.close(window, cx);
+                    let passage = root.app.sessions.gv_go_to_match(byte);
+                    let state = &mut root.pages.sessions;
+                    state.recording_excerpt[usize::from(made)] =
+                        passage.and_then(|(path, bytes)| {
+                            let file = super::note::document(&root.app.campaigns, &path)?;
+                            let scroll = &mut state.reading[usize::from(made)];
+                            *scroll = gpui::ScrollHandle::new();
+                            let excerpt = kit::markdown::Excerpt::new(file.id(), bytes, scroll);
+                            Some((file, excerpt))
+                        });
+                    cx.notify();
+                })),
+        )
+    } else {
+        None
+    };
     let (scroll, content) = if find.is_open() {
         let scroll = &root.pages.sessions.found_recording;
         let text = kit::markdown("recording-search-text", full_text)
@@ -679,15 +726,30 @@ fn reading(
     } else {
         (
             &root.pages.sessions.reading[usize::from(made)],
-            reading_text(
-                made,
-                part,
-                body,
-                marker,
-                opened,
-                root.app.timeline.unreadable().is_some(),
-                cx,
-            ),
+            if let Some((file, excerpt)) = &root.pages.sessions.recording_excerpt[usize::from(made)]
+            {
+                div()
+                    .w_full()
+                    .max_w(READER_MEASURE)
+                    .child(
+                        kit::markdown("reading-passage", body)
+                            .compact()
+                            .document(file.clone())
+                            .jump_in(&root.pages.sessions.reading[usize::from(made)])
+                            .excerpt(Some(excerpt)),
+                    )
+                    .into_any_element()
+            } else {
+                reading_text(
+                    made,
+                    part,
+                    body,
+                    marker,
+                    opened,
+                    root.app.timeline.unreadable().is_some(),
+                    cx,
+                )
+            },
         )
     };
     kit::tabs::scope(kit::v_flex(), "reading-views")
@@ -701,6 +763,7 @@ fn reading(
         .children(short)
         .children(problem)
         .children(parts.filter(|_| !find.is_open()))
+        .children(jump.map(|button| kit::button::flush_line([button])))
         .child(
             kit::target(div().flex_1().min_h_0(), "Recording text").child(
                 kit::scroll::scroll_column_with(

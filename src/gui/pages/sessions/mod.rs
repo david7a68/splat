@@ -66,6 +66,7 @@ pub struct State {
     recording_find: kit::FindHandle,
     recording_preview: Option<(&'static str, gpui::SharedString)>,
     found_recording: gpui::ScrollHandle,
+    recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     /// Focus the template editor or name field once (New template or Keep editing).
     pub(crate) focus_template: bool,
     /// The plan's scroll and what its last frame measured.

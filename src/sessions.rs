@@ -1071,19 +1071,10 @@ fn recording_entries(
         .filter_map(|entry| entry.map_err(|error| problem = Some(fault(error))).ok())
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
-            [
-                ".wav",
-                ".transcript.md",
-                ".summary.md",
-                ".marked.md",
-                ".cleaned.md",
-                ".review.md",
-                ".warning.md",
-                ".state.txt",
-            ]
-            .iter()
-            .find_map(|suffix| name.strip_suffix(suffix))
-            .map(|stem| path.with_file_name(format!("{stem}.wav")))
+            crate::recording::EXTENSIONS
+                .iter()
+                .find_map(|suffix| name.strip_suffix(suffix))
+                .map(|stem| path.with_file_name(format!("{stem}.wav")))
         })
         .collect();
     let mut recordings: Vec<Recording> = paths
@@ -1114,10 +1105,10 @@ fn recording_entries(
     (recordings, problem)
 }
 
-/// A new recording's path. The DM reads this name, so it is the local date and time.
-pub fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
+/// The recorder numbers collisions with this local date and time before capture and at publication.
+fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     let directory = recordings_folder(folder, session);
-    free_path(&directory, &crate::hermetic::local_stamp(), "wav")
+    directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
 }
 
 /// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was

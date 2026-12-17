@@ -456,7 +456,8 @@ folder before creating more files.
 2. Select **Record** on the session. Check the microphone and folder. Choose
    **Start recording**. If a different session is in play, choose **Record
    active session** or **Switch and record**. During combat, choose **Pause
-   fight** before switching. Select **Stop recording** in the header to finish.
+   fight** before switching. Press **Ctrl+Shift+R** on any page or select
+   **Stop recording** in the header to finish.
 3. In **Settings → Recording and processing**, choose the speech service
    and the service for **Transcript and summary**. Paste the keys each service
    needs. Select **Save settings** (Ctrl+S). Confirm any key replacements.
@@ -473,7 +474,10 @@ Splat sends audio for processing when you select **Process**. It uses
 stops and the file stays. A recording failure appears on its row. Hover for the
 recorder's message. If the input is missing, choose **Choose an input**. If the
 input is available, use **Record again**. When the WAV is missing, its results
-stay listed as **Audio removed**. Choose **Show in folder** in the row menu
+stay listed as **Audio removed**. To listen, choose **More → Open audio** on
+the row or **Open audio** while reading the text. In **Find**, select **Go to
+match** to read that part or add the matched event. Escape returns to your
+previous place. Choose **Show in folder** in the row menu
 to find a saved recording or open its folder if the file has moved.
 
 If processing stops, select **Continue processing**. To replace a result,

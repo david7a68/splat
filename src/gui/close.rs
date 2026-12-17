@@ -10,11 +10,15 @@ use theme::S;
 use crate::unsaved::{ClosePlan, Keep, Save, resume};
 /// Keep the original focus through retries and the move from Apply to the close prompt.
 /// The handle goes away with this window's prompt.
-fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
-    let origin = window
+fn close_origin(window: &mut Window, cx: &mut Context<SplatRoot>) -> Option<gpui::FocusHandle> {
+    window
         .use_keyed_state("close-origin", cx, |window, cx| window.focused(cx))
         .read(cx)
-        .clone();
+        .clone()
+}
+
+fn cancel_close(window: &mut Window, cx: &mut Context<SplatRoot>) -> kit::OnAct {
+    let origin = close_origin(window, cx);
     let cancel = cx.listener(move |root, _: &(), window, cx| {
         root.app.close_state = CloseState::Open;
         if let Some(origin) = &origin {
@@ -68,6 +72,9 @@ pub fn prompt(
     }) = shown.plan(app)
     else {
         app.close_state = CloseState::Open;
+        if let Some(origin) = close_origin(window, cx) {
+            window.focus(&origin, cx);
+        }
         // The rest of the window was drawn for an open prompt: draw it again. GPUI drops a
         // `notify` asked for while it draws; a next-frame callback it keeps.
         crate::gui::kit::refresh_next_frame(window);

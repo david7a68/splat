@@ -764,28 +764,26 @@ pub fn parse_markers(text: &str) -> Vec<Marker> {
 
 /// A marked transcript for the Reader: a comment would not show, so each becomes a line.
 pub fn markers_for_reading(text: &str) -> String {
-    markers_for_reading_at(text, None).0
+    markers_for_reading_with_ranges(text).0
 }
 
 /// Track a comment by its position among parsed markers. Equal comments can
 /// introduce different sentences, so the rendered words cannot identify it.
-pub fn markers_for_reading_at(text: &str, wanted: Option<usize>) -> (String, Option<usize>) {
-    let mut offset = None;
-    let mut index = 0;
+pub fn markers_for_reading_with_ranges(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut ranges = Vec::new();
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     each_marker(text, |start, end, marker| {
         out.push_str(&text[copied..start]);
-        if wanted == Some(index) {
-            offset = Some(out.len());
-        }
-        index += 1;
+        let at = out.len();
         // A blank line follows, so that the words stay apart from the marker's line.
-        out.push_str(&format!("{}\n", marker.reading_words()));
+        out.push_str(&marker.reading_words());
+        ranges.push(at..out.len());
+        out.push('\n');
         copied = end;
     });
     out.push_str(&text[copied..]);
-    (out, offset)
+    (out, ranges)
 }
 
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {
