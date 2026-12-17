@@ -79,6 +79,20 @@ change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapsh
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
 package keys, coverage metadata and combat sync writes.
 
+### Continuous integration
+
+[CI](../.github/workflows/ci.yml) runs on pull requests, pushes to `main` and
+manual runs from the Actions tab. It checks formatting and Clippy, builds
+`format-notes` for the Python tests, then runs `devenv test` for the whole
+workspace. If that last step fails, download any `gpui-captures` artifact
+from the run within three days.
+
+Personal repositories use GitHub-hosted Ubuntu 24.04. Before transferring the
+repository to an organization, [install Blacksmith](https://app.blacksmith.sh)
+in that organization and give it access to Splat when the transfer completes.
+CI selects the 8-vCPU Blacksmith Ubuntu 24.04 runner automatically for an
+organization owner.
+
 ### Manual checks
 
 Run the load benchmark on its own. It times three loads each of the built-in
