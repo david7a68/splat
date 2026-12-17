@@ -8481,6 +8481,19 @@ fn link_picker_in_the_note() {
     assert!(shell.has_text(|words| words.contains("unsaved name")));
 }
 
+fn expect_draft_picker(shell: &mut Shell) -> gpui::Size<gpui::Pixels> {
+    let note = note_handle(shell);
+    let mut room = shell.inspect(|cx| note.scroll(cx).bounds());
+    room.size.width -= crate::gui::theme::SCROLL_BAR_WIDTH;
+    let picker = shell.expect_unclipped("Link picker");
+    assert_eq!(
+        picker.intersect(&room),
+        picker,
+        "picker outside the draft {room:?}"
+    );
+    picker.size
+}
+
 /// The same typed name starts a plain note or a typed one. A prose hit
 /// cannot steal Enter, and the second search never changes the name.
 #[test]
@@ -8518,7 +8531,7 @@ fn inline_world_types() {
         shell.press("down enter");
         shell.expect_unclipped("Find a type");
         shell.expect_unclipped("Place for new note");
-        shell.expect_unclipped("Link picker");
+        expect_draft_picker(&mut shell);
         frames.push(shell.expect_unclipped("Note text"));
         shell.capture(&format!("session-inline-link__02-types__{w}x{h}"));
         if w != 1200. {
@@ -10028,6 +10041,41 @@ fn prep_to_table() {
     shell.expect_unclipped("Stop sync");
     shell.expect_unclipped("Connect D&D Beyond");
     shell.capture("prep-to-table__09-first-turn__1200x800");
+}
+
+#[test]
+fn npc_in_a_split_draft() {
+    let cards = crate::gui::harness::layout(
+        "session-split-npc",
+        Seed::Campaign,
+        |shell| {
+            new_session_on_page(shell, "At the ford");
+            set_note(shell, "## Watch\n\nAsk the guard.\n\nWho holds the key?");
+            shell.choose_menu("Left panel view", "Outline");
+            shell.click("Note text");
+            shell.press("ctrl-end");
+            shell.type_text(" /gen");
+            shell.press("enter");
+        },
+        |shell| {
+            let card = expect_draft_picker(shell);
+            shell.expect_unclipped("NPC name");
+            shell.expect_unclipped("Save NPC");
+            shell.expect_unclipped("Reroll all");
+            // The last field must remain reachable when the fields scroll.
+            shell.press("tab tab tab tab tab tab tab");
+            shell.expect_unclipped("NPC want");
+            card
+        },
+    );
+    assert!(
+        cards.narrow.width < cards.desktop.width,
+        "more room for the NPC fields"
+    );
+    assert!(
+        cards.minimum.height < cards.narrow.height,
+        "more NPC fields in view"
+    );
 }
 
 #[test]
@@ -13321,7 +13369,14 @@ fn planner_and_play_keep_different_places() {
 #[test]
 fn storylines_from_a_session_task_and_at_the_table() {
     use crate::gui::pages::lookup::tests::world_entry;
-    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+    for (width, height) in [
+        (960, 640),
+        (960, 1080),
+        (1200, 800),
+        (1920, 1080),
+        (1920, 2160),
+        (3840, 2160),
+    ] {
         let mut shell = Shell::sized("story-prep", Seed::Campaign, width as f32, height as f32);
         let court = world_entry(&mut shell, "Places/Court.md", "Court", "location", "");
         let story = world_entry(
@@ -13348,6 +13403,14 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.click("Make storyline…");
         shell.type_text("A lantern");
         shell.capture(&format!("story-prep__01-title__{width}x{height}"));
+        expect_draft_picker(&mut shell);
+        shell.expect_unclipped("Storyline title");
+        shell.expect_unclipped("Place for new note");
+        let create = shell.target_starting("Create storyline “A lantern”");
+        shell.expect_unclipped(&create);
+        if height == 640 || height == 2160 {
+            continue;
+        }
         shell.press("enter");
         shell.settle();
         let now = note_words(&mut shell);

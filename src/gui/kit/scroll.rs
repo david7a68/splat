@@ -266,8 +266,8 @@ pub(crate) fn plane(
         .child(before_x)
         .child(before_y)
         .child(super::layer::room_start(px(0.0)))
-        .child(super::on_prepaint(|_, window, cx| {
-            super::layer::of(window, cx).grid_columns = Some(Vec::new());
+        .child(super::on_prepaint(|bounds, window, cx| {
+            super::layer::of(window, cx).grid_columns = Some((bounds, Vec::new()));
         }))
         .child(
             div()
@@ -324,7 +324,7 @@ pub(crate) fn plane(
 pub(crate) struct Gesture(std::rc::Rc<std::cell::RefCell<Option<ScrollHandle>>>);
 
 pub(super) fn grid_column(handle: &ScrollHandle, window: &Window, cx: &mut App) {
-    if let Some(columns) = &mut super::layer::of(window, cx).grid_columns {
+    if let Some((_, columns)) = &mut super::layer::of(window, cx).grid_columns {
         columns.push(handle.clone());
     }
 }
@@ -336,7 +336,7 @@ fn pan_gesture(grid: ScrollHandle, gesture: Gesture) -> impl IntoElement {
     super::covering_canvas(canvas(
         |bounds, window, cx| {
             let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
-            let columns = super::layer::of(window, cx)
+            let (_, columns) = super::layer::of(window, cx)
                 .grid_columns
                 .take()
                 .unwrap_or_default();

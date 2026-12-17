@@ -28,7 +28,7 @@ use super::super::link_source::{
 };
 use super::{BodyRevision, Key, NoteState, Snapshot, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
-use crate::gui::kit::tooltip;
+use crate::gui::kit::{self, tooltip};
 use crate::gui::theme::{self, S, Type, XS, colors};
 use crate::world::{BUILTINS, UnmakeError, WorldDefinition, WorldType};
 use gpui::{
@@ -2530,6 +2530,7 @@ pub(super) fn made_lines(
 pub(super) fn layer(
     state: &Entity<NoteState>,
     id: &ElementId,
+    short: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -2754,6 +2755,12 @@ pub(super) fn layer(
                             })
                         },
                     ))
+                    // The card's actions stay put while its fields scroll.
+                    .map(|fields| {
+                        kit::v_flex()
+                            .gap(XS)
+                            .child(kit::scroll_column(child("npc-fields"), fields).fit())
+                    })
                     .child(crate::gui::kit::npc_card::controls(
                         &destination,
                         crate::gui::kit::npc_card::actions(
@@ -2833,7 +2840,13 @@ pub(super) fn layer(
             .child(crate::gui::kit::Message::new(crate::gui::kit::Tone::Error, error).small());
     }
     let (closes, escapes) = (shown.picker.clone(), shown.picker.clone());
-    let layer = crate::gui::kit::raised()
+    let width = if creating || matches!(shown.npc, Some(Ok(_))) {
+        theme::FORM_WIDTH
+    } else {
+        WIDTH
+    };
+    let padding = if commands { theme::FOCUS_WIDTH } else { S };
+    let layer = kit::raised()
         .id(child("links"))
         .when(matches!(shown.npc, Some(Ok(_))), |layer| {
             let saves = shown.picker.clone();
@@ -2849,13 +2862,10 @@ pub(super) fn layer(
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default();
         })
-        .w(if creating || matches!(shown.npc, Some(Ok(_))) {
-            theme::FORM_WIDTH
-        } else {
-            WIDTH
-        })
+        .flex()
+        .flex_col()
         .px(S)
-        .py(if commands { theme::FOCUS_WIDTH } else { S })
+        .py(padding)
         // Escape in the Place picker belongs to that picker first. Otherwise close
         // this layer and give the note the keyboard back.
         .capture_key_down(move |event, window, cx| {
@@ -2867,7 +2877,7 @@ pub(super) fn layer(
                 cx.stop_propagation();
             }
         })
-        .child(column)
+        .child(column.min_h_0())
         // A press outside closes it and does nothing else (the kit's one path for every layer);
         // what was typed stays as it is.
         .child(crate::gui::kit::menu::dismiss_outside(move |_, cx| {
@@ -2877,28 +2887,37 @@ pub(super) fn layer(
         // (`menu::frame`): the keyboard never leaves the note from the NPC card, so the card stays
         // until Save NPC, Discard, Escape or a press outside.
         .focus_trap(child("links-trap"), &shown.picker.focus);
-    let layer = crate::gui::kit::target(layer, "Link picker");
-    // Its rows lie on the raised surface (`kit::surface`).
-    let layer = crate::gui::kit::surface::raised(layer);
-    Some(match anchor {
-        Some(place) => gpui::deferred(
-            gpui::anchored()
-                .attach(place, gpui::Anchor::BottomLeft)
-                .anchor(gpui::Anchor::TopLeft)
-                .offset(gpui::point(px(0.0), XS))
-                // Ctrl+F finds only in the open layer (`kit::find`).
-                .child(crate::gui::kit::find::layer_start())
-                .child(layer),
-        )
-        .with_priority(1)
-        .into_any_element(),
-        None => div()
-            .absolute()
-            .top(px(Type::Prose.line()))
-            .left(px(0.0))
-            .child(layer)
-            .into_any_element(),
-    })
+    let viewport = state.read(cx).scroll.clone();
+    // Keep a page of commands under the slash when it fits. The extra
+    // compact row can scroll instead of moving the menu above the line.
+    let below = anchor.map(|at| viewport.bounds().bottom() - at.bottom() - XS);
+    Some(kit::layer::at_line(
+        &child("links"),
+        anchor,
+        viewport,
+        short,
+        move |widest, tallest| {
+            let frame = (padding + theme::HAIRLINE_WIDTH + theme::FOCUS_WIDTH) * 2.;
+            let tallest = if commands {
+                let page = frame + theme::MIN_TARGET * kit::picker::PAGE as f32;
+                let limit = below.filter(|space| *space >= page).unwrap_or(tallest);
+                whole_rows(limit.min(tallest), frame, theme::MIN_TARGET)
+            } else if creating {
+                let fields = theme::CONTROL_HEIGHT + theme::Density::Read.control() + XS * 2.;
+                whole_rows(tallest, frame + fields, theme::Density::Glance.row())
+            } else {
+                tallest
+            };
+            let layer = layer.w(width.min(widest)).max_h(tallest);
+            let layer = kit::target(layer, "Link picker");
+            kit::surface::raised(layer).into_any_element()
+        },
+    ))
+}
+
+fn whole_rows(limit: gpui::Pixels, fixed: gpui::Pixels, row: gpui::Pixels) -> gpui::Pixels {
+    let rows = ((limit - fixed) / row).floor().max(1.);
+    limit.min(fixed + row * rows)
 }
 
 #[cfg(test)]

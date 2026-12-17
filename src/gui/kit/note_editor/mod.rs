@@ -936,7 +936,13 @@ impl RenderOnce for NoteEditor {
                 replace.in_editor(&editing, true, window, cx)
             });
         // The link picker, while it is open, under the place it opened at.
-        frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
+        frame = frame.children(moves::link_layer(
+            &state,
+            &self.id,
+            matches!(self.height, Height::Rows(_)),
+            window,
+            cx,
+        ));
         // Reserve space at the foot of this editor only. The scroll viewport
         // still reveals each match, including the first and last lines.
         let frame = if !matches!(self.local_bar, SearchBar::External) {

@@ -1278,6 +1278,8 @@ fn an_open_event_at_the_smallest_window() {
     shell.press("ctrl-end");
     for name in ["Ash Tower", "Brook Mill"] {
         shell.type_text(&format!(" [[{name}"));
+        shell.expect_unclipped("Create by type…");
+        shell.capture(&format!("timeline-short-note__{name}__960x640"));
         shell.press("enter");
         shell.expect_bounds(&format!("Undo add “{name}”"), "the new note has Undo");
     }

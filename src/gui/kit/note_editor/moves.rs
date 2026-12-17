@@ -3652,10 +3652,11 @@ pub(super) fn made_lines(
 pub(super) fn link_layer(
     state: &Entity<NoteState>,
     id: &gpui::ElementId,
+    short: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<gpui::AnyElement> {
-    links::layer(state, id, window, cx)
+    links::layer(state, id, short, window, cx)
 }
 
 /// The note's keys: every key the note handles, each to its move. Each goes through the DM's

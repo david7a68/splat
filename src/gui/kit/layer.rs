@@ -40,7 +40,7 @@ thread_local! {
 #[derive(Default)]
 pub(super) struct Layers {
     /// During layout of a scrollable grid, collect the columns inside it.
-    pub(super) grid_columns: Option<Vec<gpui::ScrollHandle>>,
+    pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: super::button::Primary,
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
@@ -214,7 +214,13 @@ pub fn attach(
     match_width: bool,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> Div {
-    placed(container.relative(), id, match_width, false, layer)
+    placed(
+        container.relative(),
+        id,
+        match_width,
+        Origin::Control,
+        layer,
+    )
 }
 
 /// A layer that only shows words (a link's card, `kit::link_card`), placed as `attach` places
@@ -222,7 +228,7 @@ pub fn attach(
 /// its trigger and does not take part in Ctrl+F.
 pub fn passive(id: &ElementId, layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static) -> Div {
     let over = gpui::div().absolute().top_0().left_0().size_full();
-    placed(over, id, false, true, layer)
+    placed(over, id, false, Origin::Passive, layer)
 }
 
 /// `container` with the canvas that records the trigger's box and the deferred layer.
@@ -230,7 +236,7 @@ fn placed(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    passive: bool,
+    origin: Origin,
     layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
 ) -> Div {
     let placed_id = id.clone();
@@ -257,18 +263,69 @@ fn placed(
             .left_0()
             .size_full(),
         )
-        .child(
-            deferred(Placed {
-                id: id.clone(),
-                match_width,
-                build: Some(Box::new(layer)),
-                child: None,
-                shown: false,
-                passive,
-            })
-            // Above a dialog (`kit::Dialog`, 2), so a drop-down in a dialog opens over it.
-            .with_priority(3),
-        )
+        .child(placed_layer(id, match_width, origin, layer))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Control,
+    Passive,
+    Line,
+}
+
+/// A picker at a line of text. The editor owns the column, including its
+/// scroll bar. A short field borrows height from the form around it.
+pub(super) fn at_line(
+    id: &ElementId,
+    line: Option<Bounds<Pixels>>,
+    column: gpui::ScrollHandle,
+    short: bool,
+    layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
+) -> AnyElement {
+    let key = id.clone();
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .child(super::on_prepaint(move |_, window, cx| {
+            let mut room = column.bounds();
+            room.size.width -= crate::gui::theme::SCROLL_BAR_WIDTH;
+            // A section tile can be only two lines high. Use the visible grid
+            // inside its scroll bars. A short form keeps the editor's width.
+            if let Some((grid, _)) = &of(window, cx).grid_columns {
+                room = *grid;
+            } else if short && let Some(form) = ROOMS.with(|rooms| rooms.borrow().last().copied()) {
+                room.origin.y = form.top();
+                room.size.height = form.size.height;
+            }
+            let room = room.intersect(&window_room(window));
+            // The start of a long selection can be outside the viewport.
+            let mut trigger = line.unwrap_or(Bounds::new(room.origin, gpui::size(px(0.), XS)));
+            trigger.origin.y = trigger.top().clamp(
+                room.top(),
+                (room.bottom() - trigger.size.height).max(room.top()),
+            );
+            of(window, cx).anchors.insert(key, Anchor { trigger, room });
+        }))
+        .child(placed_layer(id, false, Origin::Line, layer))
+        .into_any_element()
+}
+
+fn placed_layer(
+    id: &ElementId,
+    match_width: bool,
+    origin: Origin,
+    layer: impl FnOnce(Pixels, Pixels) -> AnyElement + 'static,
+) -> impl IntoElement {
+    deferred(Placed {
+        id: id.clone(),
+        match_width,
+        build: Some(Box::new(layer)),
+        child: None,
+        shown: false,
+        origin,
+    })
+    // An editor picker stays below dialogs (2) and its own Place menu (3).
+    .with_priority(if origin == Origin::Line { 1 } else { 3 })
 }
 
 /// The window, one `S` inside its edges.
@@ -333,8 +390,7 @@ struct Placed {
     child: Option<AnyElement>,
     /// Placed in this frame (its trigger is in view).
     shown: bool,
-    /// Only words: no menu's, and not where Ctrl+F finds (`passive`).
-    passive: bool,
+    origin: Origin,
 }
 
 /// The child's layout and the limits it was laid out with.
@@ -439,10 +495,18 @@ impl Element for Placed {
             .max(room.left());
         let offset = point(x, y) - bounds.origin;
         window.with_element_offset(point(offset.x.round(), offset.y.round()), |window| {
-            child.prepaint(window, cx)
+            // A Place menu opened inside the picker shares its pane.
+            let at_line = self.origin == Origin::Line;
+            if at_line {
+                ROOMS.with(|rooms| rooms.borrow_mut().push(room));
+            }
+            child.prepaint(window, cx);
+            if at_line {
+                ROOMS.with(|rooms| rooms.borrow_mut().pop());
+            }
         });
         self.shown = true;
-        if !self.passive {
+        if self.origin != Origin::Passive {
             #[cfg(test)]
             super::probe::layout::menu(
                 &self.id,
@@ -470,7 +534,7 @@ impl Element for Placed {
             && let Some(child) = self.child.as_mut()
         {
             // Ctrl+F finds only in the open layer (`kit::find`).
-            if !self.passive {
+            if self.origin != Origin::Passive {
                 super::find::layer_painted(window, cx);
             }
             child.paint(window, cx);
