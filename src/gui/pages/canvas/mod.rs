@@ -62,6 +62,15 @@ struct Tab {
     parked: viewport::State,
 }
 
+impl Tab {
+    fn refresh(&mut self) -> Result<(), String> {
+        if self.board.refresh()? {
+            self.selection = self.selection.take().filter(|id| self.board.card(id).is_some());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 enum Mode {
     #[default]
@@ -203,10 +212,7 @@ impl State {
 
     fn load(&mut self, name: String) {
         if let Some(tab) = self.active.open.get_mut(&name) {
-            let refresh = tab.board.refresh();
-            if matches!(refresh, Ok(true)) {
-                tab.selection = None;
-            }
+            let refresh = tab.refresh();
             self.switch(Some(name));
             self.read_error = refresh.err();
         } else if let Some((_, folder)) = &self.owner {
@@ -484,11 +490,11 @@ enum Source<'a> {
     Created(&'a str, Option<Uuid>),
 }
 
-fn place(root: &mut SplatRoot, source: Source<'_>) {
+fn place(root: &mut SplatRoot, source: Source<'_>) -> Option<canvas::Placement> {
     let Mode::Search { placement, .. } = &root.pages.canvas.mode else {
-        return;
+        return None;
     };
-    place_on_board(root, source, placement.clone());
+    place_on_board(root, source, placement.clone())
 }
 
 /// Both World menus name the destination shown at the time of the press.
@@ -556,7 +562,11 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     );
 }
 
-fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement) {
+fn place_on_board(
+    root: &mut SplatRoot,
+    source: Source<'_>,
+    placement: Placement,
+) -> Option<canvas::Placement> {
     // The outline, reader and Add note all find the same placement. A
     // reconnect is an explicit edit to a particular card, even for a file
     // that already appears elsewhere on this board.
@@ -568,7 +578,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
             {
                 let id = card.id.clone();
                 go_to(root, &id);
-                return;
+                return None;
             }
             (
                 entry.path.as_str(),
@@ -579,7 +589,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
     };
     let room = root.pages.canvas.active.viewport.width();
     let state = &mut root.pages.canvas;
-    let Some(tab) = state.tab_mut() else { return };
+    let tab = state.tab_mut()?;
     let result = match placement {
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note_id).map(|()| id),
         Placement::Add(at) => {
@@ -599,6 +609,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
             if matches!(source, Source::Created(..)) {
                 choose_card(root, &id);
                 root.pages.canvas.mode = Mode::Editing(note::State::New);
+                return board(root)?.placement_undo();
             } else {
                 go_to(root, &id);
             }
@@ -609,6 +620,7 @@ fn place_on_board(root: &mut SplatRoot, source: Source<'_>, placement: Placement
         ),
         Err(reason) => error(root, reason),
     }
+    None
 }
 
 fn change(root: &mut SplatRoot, write: impl FnOnce(&mut Board) -> Result<(), String>) {
@@ -637,6 +649,17 @@ pub(crate) fn save_key(root: &SplatRoot, window: &Window, cx: &gpui::App) -> boo
 pub(super) fn visit(root: &mut SplatRoot) {
     let owner = root.app.campaigns.active_campaign().map(|c| (c.id, c.path));
     root.pages.canvas.visit(owner);
+    let state = &mut root.pages.canvas;
+    if let Some(tab) = state.tab_mut()
+        && tab.board.changed()
+    {
+        let selected = tab.selection.is_some();
+        let refreshed = tab.refresh();
+        if selected && tab.selection.is_none() {
+            state.reset();
+        }
+        state.read_error = refreshed.err();
+    }
 }
 
 pub(super) fn render(

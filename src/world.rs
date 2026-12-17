@@ -2047,6 +2047,18 @@ pub fn unmake(
     made: &MadeNote,
     texts: &texts::Texts,
 ) -> Result<Option<String>, UnmakeError> {
+    let boards = crate::canvas::stamps(&campaign.path).map_err(UnmakeError::Retry)?;
+    crate::canvas::check_removal(&campaign.path, &made.relative, made.id, &boards, None)
+        .map_err(UnmakeError::Retry)?;
+    unmake_checked(campaign, made, texts, None)
+}
+
+fn unmake_checked(
+    campaign: &Campaign,
+    made: &MadeNote,
+    texts: &texts::Texts,
+    placement: Option<batch::Change>,
+) -> Result<Option<String>, UnmakeError> {
     texts
         .guard_rename(campaign.id, made.id)
         .map_err(UnmakeError::Retry)?;
@@ -2054,6 +2066,18 @@ pub fn unmake(
         return Err(UnmakeError::Ended(made_changed(made)));
     }
     let file = &made.act.files()[0];
+    if let Some(placement) = placement {
+        return batch::apply(&[
+            placement,
+            batch::Change {
+                path: file.path.clone(),
+                before: Some(file.after.as_bytes().to_vec()),
+                after: None,
+            },
+        ])
+        .done()
+        .map_err(UnmakeError::Retry);
+    }
     removed_creation(
         &file.path,
         batch::remove_created(&file.path, file.after.as_bytes()),
@@ -3166,6 +3190,13 @@ impl FileRename {
         };
         let mut edits = LinkEdits::plan(linking, kept, renames);
         links.timeline(campaign, &mut edits);
+        crate::canvas::rename_links(
+            &campaign.path,
+            from,
+            index.items[at].entry.id,
+            to,
+            &mut edits,
+        );
         Ok(RenamePlan {
             from: from.to_owned(),
             to: to.to_owned(),
@@ -3264,8 +3295,8 @@ impl FileRename {
         };
         match self.links.files() {
             0 => {}
-            1 => words.push_str(" Links in 1 note now name it."),
-            notes => words.push_str(&format!(" Links in {notes} notes now name it.")),
+            1 => words.push_str(" Links in 1 file now name it."),
+            files => words.push_str(&format!(" Links in {files} files now name it.")),
         }
         // Only one detail belongs on the result line. Copy the full list on demand.
         if let Some(first) = self.links.report.details().next() {
@@ -5872,7 +5903,7 @@ mod tests {
         let message = rename.message();
         assert!(
             message.starts_with(
-                "The file is now Rook.md. Links in 6 notes now name it. Kept Locked.md: "
+                "The file is now Rook.md. Links in 6 files now name it. Kept Locked.md: "
             ),
             "unread-named: {message}"
         );
@@ -7359,6 +7390,52 @@ mod tests {
             fs::read_to_string(file(coral)).unwrap(),
             prior,
             "overwrite-exact-bytes"
+        );
+    }
+
+    #[test]
+    fn a_rename_follows_only_this_notes_cards_and_reports_a_changed_board() {
+        use crate::canvas::Board;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let campaign = sample_campaign(root);
+        let made = create_made(&campaign, "Gate", &WorldType::NPC, "").unwrap();
+        let to = "NPCs/Door.md";
+        let other = Uuid::new_v4();
+        let mut a = Board::create(root, "First").unwrap();
+        a.add(&made.relative, Some(made.id), 1, 2, 240, 180)
+            .unwrap();
+        a.add(&made.relative, Some(other), 3, 4, 240, 180).unwrap();
+        let mut b = Board::create(root, "Second").unwrap();
+        b.add(&made.relative, None, 5, 6, 240, 180).unwrap();
+        let first = root.join("Canvases/First.canvas");
+        let second = root.join("Canvases/Second.canvas");
+        let before = fs::read(&first).unwrap();
+        let texts = texts::Texts::new();
+        let rename = FileRename::apply(
+            &texts,
+            &campaign,
+            (&made.relative, to),
+            made.text(),
+            Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap()),
+        )
+        .unwrap();
+        note(root, &made.relative, "A different note.");
+        a.refresh().unwrap();
+        b.refresh().unwrap();
+        assert_eq!(
+            (&a.cards()[0].file, &a.cards()[1].file, &b.cards()[0].file),
+            (&to.to_string(), &made.relative, &to.to_string())
+        );
+        fs::remove_file(root.join(&made.relative)).unwrap();
+        let changed = "[]";
+        fs::write(&second, changed).unwrap();
+        let kept = rename.undo(&texts, &campaign).unwrap().unwrap();
+        assert!(
+            kept.contains("Second.canvas")
+                && fs::read(first).unwrap() == before
+                && fs::read_to_string(second).unwrap() == changed,
+            "{kept}"
         );
     }
 

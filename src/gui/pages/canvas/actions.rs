@@ -348,14 +348,17 @@ fn create(
         return Ok(());
     }
     let made = world::create_placed(&campaign, Some(&index), None, name, kind, "")?;
-    let path = made.relative.clone();
-    let id = root.app.world_page.creations.record(&campaign, made, None);
     root.app.lookup.refresh();
     root.app.lookup.files_changed = true;
     window.focus(&root.focus, cx);
-    super::place(
+    let placement = super::place(
         root,
-        super::Source::Created(&path, (!kind.is_none()).then_some(id)),
+        super::Source::Created(&made.relative, (!kind.is_none()).then_some(made.id)),
+    );
+    root.app.world_page.creations.record(
+        &campaign,
+        made,
+        placement.map(world::creation::SavedCard::Canvas),
     );
     Ok(())
 }

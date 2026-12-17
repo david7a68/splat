@@ -27,6 +27,7 @@ use uuid::Uuid;
 pub enum SavedCard {
     World(GeneratedCard, Option<Arc<SuggestedPlace>>),
     Lookup(GeneratedCard),
+    Canvas(crate::canvas::Placement),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +55,13 @@ impl results::Kept for Creation {
 }
 
 impl Creation {
+    fn placement(&self) -> Option<Arc<super::batch::FileAct>> {
+        match &self.card {
+            Some(SavedCard::Canvas(placement)) => placement.current(),
+            _ => None,
+        }
+    }
+
     fn belongs_to(&self, campaign: &Campaign) -> bool {
         self.owner.campaign == campaign.id && self.root == campaign.path
     }
@@ -105,6 +113,8 @@ pub(super) struct Checked {
     pub(super) target: Target,
     sessions: Option<PathBuf>,
     seen: HashMap<PathBuf, Stamp>,
+    boards: Option<Vec<(String, Stamp)>>,
+    placement: Option<super::batch::Change>,
 }
 
 // Only Markdown can supply a reference or a second copy. Reuse the World
@@ -331,6 +341,8 @@ impl Target {
             target: self,
             sessions,
             seen,
+            boards: None,
+            placement: None,
         })
     }
 
@@ -355,6 +367,7 @@ impl Target {
         self,
         campaign: &Campaign,
         fresh: Option<&ContentIndex>,
+        original: Option<Arc<super::batch::FileAct>>,
     ) -> Result<Checked, Refusal> {
         let root = &campaign.path;
         let folder = crate::session_notes::folder(campaign)
@@ -385,10 +398,14 @@ impl Target {
                 links: Some(links.into_iter().collect::<Vec<_>>().join("\n").into()),
             });
         }
+        let boards = crate::canvas::stamps(root)?;
+        let placement = crate::canvas::check_removal(root, &self.path, self.id, &boards, original)?;
         Ok(Checked {
             target: self,
             sessions,
             seen,
+            boards: Some(boards),
+            placement,
         })
     }
 }
@@ -415,6 +432,11 @@ impl Checked {
     /// or a second ID even after the worker answers. Compare once, without
     /// sorting or rebuilding the map, and stop at the first difference.
     pub(super) fn unchanged(&mut self, root: &Path) -> Result<(), String> {
+        if let Some(boards) = &self.boards
+            && *boards != crate::canvas::stamps(root)?
+        {
+            return Err(CHANGED.into());
+        }
         let mut same = |path, stamp| self.seen.remove(&path) == Some(stamp);
         if visit_stamps(root, None, &mut same)
             && self
@@ -518,8 +540,13 @@ impl Creations {
         {
             let warning = shown.value().made.act.warning();
             messages.kept(shown.outcome(frame, |creation| {
+                let detail = if creation.placement().is_some() {
+                    crate::sentence!("Undo removes the note and its card.")
+                } else {
+                    crate::sentence!("Saved in {}.", creation.made.relative)
+                };
                 let done = Done::named(Verb::Create, &creation.made.name)
-                    .more(crate::sentence!("Saved in {}.", creation.made.relative))
+                    .more(detail)
                     .undo(FooterAct::UndoCreation(owner.note));
                 if self.checking.is_some() {
                     done.undo_blocked(crate::sentence!("Checking notes for links."))
@@ -569,13 +596,16 @@ impl Creations {
         let target = Target::of(&index.items[at].entry, index);
         let campaign = campaign.clone();
         let made = creation.made.clone();
+        let placement = creation.placement();
         slot.error = None;
         self.checking = Some(Checking {
             owner,
             ticket,
             answer: ctx.background(move || {
                 super::made_unchanged(&campaign.path, &made)?;
-                target.check(&campaign, None).map_err(|error| error.reason)
+                target
+                    .check(&campaign, None, placement)
+                    .map_err(|error| error.reason)
             }),
         });
     }
@@ -616,14 +646,19 @@ impl Creations {
                 ));
             }
             checked.unchanged(&creation.root)?;
-            super::unmake(campaign, &creation.made, &readers[0].held.texts)
-                .map(|warning| {
-                    readers[0].held.texts.file_written(
-                        &creation.root.join(&creation.made.relative),
-                        warning.as_deref(),
-                    );
-                })
-                .map_err(super::UnmakeError::reason)
+            super::unmake_checked(
+                campaign,
+                &creation.made,
+                &readers[0].held.texts,
+                checked.placement,
+            )
+            .map(|warning| {
+                readers[0].held.texts.file_written(
+                    &creation.root.join(&creation.made.relative),
+                    warning.as_deref(),
+                );
+            })
+            .map_err(super::UnmakeError::reason)
         }) {
             Ok((creation, ())) => {
                 self.by_note.remove(&owner);
@@ -731,6 +766,52 @@ mod tests {
                 .as_deref()
                 .unwrap();
             assert!(words.contains(why), "{words} does not name {why}");
+        }
+    }
+
+    #[test]
+    fn creation_undo_respects_the_original_placement_and_later_cards() {
+        use crate::canvas::Board;
+        for card_first in [false, true] {
+            let mut trial = Trial::new(&WorldType::NPC);
+            let root = trial.campaign.path.clone();
+            let path = root.join("Canvases/Ferry.canvas");
+            let mut board = Board::create(&root, "Ferry").unwrap();
+            let before = fs::read(&path).unwrap();
+            let add = |b: &mut Board| {
+                b.add(&trial.made.relative, Some(trial.made.id), 20, 40, 240, 280)
+                    .unwrap()
+            };
+            let id = add(&mut board);
+            trial.creations.record(
+                &trial.campaign,
+                trial.made.clone(),
+                board.placement_undo().map(SavedCard::Canvas),
+            );
+            let mut other = Board::create(&root, "Vote").unwrap();
+            let second = add(&mut other);
+            trial.start();
+            trial.refused("Vote.canvas");
+            other.remove_card(&second).unwrap();
+            let untouched = fs::read(root.join("Canvases/Vote.canvas")).unwrap();
+            if card_first {
+                board.move_card(&id, 22, 50).unwrap();
+                trial.start();
+                trial.refused("Ferry.canvas");
+                board.remove_card(&id).unwrap();
+            }
+            trial.start();
+            let undone = trial.finish();
+            assert_eq!(
+                (
+                    undone,
+                    trial.path().exists(),
+                    fs::read(&path).unwrap(),
+                    fs::read(root.join("Canvases/Vote.canvas")).unwrap()
+                ),
+                (Some(trial.made.id), false, before, untouched),
+                "Undo leaves no broken card. Card removed first = {card_first}"
+            );
         }
     }
 

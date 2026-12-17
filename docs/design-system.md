@@ -3030,6 +3030,12 @@ accepts a new one. Keep filtered searches and **Reconnect**
 free of creation actions. Open the new card at the first empty heading of
 its World template. A World event leaves the play Timeline unchanged.
 
+Undo on an added card keeps the note. Undo on a newly created note
+also removes its original, unchanged card. Another placement or an edited
+board can still use the note. Name that board and ask the DM to remove
+the card first. When World renames a note, update matching file references
+on every canvas. Undo restores each unchanged canvas with its exact bytes.
+
 Drag a card’s title to move the whole card and its arrows. Keep the point
 where the DM pressed under the pointer. Save one move on release over the
 canvas. Hide the title hint during the drag and after release until the
