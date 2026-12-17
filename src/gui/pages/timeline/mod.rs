@@ -448,7 +448,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     page = page.child(kit::gap(XS));
     if empty {
         let scope = list_scope();
-        let (footer, _) = footers(root, None, window, cx);
+        let (footer, _) = footers(root, None, page_width, window, cx);
         return page
             .child(pane(
                 "timeline-empty",
@@ -486,7 +486,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let form = detail::render(root, id, page_width, window, cx);
         // Narrow, the open event's pane holds the list's footer: one scope.
         let scope = detail_scope();
-        let (list, mut footer) = footers(root, Some(id), window, cx);
+        let (list, mut footer) = footers(root, Some(id), page_width, window, cx);
         footer.extend(notes::footer(root, id, window, cx));
         footer.extend(list);
         return page
@@ -507,7 +507,8 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     let body = list::render(root, list_width, cx);
     let scope = list_scope();
-    let (footer, mut event_footer) = footers(root, open.as_deref(), window, cx);
+    let form_width = width - L - HAIRLINE_WIDTH;
+    let (footer, mut event_footer) = footers(root, open.as_deref(), form_width, window, cx);
     let height = list::height(root.app.timeline_page.view(&root.app.timeline).rows.len());
     let list = pane("timeline-list-pane", &scope, body, height, footer);
     if narrow {
@@ -520,7 +521,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     };
     // The two columns share the list's measure and the detail's natural width. Dragging
     // the detail wider takes room from the list.
-    let form = detail::render(root, &id, width - L - HAIRLINE_WIDTH, window, cx);
+    let form = detail::render(root, &id, form_width, window, cx);
     event_footer.extend(notes::footer(root, &id, window, cx));
     let detail = kit::v_flex()
         .size_full()
@@ -590,6 +591,7 @@ fn pane(
 fn footers(
     root: &mut SplatRoot,
     open: Option<&str>,
+    form_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (Vec<AnyElement>, Vec<AnyElement>) {
@@ -688,7 +690,16 @@ fn footers(
         older,
         handle(),
     ));
-    let event = kit::messages::lines(detail, &detail_scope(), event, handle());
+    // A field owns Ctrl+Z until the mouse goes down on Undo. Reserve
+    // the key's width so the button cannot wrap away before mouse up.
+    let event = kit::messages::panel_lines(
+        detail,
+        &detail_scope(),
+        event,
+        window,
+        kit::panes::footer_width(form_width),
+        handle(),
+    );
     (main, event)
 }
 
