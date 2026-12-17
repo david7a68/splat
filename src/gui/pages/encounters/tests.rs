@@ -1197,7 +1197,17 @@ fn a_new_encounter_is_built_saved_and_removed() {
     // draws, for its line, and no more: two removals cost twice what one does, never a search
     // of the others for each.
     let looked = |shell: &mut Shell| {
-        shell.frame_work(6, || crate::design::results::projection_work().looked)
+        // An Undo or save in a parallel test can make begin_draw sweep file
+        // results in every window. Only compare frames without that work.
+        let mut writes = splat_campaign::changes::FileWrites::default();
+        writes.changed();
+        for _ in 0..10 {
+            let visits = shell.frame_work(6, || crate::design::results::projection_work().looked);
+            if !writes.changed() {
+                return visits;
+            }
+        }
+        panic!("file changes interrupted every sample of the removal footer");
     };
     let one = looked(&mut shell);
     // R5: removing another encounter, an unrelated object, keeps the first one's Undo: each
