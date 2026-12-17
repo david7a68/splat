@@ -188,7 +188,7 @@ impl<'a> Stored<'a> {
     }
 
     /// The stored name: a day's number, then the title exactly, when it has one.
-    pub fn name(self, day: u32) -> String {
+    pub fn name(self, day: u64) -> String {
         match (self.kind, self.title.trim()) {
             (Kind::Day, "") => format!("Day {day}"),
             (Kind::Day, title) => format!("Day {day}: {title}"),
@@ -280,7 +280,8 @@ impl Event {
         let added =
             session != self.session && session.is_some_and(|id| self.continued_in.insert(id));
         // Zero is from a file older than this order, and is never the latest.
-        let changed_order = self.played_order == 0 || self.played_order + 1 != next_order;
+        let changed_order =
+            self.played_order == 0 || self.played_order.saturating_add(1) != next_order;
         if changed_order {
             self.played_order = next_order;
         }
@@ -299,7 +300,7 @@ impl Event {
     /// The name people read on screen. A day has its number, and it can also have a name. It
     /// drops a title that only says the kind, so it is never written to a file or a link: the
     /// writers take [`Stored`], which holds the title exactly and has no shown label.
-    pub fn label(&self, day: u32) -> String {
+    pub fn label(&self, day: u64) -> String {
         match (self.kind, self.own_title()) {
             (Kind::Day, None) => format!("Day {day}"),
             (Kind::Day, Some(title)) => format!("Day {day}: {title}"),
@@ -382,7 +383,7 @@ pub fn party_state(events: &[Event], session: Option<Uuid>) -> PartyState {
     let days = day_numbers(events);
     // In the order they were played. A fight resumed late is the latest word on the party,
     // wherever the story puts it. The sort keeps list order among events that have no order.
-    let mut played: Vec<(&Event, u32)> = events
+    let mut played: Vec<(&Event, u64)> = events
         .iter()
         .zip(days)
         .filter(|(event, _)| event.is_in(session))
@@ -465,11 +466,11 @@ pub fn read_duration(text: &str) -> Option<u64> {
 /// The campaign's one clock: the minute each event starts, in list order. It is computed and
 /// never stored, so moving or removing an event corrects it. `None` means before the first day.
 pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
-    walk(events).0
+    clock_and_now(events).0
 }
 
 /// Each event's start, and the clock after them all.
-fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
+pub fn clock_and_now(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
     let mut now = None;
     let mut starts: Vec<Option<u64>> = Vec::with_capacity(events.len());
     let mut journeys = std::collections::HashMap::new();
@@ -486,7 +487,7 @@ fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
         }
         if event.kind == Kind::Day {
             // Always the next boundary, so forgotten durations cannot make the count drift.
-            now = Some(now.map_or(0, |minute: u64| (minute / DAY + 1) * DAY));
+            now = Some(now.map_or(0, |minute: u64| minute.saturating_add(DAY - minute % DAY)));
         }
         starts.push(now);
         now = now.map(|minute| minute.saturating_add(event.minutes()));
@@ -498,13 +499,19 @@ fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
 /// check of a journey whose length the clock cannot read. The checks block, Begin combat and
 /// the clock all ask this.
 pub fn covers(journey: &Event, at: u64) -> bool {
-    check_fits(at, 1, read_duration(journey.duration.trim()))
+    journey_offset(journey, at).is_some()
+}
+
+fn journey_offset(journey: &Event, at: u64) -> Option<u64> {
+    let length = read_duration(journey.duration.trim());
+    check_fits(at, 1, length).then(|| at * HOUR)
 }
 
 /// Whether a check at this offset is one of the journey's: a whole interval from the start,
 /// and before the end.
 pub fn check_fits(at: u64, every: u64, length: Option<u64>) -> bool {
-    at.is_multiple_of(every) && length.map_or(at == 0, |minutes| at * HOUR < minutes)
+    // Compare in hours. A saved offset can be too large to convert to minutes.
+    at.is_multiple_of(every) && length.map_or(at == 0, |minutes| at < minutes.div_ceil(HOUR))
 }
 
 /// A fight inside a journey starts at its check: while it is a fight that names a journey
@@ -521,8 +528,8 @@ fn inside_journey(
         .as_ref()
         .filter(|_| event.kind == Kind::Encounter)?;
     let at = *journeys.get(within.journey.as_str())?;
-    let offset = within.at.checked_mul(HOUR)?;
-    covers(&events[at], within.at).then(|| starts[at].map(|start| start.saturating_add(offset)))
+    let offset = journey_offset(&events[at], within.at)?;
+    Some(starts[at].map(|start| start.saturating_add(offset)))
 }
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
@@ -556,28 +563,25 @@ pub fn road_day(
     fight: usize,
     journey: usize,
 ) -> Option<String> {
-    let event = &events[fight];
+    let event = events.get(fight)?;
     let within = event
         .within
         .as_ref()
         .filter(|_| event.kind == Kind::Encounter)?;
-    let road = &events[journey];
-    if journey >= fight
-        || road.id != within.journey
-        || road.kind != Kind::Travel
-        || !covers(road, within.at)
-    {
+    let road = events.get(journey)?;
+    if journey >= fight || road.id != within.journey || road.kind != Kind::Travel {
         return None;
     }
-    let minute = starts[journey]
+    let minute = starts
+        .get(journey)?
         .unwrap_or(0)
-        .saturating_add(within.at.saturating_mul(HOUR));
+        .saturating_add(journey_offset(road, within.at)?);
     Some(format!("Day {} · {}", minute / DAY + 1, road.label(0)))
 }
 
 /// The clock after every event, for the page to say where the story is now.
 pub fn clock_now(events: &[Event]) -> Option<u64> {
-    walk(events).1
+    clock_and_now(events).1
 }
 
 /// The Timeline page's words when the file changed on disk under the DM's unsaved edit.
@@ -602,15 +606,17 @@ pub fn time_of_day(minute: u64) -> String {
 }
 
 /// The day each event falls on, in list order. Zero means before the first day.
-pub fn day_numbers(events: &[Event]) -> Vec<u32> {
-    clock(events)
-        .into_iter()
-        .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
-        .collect()
+pub fn day_numbers(events: &[Event]) -> Vec<u64> {
+    clock(events).into_iter().map(day_number).collect()
+}
+
+/// The day at an event's start, or zero before the first day.
+pub fn day_number(start: Option<u64>) -> u64 {
+    start.map_or(0, |minute| minute / DAY + 1)
 }
 
 /// A link to one event. Obsidian follows it to the event's block in `Timeline.md`.
-pub fn reference_label(event: &Event, day: u32) -> String {
+pub fn reference_label(event: &Event, day: u64) -> String {
     // A link's words are written into notes and compared with the file's names, so they are
     // the stored name.
     let label: String = Stored::of(event)
@@ -621,7 +627,7 @@ pub fn reference_label(event: &Event, day: u32) -> String {
     label.trim().to_owned()
 }
 
-pub fn reference(event: &Event, day: u32) -> String {
+pub fn reference(event: &Event, day: u64) -> String {
     format!("[[Timeline#^{}|{}]]", event.id, reference_label(event, day))
 }
 
@@ -843,5 +849,5 @@ pub fn next_order<'a>(events: impl IntoIterator<Item = &'a Event>) -> u64 {
         .map(|event| event.played_order.max(event.hp_order))
         .max()
         .unwrap_or(0)
-        + 1
+        .saturating_add(1)
 }

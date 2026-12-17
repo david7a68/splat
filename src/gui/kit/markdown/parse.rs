@@ -849,8 +849,7 @@ impl HeadingSections {
             Event::Start(Tag::Heading { level, .. })
                 if self.nest == 0 && !commented(comments, range.start) =>
             {
-                while self.open.last().is_some_and(|open| open.level >= *level) {
-                    let open = self.open.pop().expect("one is open");
+                while let Some(open) = self.open.pop_if(|open| open.level >= *level) {
                     Self::close(open, range.start, parsed, blocks);
                 }
                 self.words();
@@ -1774,7 +1773,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut heading: Option<HeadingLevel> = None;
     // The words of a section's heading being read (`Inputs::sections`): its inline marks are
     // left out, as the reader's own section headings draw plain words.
-    let mut section: Option<String> = None;
+    let mut section: Option<(Sections, String)> = None;
     let mut inventory_table = false;
     let mut target = Targets {
         row: row.is_some(),
@@ -1959,7 +1958,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             rolls = crate::roll_table::rolls_marker(&parsed[range.clone()]);
             continue;
         }
-        if let Some(title) = section.as_mut() {
+        if let Some((_, title)) = section.as_mut() {
             match &event {
                 Event::Text(text) | Event::Code(text) => {
                     title.push_str(text);
@@ -2393,45 +2392,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     cell.push_str(text);
                 }
             }
-            Event::Start(Tag::Heading {
-                level: HeadingLevel::H2,
-                ..
-            }) if inputs.sections.is_some() && !inputs.source.written() => {
-                paragraph(&mut blocks, &mut words, &mut target, size);
-                section = Some(String::new());
-            }
-            Event::End(TagEnd::Heading(_)) if section.is_some() => {
-                let title = section.take().unwrap_or_default();
-                let Sections { look, at_top } = inputs.sections.expect("a section look");
-                let alone = blocks.prepared.blocks.is_empty();
-                let first = at_top && alone;
-                let note = !tile && look == SectionLook::Note;
-                // In a tile the heading itself supplies the whole blank line above it.
-                if tile && let Some(Block::Paragraph(previous)) = blocks.prepared.blocks.last_mut()
-                {
-                    previous.after = Pixels::ZERO;
-                }
-                // A typed jump lands at the row's top: the gap above the heading is in its view.
-                blocks.push_at(Block::Heading(title.clone()), Some(range.clone()));
-                if note && !alone {
-                    blocks.push_at(Block::Gap(S), Some(range.clone()));
-                }
-                blocks.push_at(
-                    Block::Section {
-                        title,
-                        look,
-                        first,
-                        fold: None,
-                    },
-                    Some(range.clone()),
-                );
-                sections.headed(blocks.prepared.blocks.len() - 1);
-                if note {
-                    blocks.push_at(Block::Gap(S), Some(range));
-                }
-            }
             Event::Start(Tag::Heading { level, .. }) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
+                if level == HeadingLevel::H2
+                    && !inputs.source.written()
+                    && let Some(config) = inputs.sections
+                {
+                    section = Some((config, String::new()));
+                    continue;
+                }
                 let gap = if dense {
                     S
                 } else {
@@ -2454,6 +2423,36 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 size = role.size_px();
             }
             Event::End(TagEnd::Heading(level)) => {
+                if let Some((Sections { look, at_top }, title)) = section.take() {
+                    let alone = blocks.prepared.blocks.is_empty();
+                    let first = at_top && alone;
+                    let note = !tile && look == SectionLook::Note;
+                    // In a tile the heading itself supplies the whole blank line above it.
+                    if tile
+                        && let Some(Block::Paragraph(previous)) = blocks.prepared.blocks.last_mut()
+                    {
+                        previous.after = Pixels::ZERO;
+                    }
+                    // A typed jump lands at the row's top: the gap above the heading is in its view.
+                    blocks.push_at(Block::Heading(title.clone()), Some(range.clone()));
+                    if note && !alone {
+                        blocks.push_at(Block::Gap(S), Some(range.clone()));
+                    }
+                    blocks.push_at(
+                        Block::Section {
+                            title,
+                            look,
+                            first,
+                            fold: None,
+                        },
+                        Some(range.clone()),
+                    );
+                    sections.headed(blocks.prepared.blocks.len() - 1);
+                    if note {
+                        blocks.push_at(Block::Gap(S), Some(range));
+                    }
+                    continue;
+                }
                 // A linked section opens with its heading at the column's top.
                 blocks.push_at(Block::Heading(words.text.clone()), Some(range.clone()));
                 figures_block(&mut blocks, &mut figures, &words, target.span.clone());

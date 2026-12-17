@@ -1,4 +1,5 @@
 use crate::content_workspace::CampaignDocument;
+use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
 use serde_yaml_ng::Value;
 use splat::content::Entry;
@@ -254,12 +255,23 @@ pub fn change_line(body: &str, at: usize, line: &str, new: Option<&str>) -> Opti
     Some(out)
 }
 
+/// The one byte a press can change in the original note. A comment can hide
+/// another box or split a visible box into parts that cannot be edited as one.
+pub fn task_mark(line: &str, start: usize, comments: &Commented) -> Option<std::ops::Range<usize>> {
+    let (at, _) = line
+        .match_indices('[')
+        .find(|(at, _)| !comments.holds(start + at))?;
+    match line.get(at..at + 3)? {
+        "[ ]" | "[x]" | "[X]" => Some(start + at + 1..start + at + 2),
+        _ => None,
+    }
+}
+
 /// The same task line, ticked or not: one character changes.
 pub fn ticked(line: &str, done: bool) -> String {
-    let at = line.find('[').map_or(0, |at| at + 1);
     let mut out = line.to_owned();
-    if at > 0 && at < line.len() {
-        out.replace_range(at..at + 1, if done { "x" } else { " " });
+    if let Some(mark) = task_mark(line, 0, &Commented::of(line)) {
+        out.replace_range(mark, if done { "x" } else { " " });
     }
     out
 }

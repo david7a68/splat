@@ -42,16 +42,16 @@ fn run() -> Result<(), String> {
     };
     let mut rounds = 0;
     while rounds < 20
-        && e.actors["bear"].hp > 0
-        && (e.actors["skeleton_a"].hp > 0 || e.actors["skeleton_b"].hp > 0)
+        && e.actors()["bear"].hp > 0
+        && (e.actors()["skeleton_a"].hp > 0 || e.actors()["skeleton_b"].hp > 0)
     {
         rounds += 1;
         for actor in &order {
-            if e.actors[*actor].hp == 0 {
+            if e.actors()[*actor].hp == 0 {
                 continue;
             }
             let target = if *actor == "bear" {
-                if e.actors["skeleton_a"].hp > 0 {
+                if e.actors()["skeleton_a"].hp > 0 {
                     "skeleton_a"
                 } else {
                     "skeleton_b"
@@ -59,11 +59,11 @@ fn run() -> Result<(), String> {
             } else {
                 "bear"
             };
-            if e.actors[target].hp == 0 {
+            if e.actors()[target].hp == 0 {
                 break;
             }
             e.start_turn(actor)?;
-            let definition = e.actors[*actor].definition.clone();
+            let definition = e.actors()[*actor].definition.clone();
             let mut request = Use::new(
                 actor,
                 &definition,
@@ -78,15 +78,15 @@ fn run() -> Result<(), String> {
             e.use_action(request)?;
         }
     }
-    let outcome = if e.actors["bear"].hp == 0 {
+    let outcome = if e.actors()["bear"].hp == 0 {
         "skeletons_win"
-    } else if e.actors["skeleton_a"].hp == 0 && e.actors["skeleton_b"].hp == 0 {
+    } else if e.actors()["skeleton_a"].hp == 0 && e.actors()["skeleton_b"].hp == 0 {
         "bear_wins"
     } else {
         "round_limit"
     };
     let hp: std::collections::BTreeMap<_, _> = e
-        .actors
+        .actors()
         .iter()
         .map(|(key, actor)| (key, actor.hp))
         .collect();

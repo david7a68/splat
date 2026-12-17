@@ -151,12 +151,13 @@ impl Tabs {
         (to < self.0.len()).then_some((at, to))
     }
 
-    pub(super) fn move_tab(&mut self, id: &TabId, direction: TabMove) -> Result<(), super::Why> {
+    pub(super) fn move_tab(&mut self, id: &TabId, direction: TabMove) -> Result<&Tab, super::Why> {
         let (at, to) = self
             .move_positions(id, direction)
             .ok_or(super::Why::NoChange)?;
-        Arc::make_mut(&mut self.0).swap(at, to);
-        Ok(())
+        let tabs = Arc::make_mut(&mut self.0);
+        tabs.swap(at, to);
+        Ok(&tabs[to])
     }
 
     pub(super) fn replace_entry(

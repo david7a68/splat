@@ -780,11 +780,20 @@ pub struct Build {
     pub spell_slots: Option<[u32; 9]>,
 }
 
+pub(super) fn add_levels(total: u32, levels: u32) -> Result<u32, &'static str> {
+    total
+        .checked_add(levels)
+        .ok_or("Character level exceeds 20")
+}
+
 /// `other_levels` counts class levels the catalogue does not cover. They still raise the
 /// proficiency bonus, and they make the combined spell slots unknown.
 pub fn build(selections: &[Selection], other_levels: u32) -> Result<Build, String> {
     let catalogue = catalogue()?;
-    let level = selections.iter().map(|s| s.level).sum::<u32>() + other_levels;
+    let level = selections
+        .iter()
+        .map(|s| s.level)
+        .try_fold(other_levels, add_levels)?;
     if !(1..=20).contains(&level) {
         return Err(format!("Character level {level} is outside 1 to 20"));
     }
@@ -1529,6 +1538,10 @@ mod tests {
         assert_eq!(unknown.level, 5);
         assert_eq!(unknown.proficiency_bonus, 3);
         assert_eq!(unknown.spell_slots, None);
+        assert_eq!(
+            build(&[selection("wizard", 3, true)], u32::MAX).unwrap_err(),
+            "Character level exceeds 20"
+        );
     }
 
     #[test]

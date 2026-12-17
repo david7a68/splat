@@ -777,14 +777,19 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
         (show_row && !show_title).then_some(kit::reveal::Align::Top),
     ));
     if let Some((id, spell, reveal)) = open {
-        expanded_spell(out, &id, spell, reveal && !one_row);
+        expanded_spell(out, state, &id, spell, reveal && !one_row);
     }
 }
 
-fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile, reveal: bool) {
+fn expanded_spell(
+    out: &mut Out<'_>,
+    state: Rc<Position>,
+    id: &str,
+    spell: &SpellTile,
+    reveal: bool,
+) {
     let key = id.to_owned();
     let name = &spell.name;
-    let state = out.combat.as_ref().unwrap().state.clone();
     let close = format!("{id}-close");
     let opener = out.control_focus(id);
     let mut panel = kit::v_flex()

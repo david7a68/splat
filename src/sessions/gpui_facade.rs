@@ -1851,11 +1851,12 @@ impl Sessions {
         if self.gv_explicit_play() != Some(played) {
             return None;
         }
-        if self.use_played_draft(played) {
+        if self.played_draft(played).is_some() {
             return (!self.gv_conflict())
                 .then(|| self.gv_note_snapshot())
                 .flatten();
         }
+        self.load_played_plan(played);
         self.played_plan.as_mut()?.snapshot()
     }
 
@@ -3040,33 +3041,35 @@ impl Sessions {
     }
 
     /// The DM screen and Arrivals use the open draft or the same checked read of tonight's file.
-    pub(super) fn use_played_draft(&mut self, played: Uuid) -> bool {
-        let selected = self.selected == Some(played) && self.draft.is_some();
-        if !selected {
-            // The played note's files are found, and the note read, only when the played
-            // session or the notes list changed.
-            let notes = self.notes.revision();
-            if !self
-                .played_plan
-                .as_ref()
-                .is_some_and(|read| read.is(played, notes))
-            {
-                #[cfg(any(test, feature = "test-support"))]
-                COMING_WORK.with(|work| work.set(work.get() + 1));
-                let files = self
-                    .notes
-                    .iter()
-                    .find(|note| note.id == played)
-                    .map(|note| (note.path.clone(), note.also.clone()));
-                self.played_reads += 1;
-                let reads = self.played_reads;
-                let root = self.campaign_root();
-                self.played_plan = files.map(|(path, also)| {
-                    super::plan::PlayedPlan::read(played, notes, (&path, &also, root), reads)
-                });
-            }
+    pub(super) fn played_draft(&self, played: Uuid) -> Option<&super::Draft> {
+        self.draft
+            .as_ref()
+            .filter(|_| self.selected == Some(played))
+    }
+
+    pub(super) fn load_played_plan(&mut self, played: Uuid) {
+        // The played note's files are found, and the note read, only when the played
+        // session or the notes list changed.
+        let notes = self.notes.revision();
+        if !self
+            .played_plan
+            .as_ref()
+            .is_some_and(|read| read.is(played, notes))
+        {
+            #[cfg(any(test, feature = "test-support"))]
+            COMING_WORK.with(|work| work.set(work.get() + 1));
+            let files = self
+                .notes
+                .iter()
+                .find(|note| note.id == played)
+                .map(|note| (note.path.clone(), note.also.clone()));
+            self.played_reads += 1;
+            let reads = self.played_reads;
+            let root = self.campaign_root();
+            self.played_plan = files.map(|(path, also)| {
+                super::plan::PlayedPlan::read(played, notes, (&path, &also, root), reads)
+            });
         }
-        selected
     }
 
     /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
@@ -3088,10 +3091,11 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
         let session = Some(played);
-        let selected = self.use_played_draft(played);
+        let selected = self.played_draft(played).is_some();
         let source = if selected {
             Ok(Some(self.plan_projection(book, session, plan, index)))
         } else {
+            self.load_played_plan(played);
             self.played_plan
                 .as_mut()
                 .map(|read| read.project(book, plan, index))
@@ -4178,49 +4182,44 @@ impl Sessions {
 
     /// Another text of the same recording.
     pub fn gv_read_made(&mut self, made: u8) {
-        let Some(path) = self
-            .reading
-            .as_ref()
-            .map(|reading| reading.recording.clone())
-        else {
+        let Some(previous) = self.reading.take() else {
             return;
         };
-        if let Some(recording) = self
+        let Some(recording) = self
             .recordings
             .iter()
-            .find(|recording| recording.path == path)
+            .find(|recording| recording.path == previous.recording)
             .cloned()
-        {
-            let previous = self.reading.take().expect("the open reading");
-            let time = super::part_seconds(&previous.parts[previous.part].0);
-            self.open_reading(&recording, made_of(made), None);
-            let Some(next) = &mut self.reading else {
-                return;
-            };
-            next.places = previous.places;
-            if previous.error.is_none() {
-                next.places[usize::from(made_index(previous.made))] = Some(super::ReadingPlace {
-                    revision: previous.revision,
-                    part: previous.part,
-                    marker: previous.marker,
-                });
-            }
-            let saved = &mut next.places[usize::from(made_index(next.made))];
-            if let Some(place) = saved.take().filter(|place| place.revision == next.revision) {
-                next.part = place.part;
-                next.marker = place.marker;
-                next.resumed = true;
-            } else if let Some(time) = time {
-                next.part = next
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(part, (at, _))| {
-                        Some((super::part_seconds(at)?.abs_diff(time), part))
-                    })
-                    .min()
-                    .map_or(0, |(_, part)| part);
-            }
+        else {
+            self.reading = Some(previous);
+            return;
+        };
+        let time = super::part_seconds(&previous.parts[previous.part].0);
+        self.open_reading(&recording, made_of(made), None);
+        let Some(next) = &mut self.reading else {
+            return;
+        };
+        next.places = previous.places;
+        if previous.error.is_none() {
+            next.places[usize::from(made_index(previous.made))] = Some(super::ReadingPlace {
+                revision: previous.revision,
+                part: previous.part,
+                marker: previous.marker,
+            });
+        }
+        let saved = &mut next.places[usize::from(made_index(next.made))];
+        if let Some(place) = saved.take().filter(|place| place.revision == next.revision) {
+            next.part = place.part;
+            next.marker = place.marker;
+            next.resumed = true;
+        } else if let Some(time) = time {
+            next.part = next
+                .parts
+                .iter()
+                .enumerate()
+                .filter_map(|(part, (at, _))| Some((super::part_seconds(at)?.abs_diff(time), part)))
+                .min()
+                .map_or(0, |(_, part)| part);
         }
     }
 

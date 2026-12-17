@@ -923,10 +923,6 @@ impl<V> Clone for Keys<V> {
     }
 }
 
-/// The most rows a [`Keys::column`] builds: a short list (a page's sections, the packages, the
-/// recent entries).
-pub const COLUMN_ROWS: usize = 40;
-
 /// What holds a key list's keyboard place (its focus handle).
 enum Holder {
     /// The list's frame: a list as tall as its rows (`Keys::list`).
@@ -1735,9 +1731,8 @@ impl<V: 'static> Keys<V> {
 
     /// A short list whose rows are all built (a column of packages, a page's sections): `rows`
     /// holds one element for each of the list's `count` rows, of any heights, in a column as tall
-    /// as they are. The column around it scrolls. At most [`COLUMN_ROWS`] rows: a list that can
-    /// grow with the campaign or a search is a `list`, `fill` or `measured` list, which builds
-    /// only its rows in view.
+    /// as they are. The column around it scrolls. Use `list`, `fill` or `measured` for lists
+    /// that grow with the campaign or a search. They build only the rows in view.
     pub fn column(
         &self,
         id: impl Into<ElementId>,
@@ -1749,10 +1744,10 @@ impl<V: 'static> Keys<V> {
     ) -> AnyElement {
         let id = id.into();
         let name = name.into();
-        let count = rows.len();
-        debug_assert!(
-            count <= COLUMN_ROWS,
-            "a key list column has {count} rows; a longer list builds only its rows in view"
+        debug_assert_eq!(
+            rows.len(),
+            self.count,
+            "each keyboard row needs its element"
         );
         self.follow(view);
         (self.owner)(view).objects.id = Some(id.clone());

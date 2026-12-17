@@ -356,15 +356,18 @@ pub(crate) fn move_storage(
     }
     let files = storage_files(&old)?;
     let moved = StorageCounts::of(&old, &files);
-    let pairs: Vec<_> = files
+    let pairs = files
         .iter()
         .map(|path| {
-            (
-                path,
-                new.join(path.strip_prefix(&old).expect("storage path")),
-            )
+            let relative = path.strip_prefix(&old).map_err(|_| {
+                format!(
+                    "Not moved. {} is outside the session folder.",
+                    path.display()
+                )
+            })?;
+            Ok((path, new.join(relative)))
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     if let Some((_, target)) = pairs.iter().find(|(_, target)| target.exists()) {
         return Err(format!(
             "Not moved. {} already exists. Choose another folder.",
@@ -385,7 +388,7 @@ pub(crate) fn move_storage(
                 })?;
             }
             transfer_file(source, target, false, || {}).map_err(|fault| fault.words(false))?;
-            copied.push(target.clone());
+            copied.push((*source, target));
         }
         save_folder(campaign, name)
     })();
@@ -394,9 +397,8 @@ pub(crate) fn move_storage(
         // keeps the old folder.
         let mut errors = vec![error];
         let mut stranded = false;
-        for target in copied.into_iter().rev() {
-            let source = old.join(target.strip_prefix(&new).expect("storage target"));
-            if let Err(fault) = transfer_file(&target, &source, false, || {}) {
+        for (source, target) in copied.into_iter().rev() {
+            if let Err(fault) = transfer_file(target, source, false, || {}) {
                 stranded = true;
                 errors.push(fault.words(true));
             }
@@ -4427,9 +4429,13 @@ mod tests {
         let copy = dir.path().join("Session 12 (conflict).md");
         fs::copy(&note.path, &copy).unwrap();
         let notes = list_notes(dir.path());
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].path, note.path);
-        assert_eq!(notes[0].also, [copy]);
+        assert_eq!(
+            notes
+                .into_iter()
+                .map(|n| (n.path, n.also))
+                .collect::<Vec<_>>(),
+            [(note.path, vec![copy])]
+        );
     }
 
     #[test]

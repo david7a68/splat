@@ -199,10 +199,10 @@ fn patch_list(
     let mut stop = front_end;
     for line in text[..front_end].split_inclusive('\n') {
         if start.is_none() {
-            if line.split_once(':').is_some_and(|(key, _)| {
-                serde_yaml_ng::from_str::<String>(key).is_ok_and(|key| key == flat)
-            }) {
-                start = Some(offset);
+            if let Some((key, _)) = line.split_once(':')
+                && serde_yaml_ng::from_str::<String>(key).is_ok_and(|key| key == flat)
+            {
+                start = Some((offset, key.len() + 1));
             }
         } else if (!line.trim().is_empty() && !line.starts_with([' ', '\t', '-', '#']))
             || line.trim() == "---"
@@ -212,7 +212,9 @@ fn patch_list(
         }
         offset += line.len();
     }
-    let Some(start) = start else { return Ok(None) };
+    let Some((start, mut value_start)) = start else {
+        return Ok(None);
+    };
     let raw = &text[start..stop];
     let map: serde_yaml_ng::Mapping = serde_yaml_ng::from_str(raw).map_err(|e| e.to_string())?;
     let Some(raw_previous) = map.get(flat).and_then(Value::as_sequence) else {
@@ -224,8 +226,6 @@ fn patch_list(
         return Ok(None);
     }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let colon = raw.find(':').unwrap() + 1;
-    let mut value_start = colon;
     loop {
         value_start += raw[value_start..].len() - raw[value_start..].trim_start().len();
         if raw[value_start..].starts_with('#')

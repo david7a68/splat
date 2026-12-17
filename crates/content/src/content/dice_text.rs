@@ -525,8 +525,8 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
     while let Some(open) = text[at..].find(" (").map(|i| at + i + 1) {
         at = open + 1;
         let average_start = text[..open - 1]
-            .rfind(|c: char| !c.is_ascii_digit())
-            .map_or(0, |i| i + 1);
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .len();
         if average_start == open - 1 {
             continue;
         }
@@ -878,7 +878,7 @@ mod tests {
 
     #[test]
     fn an_attack_carries_the_damage_of_its_hit_and_each_group_is_a_link() {
-        let text = "Melee Attack Roll: +4, reach 10 ft. Hit: 9 (2d6 + 2) Bludgeoning damage plus 3 (1d6) Fire damage. If the target is Grappled, it takes 7 (2d6) Poison damage.";
+        let text = "Melee Attack Roll: +4, reach 10 ft. Hit:\u{a0}9 (2d6 + 2) Bludgeoning damage plus 3 (1d6) Fire damage. If the target is Grappled, it takes 7 (2d6) Poison damage.";
         let spans = find(text, "Grab");
         let shown: Vec<&str> = spans.iter().map(|s| &text[s.range.clone()]).collect();
         assert_eq!(shown, ["+4", "9 (2d6 + 2)", "3 (1d6)", "7 (2d6)"]);

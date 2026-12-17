@@ -489,9 +489,14 @@ fn recovered_choices_and_repairs_keep_their_own_files() {
     let mut again = loaded_page(&active);
     again.recover(&mut drafts);
     assert!(!again.selections_changed());
-    assert_eq!(again.repairs.len(), 1);
-    assert_eq!(again.repairs[0].path, second);
-    assert_eq!(again.repairs[0].draft.as_str(), "unfinished");
+    assert_eq!(
+        again
+            .repairs
+            .iter()
+            .map(|row| (row.path.as_str(), row.draft.as_str()))
+            .collect::<Vec<_>>(),
+        [(second, "unfinished")]
+    );
     again.discard_repair(repair_key(&again, second));
     again.recover(&mut drafts);
     assert!(drafts.is_empty());

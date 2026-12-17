@@ -650,6 +650,15 @@ fn day_marks_follow_the_campaigns_day_count() {
     let marks = &race.trackers.rules.day_marks;
     assert_eq!(marks.len(), 2);
     assert!(marks.iter().all(|mark| mark.def.is_ok()), "{marks:?}");
+    let far = replay(
+        &race.trackers.rules,
+        &race.trackers.ledger,
+        &Today::Day(u64::MAX),
+    );
+    assert_eq!(
+        (far.due.iter().map(|notice| notice.id.clone()).collect::<Vec<_>>(), history::problems(&race.trackers.rules, &far)),
+        (vec![day("wagon", 3)], vec![(None, "End of month has more than 30,000 days due. Check the lengths in Timeline.md and the day mark.".into())])
+    );
     // Before the first Day the clock has not started: nothing is due.
     assert_eq!(race.trackers.due(), 0);
     add_event(&mut race, Kind::Day, "");
@@ -1014,6 +1023,45 @@ fn day_marks_follow_the_campaigns_day_count() {
 }
 
 #[test]
+fn a_tracker_action_must_fit_and_saved_overflows_name_the_entry() {
+    let rules = Rules {
+        trackers: vec![Tracker {
+            key: "gold".into(),
+            note: Uuid::nil(),
+            def: Ok(serde_yaml_ng::from_str(
+                "name: Gold\nquick: [{label: Spend, add: -ask}, {label: Gain, changes: [{add: 1}, {add: 1}]}]",
+            ).unwrap()),
+        }],
+        ..Rules::default()
+    };
+    let ledger = Ledger::parse("---\ntrackers_version: 1\nchanges:\n- {id: first, tracker: gold, set: 9223372036854775806}\n- {id: over, tracker: gold, add: 2}\n---\n").unwrap();
+    let state = replay(&rules, &ledger, &Today::default());
+    assert_eq!(
+        (state.value(&rules, "gold", None), history::problems(&rules, &state)),
+        (i64::MAX - 1, vec![(None, "The change over in Trackers.md would put the value out of range. Splat did not count it.".into())])
+    );
+    for (label, asked) in [("Spend", Some(i64::MIN)), ("Gain", None)] {
+        let act = Act::Press {
+            key: "gold",
+            instance: None,
+            action: label.into(),
+            asked,
+        };
+        assert_eq!(
+            act.build(
+                &rules,
+                &ledger,
+                &Today::default(),
+                None,
+                crate::hermetic::new_uuid
+            ),
+            Err(Refused::BadAmount("Gold".into())),
+            "{label}"
+        );
+    }
+}
+
+#[test]
 fn a_linked_change_names_a_line_its_tracker_has() {
     let def = |yaml: &str| serde_yaml_ng::from_str::<Definition>(yaml).unwrap();
     let rules = Rules {
@@ -1194,12 +1242,12 @@ fn a_linked_change_names_a_line_its_tracker_has() {
     }
     // `every: 30, from: 2` is Day 32, Day 62; with no `from` a schedule counts from Day 1.
     let month = serde_yaml_ng::from_str::<DayMark>("{every: 30, from: 2, say: x}").unwrap();
-    assert_eq!(month.days_until(91), [32, 62]);
+    assert!(month.days_until(91).eq([32, 62]));
     assert_eq!(month.next_day(0), Some(32), "before the schedule starts");
     assert_eq!(month.next_day(32), Some(62), "skip today");
     assert_eq!(month.next_day(u64::MAX), None, "no overflow");
     let plain = serde_yaml_ng::from_str::<DayMark>("{every: 30, say: x}").unwrap();
-    assert_eq!(plain.days_until(31), [31]);
+    assert!(plain.days_until(31).eq([31]));
     // `Done` whose ticked change takes a value back below a mark says that notice is no
     // longer due, as a press does.
     let rules = Rules {

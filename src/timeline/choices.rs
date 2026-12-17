@@ -67,7 +67,7 @@ pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String>
 }
 
 /// Event `event`'s words in Place after: its label, its day and its session's short label.
-pub fn event_label(event: &Event, day: u32, sessions: &ChoiceList<Session>) -> String {
+pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> String {
     #[cfg(any(test, feature = "test-support"))]
     LABELS_MADE.with(|count| count.set(count.get() + 1));
     let mut label = event.label(day);

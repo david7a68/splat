@@ -381,7 +381,9 @@ fn ledger_body(
         kit::PlaceKey::new("encounters-ledger", campaign)
             .view(&(section, words.trim().to_lowercase()))
     };
-    if !same || kept.is_some_and(|kept| kept.scale != scale) {
+    let kept = if let Some(kept) = kept.filter(|kept| same && kept.scale == scale) {
+        kept
+    } else {
         let mut widths = state
             .ledger
             .as_mut()
@@ -414,7 +416,7 @@ fn ledger_body(
             }
             None => gpui::ListState::new(count, gpui::ListAlignment::Top, px(400.0)),
         };
-        state.ledger = Some(LedgerColumn {
+        state.ledger.insert(LedgerColumn {
             body: body.clone(),
             found: found.clone(),
             words: words.clone(),
@@ -424,16 +426,13 @@ fn ledger_body(
             widths,
             columns,
             list,
-        });
-    }
-    let kept = state
-        .ledger
-        .as_ref()
-        .expect("the ledger column was just kept");
-    let blocks = kept.layout.blocks.clone();
-    let first = kept.layout.first;
-    let pinned = (kept.layout.section, kept.layout.counts);
-    let paused = kept.layout.paused.map(|(count, first)| {
+        })
+    };
+    let visible = kept.layout.clone();
+    let blocks = visible.blocks.clone();
+    let first = visible.first;
+    let pinned = (visible.section, visible.counts);
+    let paused = visible.paused.map(|(count, first)| {
         let run = row_id(Slot::Run(first), ledger);
         kit::button::inset_toolbar(
             kit::Button::quiet("show-paused", format!("Show {count} fights in progress"))
@@ -469,18 +468,20 @@ fn ledger_body(
     }
     let entity = cx.entity();
     let drawn = Arc::clone(body);
-    let visible = blocks.clone();
     let ledger_list = keys.measured(
         "encounters-ledger",
         "Encounters, groups and fights",
         root,
         &list,
         move |at, _, app| {
-            let (Body::Ledger(ledger), Some(slot)) = (&*drawn, visible.get(at).copied()) else {
+            let (Body::Ledger(ledger), Some(slot)) = (&*drawn, visible.blocks.get(at).copied())
+            else {
                 return div().into_any_element();
             };
             work(|work| work.made += 1);
-            entity.update(app, |root, cx| block(root, ledger, slot, at, &columns, cx))
+            entity.update(app, |root, cx| {
+                block(root, ledger, &visible, slot, at, &columns, cx)
+            })
         },
         cx,
     );
@@ -933,6 +934,7 @@ impl Slot {
 
 const SECTIONS: [Section; 3] = [Section::Ready, Section::Groups, Section::History];
 
+#[derive(Clone)]
 struct Layout {
     section: Section,
     counts: [usize; 3],
@@ -1216,6 +1218,7 @@ fn heading(section: Section, columns: &Columns, compact: bool) -> Div {
 fn block(
     root: &mut SplatRoot,
     ledger: &Ledger,
+    layout: &Layout,
     slot: Slot,
     at: usize,
     columns: &Columns,
@@ -1223,7 +1226,6 @@ fn block(
 ) -> AnyElement {
     let c = colors();
     let state = &root.pages.encounters;
-    let layout = &state.ledger.as_ref().expect("the listed ledger").layout;
     let compact = state
         .list_width
         .get()

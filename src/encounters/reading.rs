@@ -257,17 +257,20 @@ impl Reading {
             *self = Self::Idle;
             return None;
         };
-        if let Self::Wanted(kind) = *self {
-            *self = Self::InFlight(Read::start(inputs, kind, ctx, hold));
-        }
-        let Self::InFlight(read) = self else {
-            return None;
+        let read = match std::mem::take(self) {
+            Self::Idle => return None,
+            Self::Wanted(kind) => Read::start(inputs, kind, ctx, hold),
+            Self::InFlight(read) => read,
         };
         if hold.results {
+            *self = Self::InFlight(read);
             return None;
         }
         let result = match read.rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Empty) => {
+                *self = Self::InFlight(read);
+                return None;
+            }
             Err(mpsc::TryRecvError::Disconnected) => {
                 Err("Loading stopped. Reload to retry.".into())
             }
@@ -275,9 +278,6 @@ impl Reading {
         };
         let kind = read.kind;
         if read.basis.holds(inputs) {
-            let Self::InFlight(read) = std::mem::take(self) else {
-                unreachable!("the read in flight was matched above");
-            };
             return Some(Landed {
                 kind,
                 result,

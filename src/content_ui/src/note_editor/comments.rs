@@ -66,14 +66,11 @@ impl<'w> Marks<'w> {
 
     /// The comments, once the parse has been read to its end.
     pub fn comments(self) -> Vec<Range<usize>> {
-        let end = self.words.len();
-        self.marks
-            .chunks(2)
-            .map(|pair| match pair {
-                [open, close] => *open..close + 2,
-                [open] => *open..end,
-                _ => unreachable!("chunks of two"),
-            })
+        let (pairs, last) = self.marks.as_chunks::<2>();
+        pairs
+            .iter()
+            .map(|&[open, close]| open..close + 2)
+            .chain(last.first().map(|&open| open..self.words.len()))
             .collect()
     }
 }

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct Dice {
     terms: Vec<Term>,
     constant: i64,
+    range: (i64, i64),
 }
 
 /// `count` dice of `sides`, added or taken away. `keep` counts only the highest (`kh`) or
@@ -105,13 +106,10 @@ impl Dice {
                     .ok_or("Dice integer overflow")?;
             }
         }
-        Ok(Self { terms, constant })
-    }
-
-    /// The lowest and the highest total this expression can roll.
-    pub fn range(&self) -> (i64, i64) {
-        let (mut low, mut high) = (self.constant, self.constant);
-        for term in &self.terms {
+        // At most 1,000 dice with at most 1,000,000 sides. Only the constant
+        // can take the sum outside i64, so add it after combining the dice.
+        let (mut low, mut high) = (0, 0);
+        for term in &terms {
             let count = i64::from(term.kept(term.count));
             let sides = i64::from(term.sides);
             if term.sign > 0 {
@@ -122,7 +120,20 @@ impl Dice {
                 high -= count;
             }
         }
-        (low, high)
+        let range = (
+            constant.checked_add(low).ok_or("Dice integer overflow")?,
+            constant.checked_add(high).ok_or("Dice integer overflow")?,
+        );
+        Ok(Self {
+            terms,
+            constant,
+            range,
+        })
+    }
+
+    /// The lowest and the highest total this expression can roll.
+    pub fn range(&self) -> (i64, i64) {
+        self.range
     }
 
     /// A critical hit rolls each term's dice twice over, and keeps twice as many.
@@ -168,9 +179,13 @@ impl Dice {
     /// not count: a taken-away die is negative in a `Roll`.
     pub fn settle(&self, faces: &[i64], critical: bool) -> Result<Roll, String> {
         let times = if critical { 2 } else { 1 };
-        let mut dice: Vec<i64> = faces.iter().map(|face| face.abs()).collect();
+        let mut dice = faces
+            .iter()
+            .map(|face| face.checked_abs())
+            .collect::<Option<Vec<_>>>()
+            .ok_or("Invalid die face")?;
         let mut dropped = Vec::new();
-        let mut total = self.constant;
+        let mut total = i128::from(self.constant);
         let mut first = 0;
         for term in &self.terms {
             let count = term.count * times;
@@ -189,9 +204,7 @@ impl Dice {
             let mut left_out: Vec<usize> = order.split_off(kept.min(order.len()));
             left_out.sort_unstable();
             for &at in &order {
-                total = total
-                    .checked_add(dice[at] * term.sign)
-                    .ok_or("Roll overflow")?;
+                total += i128::from(dice[at]) * i128::from(term.sign);
             }
             for face in &mut dice[first..end] {
                 *face *= term.sign;
@@ -204,7 +217,7 @@ impl Dice {
         }
         Ok(Roll {
             dice,
-            total,
+            total: i64::try_from(total).map_err(|_| "Roll overflow")?,
             dropped,
         })
     }
@@ -278,8 +291,15 @@ mod tests {
             .unwrap()
             .roll(&mut Random::controlled([2, 5]), true)
             .unwrap();
-        assert_eq!(roll.total, 10);
-        assert_eq!(roll.dice, vec![2, 5]);
+        assert_eq!((roll.total, roll.dice), (10, vec![2, 5]));
+        let edge = Dice::parse("9223372036854775807 + 1d1 - 1d1").unwrap();
+        assert_eq!(edge.settle(&[1, 1], false).unwrap().total, i64::MAX);
+        assert!(
+            Dice::parse("9223372036854775806 + 1d1")
+                .unwrap()
+                .settle(&[1, 1], true)
+                .is_err()
+        );
     }
     #[test]
     fn a_reroll_replaces_one_die_and_makes_the_keeps_again() {
@@ -307,6 +327,10 @@ mod tests {
             mixed
                 .reroll(&roll.dice, 4, &mut Random::controlled([4]), true)
                 .is_err()
+        );
+        assert_eq!(
+            mixed.settle(&[i64::MIN, 1], false).err().as_deref(),
+            Some("Invalid die face")
         );
         // A taken-away die stays taken away.
         let minus = Dice::parse("1d8 - 1d4").unwrap();
@@ -356,6 +380,8 @@ mod tests {
             "2d20kh3",
             "2d20kx1",
             "9223372036854775807 + 1",
+            "9223372036854775806 + 1d6",
+            "-9223372036854775807 - 1d6",
         ] {
             assert!(Dice::parse(text).is_err(), "{text}");
         }

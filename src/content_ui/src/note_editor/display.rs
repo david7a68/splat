@@ -119,6 +119,16 @@ impl Presentation {
     }
 }
 
+impl Projection {
+    fn displayed_selection(&self, selection: ViewSelection) -> ViewSelection {
+        let range = selection.range();
+        ViewSelection::of(
+            self.shown(range.start)..self.shown(range.end),
+            selection.reversed(),
+        )
+    }
+}
+
 impl NoteModel {
     pub fn is_source(&self) -> bool {
         matches!(self.presentation, Presentation::Source)
@@ -209,13 +219,9 @@ impl NoteModel {
         let Some(map) = self.projection() else {
             return Some(view);
         };
-        let range = view.selection.range();
         Some(View {
             text: map.text(),
-            selection: ViewSelection::of(
-                map.shown(range.start)..map.shown(range.end),
-                view.selection.reversed(),
-            ),
+            selection: map.displayed_selection(view.selection),
         })
     }
 
@@ -265,14 +271,13 @@ impl NoteModel {
         selection: ViewSelection,
         replaced: Option<Range<usize>>,
     ) -> Taken {
-        let Some(map) = self.projection() else {
+        let Some((map, view)) = self.projection().zip(self.view()) else {
             return self.take_view(text, selection, replaced);
         };
-        let view = self.view().expect("projection of an open block");
         let old = map.text();
+        let displayed = map.displayed_selection(view.selection);
         if replaced.is_none() && old == text {
-            let wanted = self.display().expect("open block").selection;
-            if wanted == selection {
+            if displayed == selection {
                 return Taken::Same;
             }
             let range = selection.range();
@@ -291,8 +296,7 @@ impl NoteModel {
             return Taken::Moved;
         }
         let selected = view.selection.range();
-        let displayed = map.shown(selected.start)..map.shown(selected.end);
-        let (range, added) = replacement(old, text, replaced, displayed);
+        let (range, added) = replacement(old, text, replaced, displayed.range());
         let (range, add, caret) = if selected == (0..view.text.len())
             && !selected.is_empty()
             && !map.has_comments()

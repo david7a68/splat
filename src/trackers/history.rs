@@ -165,6 +165,16 @@ pub fn member_problem(rules: &Rules, note: Uuid, key: &str, error: &str) -> (Str
 /// (an edit in Obsidian can force one; Splat changes nothing).
 pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
     let mut out = rules.problems.clone();
+    for key in &state.too_many_days {
+        out.push((
+            None,
+            crate::sentence!("{} has more than 30,000 days due.", rules.day_title(key))
+                .then(crate::sentence!(
+                    "Check the lengths in Timeline.md and the day mark."
+                ))
+                .to_string(),
+        ));
+    }
     for tracker in &rules.trackers {
         if let Err(error) = &tracker.def {
             out.push((
@@ -200,6 +210,17 @@ pub fn problems(rules: &Rules, state: &State) -> Vec<(Option<Uuid>, String)> {
                 design::count(*count, "entry", "entries"),
                 ledger::FILE
             ),
+        ));
+    }
+    for id in &state.overflowed {
+        out.push((
+            None,
+            crate::sentence!(
+                "The change {id} in {} would put the value out of range.",
+                ledger::FILE
+            )
+            .then(crate::sentence!("Splat did not count it."))
+            .to_string(),
         ));
     }
     for (key, count) in &state.unknown {

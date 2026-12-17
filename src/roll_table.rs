@@ -362,8 +362,10 @@ mod tests {
         let head = row("d6", "Result");
         let good = [head.clone(), row("1", "a"), row("2–5", "b"), row("6", "c")];
         let rows = table_rows("1d6", &good).unwrap();
-        assert_eq!(rows[1].min, 2);
-        assert_eq!(rows[1].max, 5);
+        assert_eq!((rows[1].min, rows[1].max), (2, 5));
+        let max = i64::MAX.to_string();
+        assert!(table_rows(&max, &[head.clone(), row(&max, "last")]).is_ok());
+        assert!(table_rows("1d6", &[head.clone(), row(&format!("1-{max}"), "too far")]).is_err());
         let gap = [head.clone(), row("1", "a"), row("3-6", "b")];
         assert!(table_rows("1d6", &gap).unwrap_err().contains("gap"));
         let short = [head.clone(), row("1-5", "a")];

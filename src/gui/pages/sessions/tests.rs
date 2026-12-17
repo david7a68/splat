@@ -2667,8 +2667,7 @@ fn session_recording_states() {
     assert!(shell.read_app(|app| !app.sessions.recording() && app.sessions.gv_conflict()));
     let session = shell.selected_session().unwrap();
     let recordings = crate::sessions::list_recordings(outside.path(), session);
-    assert_eq!(recordings.len(), 1);
-    assert!(recordings[0].path.starts_with(storage));
+    assert!(matches!(recordings.as_slice(), [only] if only.path.starts_with(storage)));
     assert!(
         shell.update_app(|app| {
             let (_, context) = app

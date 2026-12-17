@@ -149,7 +149,11 @@ fn list_items(words: &str) -> Vec<String> {
                 items.push(current.trim().to_owned());
                 current.clear();
             }
-            '\\' if matches!(chars.peek(), Some(';' | '\\')) => current.push(chars.next().unwrap()),
+            '\\' => current.push(
+                chars
+                    .next_if(|&next| matches!(next, ';' | '\\'))
+                    .unwrap_or(ch),
+            ),
             _ => current.push(ch),
         }
     }

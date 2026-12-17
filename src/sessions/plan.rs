@@ -600,13 +600,14 @@ impl PlanModel {
     }
 }
 
+type ModelKey = (Option<Uuid>, u64, Option<u64>, design::memo::Revision);
+
 /// The plan model, built again only when what it reads changes: the session, the note's words
 /// (its draft's revision), the campaign's content (the index's generation), or the names of the
 /// campaign's encounters and groups.
 #[derive(Default)]
 pub(super) struct PlanModelCache {
-    key: Option<(Option<Uuid>, u64, Option<u64>, design::memo::Revision)>,
-    model: Option<Arc<PlanModel>>,
+    kept: Option<(ModelKey, Arc<PlanModel>)>,
     /// How often a frame asked for the model, and how often it was built.
     pub(super) reached: usize,
     pub(super) builds: usize,
@@ -673,7 +674,7 @@ impl ProjectionCache {
         Arc::clone(self.kept.get_or(revision, || {
             *builds += 1;
             // The Timeline events the words link, read once for them: the draft's
-            // (`NoteBody::mentions`), or the played note's, with its read (`PlayedRead::Note`).
+            // (`NoteBody::mentions`), or the played note's, with its read (`PlayedNote`).
             let mentions = note.words.map_or(note.mentions, |words| words.mentions());
             Arc::new(PlanProjection::build(
                 revision,
@@ -709,7 +710,7 @@ pub(super) struct NoteWords<'a> {
     pub(super) path: Option<&'a std::path::Path>,
     pub(super) words: Option<&'a splat_content_ui::note_draft::NoteBody>,
     pub(super) text: &'a str,
-    /// The ids of the events `text` links, read with it (`PlayedRead::Note`).
+    /// The ids of the events `text` links, read with it (`PlayedNote`).
     pub(super) mentions: &'a [String],
     pub(super) revision: u64,
 }
@@ -742,27 +743,25 @@ pub(super) struct PlayedPlan {
     path: std::path::PathBuf,
     also: Vec<std::path::PathBuf>,
     root: Option<std::path::PathBuf>,
-    read: PlayedRead,
+    read: Result<PlayedNote, PlayedFault>,
     revision: u64,
     model: PlanModelCache,
     projection: ProjectionCache,
 }
 
-/// What one read of the played session's note found.
-pub(super) enum PlayedRead {
-    /// The note, with `\n` line endings, where its words start after the properties, and the
-    /// ids of the events its words link (`timeline::referenced_ids`, once per read).
-    Note {
-        text: String,
-        body: usize,
-        mentions: Vec<String>,
-        snapshot: Option<splat_content_ui::note_editor::history::Snapshot>,
-    },
-    /// The file cannot be read, or it is not this session's note now.
-    Unreadable(PlayedFault),
-    /// Two files claim the session (a sync conflict's copy): each file, as the campaign names
-    /// it.
-    TwoFiles(Vec<String>),
+/// A played note with normalized line endings, the start of the body after
+/// its properties and the event ids linked in that body, all from one read.
+struct PlayedNote {
+    text: String,
+    body: usize,
+    mentions: Vec<String>,
+    snapshot: Option<splat_content_ui::note_editor::history::Snapshot>,
+}
+
+impl PlayedNote {
+    fn body(&self) -> &str {
+        &self.text[self.body..]
+    }
 }
 
 /// Why the played session's plan cannot be read: the tile names it and offers no act.
@@ -828,7 +827,7 @@ impl PlayedPlan {
         path: &std::path::Path,
         also: &[std::path::PathBuf],
         root: Option<&std::path::Path>,
-    ) -> PlayedRead {
+    ) -> Result<PlayedNote, PlayedFault> {
         // A file as the campaign names it: its path in the campaign's folder.
         let shown = |path: &std::path::Path| {
             root.and_then(|root| path.strip_prefix(root).ok())
@@ -837,17 +836,17 @@ impl PlayedPlan {
                 .into_owned()
         };
         if !also.is_empty() {
-            return PlayedRead::TwoFiles(
+            return Err(PlayedFault::TwoFiles(
                 std::iter::once(path)
                     .chain(also.iter().map(std::path::PathBuf::as_path))
                     .map(shown)
                     .collect(),
-            );
+            ));
         }
         let text = match std::fs::read_to_string(path) {
             Ok(text) => splat_content_ui::note_editor::normalise_line_endings(&text).into_owned(),
             Err(error) => {
-                return PlayedRead::Unreadable(PlayedFault::File {
+                return Err(PlayedFault::File {
                     file: shown(path),
                     reason: splat_content::file_fault::cause(&error),
                 });
@@ -856,16 +855,16 @@ impl PlayedPlan {
         if splat_content_ui::session_notes::parse_note(path, &text)
             .is_none_or(|note| note.id != session)
         {
-            return PlayedRead::Unreadable(PlayedFault::Properties { file: shown(path) });
+            return Err(PlayedFault::Properties { file: shown(path) });
         }
         let body = text.len() - crate::sessions::body_of(&text).len();
         let mentions = crate::timeline::referenced_ids(&text[body..]);
-        PlayedRead::Note {
+        Ok(PlayedNote {
             text,
             body,
             mentions,
             snapshot: None,
-        }
+        })
     }
 
     /// This read's revision, which no other read of any note has.
@@ -884,9 +883,8 @@ impl PlayedPlan {
     pub(super) fn follow_disk(&mut self, reads: &mut u64) {
         let read = Self::look(self.session, &self.path, &self.also, self.root.as_deref());
         let same = match (&read, &self.read) {
-            (PlayedRead::Note { text, .. }, PlayedRead::Note { text: kept, .. }) => text == kept,
-            (PlayedRead::Unreadable(fault), PlayedRead::Unreadable(kept)) => fault == kept,
-            (PlayedRead::TwoFiles(files), PlayedRead::TwoFiles(kept)) => files == kept,
+            (Ok(note), Ok(kept)) => note.text == kept.text,
+            (Err(fault), Err(kept)) => fault == kept,
             _ => false,
         };
         if !same {
@@ -899,30 +897,19 @@ impl PlayedPlan {
     }
 
     /// The note's words after its properties, or why the plan cannot be read.
-    pub(super) fn body(&self) -> Result<&str, PlayedFault> {
-        match &self.read {
-            PlayedRead::Note { text, body, .. } => Ok(&text[*body..]),
-            PlayedRead::Unreadable(fault) => Err(fault.clone()),
-            PlayedRead::TwoFiles(files) => Err(PlayedFault::TwoFiles(files.clone())),
-        }
+    pub(super) fn body(&self) -> Result<&str, &PlayedFault> {
+        self.read.as_ref().map(PlayedNote::body)
     }
 
     /// A read-only scene or heading menu uses the same checked file as the
     /// plan, including its lifetime. A new file read has a new revision.
     pub(super) fn snapshot(&mut self) -> Option<splat_content_ui::note_editor::history::Snapshot> {
-        let PlayedRead::Note {
-            text,
-            body,
-            snapshot,
-            ..
-        } = &mut self.read
-        else {
-            return None;
-        };
+        let note = self.read.as_mut().ok()?;
+        let body = &note.text[note.body..];
         Some(
-            snapshot
+            note.snapshot
                 .get_or_insert_with(|| {
-                    splat_content_ui::note_editor::history::Versions::new().snapshot(&text[*body..])
+                    splat_content_ui::note_editor::history::Versions::new().snapshot(body)
                 })
                 .clone(),
         )
@@ -936,21 +923,13 @@ impl PlayedPlan {
         plan: &Plan<'_>,
         index: Option<&ContentIndex>,
     ) -> Result<Arc<PlanProjection>, PlayedFault> {
-        let PlayedRead::Note {
-            text,
-            body,
-            mentions,
-            ..
-        } = &self.read
-        else {
-            return Err(self.body().expect_err("a read with no note is a fault"));
-        };
+        let note = self.read.as_ref().map_err(Clone::clone)?;
         let words = NoteWords {
             session: Some(self.session),
             path: Some(&self.path),
             words: None,
-            text: &text[*body..],
-            mentions,
+            text: note.body(),
+            mentions: &note.mentions,
             revision: self.revision,
         };
         Ok(self
@@ -978,13 +957,20 @@ impl PlanModelCache {
             plan.fights_revision,
         );
         self.reached += 1;
-        if self.key != Some(key) || self.model.is_none() {
-            self.builds += 1;
-            let model = PlanModel::build_in(&note.headings(), &plan.targets, index, note.path);
-            self.model = Some(Arc::new(model));
-            self.key = Some(key);
+        if let Some((seen, model)) = &self.kept
+            && *seen == key
+        {
+            return Arc::clone(model);
         }
-        Arc::clone(self.model.as_ref().expect("the model was just built"))
+        self.builds += 1;
+        let model = Arc::new(PlanModel::build_in(
+            &note.headings(),
+            &plan.targets,
+            index,
+            note.path,
+        ));
+        self.kept = Some((key, Arc::clone(&model)));
+        model
     }
 }
 
@@ -1018,7 +1004,7 @@ pub(super) struct PlanProjection {
     /// The ids of the events the note links (`timeline::referenced_ids`, read once per change of
     /// the words: `NoteBody::mentions`).
     pub(super) linked: std::collections::HashSet<String>,
-    pub(super) days: Vec<u32>,
+    pub(super) days: Vec<u64>,
     /// Each planned fight's name, and whether its saved run ended.
     pub(super) planned_results: Vec<(String, bool)>,
     /// The played fight of this session that may continue, by its place in `Book::events`:
@@ -2312,51 +2298,49 @@ impl Sessions {
         run: Uuid,
         event: &timeline::Event,
         shape: design::memo::Revision,
-    ) -> &RewardDestinations {
+    ) -> (Option<Uuid>, SessionLabels) {
         let inputs = (
             shape,
             self.notes.revision(),
             self.folder_read.words_revision(),
             self.draft.as_ref().map(|d| d.revision()),
         );
-        if self
-            .rewards
-            .choices
-            .as_ref()
-            .is_none_or(|old| old.run != run || old.inputs != inputs)
+        if let Some(old) = &self.rewards.choices
+            && old.run == run
+            && old.inputs == inputs
         {
-            let mut labels = Vec::new();
-            let mut listed = Vec::new();
-            let mut target = None;
-            for id in event.sessions().flatten() {
-                let Some(note) = self.gv_note_of(id).filter(|note| note.also.is_empty()) else {
-                    continue;
-                };
-                labels.push((id, note.label()));
-                if self.rewards.destination == Some((run, id)) {
-                    target = Some(id);
-                }
-                let in_note = match self.draft.as_ref().filter(|_| self.selected == Some(id)) {
-                    Some(draft) => {
-                        crate::sessions::listed_references(&draft.body).contains(&event.id)
-                    }
-                    None => self.folder_read.lists_event(id, &event.id) == Some(true),
-                };
-                if in_note {
-                    listed.push(id);
-                }
-            }
-            if let [only] = listed.as_slice() {
-                target.get_or_insert(*only);
-            }
-            self.rewards.choices = Some(RewardDestinations {
-                run,
-                inputs,
-                labels: labels.into(),
-                target,
-            });
+            return (old.target, old.labels.clone());
         }
-        self.rewards.choices.as_ref().expect("read above")
+        let mut labels = Vec::new();
+        let mut listed = Vec::new();
+        let mut target = None;
+        for id in event.sessions().flatten() {
+            let Some(note) = self.gv_note_of(id).filter(|note| note.also.is_empty()) else {
+                continue;
+            };
+            labels.push((id, note.label()));
+            if self.rewards.destination == Some((run, id)) {
+                target = Some(id);
+            }
+            let in_note = match self.draft.as_ref().filter(|_| self.selected == Some(id)) {
+                Some(draft) => crate::sessions::listed_references(&draft.body).contains(&event.id),
+                None => self.folder_read.lists_event(id, &event.id) == Some(true),
+            };
+            if in_note {
+                listed.push(id);
+            }
+        }
+        if let [only] = listed.as_slice() {
+            target.get_or_insert(*only);
+        }
+        let labels: SessionLabels = labels.into();
+        self.rewards.choices = Some(RewardDestinations {
+            run,
+            inputs,
+            labels: labels.clone(),
+            target,
+        });
+        (target, labels)
     }
 
     pub fn gv_run_rewards(
@@ -2375,14 +2359,14 @@ impl Sessions {
             return Ok(None);
         };
         let (note, choices) = if sessions.next().is_some() {
-            let choices = self.reward_destinations(run, event, book.shape_revision());
-            if choices.labels.is_empty() {
+            let (target, labels) = self.reward_destinations(run, event, book.shape_revision());
+            if labels.is_empty() {
                 return Err("Check the session files before adding rewards.".into());
             }
-            let Some(note) = choices.target else {
-                return Ok(Some(RewardRow::Choose(choices.labels.clone())));
+            let Some(note) = target else {
+                return Ok(Some(RewardRow::Choose(labels)));
             };
-            (note, Some(choices.labels.clone()))
+            (note, Some(labels))
         } else {
             (first, None)
         };

@@ -1172,9 +1172,9 @@ fn trackers_at_the_smallest_window() {
     shell.capture("trackers__03-trackers-a-notice__960x640");
     check_later_roll(&mut shell, "trackers__03a-review__960x640");
     let menu = shell.expect_unclipped("More result actions");
+    let notice = shell.expect_unclipped("Show notice");
     assert!(
-        menu.center().y >= shell.expect_unclipped("Show notice").top()
-            && menu.center().y <= shell.expect_unclipped("Show notice").bottom(),
+        menu.center().y >= notice.top() && menu.center().y <= notice.bottom(),
         "the result actions stay on one line"
     );
     shell.click("More result actions");

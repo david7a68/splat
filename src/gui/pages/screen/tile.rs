@@ -127,7 +127,6 @@ impl<S: PartialEq, T> Stamped<S, T> {
     }
 
     /// The value to change, while `now` is what it was made from.
-    #[cfg(test)]
     pub fn get_mut(&mut self, now: &S) -> Option<&mut T> {
         (self.stamp == *now).then_some(&mut self.value)
     }
@@ -868,7 +867,7 @@ pub(super) fn render(
     let compact_entry =
         compact && has_strip && !arranging && matches!(active, Some((_, Kind::Entry(_))));
     let picker = (!arranging)
-        .then(|| tiles::entries::picker(root, key, tile.tabs(), cx))
+        .then(|| tiles::entries::picker(root, key, cx))
         .flatten();
     let searching = picker.is_some();
     let (tab_header, overlay) = if let Some((field, results)) = picker {
@@ -1192,17 +1191,12 @@ pub(super) fn render(
         .filter(|_| !arranging)
         .map(|(tab, _)| root.pages.screen.tab(tab, cx).body.clone());
     let (content, scroll) = match view.body {
-        Body::Rows(Rows { rows, slot, foot }) => {
-            let (tab, _) = active.as_ref().expect("rows belong to a selected tab");
-            let handle = root
-                .pages
-                .screen
-                .tab(tab, cx)
-                .rows
-                .0
-                .borrow()
-                .base_handle
-                .clone();
+        Body::Rows(Rows {
+            rows,
+            slot,
+            foot,
+            handle,
+        }) => {
             let rows = div()
                 .relative()
                 .size_full()
@@ -1387,6 +1381,7 @@ fn missing_status(id: ElementId, words: SharedString) -> AnyElement {
 /// The rows' element and one row's height (with its second act's line in a narrow tile).
 pub(super) struct Rows {
     rows: AnyElement,
+    handle: gpui::ScrollHandle,
     /// One row's height, with its acts' line in a narrow tile.
     slot: Pixels,
     foot: Option<AnyElement>,
@@ -1763,8 +1758,8 @@ pub(super) fn rows(
                 cx,
             ))
         };
+    let handle = scroll.0.borrow().base_handle.clone();
     let column = if let Some(spans) = &owner.spans {
-        let handle = scroll.0.borrow().base_handle.clone();
         let rows = kit::placed_rows(spans, &handle, f32::from(room.body_height), |at| {
             draw(root, at, window, cx).expect("a declared row has its focus handles")
         });
@@ -1779,6 +1774,7 @@ pub(super) fn rows(
         .into_any_element()
     };
     Body::Rows(Rows {
+        handle,
         rows: div()
             .relative()
             .size_full()
@@ -1806,7 +1802,7 @@ pub(super) fn rows(
 /// search owns which row is chosen, so the rows' keyboard and identity ([`rows`]) are not
 /// needed. The kind draws the returned list over its body.
 pub(super) fn picker(
-    root: &mut SplatRoot,
+    scroll: &gpui::UniformListScrollHandle,
     key: &TileKey,
     count: usize,
     height: Pixels,
@@ -1814,12 +1810,11 @@ pub(super) fn picker(
     row: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) -> RowContent + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let scroll = root.pages.screen.tile(key, cx).tabs.search_rows.clone();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let key = key.clone();
     kit::uniform_column(
         ElementId::Name(format!("screen-rows-{name}").into()),
-        &scroll,
+        scroll,
         count,
         cx.processor(move |root, range: std::ops::Range<usize>, window, cx| {
             range

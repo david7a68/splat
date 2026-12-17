@@ -7127,8 +7127,13 @@ mod tests {
             "---\ntrackers_version: 1\nchanges: []\n---\n",
         );
         let scan = scan(dir.path(), dir.path());
-        assert_eq!(scan.notes.len(), 1);
-        assert_eq!(scan.notes[0].path, "Setting.md");
+        assert_eq!(
+            scan.notes
+                .iter()
+                .map(|note| note.path.as_str())
+                .collect::<Vec<_>>(),
+            ["Setting.md"]
+        );
         // The scan and the ledger's reader use one rule: a ledger with a quoted key is one.
         let quoted = "---\n\"trackers_version\": 1\nchanges: []\n---\n";
         assert!(splat_campaign::trackers::ledger::Ledger::parse(quoted).is_ok());

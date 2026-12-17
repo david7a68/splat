@@ -429,8 +429,7 @@ impl Target for TabKey {
                 )
             }
             OnTab::Move(direction) => {
-                tabs.move_tab(self.tab(), direction)?;
-                let tab = tabs.get(self.tab()).expect("the moved tab");
+                let tab = tabs.move_tab(self.tab(), direction)?;
                 Ok(Told::named(Verb::Move, "tab", tab.kind().title().words()))
             }
             OnTab::ReplaceEntry(pin) => {

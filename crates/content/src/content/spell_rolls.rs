@@ -287,7 +287,7 @@ fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
                 .ok()
         })
         .unwrap_or(level);
-    let extra = cast.saturating_sub(above) * count;
+    let extra = u64::from(cast.saturating_sub(above)) * u64::from(count);
     if extra == 0 {
         return;
     }
@@ -313,7 +313,7 @@ fn grow(damage: &mut [DamagePart], upcast: &str, level: u32, cast: u32) {
             continue;
         };
         if s == sides {
-            part.dice = format!("{}d{s}{flat}", n + extra);
+            part.dice = format!("{}d{s}{flat}", u64::from(n) + extra);
         }
     }
 }
@@ -393,11 +393,13 @@ mod tests {
                 damage: vec![part("2d10", "Radiant")],
             })
         );
-        let Some(RollLink::SaveDc { damage, .. }) = spell_roll("Moonbeam", moonbeam, 2, 4, &CASTER)
-        else {
-            panic!("Moonbeam saves");
-        };
-        assert_eq!(damage, vec![part("4d10", "Radiant")]);
+        for (increase, dice) in [("1d10", "4d10"), ("4294967295d10", "8589934592d10")] {
+            let rules = moonbeam.replace("by 1d10", &format!("by {increase}"));
+            assert!(matches!(
+                spell_roll("Moonbeam", &rules, 2, 4, &CASTER),
+                Some(RollLink::SaveDc { damage, .. }) if damage == [part(dice, "Radiant")]
+            ));
+        }
         // A failure and a success may each be on a line of their own.
         let befuddle = "You blast the mind of a creature. The target makes an Intelligence saving throw.\nOn a failed save, the target takes 10d12 Psychic damage and can’t cast spells.\nOn a successful save, the target takes half as much damage only.";
         assert_eq!(

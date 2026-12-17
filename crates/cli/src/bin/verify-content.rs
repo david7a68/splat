@@ -115,31 +115,20 @@ fn main() {
     }
 }
 
-/// Read-only: prints one review per cached character. Character records are `.json` files, so a
-/// `.json` file that cannot be read counts as a failure. A run that checks nothing also fails.
+fn children(path: &Path) -> std::io::Result<Option<std::fs::ReadDir>> {
+    path.metadata()?
+        .is_dir()
+        .then(|| path.read_dir())
+        .transpose()
+}
+
+/// Print a review for each cached character. An incomplete directory scan, an unreadable
+/// record or a run that checks nothing all count as failures.
 fn check_characters(directory: &Path) {
     use splat_character::character::{EntitySnapshot, check};
     let mut failures = 0;
     let mut reviewed = 0;
-    let mut stack = vec![directory.to_owned()];
-    while let Some(path) = stack.pop() {
-        if path.is_dir() {
-            let children = std::fs::read_dir(&path).expect("Cache directory is readable");
-            stack.extend(children.flatten().map(|child| child.path()));
-            continue;
-        }
-        if path.extension().is_none_or(|extension| extension != "json") {
-            continue;
-        }
-        let result = std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                serde_json::from_slice::<EntitySnapshot>(&bytes).map_err(|e| e.to_string())
-            })
-            .and_then(|record| {
-                let entry = record.entry()?;
-                check::review(&record, &entry)
-            });
+    let mut report = |path: &Path, result: Result<check::Review, String>| {
         let file = path.display().to_string();
         let line = match result {
             Ok(review) => {
@@ -154,6 +143,38 @@ fn check_characters(directory: &Path) {
             }
         };
         println!("{line}");
+    };
+    let mut stack = vec![directory.to_owned()];
+    while let Some(path) = stack.pop() {
+        match children(&path) {
+            Ok(Some(entries)) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => stack.push(entry.path()),
+                        Err(error) => report(&path, Err(error.to_string())),
+                    }
+                }
+                continue;
+            }
+            Err(error) => {
+                report(&path, Err(error.to_string()));
+                continue;
+            }
+            Ok(None) => {}
+        }
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let result = std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                serde_json::from_slice::<EntitySnapshot>(&bytes).map_err(|e| e.to_string())
+            })
+            .and_then(|record| {
+                let entry = record.entry()?;
+                check::review(&record, &entry)
+            });
+        report(&path, result);
     }
     if reviewed == 0 {
         eprintln!("No character records found in {}", directory.display());

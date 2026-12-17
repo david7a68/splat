@@ -506,7 +506,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
     (rows, flags)
 }
 /// The day number a `## Day N: …` heading was written with.
-fn written_day(head: &str) -> Option<(u32, Range<usize>)> {
+fn written_day(head: &str) -> Option<(u64, Range<usize>)> {
     let number = head.strip_prefix("## Day ")?.split(':').next()?.trim();
     let start = head.find(number)?;
     Some((number.parse().ok()?, start..start + number.len()))
@@ -514,7 +514,7 @@ fn written_day(head: &str) -> Option<(u32, Range<usize>)> {
 
 /// Each day whose heading has a flag, with the day number its heading was written with, so the
 /// row can say `Written as Day 5`. A day heading is flagged only when that number is out of order.
-pub fn flagged_days(text: &str) -> Vec<(String, u32)> {
+pub fn flagged_days(text: &str) -> Vec<(String, u64)> {
     let (rows, flags) = rows(text);
     let flagged: HashSet<_> = flags.iter().map(|flag| flag.line).collect();
     rows.into_iter()
@@ -632,7 +632,7 @@ fn machine_line(event: &Event) -> String {
 }
 /// An event's first line in the file. It takes the stored fields only, so it cannot write the
 /// shown label.
-fn head(event: Stored<'_>, day: u32) -> String {
+fn head(event: Stored<'_>, day: u64) -> String {
     if event.kind == Kind::Day {
         format!("## {}\n", clean(&event.name(day)))
     } else {
@@ -735,7 +735,7 @@ fn checks_text(event: &Event) -> String {
     }
     out
 }
-fn event_text(event: &Event, day: u32, sessions: &BTreeMap<Uuid, String>) -> String {
+fn event_text(event: &Event, day: u64, sessions: &BTreeMap<Uuid, String>) -> String {
     let mut out = head(Stored::of(event), day);
     for (label, value) in [
         ("Place", &event.place),

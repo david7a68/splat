@@ -364,11 +364,13 @@ fn project(
             && !app.rests.waiting(),
     };
     let kept = &mut pages.screen.tab(&room.key, cx).kind.party;
-    match &mut kept.inputs {
-        Some(kept) => kept.set(inputs),
-        None => kept.inputs = Some(Revised::new(inputs)),
-    }
-    let revised = kept.inputs.as_ref().expect("set above");
+    let revised = match &mut kept.inputs {
+        Some(revised) => {
+            revised.set(inputs);
+            revised
+        }
+        None => kept.inputs.insert(Revised::new(inputs)),
+    };
     let (sheets, tonight, by_hand) = app.party.glance_revisions();
     let key = (sheets, tonight, by_hand, revised.revision());
     let inputs: &Inputs = revised;

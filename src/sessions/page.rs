@@ -5771,13 +5771,13 @@ impl Sessions {
         let Some(id) = self.gv_list_playing() else {
             return self.no_groups.clone();
         };
-        let (read, body) = if self.use_played_draft(id) {
-            let draft = self.draft.as_ref().expect("the played draft is open");
+        let (read, body) = if let Some(draft) = self.played_draft(id) {
             (
                 TonightRead::Draft(id, draft.revision()),
                 draft.body.as_str(),
             )
         } else {
+            self.load_played_plan(id);
             let Some(plan) = &self.played_plan else {
                 return self.no_groups.clone();
             };

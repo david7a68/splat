@@ -279,15 +279,16 @@ impl Encounters {
             return (Vec::new(), 0, 0);
         };
         let words = query.trim().to_lowercase();
-        if self
-            .replacements
-            .as_ref()
-            .is_none_or(|(revision, old, _)| *revision != snapshot.revision || *old != words)
-        {
-            let all = replacement_indices(&snapshot.creatures, &words);
-            self.replacements = Some((snapshot.revision, words, all));
-        }
-        let (_, _, all) = self.replacements.as_ref().expect("ranked for this search");
+        let all = match &self.replacements {
+            Some((revision, old, all)) if *revision == snapshot.revision && *old == words => all,
+            _ => {
+                let ranked = replacement_indices(&snapshot.creatures, &words);
+                &self
+                    .replacements
+                    .insert((snapshot.revision, words, ranked))
+                    .2
+            }
+        };
         let start = if start < all.len() { start } else { 0 };
         let page = all
             .iter()

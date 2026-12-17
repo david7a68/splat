@@ -159,16 +159,15 @@ fn check_cover(source: &str) {
             "two blank runs in a row in {source:?}"
         );
     }
+    // The endpoints and exact LF gaps above prove coverage and line starts.
+    // Slice every segment, including empty ones, to check its UTF-8 bounds.
     for segment in &segments {
         let start = segment.text.start;
-        assert!(
-            start == 0 || source.as_bytes()[start - 1] == b'\n',
-            "{segment:?} starts at a line start in {source:?}"
-        );
+        let text = &source[segment.text.clone()];
         // A mark is an item's, on its first line, after its indentation and quote marks. It
         // ends after a separator or at the end of an empty first line.
         if let Some(mark) = &segment.mark {
-            let first_line = source[segment.text.clone()]
+            let first_line = text
                 .find('\n')
                 .map_or(segment.text.end, |newline| start + newline);
             assert_eq!(segment.kind, BlockKind::Item, "{segment:?} in {source:?}");
@@ -186,25 +185,13 @@ fn check_cover(source: &str) {
         }
         if segment.kind == BlockKind::Blank {
             assert!(
-                source[segment.text.clone()]
-                    .split('\n')
+                text.split('\n')
                     .all(|line| line.chars().all(|c| matches!(c, ' ' | '\t' | '>'))),
                 "a blank run holds only blank lines (spaces, tabs, quote marks): {segment:?} in \
                  {source:?}"
             );
         }
     }
-    let mut joined = String::new();
-    for (n, segment) in segments.iter().enumerate() {
-        joined.push_str(&source[segment.text.clone()]);
-        if let Some(next) = segments.get(n + 1) {
-            joined.push_str(&source[segment.text.end..next.text.start]);
-        }
-    }
-    assert_eq!(
-        joined, source,
-        "the texts joined by their separators give the source"
-    );
     // Every caret position outside a line ending's middle is in exactly one segment.
     for at in 0..=source.len() {
         if !source.is_char_boundary(at) || in_separator(&segments, at) {

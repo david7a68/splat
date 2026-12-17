@@ -1628,10 +1628,7 @@ impl Encounters {
                 self.plan_on_save = false;
                 true
             }
-            HeadAct::Discard => {
-                self.discard_draft(active);
-                true
-            }
+            HeadAct::Discard => self.discard_draft(active),
             HeadAct::Save => {
                 self.save_draft(ctx, active, modules);
                 false
@@ -2955,8 +2952,7 @@ impl Encounters {
                 let side = member.overrides.side.as_deref().unwrap_or(&group.side);
                 let party = row_count::is_party(side);
                 for _ in 0..if party { member.count } else { 1 } {
-                    draft.add(member.entry.id, false);
-                    let slot = draft.setup.roster.last_mut().expect("added slot");
+                    let slot = draft.add(member.entry.id, false);
                     slot.side.clone_from(&group.side);
                     slot.count = if party {
                         RowCount::ONE
@@ -3001,7 +2997,7 @@ impl Encounters {
         let position = draft.roster_position(id, &snapshot.catalogue);
         match (include, position) {
             (true, None) => draft.add_rows(super::Addition::Named(member.name.clone()), |draft| {
-                draft.add(id, true)
+                draft.add(id, true);
             }),
             (false, Some(at)) => {
                 let key = draft.setup.roster[at].key.clone();
