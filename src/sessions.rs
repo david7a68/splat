@@ -185,7 +185,7 @@ pub struct NewNote<'a> {
 /// Fill a template's placeholders (`note_template::fill`, with a session's `{{number}}` and
 /// `{{campaign}}`). An unknown one stays, in case it belongs to Obsidian.
 pub fn fill_template(new: &NewNote<'_>) -> String {
-    use splat_content_ui::note_template::{Date, Values, fill};
+    use splat_content_ui::note_template::{Date, SESSION_TITLE, Values, fill};
     let own = [
         ("number", new.number.to_string()),
         ("campaign", new.campaign.to_owned()),
@@ -196,7 +196,7 @@ pub fn fill_template(new: &NewNote<'_>) -> String {
         && let Some(first) = headings(&template).as_slice().first()
     {
         let line = &template[first.lines.clone()];
-        if line.trim_end() == "# Session {{number}}: {{title}}" {
+        if line.trim_end() == SESSION_TITLE {
             let start = first.lines.start + "# Session {{number}}".len();
             template.replace_range(start..first.lines.start + line.trim_end().len(), "");
         }

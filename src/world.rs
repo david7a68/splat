@@ -1521,7 +1521,7 @@ fn typed_text(
     kind: &WorldType,
     has_details: bool,
 ) -> Result<String, String> {
-    use crate::note_template::{Values, fill, named, note_from};
+    use crate::note_template::{fill_world, named, note_from};
     // The session folder as the index finds it (`ContentIndex::load`).
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
@@ -1537,7 +1537,7 @@ fn typed_text(
         ));
     };
     let stamp = crate::hermetic::local_stamp();
-    let mut filled = fill(&template.body?, &Values::now(name, &stamp));
+    let mut filled = fill_world(template.body?, name, &stamp);
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
     let titled = body
@@ -3761,6 +3761,8 @@ struct LogFields {
     fields: HashMap<LogKey, LogField>,
     /// 0 for none ever opened; else a stamp from `next_order`, new at each change of the keys.
     keys: u64,
+    /// The campaign, session listing and open fields last checked for session renames.
+    links_from: Option<(Uuid, u64, u64)>,
 }
 
 impl LogFields {
@@ -4635,17 +4637,31 @@ impl Reader {
         );
     }
 
-    /// The session notes were listed again (a rename, say): each open field's scene session
-    /// takes its note's name now, by its id. A session no longer listed keeps its last name.
-    pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
-        for open in self.held.log_fields.fields.values_mut() {
+    /// A rename can happen while a discarded line waits for Undo. Check the session
+    /// names again when a field opens, even if the session listing has not changed.
+    pub fn relink_log_sessions(
+        &mut self,
+        campaign: Uuid,
+        listing: u64,
+        mut link: impl FnMut(Uuid) -> Option<String>,
+    ) {
+        let logs = &mut self.held.log_fields;
+        let inputs = (campaign, listing, logs.keys);
+        if logs.links_from == Some(inputs) {
+            return;
+        }
+        logs.links_from = Some(inputs);
+        for (&(owner, _), open) in &mut logs.fields {
+            if owner != campaign {
+                continue;
+            }
             if let LogSource::Scene(scene) = &mut open.source
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
             }
             if let Some(stamp) = &mut open.stamp
-                && let Some(now) = stamp.session.and_then(&link)
+                && let Some(now) = stamp.session.and_then(&mut link)
             {
                 stamp.link = Some(now);
             }
@@ -7166,6 +7182,27 @@ mod tests {
                 );
             }
         }
+        // A template named for a custom type starts with the session heading.
+        let faction = WorldType::from_words("Faction");
+        let template = templates.join("Faction.md");
+        fs::write(&template, "# Session {{number}}: {{title}}\n\n").unwrap();
+        let ward = create_made(&campaign, "Ward", &faction, "").unwrap();
+        assert_eq!(sessions::split_note(ward.text()).unwrap().1, "# Ward\n\n");
+
+        // Keep properties, prose and later examples of the same heading.
+        fs::write(
+            &template,
+            "---\ntags: [guild] # Keep\n---\n\n# Session {{number}}: {{title}}\n\nFounded in {{number}}. {{motto}}\n\n# Session {{number}}: {{title}}\n",
+        )
+        .unwrap();
+        let guild = create_made(&campaign, "Guild", &faction, "").unwrap();
+        let (front, body) = sessions::split_note(guild.text()).unwrap();
+        assert!(front.contains("tags: [guild] # Keep\n"));
+        assert_eq!(
+            body,
+            "\n# Guild\n\nFounded in {{number}}. {{motto}}\n\n# Session {{number}}: Guild\n"
+        );
+
         fs::write(
             templates.join("Event.md"),
             "---\nsplat_when: 50 years ago # Preset\n---\n## Aftermath\n",
@@ -9025,7 +9062,9 @@ mod tests {
         reader.day = Some(3);
         reader.played = Some("[[Session 2]]".into());
         reader.played_id = Some(Uuid::new_v4());
-        reader.relink_log_sessions(|id| (id == s1.id).then(|| "[[Ford]]".into()));
+        reader.relink_log_sessions(campaign.id, 1, |id| {
+            (id == s1.id).then(|| "[[Ford]]".into())
+        });
         enter(&mut reader, "[[Ford]], Day 2", "Ford, Day 2");
         reader.open_log(campaign.id, hob, "Hob", "");
         reader.set_log_words(campaign.id, hob, "Paid the toll.");
@@ -9041,8 +9080,66 @@ mod tests {
         reader.open_scene_log((campaign.id, hob), "Hob", "", Some(s0.clone()));
         reader.set_log_words(campaign.id, hob, "Paid the toll.");
         reader.open_scene_log((campaign.id, hob), "Hob", "Met the ferryman", Some(s1));
-        reader.relink_log_sessions(|id| (id == s0.id).then(|| "[[Session 0 Ford]]".into()));
+        reader.relink_log_sessions(campaign.id, 2, |id| {
+            (id == s0.id).then(|| "[[Session 0 Ford]]".into())
+        });
         enter(&mut reader, "[[Session 0 Ford]]", "Session 0 Ford");
+
+        // The session file moves while the line is discarded. Undo must pick up the
+        // new name even though the listing stays the same after the move.
+        let playing = reader.current_stamp();
+        let other = Uuid::new_v4();
+        let session = playing.session.unwrap();
+        reader.open_log(other, hob, "Hob", "Other campaign.");
+        reader.open_log(campaign.id, hob, "Hob", "Paid the toll.");
+        reader.discard_log(campaign.id, hob, "Paid the toll.");
+        let ticket = reader
+            .held
+            .results
+            .get(&recovery(Recovery::Log, campaign.id, hob))
+            .unwrap()
+            .ticket_for_caller_test();
+        let renamed = |reader: &mut Reader| {
+            reader.relink_log_sessions(campaign.id, 3, |id| {
+                (id == session).then(|| "[[River]]".into())
+            });
+        };
+        reader.played = Some("[[River]]".into());
+        renamed(&mut reader);
+        reader.undo_result(ticket, Some(hob), &campaign);
+        renamed(&mut reader);
+        reader.relink_log_sessions(campaign.id, 3, |_| panic!("unchanged fields and listing"));
+        assert_eq!(
+            reader.line_stamp_of((other, hob)).as_deref(),
+            Some("[[Session 1]], Day 2"),
+            "the copy in another campaign keeps its own name"
+        );
+        enter(&mut reader, "[[River]], Day 2", "River, Day 2");
+
+        // After play ends the DM can also choose the current, empty stamp.
+        reader.open_log(campaign.id, hob, "Hob", "Paid the toll.");
+        reader.played_id = None;
+        reader.played = None;
+        reader.day = None;
+        let view = reader.log_view(item, &index, &campaign).unwrap();
+        assert_eq!(view.use_current.as_deref(), Some("Remove session and day"));
+        assert!(view.stamp.is_some());
+        reader.use_current_stamp(campaign.id, hob);
+        let view = reader.log_view(item, &index, &campaign).unwrap();
+        assert!(view.stamp.is_none() && view.use_current.is_none());
+        let _ = reader.log_enter(item, &campaign);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{before_log}- Paid the toll.\n")
+        );
+        reader
+            .last_change()
+            .unwrap()
+            .undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        reader.played_id = playing.session;
+        reader.played = playing.link;
+        reader.day = playing.day;
 
         fs::write(&path, &without_group).unwrap();
         let text = without_group;

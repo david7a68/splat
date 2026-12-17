@@ -8566,23 +8566,37 @@ fn prepare_trackers_screen(shell: &mut Shell) {
 /// The dialog keeps the available choices still beside the assigned keys.
 #[test]
 fn tracker_choices_layout() {
+    let choose = |shell: &mut Shell| {
+        shell.click_through(&[
+            "Enter room · Elapsed race time",
+            "Cistern or Sands · Elapsed race time",
+            "Reach Kitchens seal · Elapsed race time",
+        ]);
+    };
     let sizes = crate::gui::harness::layout(
         "screen-tracker-choices",
         Seed::Campaign,
         |shell| {
             prepare_trackers_screen(shell);
             shell.press("alt-5");
-            shell.click_through(&[
-                "Change actions…",
-                "Enter room · Elapsed race time",
-                "Cistern or Sands · Elapsed race time",
-                "Reach Kitchens seal · Elapsed race time",
-            ]);
+            shell.click("Change actions…");
+            choose(shell);
         },
         |shell| {
             let save = shell.expect_unclipped("Save actions");
             shell.expect_unclipped("Move key 3 up");
             let reach = shell.expect_unclipped("Reach Kitchens seal · Elapsed race time");
+            shell.click_through(&["Cancel", "Arrange", "Add tile", "Quick actions"]);
+            choose(shell);
+            let size = shell.size();
+            let suffix = dims((f32::from(size.width), f32::from(size.height)));
+            shell.capture(&format!("screen-tracker-choices__add__{suffix}"));
+            assert_eq!(
+                shell.expect_unclipped("Save actions").right(),
+                save.right(),
+                "adding and changing actions give both columns the same room"
+            );
+            shell.expect_unclipped("Move key 3 up");
             save.top() - reach.bottom()
         },
     );
@@ -8590,6 +8604,46 @@ fn tracker_choices_layout() {
     assert_eq!(
         sizes.desktop, sizes.full_4k,
         "all choices fit at desktop height"
+    );
+
+    // A new tile has no tab to reopen. Resume its draft from the rail before play.
+    let name = "screen-new-actions";
+    let mut shell = at(name, crate::gui::WINDOW_SIZE);
+    crate::gui::pages::trackers::tests::race_in_play(&mut shell);
+    shell.click("DM screen");
+    let empty = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[]}]}"#;
+    write_screen(&mut shell, empty);
+    shell.click_through(&["Arrange the DM screen", "Add tile", "Quick actions"]);
+    choose(&mut shell);
+    shell.click("Move key 3 up");
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    shell.click_through(&["Draft saved locally", "DM screen · Table · Quick actions"]);
+    let path = shell.read_app(|app| app.screen.file().unwrap());
+    assert_eq!(
+        path.read().unwrap(),
+        empty.as_bytes(),
+        "recovering the choices must not add a tile"
+    );
+    shell.expect_unclipped("Move key 3 up");
+    shell.click("Save actions");
+    let saved: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
+    let actions = &saved["grids"][0]["tiles"][0]["tabs"][0]["actions"];
+    assert_eq!(
+        actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|action| action["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Enter room", "Reach Kitchens seal", "Cistern or Sands"],
+        "Save keeps the recovered key order"
+    );
+    shell.click("Undo add “Quick actions”");
+    assert_eq!(
+        path.read().unwrap(),
+        empty.as_bytes(),
+        "Undo removes the tile"
     );
 }
 

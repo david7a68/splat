@@ -61,11 +61,19 @@ fn id(words: String) -> ElementId {
     ElementId::Name(SharedString::from(words))
 }
 
-/// The menu narrows the spell list independently of the typed words.
+/// A typed filter uses the search field. A menu choice can narrow a separate text search.
+#[derive(Clone, Copy, Default)]
+enum SpellChoice {
+    #[default]
+    All,
+    Typed(SpellFilter),
+    Picked(SpellFilter),
+}
+
 #[derive(Default)]
 pub(crate) struct Search {
     text: String,
-    choice: Option<SpellFilter>,
+    choice: SpellChoice,
 }
 
 impl Search {
@@ -74,18 +82,38 @@ impl Search {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.choice.is_none()
+        self.text.is_empty() && self.filter().is_none()
+    }
+
+    fn type_words(&mut self, words: &str) {
+        words.clone_into(&mut self.text);
+        if !matches!(self.choice, SpellChoice::Picked(_)) {
+            self.choice = SpellFilter::parse(&words.to_lowercase())
+                .map_or(SpellChoice::All, SpellChoice::Typed);
+        }
+    }
+
+    fn choose(&mut self, filter: Option<SpellFilter>) {
+        if matches!(self.choice, SpellChoice::Typed(_)) {
+            self.text.clear();
+        }
+        self.choice = filter.map_or(SpellChoice::All, SpellChoice::Picked);
+    }
+
+    fn filter(&self) -> Option<SpellFilter> {
+        match self.choice {
+            SpellChoice::All => None,
+            SpellChoice::Typed(filter) | SpellChoice::Picked(filter) => Some(filter),
+        }
     }
 
     fn query(&self) -> (String, Option<SpellFilter>) {
-        let words = self.text.trim().to_lowercase();
-        if self.choice.is_some() {
-            (words, self.choice)
-        } else if let Some(exact) = SpellFilter::parse(&words) {
-            (String::new(), Some(exact))
+        let words = if matches!(self.choice, SpellChoice::Typed(_)) {
+            String::new()
         } else {
-            (words, None)
-        }
+            self.text.trim().to_lowercase()
+        };
+        (words, self.filter())
     }
 }
 
@@ -111,7 +139,7 @@ impl SpellHost {
     }
 
     fn filters(self, root: &SplatRoot, cx: &Context<SplatRoot>) -> kit::MenuButton {
-        let selected = self.search(&root.pages.party).choice;
+        let selected = self.search(&root.pages.party).filter();
         let label = SpellFilter::CHOICES
             .into_iter()
             .find(|(_, choice)| selected.is_some() && *choice == selected)
@@ -125,7 +153,7 @@ impl SpellHost {
                 .checked(selected == choice)
                 .on_click(kit::clicked(cx, move |root| {
                     let state = &mut root.pages.party;
-                    self.edit(state).choice = choice;
+                    self.edit(state).choose(choice);
                     if matches!(self, Self::Party) {
                         state.filter = Filter::Open;
                     }
@@ -160,9 +188,9 @@ impl SpellHost {
             "Filter this page",
             hint,
             cx,
-            move |root, words| self.edit(&mut root.pages.party).text = words.to_owned(),
+            move |root, words| self.edit(&mut root.pages.party).type_words(words),
         )
-        .clearable("sheet-clear-text", "Clear sheet filter")
+        .clearable("sheet-clear-text", "Clear sheet search")
         .focus(focus);
         kit::h_flex()
             .gap(S)
@@ -170,11 +198,11 @@ impl SpellHost {
             .pt(XS)
             .child(div().flex_1().min_w_0().child(field))
             .child(self.filters(root, cx))
-            .when(search.choice.is_some() && search.text.is_empty(), |row| {
+            .when(matches!(search.choice, SpellChoice::Picked(_)), |row| {
                 row.child(
-                    kit::IconButton::new("sheet-clear-choice", icons::CLOSE, "Clear sheet filter")
+                    kit::IconButton::new("sheet-clear-choice", icons::CLOSE, "Clear spell filter")
                         .on_click(kit::clicked(cx, move |root| {
-                            self.edit(&mut root.pages.party).choice = None
+                            self.edit(&mut root.pages.party).choose(None)
                         })),
                 )
             })

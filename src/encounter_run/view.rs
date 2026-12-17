@@ -54,12 +54,11 @@ pub fn condition_toggle<'a>(
 }
 
 /// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
-/// their place: an effect whose count the toggles show (`counts`) stays on its toggle.
+/// their place: an effect whose count the toggles show stays on its toggle.
 /// An effect moved by a turn says which (`Condition::clock_words`), with `name_of` giving a
 /// participant's name by its key: `Hold Person 9 · goes down at the end of Mara’s turn`.
 pub fn other_effects(
     p: &Participant,
-    counts: bool,
     name_of: impl Fn(&str) -> Option<String>,
 ) -> Vec<(usize, String)> {
     p.conditions
@@ -67,7 +66,7 @@ pub fn other_effects(
         .enumerate()
         .filter(|(_, c)| {
             super::recognized_condition(c.name()).is_none()
-                || (c.is_effect() && !(counts && c.count().is_some()))
+                || (c.is_effect() && c.count().is_none())
         })
         .map(|(at, c)| match c.clock_words(&name_of) {
             Some(clock) => (at, format!("{} · {clock}", c.words())),

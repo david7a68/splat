@@ -289,7 +289,7 @@ Read the part's doc comment and its callers. See
 | Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button | Which actions to show |
 | Suggest a completion | [`TextField::suggestion_field`](../src/gui/kit/field.rs) keeps a Use button beside the caption and puts more names in a menu | Which names fit and where an exact match opens |
 | Browse for a folder | [`TextField::with_browse`](../src/gui/kit/field.rs) keeps a quiet Browse beside the field | When to block Browse and how to use the path |
-| Filter a search in place | [`TextField::search_tool` and `search_edit`](../src/gui/kit/field.rs) keep Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds commands to an existing Filter menu. [`creature_filter::chip` and `remove_label`](../src/gui/kit/creature_filter.rs) give the button and menu the same name | Which words to insert or remove |
+| Filter a search in place | [`TextField::search_tool` and `search_edit`](../src/gui/kit/field.rs) keep Clear, focus and Undo. [`FilterBar::search_actions`](../src/gui/kit/creature_filter.rs) adds search commands to an existing Filter menu and includes typed filters in its count. [`creature_filter::chip` and `remove_label`](../src/gui/kit/creature_filter.rs) give the button and menu the same name | Which words to insert or remove |
 | Complete a search value | [`Hosted::suggestions`](../src/gui/kit/picker.rs) keeps typing in the field while the picker handles navigation and selection | Which values to suggest and how to insert them |
 | Give a row one action for click and Enter | [`Row::bind`](../src/gui/kit/list.rs) uses the list's focus and action | What opening the row does |
 | Show a title and detail | [`two_line_row` or `list::two_lines`](../src/gui/kit/list.rs) lays out both lines | Content and search terms |
@@ -430,7 +430,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
 | Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. The trigger opens a search over a key list. Use `initial_search(words)` to reopen with a pending search after a trip to another form. Use `Hosted::suggestions` for a list that completes part of an existing search field. Its usual frame matches a drop-down. Use `.title()` when the chosen object is the page title. Show one line of `Title` text with a caret after the words, an ellipsis when needed, the full name on hover and a border only on keyboard focus. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's. Escape clears typed words first. From an empty search or the list, it closes and gives the keyboard back to the trigger. Show `clear` first for no choice. In a picker that also offers `create`, typing puts matches first, followed by Clear and `Create “words”`. No match says `No choices match. Try fewer words.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
-| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(..)` puts World’s search choices in the same menu. Use `chip` for a search filter and `remove_label` for the equivalent menu action. The chip shortens long values and shows the full text on hover. The caller keeps the filter |
+| Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(actions, count)` puts World’s search choices in the same menu. The button counts chosen facts and typed filters together. Use `Clear filters` to clear the chosen facts. Edit typed filters in the search field or menu. Use `chip` for a search filter and `remove_label` for the equivalent menu action. The chip shortens long values and shows the full text on hover. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, window, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, window, cx)`, `menu::any_open(window, cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, window, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
 | Layer menu | `LayerMenu::new(id).top(element).item(MenuItem::keyed(id, words).heading_before(words))`, `.at(point)` for a menu at the pointer | A menu of choices that code opens (a row's right-click or Shift+F10, a question after a roll): draw it while `is_open(&id)`. It has the kit's keys, outside press and Escape. `top` is a line over the choices; `heading_before` starts a section with a muted heading |
 | Section (`section`) | `Section::new(id, title, open).focus(bool).blocked(Option<reason>).on_toggle(\|&bool, window, cx\|).child(..)` | A `Strong` title after a caret. With `on_toggle` the caller keeps whether it is open; without it the section keeps that under its id, starting at `open`. See [Sections](#sections) |
@@ -2351,7 +2351,7 @@ search. Show paths for names that match more than one file. Up and Down
 move through the choices. Enter takes a choice. Escape dismisses the choices
 and leaves the search open. A chip removes only its own filter. Wrap the
 chips so their values remain visible. In World, put the removal actions for typed
-conditions under **Edit search**. The Filter button counts the separate list filters.
+conditions under **Edit search**. The Filter button counts typed conditions and list filters together.
 In the Lookup tile and the canvas picker, keep the count on the button and the
 removal actions in its menu.
 
@@ -3496,9 +3496,9 @@ with `Undo Log line`, sits in the pane's message footer, as every World and Look
 that line only while the file holds what the act wrote, and ends when the entry's text changes or the reader
 shows another entry. A failed read or write is the error of the last action, also in the footer: it names the
 file, and the field keeps its words. Keep the words with their campaign and entry. From the first words, keep the displayed
-session and day, even if either is absent. Follow a renamed session by ID. When the
-current session or day changes, offer the new stamp for a manual line or reminder
-outcome if a session or day is available.
+session and day, even if either is absent. Follow a renamed session by ID, including
+after Undo of a discard. When the current stamp changes, offer it explicitly for a
+manual line or reminder outcome. If both are now absent, offer `Remove session and day`.
 A scene keeps its source session. Drafts wait across note and campaign changes. The campaign switch's guard counts them. A restart restores the line for the DM to add.
 When the entry is gone
 (deleted, or another note took its ID), its draft waits for nothing, and the pane's footer says
@@ -5769,8 +5769,10 @@ show the new file's path or `Type a name first.` Keep `Cancel` before `Create te
 Once a name is present, use `Discard draft…` and ask before losing it. Escape in the field
 keeps the name for the next **New template**. Enter or Ctrl+S in the form creates the
 template and puts the caret in it.
-For a World type such as NPC, start with `# {{title}}` and describe the title, date
-and time fields that World fills. Session templates also take the number and campaign.
+For a built-in World type such as NPC, start with `# {{title}}` and describe the title, date
+and time fields that World fills. Other templates start with the standard session heading.
+When World uses a matching template, it replaces that exact heading at the start of the
+body with the note title. Only sessions fill the number and campaign.
 Built-ins leave one blank line below each heading.
 A campaign template shows the same save state as a session note, **Source** and a quiet
 **Delete** or **Go back to built-in** for a changed built-in. Its note editor fills the column above the footer and
@@ -7547,7 +7549,9 @@ including school, components and the attack’s dice and range. On a closed spel
 matching fact. The exact filter `concentration` finds spells that require it. Use `Concentration: No`
 for spells that explicitly say no. Cantrips have no preparation state. Clear the filter on a change
 of character or tab. Keep the spell filter menu beside the text field on both Party and Run.
-Changing a filter keeps the typed words. Keep the menu available with no matches.
+Check the active filter in the menu, including an exact filter typed in the field.
+A menu choice replaces a typed filter. Keep any separate search words. Give the field and
+the menu choice their own Clear controls. Keep the menu available with no matches.
 The latest attack, check, save or skill total takes the class line. Keep the full roll in the rail
 and on hover. Every roll target and description stays in place.
 Spell help says “Spell text shows the printed numbers. Splat does not work out upcasting or
@@ -7588,6 +7592,7 @@ unlinked. A rest draft also belongs to its linked campaign and character.
 
 Offer `Unsent sheet changes` in the Party footer and in the rail after an offline restart.
 Keep the Party header during review. Put actions for the whole party above all the sheets.
+Explain once that turning on Combat sync lets the DM compare values for the party.
 Show each character’s name, the values and the action the DM can take. Offer `Connect D&D Beyond`, `Open Link and folder`, `Refresh party`,
 `Turn on Combat sync` or `Open Sync` as needed. Use the current roster name when available.
 Use IDs only to distinguish namesakes, including in the close prompt and accessible action names.
@@ -8084,6 +8089,8 @@ A hairline separates them from Recording. Align the form and footer with Campaig
 Scan for inputs on entry. Offer `Refresh` beside Recording and put input help under its chooser.
 A missing recorder gets an explanation under Recording. `Check input` listens locally for two
 seconds on the selected input without saving settings or audio. Changing the input ends its result.
+If the installed recorder cannot use the saved microphone, block recording and any restart.
+Keep the input chooser available so the DM can choose System default and save that choice.
 When saved settings lack a required address or model, link to the first missing field beside the
 privacy reminder. Leave `S` clear on the right for the page scrollbar. Opening instructions or
 Saved keys brings the opening lines into view once.

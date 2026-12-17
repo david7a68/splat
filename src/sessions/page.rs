@@ -1282,8 +1282,6 @@ pub struct Sessions {
     played: Option<(PlayedInputs, Played, Option<String>)>,
     /// The notes' revision the Timeline's session links were made from.
     links_of: Option<crate::design::memo::Revision>,
-    /// The listing (`notes_revision`) the open Log fields' session links were last taken from.
-    log_links_of: Option<u64>,
     /// The folder as last read: the one source of `notes`, `unreadable` and the notes' links
     /// on disk (`mentions_of`).
     folder_read: super::folder_read::SessionFolder,
@@ -3170,20 +3168,15 @@ impl Sessions {
         Some(log_link(&note.link()))
     }
 
-    /// Each open Log field's scene session takes its note's name now, once for each listing of
-    /// the notes that found a change (`notes_revision`), never on an unchanged frame.
+    /// Resolve only the sessions that the readers need, using the shared index of note IDs.
     pub fn relink_log_sessions(&mut self, readers: [&mut crate::world::Reader; 2]) {
-        if self.log_links_of == Some(self.notes_revision) {
+        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
             return;
-        }
-        self.log_links_of = Some(self.notes_revision);
-        let links: std::collections::HashMap<Uuid, String> = self
-            .notes
-            .iter()
-            .map(|note| (note.id, log_link(&note.link())))
-            .collect();
+        };
         for reader in readers {
-            reader.relink_log_sessions(|id| links.get(&id).cloned());
+            reader.relink_log_sessions(campaign, self.notes_revision, |id| {
+                self.gv_note_of(id).map(|note| log_link(&note.link()))
+            });
         }
     }
 
@@ -4783,9 +4776,7 @@ impl Sessions {
         if let Some(reason) = self.play_blocked(Some(session)) {
             return Err(reason.to_owned());
         }
-        let Some(tool) = settings.tool() else {
-            return Err("No recorder is ready.".to_owned());
-        };
+        let tool = settings.ready_recorder()?;
         if let Some(live) = &mut self.live {
             if live.session != session || !live.recorder.finishing() {
                 return Err("Wait for the recorder to finish.".to_owned());
@@ -4988,14 +4979,8 @@ impl Sessions {
             Some("Session folder is gone. Edit the session folder before recording.".into())
         } else if let Some(live) = &self.live {
             Some(format!("Stop the recording of {} first.", live.label))
-        } else if settings.probing() {
-            Some("Looking for a recorder.".to_owned())
-        } else if settings.tool().is_none() {
-            Some("No recorder found. See Settings.".to_owned())
-        } else if settings.input_missing() {
-            Some("The input chosen in Settings is not connected.".to_owned())
         } else {
-            None
+            settings.ready_recorder().err().map(str::to_owned)
         }
     }
 
@@ -6824,15 +6809,16 @@ impl Sessions {
     /// The New template form's Create: a template that starts with the title line only.
     /// Returns whether it was made (both UIs).
     fn create_new_template(&mut self, name: &str) -> bool {
+        use splat_content_ui::note_template::{SESSION_TITLE, WORLD_TITLE};
         let Some(folder) = &self.folder else {
             return false;
         };
-        let body = if super::world_template(&super::file_safe(name)) {
-            "# {{title}}\n\n"
+        let title = if super::world_template(&super::file_safe(name)) {
+            WORLD_TITLE
         } else {
-            "# Session {{number}}: {{title}}\n\n"
+            SESSION_TITLE
         };
-        match create_template(folder, name, body) {
+        match create_template(folder, name, &format!("{title}\n\n")) {
             Ok(template) => {
                 self.template_error = None;
                 self.refresh();

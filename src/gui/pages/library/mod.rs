@@ -202,7 +202,7 @@ fn add_to_draft(
     id: uuid::Uuid,
     name: String,
     place: String,
-) {
+) -> bool {
     let encounters = &mut root.app.encounters;
     if let Some((target, draft)) = encounters.library_destination()
         && key == target
@@ -213,6 +213,9 @@ fn add_to_draft(
             words: format!("Added “{name}” from {place} to “{draft}”."),
             line: std::rc::Rc::new(line),
         });
+        true
+    } else {
+        false
     }
 }
 

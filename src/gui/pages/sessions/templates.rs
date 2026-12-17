@@ -310,7 +310,7 @@ fn editor(
         let help = if crate::sessions::world_template(&template.name) {
             "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
         } else {
-            "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type."
+            "World uses a template named for the type and replaces the default session heading. Use {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}}. Only sessions fill {{number}} and {{campaign}}."
         };
         let header = kit::v_flex()
             .gap(S)

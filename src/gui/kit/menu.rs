@@ -451,26 +451,11 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
             }
             return true;
         }
-        _ => {
-            let Some(typed) = keystroke
-                .key_char
-                .as_deref()
-                .or(Some(keystroke.key.as_str()))
-                .and_then(single_char)
-                .filter(|c| c.is_alphanumeric())
-            else {
-                return false;
-            };
-            let typed = typed.to_lowercase().next().unwrap_or(typed);
-            let Some(to) = (1..=count)
-                .map(|step| (at + step) % count)
-                .find(|index| rows[*index].initial == Some(typed))
-            else {
-                // A letter no item starts with: the menu keeps it, so it acts on nothing under it.
-                return true;
-            };
-            to
-        }
+        _ => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
+            Some(next) if next != at => next,
+            Some(_) => return true,
+            None => return false,
+        },
     };
     window.focus(&rows[to].focus, cx);
     state(window, cx).reveal = true;
@@ -598,19 +583,6 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     popup.reveal = false;
     // The layer's frame takes the ask (`kit::scroll::takes_asks`).
     super::reveal::ask(row, super::reveal::Align::Least, window, cx);
-}
-
-fn single_char(words: &str) -> Option<char> {
-    let mut chars = words.chars();
-    chars.next().filter(|_| chars.next().is_none())
-}
-
-/// The first letter or digit of `words`, in lower case.
-fn initial(words: &str) -> Option<char> {
-    words
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .and_then(|c| c.to_lowercase().next())
 }
 
 /// The raised surface of a layer over the page (a menu, a popover, the note's `/` menu): the
@@ -1190,7 +1162,7 @@ impl MenuItem {
             key: self.id.clone(),
             focus,
             bounds,
-            initial: initial(&self.label),
+            initial: super::focus::initial(&self.label),
             act,
         });
         // As for buttons, a choice can be found by its full name and its visible words.

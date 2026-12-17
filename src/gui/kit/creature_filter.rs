@@ -79,7 +79,7 @@ pub struct FilterBar {
     choices: Option<Arc<Choices>>,
     beside: Option<AnyElement>,
     below: Option<AnyElement>,
-    search_actions: Option<AnyElement>,
+    search_actions: Option<(AnyElement, usize)>,
     /// The facts the menu offers, of those `choices` has: every fact unless `facts` says.
     facts: &'static [Facet],
     /// What the bar finds, in its name and empty menu: `creatures` unless `entries` says.
@@ -131,9 +131,10 @@ impl FilterBar {
         self
     }
 
-    /// Offer commands for the search field after the menu's fact choices.
-    pub fn search_actions(mut self, actions: impl IntoElement) -> Self {
-        self.search_actions = Some(actions.into_any_element());
+    /// Include the search field's filters in the button's count. The field owns
+    /// their edits and Undo, so Clear filters still clears only the chosen facts.
+    pub fn search_actions(mut self, actions: impl IntoElement, count: usize) -> Self {
+        self.search_actions = Some((actions.into_any_element(), count));
         self
     }
 
@@ -185,10 +186,12 @@ pub(crate) fn remove_label(label: &str) -> String {
 impl RenderOnce for FilterBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let filter = &self.filter;
-        let count = filter.count();
+        let (search_actions, search_count) = self.search_actions.unzip();
+        let fact_count = filter.count();
+        let count = fact_count + search_count.unwrap_or_default();
         let trigger = Button::quiet(
             child(&self.id, "button"),
-            format!("{} {}", filter_word(filter), icons::DOWN),
+            format!("{} {}", filter_word(count), icons::DOWN),
         )
         // Keep the trigger inside the bar so its frame clears the splitter.
         .selected(count > 0)
@@ -228,7 +231,7 @@ impl RenderOnce for FilterBar {
                     filter,
                     (choices, self.facts, self.entries),
                     &self.on_change,
-                    self.search_actions,
+                    search_actions,
                     window,
                     cx,
                 )
@@ -269,7 +272,7 @@ impl RenderOnce for FilterBar {
                 })),
             );
         }
-        if count > 1 {
+        if fact_count > 1 {
             bar = bar.child(
                 Button::quiet(child(&self.id, "clear"), "Clear filters").on_click(press(
                     filter,

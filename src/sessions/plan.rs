@@ -2175,7 +2175,10 @@ fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
 /// The words of an `Add rewards` result for its XP choice, from the newest block before it.
 fn rewards_choice(with_xp: Option<bool>, xp: u64) -> String {
     match with_xp {
-        Some(true) => format!("{}, as in your last rewards.", crate::difficulty::xp_words(xp)),
+        Some(true) => format!(
+            "{}, as in your last rewards.",
+            crate::difficulty::xp_words(xp)
+        ),
         Some(false) => "No XP, as in your last rewards.".to_owned(),
         None => "XP line added. Delete it in the note to leave XP out from now on.".to_owned(),
     }

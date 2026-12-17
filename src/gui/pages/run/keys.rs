@@ -32,7 +32,7 @@ kit::key_table::actions! {
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
         RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including repeat attacks and saves",
         Escape [Chord::Plain("escape")] =>
-            "Clear Amount, stop the armed action, close the panel or return to the current turn",
+            "Clear Amount, close Conditions, stop the armed action or return to the current turn",
         Conditions [Chord::Plain("c")] => "Conditions for the keyboard row. Move with arrows or type the first letter",
         Concentration [Chord::Shift("c")] => "Mark or clear concentration",
         Cast [Chord::Plain("s")] =>
@@ -254,11 +254,13 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             // Only the initiative field's own Escape can cancel its draft.
             if place == Place::Amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
-            } else if run.armed().is_some() {
-                run.disarm();
-            } else if run.page.panel() != Panel::Reference {
+            } else if run.page.panel() == Panel::Conditions
+                || (run.armed().is_none() && run.page.panel() != Panel::Reference)
+            {
                 run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
+            } else if run.armed().is_some() {
+                run.disarm();
             } else if let Some(current) = run.current()
                 && (run.page.selected() != current
                     || !run.page.also().is_empty()

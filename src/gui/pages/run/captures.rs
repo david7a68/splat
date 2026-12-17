@@ -269,6 +269,16 @@ fn run_rolls() {
         assert_eq!(run.page.halved(), &[target].into(), "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
+    let pending = |shell: &mut Shell| {
+        shell.read_run(|run| (run.targets(), run.amount().to_owned(), run.save_caster()))
+    };
+    let ready = pending(&mut shell);
+    shell.press("c escape");
+    assert_eq!(
+        pending(&mut shell),
+        ready,
+        "leaving Conditions keeps the outstanding save"
+    );
     shell.click("Half damage for Cinder Wolf 2");
     assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
     assert!(shell.read_run(|run| run.page.halved().is_empty()));

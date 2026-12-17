@@ -179,6 +179,12 @@ pub(super) fn render(
         }
         if fight || panel == Panel::Record {
             top = top.child(heading(panel, cx));
+        } else if panel == Panel::Conditions && index != run.page.selected() {
+            top = top.child(kit::text(
+                Type::Heading,
+                c.text,
+                format!("Conditions for {title}"),
+            ));
         }
         top
     } else {
@@ -1167,22 +1173,15 @@ fn conditions(
                 "down" => at + columns,
                 "left" => at.saturating_sub(1),
                 "right" => at + 1,
-                letter if letter.len() == 1 => {
+                _ => {
                     let names = splat_party::combat_sync::CONDITIONS;
-                    let Some(next) = (1..=names.len())
-                        .map(|step| (at + step) % names.len())
-                        .find(|&row| {
-                            names[row]
-                                .1
-                                .get(..1)
-                                .is_some_and(|first| first.eq_ignore_ascii_case(letter))
-                        })
-                    else {
+                    let Some(next) = kit::focus::type_ahead(key, at, names.len(), |row| {
+                        kit::focus::initial(names[row].1)
+                    }) else {
                         return;
                     };
                     next
                 }
-                _ => return,
             };
             if let Some(handle) = handles.get(next) {
                 window.focus(handle, cx);
@@ -1225,16 +1224,8 @@ fn conditions(
                 .children(clock.map(kit::secondary_text)),
         );
     }
-    let mut column = kit::v_flex().gap(theme::XS);
-    let custom = view::other_effects(p, true, name_of);
-    if index != run.page.selected() {
-        column = column.child(kit::text(
-            Type::Heading,
-            c.text,
-            format!("Conditions for {}", p.shown_name()),
-        ));
-    }
-    column = column.child(grid);
+    let mut column = kit::v_flex().gap(theme::XS).child(grid);
+    let custom = view::other_effects(p, name_of);
     // One Exhaustion level, a stepper: each step replaces the last.
     if let Some(at) = p
         .conditions

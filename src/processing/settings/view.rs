@@ -131,7 +131,7 @@ pub enum Recorder {
     Looking,
     /// No recorder is installed.
     None(String),
-    /// Found: its words, and the inputs when it can choose one.
+    /// Show the chooser also when a saved input needs to be cleared.
     Found {
         help: String,
         inputs: Option<Vec<(Option<String>, String)>>,
@@ -300,14 +300,19 @@ impl ProcessingSettings {
                 Recorder::None(SettingsFault::NoRecorder.cause().as_str().to_owned())
             }
             Some(Probe {
-                tool: Some(tool),
-                inputs,
-            }) => Recorder::Found {
-                help: format!(
+                tool: Some(tool), ..
+            }) => {
+                let mut help = format!(
                     "Records with {} as 16 kHz mono WAV. Audio goes to Recordings in the session folder.",
                     tool.name()
-                ),
-                inputs: tool.can_choose_input().then(|| {
+                );
+                let choose = tool.can_choose_input();
+                let repair = self.input().is_some() || self.chosen_input().is_some();
+                if !choose && repair {
+                    help.push_str(" This recorder uses only the system default. Choose System default and save settings to use it.");
+                }
+                let inputs = (choose || repair).then(|| {
+                    let inputs = self.available_inputs();
                     let mut choices = vec![(None, "System default".to_owned())];
                     choices.extend(
                         inputs
@@ -320,12 +325,13 @@ impl ProcessingSettings {
                         .clone()
                         .filter(|name| !inputs.iter().any(|input| input.name == *name))
                     {
-                        let words = format!("{name} (not found now)");
+                        let words = format!("{name} (unavailable)");
                         choices.push((Some(name), words));
                     }
                     choices
-                }),
-            },
+                });
+                Recorder::Found { help, inputs }
+            }
         }
     }
 

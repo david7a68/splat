@@ -1832,6 +1832,22 @@ fn library_to_encounter_copy() {
         "the note sits at the printed block, below the table it names"
     );
     let before = shell.read_app(|app| app.encounters.roster_names().map_or(0, |names| names.len()));
+    // The confirmation can outlive a move or an outside edit. Keep it for retry.
+    let moved = copied.with_extension("hold");
+    std::fs::rename(&copied, &moved).unwrap();
+    for missing in [true, false] {
+        if !missing {
+            std::fs::write(&copied, format!("{copy_text}\nOutside words.")).unwrap();
+        }
+        shell.click("Add to Deep Ford");
+        assert!(shell.read_app(|app| app.copy_dialog.is_some()
+            && app.encounters.roster_names().map_or(0, |names| names.len()) == before));
+        assert!(shell.has_text(
+            |text| text.contains("Could not add “Aboleth”") && text.contains("Aboleth.md")
+        ));
+    }
+    std::fs::remove_file(&copied).unwrap();
+    std::fs::rename(&moved, &copied).unwrap();
     shell.click("Add to Deep Ford");
     assert!(shell.read_app(|app| app.copy_dialog.is_none()));
     assert_eq!(shell.page(), Page::Library);
@@ -1878,6 +1894,28 @@ fn library_to_encounter_copy() {
     shell.click("Undo copy Aboleth to The Emberfall Marches");
     loaded(&mut shell);
     assert!(!copied.exists(), "Undo removed {}", copied.display());
+
+    // Repeat with a saved encounter. Closing the editor only ends the open-draft guard.
+    search(&mut shell, "aboleth");
+    open_row(&mut shell, "Aboleth · ");
+    reader_action(&mut shell, "Copy to…");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Copy");
+    loaded(&mut shell);
+    shell.click_through(&[
+        "Add to Deep Ford",
+        "Open draft",
+        "Save encounter",
+        "id:encounter-back",
+    ]);
+    assert!(shell.read_app(|app| app.encounters.draft_name().is_none()));
+    library(&mut shell);
+    shell.click("Undo copy Aboleth to The Emberfall Marches");
+    assert!(
+        copied.is_file()
+            && shell.has_text(|text| text.contains("The saved roster") && text.contains("Deep Ford.md")),
+        "Undo copy must keep the creature used by the saved encounter"
+    );
 }
 
 #[test]
@@ -2522,6 +2560,22 @@ fn creature_filter() {
     shell.press("alt-left");
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
 
+    // A Lookup result of another kind opens beside the same query, section and facts.
+    search(&mut shell, "Aboleth");
+    shell.press("ctrl-k ctrl-a");
+    shell.type_text("Fireball");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Fireball"));
+    shell.click("Open in Library");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    assert_eq!(shell.library_search(), "Aboleth");
+    assert_eq!(
+        shell.read_app(|app| app.library.section()),
+        crate::library::model::Section::Creatures
+    );
+    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    assert!(shell.shows_text("“Fireball” is outside these results."));
+    shell.click("id:library-search-clear");
+
     // Removing the Type chip keeps the habitat; Clear filters goes away with one value left.
     shell.click("Remove filter Type: Aberration");
     assert!(!shell.has_target("Remove filter Type: Aberration"));
@@ -2708,6 +2762,28 @@ fn creature_filter() {
         "Habitat is still open where the creatures have it"
     );
     campaign.click("Filter creatures");
+
+    // A single spell filter cannot match the Creatures section in any source.
+    search(&mut campaign, "fireball");
+    campaign.update_app(|app| {
+        let mut filter = app.library.filter();
+        filter.toggle(
+            splat_content::content::creature_filter::Facet::SpellLevel,
+            "3",
+        );
+        app.library.set_filter(filter);
+    });
+    assert_eq!(list_heading(&mut campaign), (Some("Search results"), 0));
+    assert!(campaign.has_text(|words| words.contains("These filters are for spells.")));
+    campaign.expect_no_target(
+        "Search all sources",
+        "changing the source cannot change the section",
+    );
+    campaign.click("Search all kinds");
+    assert_eq!(campaign.library_search(), "fireball");
+    assert!(campaign.has_target("Remove filter Level: 3"));
+    assert!(list_heading(&mut campaign).1 > 0);
+    campaign.click("id:library-search-clear");
 
     // Spell classes are the DM's words, so their number grows with the spells: a long fact
     // builds only the rows in view, and a frame shares the kept choices.
@@ -2978,12 +3054,12 @@ fn package_about() {
     shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
     loaded(&mut shell);
     assert!(
-        shell.has_target("Choose all"),
+        shell.has_target("Use whole package now"),
         "the first package is only partly chosen"
     );
     scope(&mut shell, "Other rules");
     assert!(
-        open_name(&mut shell).is_none() && !shell.has_target("Choose all"),
+        open_name(&mut shell).is_none() && !shell.has_target("Use whole package now"),
         "leaving the package closes About and its choice"
     );
     scope(&mut shell, "Ashen Marches");
@@ -3054,7 +3130,7 @@ fn package_about() {
             && shell.has_text(|words| words.contains("Ashen Marches · Package draft"))
     );
     shell.expect_no_target(
-        "Choose all",
+        "Use whole package now",
         "the package draft belongs to the previous scope",
     );
     scope(&mut shell, "Ashen Marches");
@@ -3781,6 +3857,9 @@ fn package_delete_entry() {
         names_starting("Save")
     );
     shell.capture("package-delete-entry__09-draft-file-deleted-on-disk__1200x800");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Old clipboard".into()));
+    });
     shell.click("Copy my draft");
     assert_eq!(
         shell.clipboard_text().as_deref(),

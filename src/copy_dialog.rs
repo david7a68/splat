@@ -297,6 +297,8 @@ struct SavedCopy {
     entry: splat::content::Entry,
     message: String,
     path: PathBuf,
+    text: String,
+    add_error: Option<String>,
     destination: String,
     availability: Availability,
 }
@@ -573,6 +575,8 @@ impl CopyDialog {
             .join(", ");
         let saved = SavedCopy {
             path: plan.root.join(&plan.relative),
+            text: plan.text.clone(),
+            add_error: None,
             message: format!("Copied {names} to {place}."),
             destination: place.clone(),
             entry,
@@ -814,16 +818,35 @@ impl CopyDialog {
         }
     }
 
-    pub fn draft_creature(&self, active: Option<Uuid>) -> Option<(Uuid, String, String)> {
-        let saved = self.saved()?;
-        if !matches!(saved.availability, Availability::Active(id) if Some(id) == active) {
+    pub fn add_error(&self) -> Option<&str> {
+        self.saved()?.add_error.as_deref()
+    }
+
+    pub fn draft_creature(&mut self, campaigns: &Campaigns) -> Option<(Uuid, String, String)> {
+        let id = self.copied_creature()?;
+        let destinations = Self::destinations(campaigns);
+        let destination = self.selected(&destinations);
+        let Stage::Saved(saved) = &mut self.stage else {
+            return None;
+        };
+        if !matches!(saved.availability, Availability::Active(owner) if Some(owner) == campaigns.active_id())
+        {
+            saved.add_error =
+                Some("The active campaign changed. Open the copy in its campaign.".to_owned());
             return None;
         }
-        Some((
-            self.copied_creature()?,
-            saved.entry.name.clone(),
-            saved.destination.clone(),
-        ))
+        if !destination.is_some_and(|d| {
+            d.path.join(&saved.entry.path) == saved.path
+                && crate::library::saved_note_matches(&d.path, &saved.entry.path, &saved.text)
+        }) {
+            saved.add_error = Some(format!(
+                "Could not add “{}”. Check {} and try again, or reload the Library.",
+                saved.entry.name, saved.entry.path
+            ));
+            return None;
+        }
+        saved.add_error = None;
+        Some((id, saved.entry.name.clone(), saved.destination.clone()))
     }
 }
 

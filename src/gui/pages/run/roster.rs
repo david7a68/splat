@@ -921,16 +921,15 @@ fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
         .filter(|part| part.act != Act::None)
         .map(|part| {
             let actual = measure::width_at(window, ty, Some(size), &part.words);
-            f32::from(theme::MIN_TARGET - actual).max(0.0)
+            let target = if part.act == Act::Conflict {
+                conflict_status(&part.words).link_width(window)
+            } else {
+                theme::MIN_TARGET
+            };
+            f32::from(target - actual).max(0.0)
         })
         .sum::<f32>();
-    // The conflict status link has XS padding on both sides.
-    extra
-        + f32::from(if parts.iter().any(|part| part.act == Act::Conflict) {
-            width + theme::XS * 2.
-        } else {
-            width
-        })
+    f32::from(width) + extra
 }
 
 /// The decision and total appear while a save awaits its damage roll. The full
@@ -1134,6 +1133,7 @@ fn fit_line(
                         parts.push(more(order.len()));
                         if !fits(&parts, ty, at) {
                             parts[0].words = match parts[0].act {
+                                Act::Conflict => "Fix".to_owned(),
                                 Act::Initiative => "Init?".to_owned(),
                                 Act::ConcSave(_) => {
                                     format!("DC {}", run.conc_save_dc(index).unwrap_or_default())
@@ -1209,7 +1209,7 @@ fn second_line(
             );
         }
         if live && part.act == Act::Conflict {
-            words = words.child(conflict_link(p, !part.words.contains(' '), cx));
+            words = words.child(conflict_link(p, conflict_status(&part.words), cx));
             continue;
         }
         let id = ElementId::Name(format!("run-row-{}-part-{at}", p.key).into());
@@ -1666,7 +1666,11 @@ pub(super) fn row(
                 };
                 kit::IconButton::new(id, icon, label.clone())
                     .row_menu(&opener, window, cx)
-                    .hint(format!("{label}. More actions (Shift+F10)"))
+                    .hint(if run.key_row() == index {
+                        format!("{label}. More actions (Shift+F10)")
+                    } else {
+                        format!("{label}. More actions")
+                    })
             } else {
                 kit::IconButton::more(id, &shown).row_menu(&opener, window, cx)
             };
@@ -1982,15 +1986,23 @@ pub(super) fn row(
     row.into_any_element()
 }
 
+fn conflict_status(words: &str) -> kit::Status {
+    let mut status = sync_status(SyncState::Conflict);
+    if words == "Fix" {
+        status.word = "Fix".into();
+    }
+    status
+}
+
 /// Select this specific conflict without also targeting the row underneath.
-fn conflict_link(p: &Participant, compact: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn conflict_link(
+    p: &Participant,
+    status: kit::Status,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let key = p.key.clone();
     let name = format!("Review conflict for {}", p.shown_name());
     let id = ElementId::Name(format!("run-conflict-{key}").into());
-    let mut status = sync_status(SyncState::Conflict);
-    if compact {
-        status.word = "Fix".into();
-    }
     let link = kit::status_link(id, status)
         .hint(name.clone())
         .on_click(cx.listener(move |root, _: &ClickEvent, _, cx| {

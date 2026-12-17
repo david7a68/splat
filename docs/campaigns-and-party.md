@@ -126,7 +126,9 @@ Select the character for details. If **Refresh party** is unavailable, focus it
 or point to it to see when you can retry.
 
 On the **Stat block**, choose **Filters** to narrow spells by preparation, ritual or concentration.
-You can type a name as well. The same filters work in a fight on the linked sheet’s **Spells** tab.
+You can type a name as well. Clear the search text and the spell filter separately.
+If you type a filter such as **prepared**, choose **All spells** to remove it.
+The same filters work in a fight on the linked sheet’s **Spells** tab.
 On **Equipment**, choose **Sheet coins** or **Sheet items** to see the character’s controls on **Sync**.
 
 Open **Unsent sheet changes** to review edits. Follow the action for the affected

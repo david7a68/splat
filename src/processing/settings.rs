@@ -811,12 +811,28 @@ impl ProcessingSettings {
         self.probing.is_some()
     }
 
-    /// The input to record from: the DM's saved choice, if the recorder can use one.
+    /// Only a saved choice of System default permits recording from the default input.
     pub fn input(&self) -> Option<&str> {
-        self.saved
-            .input
-            .as_deref()
-            .filter(|_| self.tool().is_some_and(recording::Tool::can_choose_input))
+        self.saved.input.as_deref()
+    }
+
+    /// The same check applies to Record and to a restart after a stall.
+    pub(crate) fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
+        if self.probing() {
+            return Err("Looking for a recorder.");
+        }
+        let tool = self.tool().ok_or("No recorder found. See Settings.")?;
+        if self.input_missing() {
+            return Err("The input chosen in Settings is unavailable.");
+        }
+        Ok(tool)
+    }
+
+    fn available_inputs(&self) -> &[recording::Input] {
+        self.probe
+            .as_ref()
+            .filter(|probe| probe.tool.is_some_and(recording::Tool::can_choose_input))
+            .map_or(&[], |probe| probe.inputs.as_slice())
     }
 
     /// Use the device the saved settings will record, even with an unsaved Settings draft.
@@ -836,11 +852,7 @@ impl ProcessingSettings {
     }
 
     fn missing_input(&self, chosen: Option<&str>) -> bool {
-        let inputs = self.probe.as_ref().map_or(&[][..], |probe| &probe.inputs);
-        chosen.is_some_and(|name| {
-            self.tool().is_some_and(|tool| !tool.can_choose_input())
-                || !inputs.iter().any(|input| input.name == name)
-        })
+        chosen.is_some_and(|name| !self.available_inputs().iter().any(|input| input.name == name))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1848,6 +1860,44 @@ mod tests {
         ));
         assert_eq!(settings.saved_services().len(), 2);
         assert!(settings.uses_codex());
+    }
+
+    #[test]
+    fn a_saved_microphone_needs_a_recorder_that_can_use_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
+        settings.set_input(Some("table.mic".into()));
+        settings.save_settings();
+        // The system can list microphones even if the installed recorder cannot select one.
+        let mut probe = recording::probe().recv().unwrap();
+        probe.tool = Some(recording::Tool::Arecord);
+        settings.probe = Some(probe);
+        assert!(
+            settings.ready_recorder().is_err() && settings.sound_lock().is_some(),
+            "a named input cannot silently fall back to the default"
+        );
+        let view::Recorder::Found { inputs, .. } = settings.recorder() else {
+            panic!("the recorder is installed");
+        };
+        assert_eq!(
+            inputs,
+            Some(vec![
+                (None, "System default".into()),
+                (Some("table.mic".into()), "table.mic (unavailable)".into()),
+            ]),
+            "offer the default without listing unsupported devices"
+        );
+        settings.set_input(None);
+        assert!(
+            settings.ready_recorder().is_err() && settings.sound_lock().is_none(),
+            "only Check input uses the unsaved default"
+        );
+        settings.save_settings();
+        assert_eq!(
+            settings.ready_recorder(),
+            Ok(recording::Tool::Arecord),
+            "saving the default makes recording available"
+        );
     }
 
     #[test]

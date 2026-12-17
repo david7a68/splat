@@ -2397,17 +2397,18 @@ fn session_recording_states() {
         })
         .expect("a recording");
     let menu = format!("id:recording-menu-button-{path}");
+    let opened = shell.read(|root| root.opened_files.len());
     shell.click_through(&[&menu, "Open audio"]);
-    let opened = shell.read(|root| root.opened_files.last().cloned());
-    shell.click_through(&[&menu, "Show in folder"]);
     assert_eq!(
-        opened,
+        shell.read(|root| root.opened_files.get(opened).cloned()),
         crate::design::outcome::file_url(&recording),
         "Open audio names this WAV"
     );
+    shell.click_through(&[&menu, "Show in folder"]);
     assert_eq!(
-        shell.read(|root| root.opened_files.last().cloned()),
-        crate::design::outcome::file_url(&recording)
+        shell.read(|root| root.opened_files.get(opened + 1).cloned()),
+        crate::design::outcome::file_url(&recording),
+        "Show in folder names this WAV"
     );
     shell.click(&menu);
     shell.click("Delete…");
@@ -2437,7 +2438,7 @@ fn session_recording_states() {
         texts.iter().any(|(text, _)| text.contains("to the Trash."))
             && texts
                 .iter()
-                .any(|(text, _)| text.contains("review, warning")),
+                .any(|(text, _)| text.contains("summary") && text.contains("review, warning")),
         "the dialog says the recording goes to the Trash: {texts:?}"
     );
     assert!(!shell.has_target("Delete for good"));
@@ -9718,6 +9719,11 @@ fn template_choices_keep_their_own_words() {
     let make = || crate::world::create_made(&campaign, "Mara", &crate::world::WorldType::NPC, "");
     let npc = templates.join("NPC.md");
     let saved = fs::read(&npc).unwrap();
+    assert_eq!(
+        std::str::from_utf8(&saved).unwrap().trim(),
+        "# {{title}}\n\n## Rumours",
+        "the NPC starter needs no session number"
+    );
     fs::write(&npc, [0xff]).unwrap();
     assert!(make().is_err_and(|reason| reason.contains("NPC.md")));
     fs::write(&npc, saved).unwrap();

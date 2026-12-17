@@ -1197,9 +1197,10 @@ fn written(
         }
         crate::lookup::WrittenIn::Event(_) => None,
     };
-    let (scroll, found) = pages
-        .lookup
-        .written_view(note, root.app.lookup.written_revision(), query);
+    let (scroll, found) =
+        pages
+            .lookup
+            .written_view(note, root.app.lookup.written_revision(), query);
     let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
         .relative()

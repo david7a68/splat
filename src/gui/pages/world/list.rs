@@ -514,8 +514,9 @@ pub(super) fn render(
         .on_change(on_words(cx, |root, words| {
             root.app.world_page.set_search(words);
         }));
-    let (search, actions) = filters::world(
+    let (search, filter_bar) = filters::world(
         field,
+        filter_bar,
         &keys,
         width - kit::ListDetail::LIST_GUTTER,
         window,
@@ -524,11 +525,7 @@ pub(super) fn render(
     kit::v_flex()
         .size_full()
         .child(div().pb(theme::XS).child(search))
-        .child(
-            div()
-                .pb(theme::XS)
-                .child(filter_bar.beside(tools).search_actions(actions)),
-        )
+        .child(div().pb(theme::XS).child(filter_bar.beside(tools)))
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
             |column, name| {

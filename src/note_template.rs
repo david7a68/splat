@@ -15,6 +15,11 @@
 use serde_yaml_ng::{Mapping, Value};
 use std::path::{Path, PathBuf};
 
+/// A new template starts with one of these headings. A custom World type can
+/// share a template with sessions.
+pub const SESSION_TITLE: &str = "# Session {{number}}: {{title}}";
+pub const WORLD_TITLE: &str = "# {{title}}";
+
 /// The folder of a campaign's templates, in its session folder.
 pub fn folder(sessions: &Path) -> PathBuf {
     sessions.join(crate::session_notes::TEMPLATES)
@@ -254,6 +259,18 @@ fn format(words: &str, day: Option<Date>, time: Option<(u32, u32)>) -> Option<St
         out.push_str(&written);
     }
     Some(out)
+}
+
+/// Adapt only the default heading at the start of the body, before filling any names.
+pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
+    let body = crate::session_notes::split_note(&template)
+        .map_or(template.as_str(), |(_, body)| body)
+        .trim_start_matches(['\r', '\n']);
+    if body.lines().next() == Some(SESSION_TITLE) {
+        let start = template.len() - body.len();
+        template.replace_range(start..start + SESSION_TITLE.len(), WORLD_TITLE);
+    }
+    fill(&template, &Values::now(title, stamp))
 }
 
 /// The template with its names filled. A name it does not know, or a format that needs what is

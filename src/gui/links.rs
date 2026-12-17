@@ -63,13 +63,18 @@ impl EditorDrafts {
         let npcs = cards.iter().filter_map(|(host, card)| {
             let Card::Held(card) = card else { return None };
             let npc = card.draft.borrow();
-            Some((host.clone(), key::SLASH_NPCS, format!("NPC · {}", npc.current().name)))
+            Some((
+                host.clone(),
+                key::SLASH_NPCS,
+                format!("NPC · {}", npc.current().name),
+            ))
         });
         let names = local.names.borrow();
         npcs.chain(names.iter().map(|((host, kind, _), name)| {
             let label = kind.definition().map_or("Note name", |def| def.prompt);
             (host.clone(), key::ENTRY_NAMES, format!("{label} · {name}"))
-        })).collect()
+        }))
+        .collect()
     }
 
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {

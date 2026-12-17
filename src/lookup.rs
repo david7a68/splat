@@ -5727,7 +5727,6 @@ impl Lookup {
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
         self.passage = Passage::default();
-        self.cancel_pending_navigation();
         self.selected = None;
         self.highlight = None;
         self.reader.drop_choice();
@@ -5743,7 +5742,10 @@ impl Lookup {
                 self.generated_shown = false;
                 self.transition(Transition::View);
             }
-            Landing::Card => self.generated_shown = true,
+            Landing::Card => {
+                self.cancel_pending_navigation();
+                self.generated_shown = true;
+            }
         }
     }
 

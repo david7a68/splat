@@ -140,7 +140,11 @@ fn header(
         let mut last = None;
         for i in tied {
             let row = &rows[i];
-            order.push_str(if last == row.initiative { " → " } else { " · " });
+            order.push_str(if last == row.initiative {
+                " → "
+            } else {
+                " · "
+            });
             order.push_str(&row.shown_name());
             last = row.initiative;
         }

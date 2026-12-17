@@ -443,6 +443,12 @@ fn encounter_list() {
     let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
+    shell.click("Groups");
+    shell.press("ctrl-n");
+    shell.expect_unclipped("Group name");
+    // Another campaign has both groups and paused fights.
+    let mut shell = Shell::small("encounter-build", Seed::Campaign);
+    ready(&mut shell);
     shell.update_app(|app| {
         app.encounters.simulate_scale(12, 10);
     });

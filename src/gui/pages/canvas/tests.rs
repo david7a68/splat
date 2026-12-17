@@ -839,6 +839,7 @@ fn world_canvas_add_note() {
     );
     shell.click_through(&["Outline", "More actions for Mara Venn", "Choose canvas…"]);
     shell.click("The ferry");
+    shell.expect_unclipped("More actions for The ferry");
     shell.click("Add note");
     shell.insert_text("type:npc ");
     let search_only = |shell: &mut Shell| {

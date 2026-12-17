@@ -22,8 +22,8 @@ pub fn range_words((low, high): (Option<f64>, Option<f64>)) -> String {
 }
 
 /// The Filter button's words: `Filter`, or `Filter (2)` with two values chosen.
-pub fn filter_word(filter: &Filter) -> String {
-    match filter.count() {
+pub fn filter_word(count: usize) -> String {
+    match count {
         0 => "Filter".to_owned(),
         count => format!("Filter ({count})"),
     }

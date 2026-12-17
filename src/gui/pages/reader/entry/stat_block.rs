@@ -12,10 +12,7 @@ use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CEL
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
 use crate::rolls::{self, plain};
-use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, prelude::*, px,
-};
-use kit::WithTooltip;
+use gpui::{AnyElement, IntoElement, ParentElement, Pixels, Styled, div, prelude::*, px};
 use splat::content::Entry;
 use splat::content::dice_text::{self, D20, RollLink};
 

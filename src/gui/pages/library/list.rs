@@ -371,7 +371,7 @@ pub(super) fn entries_column(
                 )
                 .search_actions(kit::secondary_text(
                     "Counts include all entries in the selected sources.",
-                ))
+                ), 0)
                 .facts(facts)
                 .entries(entries)
                 .on_change(kit::on_edit(
@@ -439,7 +439,11 @@ pub(super) fn entries_column(
                 .children(incompatible.iter().copied().map(|kind| {
                     kit::button::line([kit::Button::quiet(
                         SharedString::from(format!("library-only-{}", kind.kind())),
-                        format!("Keep only {} filters", kind.kind()),
+                        if incompatible.len() == 1 {
+                            "Search all kinds".to_owned()
+                        } else {
+                            format!("Keep only {} filters", kind.kind())
+                        },
                     )
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {

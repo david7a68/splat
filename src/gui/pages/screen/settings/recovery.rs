@@ -104,7 +104,9 @@ impl State {
                     Field::NewSection(_)
                     | Field::AddSection(..)
                     | Field::Tab(.., SettingsKind::Section) => "Section settings",
-                    Field::NewQuick(_) | Field::Tab(.., SettingsKind::QuickActions) => "Quick actions",
+                    Field::NewQuick(_) | Field::Tab(.., SettingsKind::QuickActions) => {
+                        "Quick actions"
+                    }
                 };
                 let requested = field.clone();
                 let work = CloseWork::local(

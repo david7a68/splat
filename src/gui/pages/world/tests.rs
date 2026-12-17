@@ -617,6 +617,12 @@ fn world_search_filters_layout() {
         },
         |shell| {
             shell.settle();
+            let count = |n| format!("Filter ({n}) {}", crate::gui::icons::DOWN);
+            shell.expect_unclipped(&count(2));
+            shell.expect_no_target(
+                "Clear filters",
+                "the two filters belong to the search field",
+            );
             for row in ["Serrin · Old Gate", "Taper · Ixdoash"] {
                 assert!(
                     crate::gui::kit::probe::names()
@@ -666,6 +672,16 @@ fn world_search_filters_layout() {
                         && row_shown(shell, "Rook"),
                     "removing Place keeps the type and words"
                 );
+                shell.settle();
+                shell.expect_unclipped(&count(1));
+                shell.click("Filter notes");
+                shell.click(Query::child("world-filter", "fact:Type", "Type"));
+                shell.click("Filter Type: NPC");
+                shell.press("escape escape");
+                shell.settle();
+                shell.expect_unclipped(&count(2));
+                shell.expect_no_target("Clear filters", "only one fact is selected");
+                shell.click("Remove filter Type: NPC");
                 shell.click_through(&["Clear world search", "Filter notes", "In place…"]);
                 let at = shell.expect_unclipped("Old Gate · Places").center();
                 shell.pointer_batch(vec![crate::gui::harness::pointer::hover(at)]);
@@ -2356,6 +2372,18 @@ fn inline_world_fields_layout() {
                     "the location names its controller",
                 );
                 shell.capture(&format!("{scenario}__organization__{w}x{h}"));
+                shell.click("Watch.png");
+                let image = crate::gui::kit::markdown::FULL_SIZE;
+                let fit = shell.expect_unclipped(image);
+                shell.click("Zoom in");
+                let zoom = shell.expect_bounds(image, "the emblem stays open").size;
+                shell.capture(&format!("{scenario}__emblem__{w}x{h}"));
+                shell.press("escape enter");
+                assert!(
+                    zoom.width > fit.size.width && shell.expect_unclipped(image) == fit,
+                    "the emblem reopens at Fit from its keyboard stop"
+                );
+                shell.press("escape");
                 assert!(shell.shows_text("Disposition"));
                 shell.click("Change Disposition toward party");
                 let field = shell.expect_unclipped("Disposition toward party");

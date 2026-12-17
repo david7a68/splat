@@ -515,7 +515,7 @@ pub(super) fn dialog(
     } else {
         None
     };
-    let quick_actions = matches!(open.draft, Draft::QuickActions(_));
+    let quick_actions = matches!(draft(root), Some(DraftRef::QuickActions(_)));
     let picking = picker.is_some();
     let waits = if picking {
         None

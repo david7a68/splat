@@ -39,7 +39,7 @@ pub(super) fn pane(
         let mut actions = Vec::new();
         match sheet.step {
             SheetStep::Link => link = true,
-            SheetStep::Start => start = Some(owner),
+            SheetStep::Start => start = Some((owner, sheet.advice)),
             _ => {}
         }
         if can_open {
@@ -95,7 +95,7 @@ pub(super) fn pane(
             .flex_wrap()
             .children(header.refresh.then(|| super::refresh_party(header, cx)))
             .children(link.then(|| super::link_campaign(cx)))
-            .children(start.map(|owner| {
+            .children(start.map(|(owner, _)| {
                 kit::Button::secondary("party-review-start", "Turn on Combat sync").on_click(
                     kit::clicked(cx, move |root| {
                         if root.app.party.can_open(owner) {
@@ -115,6 +115,7 @@ pub(super) fn pane(
             colors().text,
             splat_party::combat_sync::UNSENT_SHEET_CHANGES,
         ))
+        .children(start.map(|(_, advice)| kit::help(advice)))
         .child(kit::scroll_column("party-review-scroll", changes))
         .into_any_element()
 }

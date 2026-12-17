@@ -1295,6 +1295,7 @@ impl Reader {
             return None;
         }
         let open = self.held.log_fields.get(&key)?;
+        let current = self.current_stamp();
         Some(LogFieldView {
             reminder: match &open.source {
                 LogSource::Reminder(cue) => Some(cue.describe()),
@@ -1303,11 +1304,13 @@ impl Reader {
             use_current: open
                 .stamp
                 .as_ref()
-                .filter(|stamp| {
-                    !matches!(open.source, LogSource::Scene(_)) && **stamp != self.current_stamp()
-                })
-                .and_then(|_| self.current_stamp().words())
-                .map(|stamp| format!("Use {}", plain_named_links(&stamp, index.session_names()))),
+                .filter(|stamp| !matches!(open.source, LogSource::Scene(_)) && **stamp != current)
+                .map(|_| match current.words() {
+                    Some(stamp) => {
+                        format!("Use {}", plain_named_links(&stamp, index.session_names()))
+                    }
+                    None => "Remove session and day".to_owned(),
+                }),
             stamp: self
                 .line_stamp_of(key)
                 .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),

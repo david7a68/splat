@@ -125,14 +125,9 @@ impl Tile {
     }
 
     fn bind(mut self, press: Press, ctx: Option<&StateContext>, entry: &RollSource) -> Self {
-        match press {
-            Press::Roll { link, occurrence } => {
-                let ask = crate::rolls::Ask::action(ctx, entry, link, occurrence);
-                self.element = kit::roll_link::bind(self.element, self.id.clone(), ask, None, ctx);
-                self
-            }
-            Press::Open(open) => self.on_click(move |event, window, cx| open(event, window, cx)),
-        }
+        let ask = crate::rolls::Ask::action(ctx, entry, press.link, press.occurrence);
+        self.element = kit::roll_link::bind(self.element, self.id.clone(), ask, None, ctx);
+        self
     }
 
     fn on_click(

@@ -325,7 +325,7 @@ fn list_and_sheet() {
     shell.expect_unclipped("Mage Hand · Concentration: No");
     shell.replace_in("Filter this page", "not on this sheet");
     assert!(shell.shows_text(no_matches));
-    shell.expect_unclipped("Clear sheet filter");
+    shell.expect_unclipped("Clear sheet search");
     shell.click("Filter this page");
     shell.press("ctrl-a backspace");
     shell.expect_bounds("Attacks 9", "clearing restores the available tiles");
@@ -714,7 +714,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Prepared");
     shell.expect_no_target("Fire Bolt", "the cantrip needs no preparation");
     shell.expect_unclipped("Magic Missile");
-    shell.click("Clear sheet filter");
+    shell.click("Clear spell filter");
     shell.click("Casting details");
     assert!(shell.has_text(|s| s.contains("Spell text shows the printed numbers.")));
     shell.click("Casting details");
@@ -831,11 +831,16 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     });
     shell.click_through(&["Filter spells", "Ritual"]);
     shell.expect_unclipped("Light · Ritual");
+    let clear = shell.expect_unclipped("Clear spell filter");
     shell.type_in("Filter this page", "missile");
+    assert_eq!(shell.expect_unclipped("Clear spell filter"), clear);
+    shell.expect_unclipped("Clear sheet search");
     shell.expect_no_target("Magic Missile", "the name must also satisfy Ritual");
     shell.click_through(&["Filter spells", "Prepared"]);
     shell.expect_unclipped("Magic Missile");
-    shell.click_through(&["Filter spells", "Ritual", "Clear sheet filter"]);
+    shell.click_through(&["Filter spells", "Ritual", "Clear sheet search"]);
+    shell.expect_unclipped("Light · Ritual");
+    shell.expect_unclipped("Clear spell filter");
     shell.expect_no_target(
         "Spiritual Weapon",
         "a mention in the spell name is not a tag",
@@ -920,7 +925,7 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.click("Filter stat block");
     shell.type_in("Filter this page", "light");
     // A nonempty filter has its own Clear button before the first result.
-    shell.expect_unclipped("Clear sheet filter");
+    shell.expect_unclipped("Clear sheet search");
     tab_to_entry(&mut shell, "Light");
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
     shell.expect_unclipped("Link card");
@@ -988,6 +993,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.expect_no_target("Shield · Not prepared", "prepared means available");
     shell.expect_no_target("Arc · Preparation unknown", "unreported preparation");
     shell.expect_no_target("Ash Veil", "cantrips do not need preparation");
+    shell.click("Filter spells");
+    shell.expect_unclipped("Prepared (checked)");
+    shell.click("All spells");
+    shell.expect_no_target("Clear sheet search", "All spells replaces the typed filter");
+    shell.expect_unclipped("Shield · Not prepared");
     shell.replace_in("Filter this page", "unknown");
     shell.expect_unclipped("Arc · Preparation unknown");
     shell.expect_no_target("Aegis", "the sheet reports this spell as prepared");
@@ -2842,6 +2852,14 @@ fn party_sheet_review() {
         assert!(shell.shows_text("HP 57/62 · Temp HP 5"));
         assert!(shell.shows_text("HP 58/62 · Temp HP 6"));
         shell.expect_unclipped("Turn on Combat sync");
+        let advice = "Turn on Combat sync for the party to compare the values.";
+        assert_eq!(
+            shell
+                .visible_words()
+                .filter(|words| *words == advice)
+                .count(),
+            1
+        );
         shell.expect_unclipped(&format!("Open Sync for {second}"));
         assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
         shell.capture(&format!("party-sheet-review__02-both__{w}x1080"));
@@ -3401,6 +3419,19 @@ fn find_a_guest_by_their_fight_condition() {
         assert_eq!(
             (&*first.first_name, &*other.short_name, &*guest.short_name),
             ("Brannoch V.", "Brannoch C.", "Bre.")
+        );
+        app.party.reader.members[0].name = "Brenna Vale".into();
+        let party = app.party.glances(&Default::default());
+        let linked = &party[0];
+        let guest = party.last().unwrap();
+        assert_eq!(
+            (
+                &*linked.first_name,
+                &*linked.short_name,
+                &*guest.first_name,
+                &*guest.short_name
+            ),
+            ("Brenna V.", "Brenna V.", "Brenna", "Brenna")
         );
     });
 }

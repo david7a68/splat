@@ -12,7 +12,7 @@ use crate::world::page::{Connection, ConnectionPages};
 use crate::world::texts::Place;
 use crate::world::{InlineField, Nav, is_link_list};
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, StyledImage,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
     Window, div, prelude::*, px,
 };
 use splat_content::matching::choices::{ChoiceList, Found};
@@ -1628,13 +1628,12 @@ fn display_value(
                 crate::world::ImageFound::Found(path) => {
                     let size = theme::XXL * 3.0;
                     let width = kit::measure::width(window, Small, target).max(size);
-                    let preview = gpui::img(path.to_owned())
-                        .size(size)
-                        .max_w_full()
-                        .object_fit(gpui::ObjectFit::Contain)
-                        .with_fallback(|| {
-                            kit::secondary_text("Cannot read image.").into_any_element()
-                        });
+                    let preview = kit::markdown::image_preview(
+                        host.id(gpui::ElementId::Name(format!("world-image-{id}").into())),
+                        path.to_owned(),
+                        target.to_owned(),
+                        size,
+                    );
                     (
                         width,
                         kit::v_flex()

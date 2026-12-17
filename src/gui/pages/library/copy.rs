@@ -49,6 +49,9 @@ pub(super) fn render(
             result = result.with_tooltip(path.display().to_string());
         }
         frame = frame.child(result);
+        if let Some(error) = dialog.add_error() {
+            frame = frame.child(kit::Message::new(kit::Tone::Error, error.to_owned()));
+        }
         if let Some(campaign) = dialog.other_campaign() {
             frame = frame.child(kit::body_text(format!(
                 "Open {campaign} to edit this copy."
@@ -110,15 +113,16 @@ pub(super) fn render(
             frame = frame.action(
                 kit::Button::primary("copy-add-to-draft", format!("Add to {draft}")).on_click(
                     kit::clicked(cx, move |root| {
-                        if let Some((id, name, destination)) =
-                            root.app.copy_dialog.as_ref().and_then(|dialog| {
-                                dialog.draft_creature(root.app.campaigns.active_id())
-                            })
+                        if let Some((id, name, destination)) = root
+                            .app
+                            .copy_dialog
+                            .as_mut()
+                            .and_then(|dialog| dialog.draft_creature(&root.app.campaigns))
+                            && super::add_to_draft(root, key, id, name, destination)
                         {
-                            super::add_to_draft(root, key, id, name, destination);
+                            let ctx = root.ctx.clone();
+                            root.app.follow_copy_dialog(&ctx, false);
                         }
-                        let ctx = root.ctx.clone();
-                        root.app.follow_copy_dialog(&ctx, false);
                     }),
                 ),
             );

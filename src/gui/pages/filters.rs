@@ -61,11 +61,12 @@ pub(super) fn empty(words: &str, index: Option<&ContentIndex>, things: &str) -> 
 /// World already has a Filter menu. Give it a Search section after the facts.
 pub(super) fn world(
     mut field: kit::TextField,
+    bar: kit::FilterBar,
     keys: &kit::Keys<SplatRoot>,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, AnyElement) {
+) -> (AnyElement, kit::FilterBar) {
     let edit = field.search_edit(window, cx);
     let mut menu = kit::v_flex()
         .items_start()
@@ -101,7 +102,7 @@ pub(super) fn world(
     }
     (
         controls(Host::World, field, edit, Some(keys), width, cx),
-        menu.into_any_element(),
+        bar.search_actions(menu, query.filters.len()),
     )
 }
 

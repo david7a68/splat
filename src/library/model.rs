@@ -945,6 +945,7 @@ impl Library {
                     filter,
                 };
                 self.matches = Some((kept, Arc::new(found)));
+                self.selected_row = None;
             }
         }
         let mut groups = Vec::new();
@@ -1003,13 +1004,21 @@ impl Library {
         let pending = self.body_search.busy();
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty() && !filtering;
-        let outside = self
-            .selected()
+        let selected = self.selected();
+        if self.selected_row.map(|(at, _)| at) != selected {
+            self.selected_row = selected.map(|at| {
+                #[cfg(test)]
+                super::ROW_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                (at, matches.row_of(at))
+            });
+        }
+        let listed = self.selected_row.and_then(|(_, row)| row).is_some();
+        let outside = selected
             .filter(|&i| {
                 self.open_note
                     .is_some_and(|open| open.from == OpenedBy::Link)
                     && !loaded.notes[i].is_manifest()
-                    && matches.row_of(i).is_none()
+                    && !listed
             })
             .map(|i| loaded.notes[i].name().to_owned());
         let mut select = None;
@@ -1018,7 +1027,7 @@ impl Library {
             && !pending
             && !about_open
             && outside.is_none()
-            && self.selected().is_none_or(|i| matches.row_of(i).is_none())
+            && !listed
         {
             // A name found only with a typo is a guess. It does not open by itself.
             select = matches
@@ -1026,6 +1035,7 @@ impl Library {
                 .filter(|_| !whole_catalogue && matches.typo_from() > 0);
             if select.is_none() {
                 self.open_note = None;
+                self.selected_row = None;
                 self.draft.clear();
             }
         }
@@ -1057,12 +1067,27 @@ impl Library {
                     .map(|(_, entries)| entries)
                     .filter(|_| filtering);
                 let kinds = self.filter().kinds();
-                let (words, wider) =
-                    list_empty_words(campaigns, scope, (filtered, &kinds), searching);
+                let wrong_section = matches!(kinds.as_slice(), [kind]
+                    if self.section != Section::All && self.section.filtered() != Some(*kind));
+                let (words, wider) = if wrong_section {
+                    (
+                        format!(
+                            "These filters are for {}. Search all kinds or remove the filters.",
+                            kinds[0].plural()
+                        ),
+                        false,
+                    )
+                } else {
+                    list_empty_words(campaigns, scope, (filtered, &kinds), searching)
+                };
                 EmptyList::Words {
                     words,
                     wider,
-                    incompatible: if kinds.len() > 1 { kinds } else { Vec::new() },
+                    incompatible: if kinds.len() > 1 || wrong_section {
+                        kinds
+                    } else {
+                        Vec::new()
+                    },
                 }
             }
         });
@@ -1071,26 +1096,13 @@ impl Library {
         let filter_bar = self.filter_facts();
         if let Some(i) = select {
             self.select_match(i);
+            self.selected_row = Some((i, Some(0)));
             // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
             if let Some(open) = &mut self.open_note {
                 open.from = OpenedBy::Preview;
             }
         }
-        let selected = self.selected();
-        let selected_row = selected.and_then(|selected| {
-            let matches = &self.matches.as_ref()?.1;
-            if let Some(row) = self
-                .selected_row
-                .filter(|&row| matches.note(row) == Some(selected))
-            {
-                return Some(row);
-            }
-            #[cfg(test)]
-            super::ROW_SEARCHES.with(|searches| searches.set(searches.get() + 1));
-            let row = matches.row_of(selected);
-            self.selected_row = row;
-            row
-        });
+        let selected_row = self.selected_row.and_then(|(_, row)| row);
         // A saved top row can be a text match that the early list lacks.
         let list_move = match self.list_move {
             Some(ListMove::Restore) if pending => None,
@@ -1510,22 +1522,38 @@ impl Library {
         }
     }
 
-    /// Inspect only the batch this Undo would remove. A choice alone removes no file.
-    fn roster_blocks_undo(&self, press: &Press<LibraryPress>, uses: impl Fn(Uuid) -> bool) -> bool {
+    /// Inspect only the files this Undo deletes. An unsaved change to an open
+    /// roster cannot release a creature still named in a saved encounter or group.
+    fn roster_refusal(
+        &self,
+        press: &Press<LibraryPress>,
+        uses: impl Fn(Uuid) -> bool,
+    ) -> Option<PageError> {
         if press.id != LibraryPress::Undo {
-            return false;
+            return None;
         }
-        let Some(at) = press
-            .ticket
-            .as_ref()
-            .and_then(|ticket| self.kept.made_at(ticket))
-        else {
-            return false;
+        let ticket = press.ticket.as_ref()?;
+        let made = match self.kept.kind_by(ticket)? {
+            KeptKind::Made => &self.kept.made()[self.kept.made_at(ticket)?].made,
+            KeptKind::Copy => &self.kept.copies()[self.kept.copy_at(ticket)?].made,
+            _ => return None,
         };
-        self.kept.made()[at].made.act().files().iter().any(|file| {
-            file.before.is_none()
-                && crate::content_workspace::note_id(&file.after).is_some_and(&uses)
-        })
+        let files = made.act().files();
+        // An encounter copied together with its creatures will itself go away.
+        let changing = files.iter().map(|file| file.path.as_path()).collect();
+        files.iter()
+            .filter(|file| file.before.is_none())
+            .filter_map(|file| crate::content_workspace::note_id(&file.after))
+            .find_map(|id| {
+                if uses(id) {
+                    return Some(Self::roster_warning());
+                }
+                let path = self.loaded.as_ref()?.roster_using(id, &changing)?;
+                Some(PageError::Own(crate::sentence!(
+                    "The saved roster in {} uses this creature. Remove it from that roster and save before trying again.",
+                    path
+                )))
+            })
     }
 
     pub fn roster_changed(&mut self) {
@@ -1560,8 +1588,8 @@ impl Library {
         campaigns: &mut Campaigns,
         uses: impl Fn(Uuid) -> bool,
     ) {
-        if self.roster_blocks_undo(&press, uses) {
-            self.error = Some(Self::roster_warning());
+        if let Some(error) = self.roster_refusal(&press, uses) {
+            self.error = Some(error);
             return;
         }
         let kind = press
@@ -1593,7 +1621,11 @@ impl Library {
                 }
             }
             (LibraryPress::Undo, Some(KeptKind::Removed)) => self.undo_remove(),
-            (LibraryPress::Undo, Some(KeptKind::Discarded)) => self.undo_discard(),
+            (LibraryPress::Undo, Some(KeptKind::Discarded)) => {
+                if let Some(ticket) = press.ticket.as_ref() {
+                    self.undo_discard(ticket);
+                }
+            }
             (LibraryPress::Undo, Some(KeptKind::Heading)) => self.heading_press(false),
             (LibraryPress::Undo, Some(KeptKind::Vital)) => self.undo_vital(),
             (LibraryPress::Undo, Some(KeptKind::Identities)) => {
@@ -1666,11 +1698,12 @@ impl Library {
 
     /// Undo remove: the entry comes back with its draft, as the empty reader's footer gives it.
     fn undo_remove(&mut self) {
-        if let Some((_, _, draft)) = self.kept.take_discarded()
+        if let Some(loaded) = self.loaded.as_mut()
+            && let Some(file) = self.kept.removed().map(|gone| Loaded::file_key(&gone.note))
+            && let Some(draft) = self.kept.take_discarded(file)
             && let Some(LetGo {
                 note, used, chosen, ..
             }) = self.kept.take_removed()
-            && let Some(loaded) = self.loaded.as_mut()
         {
             if used && let (Some(uses), Some(entry)) = (loaded.uses.as_mut(), note.entry.as_ref()) {
                 uses.insert(entry.id);
@@ -1690,12 +1723,13 @@ impl Library {
     }
 
     /// Undo discard: the draft comes back while the editor still holds the saved text.
-    fn undo_discard(&mut self) {
-        let Some(note) = self.open_note() else {
+    fn undo_discard(&mut self, ticket: &Ticket) {
+        let Some((loaded, i)) = selection(self.loaded.as_ref(), self.open_note) else {
             return;
         };
+        let note = &loaded.notes[i];
         if self.saved_is_draft(note)
-            && let Some((_, _, text)) = self.kept.take_discarded()
+            && let Some(text) = self.kept.undo_discard(ticket, note)
         {
             let _ = self.draft.replace(text);
         }
@@ -1874,11 +1908,9 @@ impl Library {
     /// Recheck the exact saved note behind an action on the reader.
     pub fn reader_matches_disk(&self) -> bool {
         self.open_note().is_some_and(|note| {
-            note.owner.root().is_some_and(|root| {
-                read_disk(root, &note.path).is_ok_and(|on_disk| {
-                    on_disk.is_some_and(|text| text.replace("\r\n", "\n") == self.draft.as_str())
-                })
-            })
+            note.owner
+                .root()
+                .is_some_and(|root| saved_note_matches(root, &note.path, self.draft.as_str()))
         })
     }
 
@@ -2438,18 +2470,22 @@ impl Library {
             _ => Vec::new(),
         };
         if dirty {
-            let _ = self.kept.take_discarded();
+            self.kept.take_discarded(Loaded::file_key(note));
         }
         let mut messages = Messages::new();
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
-        let discarded = if discard_is_for(self.kept.discarded(), note) {
+        let discarded = if self.kept.discarded(note).is_some() {
             self.kept
-                .outcome(frame, KeptKind::Discarded, || {
-                    Some(KeptOutcome::Notice(
-                        Notice::new(crate::design::outcome::discarded_draft(note.name())),
-                        undo(UndoStep::of(Verb::Discard, note.name())),
-                    ))
-                })
+                .outcome_for(
+                    frame,
+                    &kept::KeptOwner::Discarded(Loaded::file_key(note)),
+                    || {
+                        Some(KeptOutcome::Notice(
+                            Notice::new(crate::design::outcome::discarded_draft(note.name())),
+                            undo(UndoStep::of(Verb::Discard, note.name())),
+                        ))
+                    },
+                )
                 .map(|line| line.into_plain())
         } else {
             None
@@ -2636,7 +2672,8 @@ impl Library {
         if let Some(note) = self.open_note()
             && !self.saved_is_draft(note)
         {
-            let _ = self.kept.take_discarded();
+            let file = Loaded::file_key(note);
+            self.kept.take_discarded(file);
         }
     }
 

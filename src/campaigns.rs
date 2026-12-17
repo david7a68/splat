@@ -2600,6 +2600,7 @@ mod tests {
         campaigns.select(Some(second));
         dndbeyond.poll(&ctx, 0, Some(&login), &mut campaigns);
         campaigns.start_edit(&campaigns.active_campaign().unwrap(), true);
+        assert_eq!(campaigns.name, "Campaign");
         let undo = lines(&campaigns, &dndbeyond)
             .iter()
             .find_map(|line| line.press_undo())

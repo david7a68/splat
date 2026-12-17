@@ -286,6 +286,13 @@ fn encounter_run_live() {
         .conditions
         .iter()
         .any(|c| c.name() == "Deafened");
+    let pending = fight_input(&mut shell);
+    shell.press("i n t");
+    assert_eq!(
+        fight_input(&mut shell),
+        pending,
+        "letters in Conditions cannot advance the turn or spend Amount"
+    );
     shell.press("g space");
     let grappled = participant(&mut shell, &row_name)
         .conditions
@@ -2246,8 +2253,7 @@ fn run_loot_history_layout() {
         },
     );
     assert!(
-        views.compact.height < views.desktop.height
-            && views.desktop.height < views.full_4k.height,
+        views.compact.height < views.desktop.height && views.desktop.height < views.full_4k.height,
         "a taller History pane shows more of the log beside rewards"
     );
 }
@@ -2931,10 +2937,17 @@ fn run_correct_sync_editor() {
     });
     shell.click("id:run-sheet-pages-Spells");
     shell.click_through(&["Filter spells", "Concentration"]);
-    shell.type_in("Filter this page", "ash");
+    shell.type_in("Filter this page", "fire");
+    shell.expect_no_target("Fire Bolt", "Concentration excludes a matching spell name");
+    shell.replace_in("Filter this page", "ash");
     shell.expect_unclipped("Ash Veil");
     shell.expect_no_target("Fire Bolt", "Run applies both spell filters");
-    shell.click_through(&["Clear sheet filter", "Clear sheet filter"]);
+    shell.click("Clear spell filter");
+    shell.expect_no_target("Clear spell filter", "the menu choice is gone");
+    shell.expect_no_target("Fire Bolt", "clearing the choice keeps the search for ash");
+    shell.expect_unclipped("Ash Veil");
+    shell.click("Clear sheet search");
+    shell.expect_unclipped("Fire Bolt");
     crate::gui::pages::party::tests::read_cantrip(&mut shell);
     shell.capture("party-from-run__04-cantrip__1200x1600");
     shell.click("Fire Bolt");

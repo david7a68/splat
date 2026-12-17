@@ -1884,6 +1884,44 @@ impl Loaded {
         self.users.get_or_init(|| UsersIndex::new(&self.notes.0))
     }
 
+    /// Look up the exact creature id. A link by name or an origin is not a roster slot.
+    pub fn roster_using(
+        &self,
+        id: Uuid,
+        changing: &std::collections::HashSet<&Path>,
+    ) -> Option<&str> {
+        self.users()
+            .by
+            .get(&UseTarget::Id(id))?
+            .iter()
+            .find_map(|&(at, kind)| {
+                let note = &self.notes[at];
+                if kind != UseKind::Requires
+                    || !matches!(note.owner, Owner::Campaign(_))
+                    || changing.contains(note.owner.root()?.join(&note.path).as_path())
+                {
+                    return None;
+                }
+                let entry = note.entry.as_ref()?;
+                let (field, rows) = match entry.kind.as_str() {
+                    "encounter" => ("splat_encounter", "roster"),
+                    "encounter_group" => ("splat_encounter_group", "members"),
+                    _ => return None,
+                };
+                let rows = entry.fields.get(field)?.get(rows)?.as_sequence()?;
+                rows.iter()
+                    .filter_map(|row| {
+                        row.get("creature")?
+                            .get("id")?
+                            .as_str()?
+                            .parse::<Uuid>()
+                            .ok()
+                    })
+                    .any(|creature| creature == id)
+                    .then_some(note.path.as_str())
+            })
+    }
+
     /// What uses note `at`'s entry, from the index: its id, its key, and a link to its name,
     /// its file name or its path. A note that does not parse is named in `unread`.
     pub fn users_of(&self, at: usize) -> EntryUsers {
@@ -3603,6 +3641,24 @@ pub(crate) fn note_path_rule(relative: &str) -> Option<&'static str> {
     .then_some("Use a relative note path within the package.")
 }
 
+/// What a note's file holds now: its text, None when it has gone, or why it cannot be read.
+pub fn read_disk(root: &Path, relative: &str) -> Result<Option<String>, FileFault> {
+    let Ok(path) = note_path(root, relative) else {
+        return Ok(None);
+    };
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(FileFault::read(relative, &error)),
+    }
+}
+
+/// Both ways to add a creature must still point at the saved note the DM saw.
+pub fn saved_note_matches(root: &Path, relative: &str, expected: &str) -> bool {
+    read_disk(root, relative)
+        .is_ok_and(|on_disk| on_disk.is_some_and(|text| text.replace("\r\n", "\n") == expected))
+}
+
 pub fn note_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     checked_note_path(root, relative, || {
         "The package folder was replaced with a symbolic link. Register the actual folder.".into()
@@ -3901,12 +3957,6 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         let _ = all.index();
     });
     Ok(all)
-}
-
-/// Undo discard offers words only to the note they came from. Two owners can each have a
-/// note at the same path.
-pub fn discard_is_for(discarded: Option<&(OwnerKey, String, String)>, note: &Note) -> bool {
-    discarded.is_some_and(|(owner, path, _)| *owner == note.owner.key() && *path == note.path)
 }
 
 /// The catalogue needs reloading when either of these changes.

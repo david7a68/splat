@@ -94,10 +94,14 @@ impl Glance {
             .collect();
         names.sort_unstable();
         for (i, (lower, at, name)) in names.iter().enumerate() {
-            let shared = [i.checked_sub(1), Some(i + 1)]
+            let neighbours = [i.checked_sub(1), Some(i + 1)]
                 .into_iter()
                 .flatten()
-                .filter_map(|j| names.get(j))
+                .filter_map(|j| names.get(j));
+            let same_first = neighbours.clone().any(|(other, ..)| {
+                other.split_whitespace().next() == lower.split_whitespace().next()
+            });
+            let shared = neighbours
                 .map(|(other, ..)| {
                     lower
                         .chars()
@@ -110,16 +114,20 @@ impl Glance {
             let first = name.split_whitespace().next().unwrap_or_default();
             let length = first.chars().count();
             let member = &mut party[*at];
-            let prefix: String = name
-                .chars()
-                .take(if shared == length { length } else { shared + 1 })
-                .collect();
+            // A guest may give just a first name. Skip a shared word boundary
+            // so “Ari” and “Ari Vale” become “Ari” and “Ari V.”.
+            let take = if same_first {
+                shared + 1 + usize::from(name.chars().nth(shared) == Some(' '))
+            } else {
+                length.min(shared + 1)
+            };
+            let prefix: String = name.chars().take(take).collect();
             member.short_name = if prefix.len() == name.len() || prefix.chars().count() == length {
                 prefix
             } else {
                 format!("{prefix}.")
             };
-            member.first_name = if shared > length {
+            member.first_name = if same_first {
                 member.short_name.clone()
             } else {
                 first.to_owned()
