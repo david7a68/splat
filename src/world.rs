@@ -1535,7 +1535,7 @@ fn typed_text(
         ));
     };
     let stamp = crate::hermetic::local_stamp();
-    let mut filled = fill(&template.body, &Values::now(name, &stamp));
+    let mut filled = fill(&template.body?, &Values::now(name, &stamp));
     let (front, body) = sessions::split_note(&filled).unwrap_or(("", &filled));
     let properties = properties::Properties::read(Some(front));
     let titled = body

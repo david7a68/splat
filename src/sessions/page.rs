@@ -139,6 +139,7 @@ crate::create_reasons! {
     enum FormReason {
         Number => "Enter the session number as a whole number.",
         Date => "Enter a valid date as YYYY-MM-DD.",
+        Unreadable => "Try again or choose another template.",
         TemplateGone => "The chosen template is gone from the folder. Choose another.",
     }
 }
@@ -503,13 +504,12 @@ impl Form {
         if splat_content_ui::note_template::Date::parse(&self.date).is_none() {
             return Err(FormReason::Date);
         }
-        if self.editing.is_none()
-            && !templates.is_empty()
-            && !templates
+        if self.editing.is_none() && !templates.is_empty() {
+            let template = templates
                 .iter()
-                .any(|template| template.name == self.template)
-        {
-            return Err(FormReason::TemplateGone);
+                .find(|template| template.name == self.template)
+                .ok_or(FormReason::TemplateGone)?;
+            template.body.as_ref().map_err(|_| FormReason::Unreadable)?;
         }
         Ok(CheckedForm { form: self, number })
     }
@@ -5477,7 +5477,10 @@ impl Sessions {
             .templates
             .iter()
             .find(|template| template.name == form.template)
-            .map_or("", |template| template.body.as_str());
+            .map(|template| template.body.as_ref().map(|text| text.source.as_str()))
+            .transpose()
+            .map_err(Clone::clone)?
+            .unwrap_or_default();
         let note = create_note(
             folder,
             &NewNote {
@@ -6901,7 +6904,11 @@ impl Sessions {
         let Some(folder) = &self.folder else {
             return false;
         };
-        let body = "# Session {{number}}: {{title}}\n\n";
+        let body = if super::world_template(&super::file_safe(name)) {
+            "# {{title}}\n\n"
+        } else {
+            "# Session {{number}}: {{title}}\n\n"
+        };
         match create_template(folder, name, body) {
             Ok(template) => {
                 self.template_error = None;
@@ -6922,7 +6929,10 @@ impl Sessions {
             return;
         };
         let name = self.templates[index].name.clone();
-        match create_template(folder, &name, &self.templates[index].body) {
+        let Ok(text) = &self.templates[index].body else {
+            return;
+        };
+        match create_template(folder, &name, &text.source) {
             Ok(created) => {
                 self.refresh();
                 self.select_template(&created.name);

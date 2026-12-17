@@ -3049,6 +3049,7 @@ fn form_creates_cancels_and_edits() {
     shell.block_campaign_drafts();
     shell.click_through(&["Session", "New session"]);
     assert!(shell.read_app(|app| app.sessions.gv_form_open()));
+    assert!(shell.has_text(|line| line.contains("Start under “Plan for tonight”")));
     let cancel = shell.expect_unclipped("Cancel");
     let create = shell.expect_unclipped("Create session");
     assert!(cancel.right() < create.left());
@@ -9321,6 +9322,56 @@ fn discarded_npc_layout() {
     assert!(views.compact.0 < views.desktop.0);
     assert_eq!(views.desktop.0, views.tall.0);
     assert!(views.tall.0 < views.full_4k.0);
+}
+
+#[test]
+fn template_choices_keep_their_own_words() {
+    use std::fs;
+    let mut shell = Shell::new("session-template-choices", Seed::Campaign);
+    shell.click_through(&["Session", "Templates"]);
+    for (name, prompt) in [("NPC", "Rumours"), ("Downtime", "At dusk")] {
+        shell.click("New template");
+        shell.type_text(name);
+        shell.click("Create template");
+        shell.press("ctrl-end");
+        shell.type_text(&format!("## {prompt}"));
+        shell.press("ctrl-s");
+    }
+    let campaign = shell.campaign();
+    let templates = crate::sessions::folder(&campaign)
+        .unwrap()
+        .join(crate::sessions::TEMPLATES);
+    let make = || crate::world::create_made(&campaign, "Mara", &crate::world::WorldType::NPC, "");
+    let npc = templates.join("NPC.md");
+    let saved = fs::read(&npc).unwrap();
+    fs::write(&npc, [0xff]).unwrap();
+    assert!(make().is_err_and(|reason| reason.contains("NPC.md")));
+    fs::write(&npc, saved).unwrap();
+    let made = make().unwrap();
+    assert_eq!(
+        crate::sessions::body_of(made.text()).trim(),
+        "# Mara\n\n## Rumours"
+    );
+    let standard = templates.join("Standard session.md");
+    fs::write(&standard, [0xff]).unwrap();
+    shell.click_through(&["Sessions", "New session"]);
+    shell.type_text("The gate");
+    shell.press("ctrl-s");
+    assert!(shell.has_text(|line| line.contains("Standard session.md")));
+    shell.expect_unclipped("Try again");
+    shell.capture("session-template-choices__01-read-error__1200x800");
+    fs::write(&standard, "## In the market\n").unwrap();
+    shell.click("Try again");
+    assert!(shell.has_text(|line| line.contains("Start under “In the market”")));
+    shell.click_through(&["Session template", "Downtime"]);
+    assert!(shell.has_text(|line| line.contains("Start under “At dusk”")));
+    shell.capture("session-template-choices__02-custom__1200x800");
+    shell.click("Create session");
+    shell.type_text("Light the lamps.");
+    assert_eq!(
+        note_words(&mut shell).trim(),
+        "# Session 1: The gate\n\n## At dusk\n\nLight the lamps."
+    );
 }
 
 #[test]

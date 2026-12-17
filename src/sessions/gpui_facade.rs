@@ -4269,6 +4269,7 @@ pub struct TemplateView {
     pub file: Option<(PathBuf, Snapshot, DraftState, TemplateDelete)>,
     /// A built-in template: its words, read-only, with `Customize`.
     pub built_in: Option<&'static str>,
+    pub fault: Option<String>,
 }
 
 impl Sessions {
@@ -4276,9 +4277,11 @@ impl Sessions {
         self.templates
             .iter()
             .map(|template| TemplateRow {
-                editable: template.path.is_some(),
+                editable: template.path.is_some() && template.body.is_ok(),
                 name: template.name.clone(),
-                kind: if template.path.is_some() {
+                kind: if template.body.is_err() {
+                    "Cannot read"
+                } else if template.path.is_some() {
                     "Campaign"
                 } else {
                     "Built-in"
@@ -4311,6 +4314,19 @@ impl Sessions {
         self.template_error = None;
     }
 
+    /// Re-read the choices without replacing a form or an open draft.
+    pub fn gv_retry_templates(&mut self) {
+        if let Some(folder) = &self.folder {
+            self.templates = crate::sessions::list_templates(folder);
+            if self.gv_templates_shown()
+                && self.template_draft.is_none()
+                && let Some(name) = self.template.clone()
+            {
+                self.select_template(&name);
+            }
+        }
+    }
+
     /// The shown template, choosing the first when none is.
     pub fn gv_template(&mut self) -> Option<TemplateView> {
         if self.template.is_none()
@@ -4319,6 +4335,10 @@ impl Sessions {
             self.select_template(&first);
         }
         let name = self.template.as_ref()?;
+        let choice = self
+            .templates
+            .iter()
+            .find(|template| &template.name == name);
         let built_in = crate::sessions::BUILT_IN_TEMPLATES
             .iter()
             .find(|(other, _)| *other == name)
@@ -4335,7 +4355,9 @@ impl Sessions {
         });
         Some(TemplateView {
             name: name.clone(),
-            built_in: built_in.filter(|_| file.is_none()),
+            built_in: built_in
+                .filter(|_| file.is_none() && choice.is_some_and(|t| t.path.is_none())),
+            fault: choice.and_then(|t| t.body.as_ref().err().cloned()),
             file,
         })
     }
@@ -4405,7 +4427,7 @@ impl Sessions {
         let path = template.path.as_ref()?;
         let read = match &self.template_draft {
             Some(draft) if draft.path == *path => TemplateRead::Draft(draft.revision()),
-            _ => TemplateRead::Listed(template.body.clone()),
+            _ => TemplateRead::Listed(template.body.as_ref().ok()?.source.clone()),
         };
         Some(TemplateDelete::new(name, path, read))
     }

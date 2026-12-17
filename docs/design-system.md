@@ -5600,9 +5600,14 @@ Personal notes help. Editors retain it. Keep all four edges of the note frame in
 In an editor that fills its pane, put results for images, links, NPC drafts and spelling
 inside the frame at the foot of the editor. Limit the results to 40% of the frame’s
 height and let longer results scroll separately. Keep the frame and the tools below it in place.
-Notes opens at What happened. With no current session, show **Notes** and **Open Session**
+Notes opens at What happened. On Session, the Ctrl+J hint names the destination
+and gives Alt+Left for the return trip when it changes drafts. Explain when a form or
+an interrupted session stops the jump. With no current session, show **Notes** and **Open Session**
 without a date or save state. In **New session**, put **Title (optional)** first, then
 **Number** and **Date (YYYY-MM-DD)** side by side when they fit. Put **Template** below them.
+Preview the first headings and where typing starts. If a template cannot be read, show
+its file name and **Try again**. Keep the other choices available. An unreadable
+replacement continues to take the place of its built-in.
 Align the fields, file path and actions with the heading in a single column. Above the
 buttons, show the file path or the reason the action must wait. Put quiet **Cancel** before
 **Create session**. Enter in a field submits the form. Escape keeps unfinished fields for
@@ -5620,6 +5625,8 @@ show the new file's path or `Type a name first.` Keep `Cancel` before `Create te
 Once a name is present, use `Discard draft…` and ask before losing it. Escape in the field
 keeps the name for the next **New template**. Enter or Ctrl+S in the form creates the
 template and puts the caret in it.
+For a World type such as NPC, start with `# {{title}}` and describe the title, date
+and time fields that World fills. Session templates also take the number and campaign.
 Built-ins leave one blank line below each heading.
 A campaign template shows the same save state as a session note, **Source** and a quiet
 **Delete** or **Go back to built-in** for a changed built-in. Its note editor fills the column above the footer and

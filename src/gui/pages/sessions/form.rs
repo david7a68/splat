@@ -218,6 +218,15 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     } else {
         let date = input(&key, FormField::Date, "Date", form.date, cx);
         let templates = root.app.sessions.gv_templates();
+        let selected = templates
+            .iter()
+            .find(|template| template.name == form.template);
+        let preview = selected
+            .and_then(|template| template.body.as_ref().ok())
+            .map(|text| text.preview.clone().into());
+        let fault = selected
+            .and_then(|template| template.body.as_ref().err())
+            .map(|why| super::templates::read_fault(why.clone(), cx));
         let template = (form.editing.is_none() && !templates.is_empty()).then(|| {
             kit::Dropdown::keyed(
                 "session-template",
@@ -241,7 +250,10 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                             .pb(S),
                     ),
             )
-            .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
+            .children(
+                template.map(|template| kit::field("Template", preview, None, template).pb(S)),
+            )
+            .children(fault)
             .child(buttons);
     }
     column

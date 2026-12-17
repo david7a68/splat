@@ -159,6 +159,18 @@ fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>>
     )]
 }
 
+pub(super) fn read_fault(why: String, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::v_flex()
+        .child(kit::Message::new(kit::Tone::Error, why))
+        .child(kit::button::line([kit::Button::quiet(
+            "template-retry",
+            "Try again",
+        )
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_retry_templates()
+        }))]))
+}
+
 /// The shown template, or the New template form; the template's results in its footer.
 fn editor(
     root: &mut SplatRoot,
@@ -258,7 +270,7 @@ fn editor(
                     .flatten()
             })
             .into_any_element()
-        } else {
+        } else if let Some(body) = template.built_in {
             let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", c.document.read_only);
             line = line
                 .max_w(theme::READER_MEASURE)
@@ -272,19 +284,29 @@ fn editor(
                 );
             kit::scroll_column(
                 "template-built-in",
-                div().max_w(theme::READER_MEASURE).child(
-                    kit::markdown("template-preview", template.built_in.unwrap_or_default())
-                        .written(),
-                ),
+                div()
+                    .max_w(theme::READER_MEASURE)
+                    .child(kit::markdown("template-preview", body).written()),
             )
             .into_any_element()
+        } else {
+            read_fault(
+                template
+                    .fault
+                    .unwrap_or_else(|| format!("Could not open {}.md.", template.name)),
+                cx,
+            )
+            .into_any_element()
+        };
+        let help = if crate::sessions::world_template(&template.name) {
+            "World fills {{title}}, {{date}}, {{date:YYYY-MM-DD}} and {{time}} for each new note of this type."
+        } else {
+            "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type."
         };
         let header = kit::v_flex()
             .gap(S)
             .pb(S)
-            .child(kit::help(
-                "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type.",
-            ))
+            .child(kit::help(help))
             .child(line);
         kit::Pane::editor("template", &scope, header, words)
     } else {
