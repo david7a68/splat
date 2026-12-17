@@ -120,8 +120,12 @@ impl WorkingChoices {
                     choices.len() - 1
                 });
             if let Selection::Selected { entries } = &mut choices[index].selection {
-                let mut positions = 0..;
-                entries.retain(|_| !edits.removed.contains(&positions.next().unwrap()));
+                let mut at = 0;
+                entries.retain(|_| {
+                    let keep = !edits.removed.contains(&at);
+                    at += 1;
+                    keep
+                });
                 let mut additions: Vec<_> = edits.added.iter().collect();
                 additions.sort_unstable_by_key(|(_, at)| **at);
                 entries.extend(additions.into_iter().map(|(id, _)| EntryRef::id(*id)));

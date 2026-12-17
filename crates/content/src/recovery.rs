@@ -169,10 +169,12 @@ struct Entry {
 #[serde(from = "Value")]
 enum Stored {
     Ready(Value),
-    Deferred {
-        encode: Box<dyn Fn() -> serde_json::Result<Box<serde_json::value::RawValue>> + Send + Sync>,
-        bytes: std::sync::OnceLock<Box<serde_json::value::RawValue>>,
-    },
+    Deferred(Deferred),
+}
+
+struct Deferred {
+    encode: Box<dyn Fn() -> serde_json::Result<Box<serde_json::value::RawValue>> + Send + Sync>,
+    bytes: std::sync::OnceLock<Box<serde_json::value::RawValue>>,
 }
 
 impl From<Value> for Stored {
@@ -181,22 +183,21 @@ impl From<Value> for Stored {
     }
 }
 
-impl Stored {
+impl Deferred {
     fn raw(&self) -> serde_json::Result<&serde_json::value::RawValue> {
-        let Self::Deferred { encode, bytes } = self else {
-            unreachable!()
-        };
-        if let Some(raw) = bytes.get() {
+        if let Some(raw) = self.bytes.get() {
             return Ok(raw);
         }
-        let encoded = encode()?;
-        Ok(bytes.get_or_init(|| encoded))
+        let encoded = (self.encode)()?;
+        Ok(self.bytes.get_or_init(|| encoded))
     }
+}
 
+impl Stored {
     fn restore<'a, T: Deserialize<'a>>(&'a self) -> serde_json::Result<T> {
         match self {
             Self::Ready(value) => T::deserialize(value),
-            Self::Deferred { .. } => serde_json::from_str(self.raw()?.get()),
+            Self::Deferred(draft) => serde_json::from_str(draft.raw()?.get()),
         }
     }
 }
@@ -205,7 +206,7 @@ impl Serialize for Stored {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Ready(value) => value.serialize(serializer),
-            Self::Deferred { .. } => self
+            Self::Deferred(draft) => draft
                 .raw()
                 .map_err(serde::ser::Error::custom)?
                 .serialize(serializer),
@@ -316,10 +317,10 @@ impl Claim {
                 drafts,
                 self.kind.0,
                 self.editor,
-                Stored::Deferred {
+                Stored::Deferred(Deferred {
                     encode: Box::new(move || serde_json::value::to_raw_value(&freeze())),
                     bytes: Default::default(),
-                },
+                }),
             );
         }
     }

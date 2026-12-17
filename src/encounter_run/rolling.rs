@@ -4170,6 +4170,17 @@ mod tests {
         ];
         assert_eq!(badges(&run), defended, "adding a target keeps the defence");
         run.row_choice(saved, resist(&run));
+        // A sync review interrupts both targets after the DM has chosen resistance.
+        super::super::tests::linked(&mut run, actor, "11");
+        run.fight.fixture_syncs().insert(
+            actor,
+            crate::combat_sync::CombatSync::simulated_conflict(11, 10, 1),
+        );
+        assert_eq!(run.review_conflict(None), Some(actor), "review the caster");
+        assert!(run.armed().is_none(), "review disarms the save");
+        assert!(run.amount().is_empty(), "review clears the pending damage");
+        run.resume_action();
+        assert_eq!(badges(&run), defended, "Resume keeps each target’s defence");
         let log = run.fight.state().log.len();
         run.enter();
         assert_eq!(

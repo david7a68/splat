@@ -300,10 +300,8 @@ fn recent_mut<K: Eq, V>(
     limit: usize,
     new: impl FnOnce() -> V,
 ) -> &mut V {
-    if items.last().is_some_and(|(k, _)| *k == key) {
-        return &mut items.last_mut().expect("current visit").1;
-    }
-    let value = match items.iter().position(|(k, _)| *k == key) {
+    let value = match items.iter().rposition(|(k, _)| *k == key) {
+        Some(at) if at + 1 == items.len() => return &mut items[at].1,
         Some(at) => items.remove(at).1,
         None => {
             if items.len() == limit {
@@ -312,8 +310,7 @@ fn recent_mut<K: Eq, V>(
             new()
         }
     };
-    items.push((key, value));
-    &mut items.last_mut().expect("inserted visit").1
+    &mut items.push_mut((key, value)).1
 }
 
 /// The scroll position, expanded excerpts and original session jump have
