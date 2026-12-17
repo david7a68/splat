@@ -5950,7 +5950,10 @@ mod tests {
         assert!(sessions.draft.as_ref().unwrap().body.ends_with("More.\n"));
         assert!(sessions.note_changes.contains_key(&owner));
         sessions.follow_note_change();
-        assert!(!sessions.note_changes.contains_key(&owner), "A’s own edit ends its old scene Undo");
+        assert!(
+            !sessions.note_changes.contains_key(&owner),
+            "A’s own edit ends its old scene Undo"
+        );
         // Plan while B is selected and still holds a typed line. Undo on Timeline with A selected.
         sessions.select(Some(b));
         let draft = sessions.draft.as_mut().unwrap();

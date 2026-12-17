@@ -2569,7 +2569,8 @@ fn list_formats_campaign() {
     list_formats("list-campaign", |shell, size| {
         // Two packages with equal names and relative paths need the same creature.
         let cultist = crate::fixtures::module_entry_id("ember_cultist");
-        let mut document = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
+        let mut document =
+            crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
         let guides = ["north", "south"].map(|folder| {
             let package = crate::library::create_module(&shell.home().join(folder), "Book", folder)
                 .unwrap();

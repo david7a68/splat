@@ -162,11 +162,16 @@ impl Splat {
             let label = format!("Thread · {name} · {}", session_name(session));
             rows.push((
                 label,
-                CloseWork::local("World", key::WORLD_THREADS, format!("{entry}-{session}"), move |root| {
-                    root.app.page = Page::World;
-                    root.app.world_page.press_note(entry);
-                    root.pages.world.focus_thread(campaign, entry, session);
-                }),
+                CloseWork::local(
+                    "World",
+                    key::WORLD_THREADS,
+                    format!("{entry}-{session}"),
+                    move |root| {
+                        root.app.page = Page::World;
+                        root.app.world_page.press_note(entry);
+                        root.pages.world.focus_thread(campaign, entry, session);
+                    },
+                ),
             ));
         }
         for held in pages.editor_drafts.held(campaign) {
@@ -212,48 +217,53 @@ impl Splat {
             };
             rows.push((
                 label,
-                CloseWork::local(place, key, format!("{host:?}-{:?}", held.name), move |root| {
-                    let app = &mut root.app;
-                    if let Some((kind, task)) = &held.name {
-                        root.pages
-                            .editor_drafts
-                            .request_name(campaign, (host.clone(), kind.clone(), task.clone()));
-                        app.lookup.close();
-                        app.sessions.notes_open = false;
-                    }
-                    app.page = match &host {
-                        Host::Session(id) => {
-                            if let Some(id) = id {
-                                app.sessions.open(*id);
-                            }
-                            Page::Sessions
+                CloseWork::local(
+                    place,
+                    key,
+                    format!("{host:?}-{:?}", held.name),
+                    move |root| {
+                        let app = &mut root.app;
+                        if let Some((kind, task)) = &held.name {
+                            root.pages
+                                .editor_drafts
+                                .request_name(campaign, (host.clone(), kind.clone(), task.clone()));
+                            app.lookup.close();
+                            app.sessions.notes_open = false;
                         }
-                        Host::World(id) => {
-                            app.world_page.press_note(*id);
-                            Page::World
-                        }
-                        Host::Template(_) => {
-                            app.sessions
-                                .keep_editing(crate::sessions::page::CloseWork::Template);
-                            app.sessions.gv_choose_template(&name);
-                            Page::Sessions
-                        }
-                        Host::Event(id) => {
-                            app.timeline_page.reveal(id, &app.timeline);
-                            Page::Timeline
-                        }
-                        Host::Encounter(id) => {
-                            if let Some(active) = app.campaigns.active_campaign() {
-                                if app.encounters.group_name(*id).is_some() {
-                                    app.encounters.return_to_group(*id, &active);
-                                } else {
-                                    let _ = app.encounters.edit_from_plan(*id, None, &active);
+                        app.page = match &host {
+                            Host::Session(id) => {
+                                if let Some(id) = id {
+                                    app.sessions.open(*id);
                                 }
+                                Page::Sessions
                             }
-                            Page::Encounters
-                        }
-                    };
-                }),
+                            Host::World(id) => {
+                                app.world_page.press_note(*id);
+                                Page::World
+                            }
+                            Host::Template(_) => {
+                                app.sessions
+                                    .keep_editing(crate::sessions::page::CloseWork::Template);
+                                app.sessions.gv_choose_template(&name);
+                                Page::Sessions
+                            }
+                            Host::Event(id) => {
+                                app.timeline_page.reveal(id, &app.timeline);
+                                Page::Timeline
+                            }
+                            Host::Encounter(id) => {
+                                if let Some(active) = app.campaigns.active_campaign() {
+                                    if app.encounters.group_name(*id).is_some() {
+                                        app.encounters.return_to_group(*id, &active);
+                                    } else {
+                                        let _ = app.encounters.edit_from_plan(*id, None, &active);
+                                    }
+                                }
+                                Page::Encounters
+                            }
+                        };
+                    },
+                ),
             ));
         }
         rows

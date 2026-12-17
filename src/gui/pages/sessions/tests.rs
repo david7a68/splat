@@ -7510,7 +7510,10 @@ fn interrupted_entry_names() {
     shell.click("Copy name");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Salt road"));
     shell.press("escape");
-    assert!(!shell.has_target("Copy name"), "Escape closes the copy dialog");
+    assert!(
+        !shell.has_target("Copy name"),
+        "Escape closes the copy dialog"
+    );
     assert_eq!(note_words(&mut shell), completed);
     shell.click("Draft saved locally");
     assert!(
@@ -7533,7 +7536,9 @@ fn interrupted_entry_names() {
     checkpoint(&mut shell);
     assert!(
         shell.read_app(|app| app.recovery.campaign.as_ref().is_some_and(|file| {
-            file.drafts.keys(splat_content::recovery::key::ENTRY_NAMES).is_empty()
+            file.drafts
+                .keys(splat_content::recovery::key::ENTRY_NAMES)
+                .is_empty()
         })),
         "discarding the last title ends the entry name draft"
     );

@@ -1986,6 +1986,7 @@ fn party_sync_editor() {
             "id:party-sync-{}-{}-settings",
             owner.campaign, owner.character
         )));
+        let initial = shell.expect_unclipped("Read now");
         shell.capture(&format!("signed-in__05-party-sync-on__{size}"));
         let target = shell.update_app(|app| {
             app.party.simulate_sheet_read(62, &serde_json::json!({
@@ -2034,10 +2035,16 @@ fn party_sync_editor() {
                 "Decrease Current HP",
                 "Increase Current HP",
                 "Increase Temporary HP",
+                "Combat sync",
+                "Refresh party",
             ]
             .map(|name| shell.expect_unclipped(name))
         };
         let before = controls(&mut shell);
+        assert_eq!(
+            before[0], initial,
+            "the first sheet read moved Read now at {size}"
+        );
         let finish = shell.update_app(|app| app.party.editor_mut(owner).unwrap().hold_read());
         assert!(shell.shows_text("Reading…"));
         assert_eq!(
@@ -2087,6 +2094,11 @@ fn party_sync_editor() {
         assert!(shell.has_text(|s| s.starts_with("Retry in ") && s.ends_with(" s")));
         assert!(!shell.shows_text("Reads every 15 seconds"));
         shell.expect_unclipped("Read now");
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "a failed read moved a control at {size}"
+        );
         shell.capture(&format!("signed-in__09-sync-error__{size}"));
         let other = shell.read_app(|app| app.party.reader.members[1].id.clone());
         shell.click(&format!("id:party-member-{other}"));
@@ -2100,6 +2112,31 @@ fn party_sync_editor() {
         shell.click("Read now");
         read_sheet(&mut shell);
         assert!(!shell.shows_text("No reply from this sheet."));
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "a successful retry moved a control at {size}"
+        );
+        shell.update_app(|app| {
+            let sync = app.party.editor_mut(owner).unwrap();
+            sync.open_rest(true);
+            sync.take_rest().unwrap();
+            sync.simulate_lost_action();
+        });
+        assert!(shell.shows_text("Sync error · Last read 3 h ago"));
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "a lost rest reply moved a control at {size}"
+        );
+        shell.capture(&format!("signed-in__09b-sync-lost-reply__{size}"));
+        read_sheet(&mut shell);
+        shell.click("Dismiss this message");
+        assert_eq!(
+            controls(&mut shell),
+            before,
+            "dismissing the sync result moved a control at {size}"
+        );
         shell.click("Equipment");
         shell.expect_bounds("Combat sync", "the other tab keeps the switch");
         shell.expect_no_target("Decrease Current HP", "the other tab closes the editor");

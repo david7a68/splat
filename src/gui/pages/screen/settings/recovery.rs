@@ -112,7 +112,11 @@ impl State {
                 for (at, tile) in grid.reading_order().into_iter().enumerate() {
                     tiles.insert((&grid.id, &tile.id), at + 1);
                     for (i, tab) in tile.tabs().as_slice().iter().enumerate() {
-                        let number = if tile.tabs().has_strip() { Some(i + 1) } else { None };
+                        let number = if tile.tabs().has_strip() {
+                            Some(i + 1)
+                        } else {
+                            None
+                        };
                         tabs.insert(
                             (&grid.id, &tile.id, tab.id()),
                             (number, SettingsKind::of(tab.kind())),
@@ -139,7 +143,9 @@ impl State {
                             Some("Restore this tile in DM screen.json to open the draft.")
                         }
                         Field::Tab(_, tile, tab, kind)
-                            if !tabs.get(&(grid, tile, tab)).is_some_and(|(_, now)| *now == Some(*kind)) =>
+                            if !tabs
+                                .get(&(grid, tile, tab))
+                                .is_some_and(|(_, now)| *now == Some(*kind)) =>
                         {
                             Some("Restore the original tab in DM screen.json to open the draft.")
                         }
@@ -434,19 +440,25 @@ mod tests {
         shell.expect_unclipped("Resume Template draft");
         let focused = |shell: &mut Shell, name: &str| {
             let row = shell.expect_unclipped(name);
-            crate::gui::kit::probe::focused().is_some_and(|(focus, _)| row.contains(&focus.center()))
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| row.contains(&focus.center()))
         };
-        assert!(focused(&mut shell, log), "the active draft follows its owner");
+        assert!(
+            focused(&mut shell, log),
+            "the active draft follows its owner"
+        );
         shell.update_and_notify(|root| root.app.sessions.gv_cancel_new_template());
 
         // Sync removed the active tab and the left tile, and changed the
         // first tab to another kind. Only the two Add forms can still open.
-        shell.outside_change(br#"{"version":2,"grids":[
+        shell.outside_change(
+            br#"{"version":2,"grids":[
             {"id":"table","name":"Table","tiles":[
                 {"id":"right","col":6,"row":0,"cols":6,"rows":5,"tabs":[
                     {"id":"first","kind":"quick-actions"}]}]},
             {"id":"other","name":"Table","tiles":[]}
-        ]}"#);
+        ]}"#,
+        );
         shell.settle();
         shell.expect_no_target(
             "DM screen · 1 · Table · New section tile",
@@ -458,11 +470,15 @@ mod tests {
         assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
         shell.press("end");
         assert!(
-            focused(&mut shell, "DM screen · 1 · Table · Tile 1 · New section tab"),
+            focused(
+                &mut shell,
+                "DM screen · 1 · Table · Tile 1 · New section tab"
+            ),
             "unavailable drafts do not take the keyboard"
         );
         shell.press("escape");
-        shell.outside_change(br#"{"version":2,"grids":[{"id":"other","name":"Table","tiles":[]}]}"#);
+        shell
+            .outside_change(br#"{"version":2,"grids":[{"id":"other","name":"Table","tiles":[]}]}"#);
         shell.click(trigger);
         assert!(shell.shows_text("Restore this grid in DM screen.json to open the draft."));
         shell.press("escape");

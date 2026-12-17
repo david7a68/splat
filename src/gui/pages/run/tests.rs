@@ -2574,7 +2574,11 @@ fn run_sync_conflict() {
     let lines = shell.read_run(|run| run.log_len());
     let mark = shell.expect_unclipped("Review conflict for Iselle Marrowind");
     assert!(
-        shell.unique_text(|text, seen| matches!(text, "Conflict" | "Fix") && mark.contains(&seen.center())).is_some(),
+        shell
+            .unique_text(
+                |text, seen| matches!(text, "Conflict" | "Fix") && mark.contains(&seen.center())
+            )
+            .is_some(),
         "one conflict mark and its label on the roster"
     );
     shell.click("Review conflict for Iselle Marrowind");

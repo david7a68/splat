@@ -863,10 +863,11 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             icons::CAMPAIGN,
             "Nothing planned yet",
             "Plan a fight to see it here.",
-            Some(kit::empty::steps([
-                kit::Button::secondary("g-plan", "Plan a fight")
-                    .on_click(kit::clicked(cx, show("Plan a fight"))),
-            ])),
+            Some(kit::empty::steps([kit::Button::secondary(
+                "g-plan",
+                "Plan a fight",
+            )
+            .on_click(kit::clicked(cx, show("Plan a fight")))])),
         ));
     if gallery.dialog {
         let close = cx.listener(|root, _, _, cx| {

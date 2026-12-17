@@ -56,9 +56,13 @@ impl Needle {
         } else {
             words.chars().flat_map(char::to_lowercase).collect()
         };
-        let finder = if options.whole_words {
-            Matcher::Whole(aho_corasick::AhoCorasick::new([pattern]).expect("one search phrase"))
+        let finder = if options.whole_words
+            && let Ok(finder) = aho_corasick::AhoCorasick::new([&pattern])
+        {
+            Matcher::Whole(finder)
         } else {
+            // A phrase too large for the automaton can still use the plain finder.
+            // Both paths check the boundaries of every accepted match.
             Matcher::Plain(Box::new(
                 memchr::memmem::Finder::new(pattern.as_bytes()).into_owned(),
             ))

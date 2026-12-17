@@ -19,7 +19,11 @@ thread_local! {
 }
 
 /// Check the text GPUI shaped, including the mask inside a control with a different name.
-pub(crate) fn whole_label(text: &'static str, control: Bounds<Pixels>, draw: impl FnOnce()) -> bool {
+pub(crate) fn whole_label(
+    text: &'static str,
+    control: Bounds<Pixels>,
+    draw: impl FnOnce(),
+) -> bool {
     WANTED.set(Some((text, control)));
     draw();
     WANTED.take().is_none()

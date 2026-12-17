@@ -985,7 +985,15 @@ fn fit_line(
     let mut shown = order.len();
     let mut short: Option<String> = None;
     let build = |shown, bonuses, short: Option<&str>| {
-        parts(run, index, columns.inline_state, &order, shown, bonuses, short)
+        parts(
+            run,
+            index,
+            columns.inline_state,
+            &order,
+            shown,
+            bonuses,
+            short,
+        )
     };
     let mut parts = build(shown, bonuses, None);
     let first_effect = order

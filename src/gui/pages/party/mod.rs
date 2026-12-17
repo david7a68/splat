@@ -12,7 +12,7 @@ pub(crate) mod sync_editor;
 pub(crate) mod tests;
 
 use crate::gui::kit::{self, Button, Link};
-use crate::gui::theme::{L, LIST_MEASURE, S, colors};
+use crate::gui::theme::{L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party::combat_sync::view::RestOpen;
@@ -281,14 +281,10 @@ pub(crate) fn render(
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let widths = Widths::new(root.page_width(window, cx));
     inventory::show(root, !widths.narrow(), window, cx);
-    let header = PartyHeader::of(
-        &root.app.party,
-        connected,
-        linked,
-        !reviewing
-            && (!widths.narrow()
-                || (root.app.party_sheet_open && !root.pages.party.inventory_view.visible())),
-    );
+    let showing_sheet = !reviewing
+        && (!widths.narrow()
+            || (root.app.party_sheet_open && !root.pages.party.inventory_view.visible()));
+    let header = PartyHeader::of(&root.app.party, connected, linked, showing_sheet);
     let color = match header.icon {
         icons::BUSY => c.connection.busy,
         icons::ERROR => c.result.error,
@@ -299,6 +295,19 @@ pub(crate) fn render(
         header.context.clone(),
         color,
     ));
+    // A background reply must not wrap the whole action group onto another row
+    // and move a different HP stepper under the pointer. Let the status wrap instead.
+    let context = if linked && showing_sheet && root.app.party.selected_sheet().is_some() {
+        let slot = (widths.room * 0.3).clamp(READER_MEASURE / 2., READER_MEASURE);
+        kit::v_flex()
+            .w(slot)
+            .flex_none()
+            .min_h(Type::Small.line_px() * 2.)
+            .justify_center()
+            .child(context)
+    } else {
+        context
+    };
     let empty = !root.app.party.has_members()
         && !root.app.party.reader.inventory.open()
         && root.app.party.by_hand.form.is_none();

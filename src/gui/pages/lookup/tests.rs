@@ -157,9 +157,15 @@ fn search_open_and_back() {
     shell.press("tab");
     shell.wait(wait);
     shell.expect_no_target("Link card", "the field no longer has the keyboard");
-    assert!(!shell.read_window(|window, _| field.is_focused(window)), "Tab leaves the search field");
+    assert!(
+        !shell.read_window(|window, _| field.is_focused(window)),
+        "Tab leaves the search field"
+    );
     shell.press("shift-tab");
-    assert!(shell.read_window(|window, _| field.is_focused(window)), "Shift+Tab returns to the search field");
+    assert!(
+        shell.read_window(|window, _| field.is_focused(window)),
+        "Shift+Tab returns to the search field"
+    );
     // Continue past the preview without leaving the search field.
     assert!(count > 6, "fire finds more than the list shows: {count}");
     shell.press("down down down down");

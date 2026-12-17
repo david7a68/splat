@@ -7613,7 +7613,8 @@ campaign switch. If the DM closes Splat first, name the character and explain ho
 discarding a stopped or read-only sheet’s local changes. On return, compare with the first sheet read.
 Ask before sending a different value, including when the sheet becomes editable again.
 
-The Party header puts the connection after the controls so a read leaves them in place.
+The Party header puts the connection after the controls. Reserve room for the linked sheet’s
+status so the first read, a failure and a retry leave the header and sheet controls in place.
 Show the read age for a visible linked sheet, including when Combat sync is on. Name a conflict,
 read-only access or a paused sync while it applies. Keep the card subtitle during a routine read.
 Use `Reading…` for a read, `Sending changes…` for a queued edit and `Waiting for confirmation`
