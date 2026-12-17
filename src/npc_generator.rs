@@ -369,7 +369,7 @@ impl<T: Card> OpenCard<T> {
         true
     }
 
-    /// Lookup and the note editor can keep the draft after the card closes.
+    /// The note editor can keep its draft after the card closes.
     pub fn close(&mut self) {
         self.before = None;
     }

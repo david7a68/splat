@@ -412,6 +412,7 @@ fn search_open_and_back() {
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
     shell.click("Reroll look");
     assert_ne!(held(&mut shell).attributes[0], "Brass spectacles");
+    shell.press("ctrl-t ctrl-t");
     shell.click(undo);
     assert_eq!(
         held(&mut shell),
@@ -424,12 +425,25 @@ fn search_open_and_back() {
         shell.expect_unclipped("id:lookup-discard-npc").center(),
         discard
     );
+    // The search previews a different object. Its draft and the held card keep their own words.
+    let journey = shell.update_app(|app| {
+        let id = app.timeline.add(crate::timeline::Kind::Travel, None);
+        app.timeline.edit_event(&id, |event| event.notes = "Through Quillgate".into());
+        id
+    });
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Quillgate");
+    shell.click("id:lookup-unsaved-show");
     shell.click(undo);
     assert_eq!(
-        held(&mut shell),
-        after,
-        "Undo reroll all brings the NPC back"
+        (held(&mut shell), shell.read_app(|app| {
+            let row = app.timeline.position(&journey).unwrap();
+            app.timeline.events()[row].notes.clone()
+        })),
+        (after.clone(), "Through Quillgate".to_owned()),
+        "Undo reroll all restores the NPC and leaves the other draft intact"
     );
+    shell.click("Clear");
     shell.expect_no_target(undo, "the Undo is used up");
     // Discard lets the NPC go with its Undo, which brings it back whole, card and all.
     shell.click("id:lookup-discard-npc");
