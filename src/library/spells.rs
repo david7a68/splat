@@ -291,16 +291,9 @@ fn facts(
             facts.push("Concentration".to_owned());
         }
     }
-    if chip.is_some_and(|chip| {
-        matches!(
-            chip.link,
-            splat::content::dice_text::RollLink::SaveDc { half: true, .. }
-        )
-    }) {
-        display
-            .facts
-            .push(("Save".into(), "half on a success".into()));
-        facts.push("half on a success".to_owned());
+    if let Some(fact) = chip.and_then(|chip| chip.link.save_fact()) {
+        display.facts.push(("Save".into(), fact.into()));
+        facts.push(fact.to_owned());
     }
     facts.join(" · ")
 }

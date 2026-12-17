@@ -326,15 +326,18 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
                     .border_b(theme::HAIRLINE_WIDTH)
                     .border_color(colors().accent),
             )
-            .with_tooltip(rolls::hint(&press))
-            .on_click(move |_, window, _| {
-                if let Some(ctx) = &ctx {
-                    kit::roll_link::pressed(ctx, &focus);
-                    let m = window.modifiers();
-                    rolls::ask_pressed(ctx, &source, &press, m.shift, m.control || m.platform);
-                    window.refresh();
-                }
-            });
+            .with_tooltip(rolls::hint(&press));
+        let ask = rolls::Ask {
+            intent: rolls::Intent::Number,
+            ..rolls::Ask::action(ctx.as_ref(), &source, press, None)
+        };
+        let target = kit::roll_link::bind(
+            target,
+            parts::child(&out.id, ability),
+            ask,
+            Some(focus),
+            ctx.as_ref(),
+        );
         let target = keyboard.on(target, &label);
         table = table.child(
             div()
@@ -503,9 +506,12 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
         let id = out.next_id("action");
         let name = view.name;
         paragraph(out, &chip.text.clone().into());
-        let entry = out.text.rolls.clone();
-        let pressed = chip.link.clone();
-        let host = ctx.clone();
+        let ask = rolls::Ask::action(
+            Some(&ctx),
+            &out.text.rolls,
+            chip.link.clone(),
+            chip.spell_occurrence,
+        );
         let c = colors();
         let style = kit::action_tile::appearance(view.armed);
         let row = kit::h_flex()
@@ -520,19 +526,8 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
             .child(kit::icon(view.icon, Type::Body, style.icon))
             .child(kit::text(style.title, c.text, name.clone()))
             .children(view.keys.map(kit::secondary_text))
-            .with_tooltip(format!("{}\n{}", chip.text, view.tip.join("\n")))
-            .on_click(move |_, window, _| {
-                let keys = window.modifiers();
-                plain::ask_pressed_at(
-                    &host,
-                    &entry,
-                    &pressed,
-                    None,
-                    keys.shift,
-                    keys.control || keys.platform,
-                );
-                window.refresh();
-            });
+            .with_tooltip(format!("{}\n{}", chip.text, view.tip.join("\n")));
+        let row = kit::roll_link::bind(row, id.clone(), ask, None, Some(&ctx));
         let row = out.keyboard(&id.to_string()).on(row, &name);
         out.push(kit::named_target(row, gpui::Role::Button, name.clone()));
         let text = out
@@ -868,6 +863,8 @@ fn spell_rolls(out: &mut Out<'_>, id: &str, spell: &SpellTile, secondary: bool) 
                 "Choose targets",
                 format!("Choose targets for {name} on hit or miss"),
             )
+        } else if matches!(effect, RollLink::SaveDc { .. }) {
+            ("Choose targets", format!("Choose targets for {name}"))
         } else {
             ("Choose a target", format!("Choose a target for {name}"))
         };
@@ -876,7 +873,7 @@ fn spell_rolls(out: &mut Out<'_>, id: &str, spell: &SpellTile, secondary: bool) 
                 .secondary_named(parts::child(&out.id, key), action, &label)
                 .icon(icons::ARMED)
                 .density(Density::Read)
-                .hint(rolls::hint(&adjusted))
+                .hint(rolls::inline_hint(&adjusted))
                 .on_click(move |_, window, _| {
                     let keys = window.modifiers();
                     plain::ask_pressed_at(

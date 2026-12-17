@@ -2064,6 +2064,7 @@ pub(super) fn layer(
                     .children(crate::gui::kit::npc_card::npc_parts(
                         (child("npc-name"), child("npc-reroll")),
                         npc,
+                        &destination,
                         move |words: &str, _: &mut Window, cx: &mut App| {
                             names.update(cx, |state, cx| state.links_rename(words, cx));
                         },

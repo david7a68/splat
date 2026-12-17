@@ -718,6 +718,26 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .child(kit::body_text("Hollow Keep"))
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().campaign = 2)),
         )
+        .child(
+            kit::h_flex()
+                .gap(theme::S)
+                .mt(L)
+                .child(kit::body_text("Strength"))
+                .child(
+                    kit::RollNumber::new(
+                        "g-strength",
+                        "+3",
+                        Type::Numeral,
+                        splat::content::dice_text::RollLink::d20(
+                            splat::content::dice_text::D20::Check,
+                            3,
+                            "Strength",
+                        ),
+                        crate::rolls::RollSource::text("Scout"),
+                    )
+                    .score("16"),
+                ),
+        )
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
         .child(kit::text(Type::Heading, c.text, "Level 6").mb(theme::XS))
         .child(spell)

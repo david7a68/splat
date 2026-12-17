@@ -283,7 +283,7 @@ Read the part's doc comment and its callers. See
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` for the row number until the first arrow key in Lookup |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Choose Reference for a sheet, Preview for a card or Combat for an expanded action. The reader owns navigation and Find |
-| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) keeps a sheet spell at a fixed width, gives its roll a separate target and marks the open spell. Use `spell_heading` in `spell_reader` above its text | Supply the resolved spell, level and optional roll. Use the reader form of `RollNumber` for separate rolls |
+| Show an attack or spell | [`action_tile`](../src/gui/kit/action_tile.rs) keeps a sheet spell at a fixed width, gives its roll a separate target and marks the open spell. Use `spell_heading` in `spell_reader` above its text | Supply the resolved spell, level and optional roll. Use the reader form of `RollNumber` for separate rolls. Both give d20 rolls the same mode menu |
 | Scroll a passage under a fixed heading | [`scroll_column(…).fit().reading()`](../src/gui/kit/scroll.rs) keeps short text compact and gives long text the reader’s keys | Set the maximum height and supply the heading and text |
 | Measure an action | [`Button::width`](../src/gui/kit/button.rs) measures the configured button | Which actions to show |
 | Suggest a completion | [`TextField::suggestion_field`](../src/gui/kit/field.rs) keeps a Use button beside the caption and puts more names in a menu | Which names fit and where an exact match opens |
@@ -417,7 +417,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::secondary_line(label, values)`, `fact::secondary_summary(words)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, number)` | `Label: a · b` on its own line (no line ends at a dot). In a compact summary, keep the first word of each value with its label and each quantity with its unit. An ability score (`Str: 8`) and modifier share one roll button. |
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).blocked(Option<reason>).grouped()` then `.on_change(handler)`, `.on_enter_or_leave(handler)` or `.review(rejected, handler)`, then optional `.change().signed()`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Use `.compact()` in a 24 px list row to fit the well and both buttons. Up and Down in the well do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
 | Action tile (`action_tile`) | `action_tile::tile(…)` for readers, `compact(…)` for sheet attacks and `spell(…)` for sheet spells. Use `appearance(highlighted)` for inline rolls and the linked sheet in Run | Show a spell card on hover or keyboard focus until the description opens. Keep roll instructions with the cast numbers. A save with no damage opens the description in Party and the reference reader. Keep it available for targeting in Run. The reader adds Find and its own focus handling. A sheet spell shows its name on up to two lines, then compact facts. Use no icons. Press the name or facts to read. Only the separate Roll row rolls. Both targets take Tab, Enter and Space. The open tile has the selected fill and warm left mark. Use `spell_heading(name, level)` for the title band and append any actions. Give `spell_reader(id, heading, words)` a maximum height so only the text scrolls. Reserve the accent edge and stronger name for an armed action or roll preview. |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Use `.in_reader` for initiative, saves and independent attack and damage rolls in combat. Keep the underline, the reader’s Tab stop and its scroll behaviour. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check or `.row(label, detail, column)` for aligned rows. Use `.in_cell` for a right-aligned stat cell or `.in_reader` for initiative, saves and independent attack and damage rolls in combat. Keep the underline, the reader’s Tab stop and its scroll behaviour. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through the same request as a Markdown dice link. Right-click or Shift+F10 chooses the d20 mode on a tile, a number or an inline dice link. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Tree lists (`list`) | `TreeRow::Plain`, `TreeRow::Fold(Option<FoldHeading>)`, `tree_heading(title, count, first, fold)` | Use `.inset(depth)` to indent a label. For a tree with selectable parents, use `Keys::tree(node, set_open)` and `TreeRow::Fold(…).show(width, depth, row)`. Use `.compact(row, depth)` for inventory. Indent the arrow with the name. The arrow folds the branch and the name selects the row. Left and Right move between parent and child or fold and expand a branch. Pass the width clear of the scrollbar. The row receives the width left after the indent, arrow and gap. Keep the same column for siblings, including leaves. |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
@@ -1373,8 +1373,6 @@ The GPUI app does not yet meet these rules:
 
 - Find skips related links and an embed’s `From` label. On the DM screen, only the
   Lookup tile has a find bar.
-- A dice link or tile has no right-click mode menu. Shift and Ctrl still choose advantage and
-  disadvantage.
 - A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
 - Up and Down follow rule V. On a soft wrap they can land one stop away from the position a plain
   text field would choose. They follow the visible columns and skip hidden spaces and marks.
@@ -3255,8 +3253,9 @@ if the folder alone does not identify the note.
 Block Previous on the first page and Next on the last. Keep the range after both buttons
 so a change in digit count cannot move either target. A single page needs no buttons.
 
-The DM can edit the name, look, manner and want on a generated NPC card. Show the path or name conflict
-beside the save controls. A conflict blocks Save NPC. Keep Discard, Save NPC and Reroll all
+The DM can edit the name, look, manner and want on a generated NPC card. Show a name conflict
+by Name and the destination by Save. A conflict blocks Save NPC. Save the short summary without
+empty starter headings. Keep any campaign template. Keep Discard, Save NPC and Reroll all
 in that order, with Undo reroll after them.
 Use `kit::npc_card` for the fields, destination, actions and held row. World lists table
 sources below the actions. Lookup keeps sources in its scrolling details and pins the path
@@ -3682,11 +3681,12 @@ still broken opens its repair, and a file moved or deleted outside Splat ends th
 Every other World message about a file that the system will not read or write, away from that file's pane, names the
 file and the recovery, never the system's words. A rolled table selects the matching row, marks it with dice and
 states the result below in UI sans, on one line reserved under the Roll row from the start, the paragraph gap `S`
-under the row, so a roll moves nothing below the table. A longer result ends in `…`; its hover keeps it whole.
+under the row, so a roll moves nothing below the table. Reveal the full result on hover. A longer result ends in `…`; its hover keeps it whole.
 Show Copy and Add to Log next to a matched result. An invalid roll keeps the typed words
 for correction, clears the highlight and offers neither action.
 **Roll** and the field for the DM's own dice (`Your roll`, named `Your roll for <table>`) are one control high,
-side by side. Typed rolls use well fill, a centred placeholder and dice as the column heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
+side by side. While the field holds a value, show Enter inside it. Roll still rolls randomly.
+Typed rolls use well fill, a centred placeholder and dice as the column heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
 encounter checks roll the table; a word that Splat cannot read adds the warning `Splat cannot read how often to
 check (“per fortnight”). It rolls one check each day. Use day, watch or hours such as 4h.` under that table, which
 still rolls. Every warning under a table is a `Body` message, the interval warning and a fault in the rows alike.
@@ -4495,7 +4495,8 @@ while selected. The card buttons act on this participant. C, E, Shift+C and Shif
 outlined keyboard row. When it differs from the HP selection, name the recipient above the edit. Return from the list or corrections to the same participant. The stat block
 or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
 When Lookup or Notes takes the side column, keep the compact actions under the roster.
-Put the name, HP and Amount controls on one line and keep the second line. Omit Dice there.
+Put the name, HP and Amount controls on one line and keep the second line. Ctrl+Shift+D opens Dice over this dock.
+Escape returns to the earlier field without changing the note or search.
 Keep a typed amount when targets change within a turn. Clear rolled damage when targets change.
 Clear Amount on Next turn.
 Beside Lookup or Notes a plain selection starts a fresh number. Adding or removing a target
@@ -4505,8 +4506,8 @@ Offer half marks for damage only. A refused step keeps the amount, targets and h
 Allow the reason to wrap across the available width. Name the participant and limit for invalid HP.
 
 Pin Dice, Roll and the result or error of a typed expression below the reader. Show a card roll beside
-the pressed number and keep its total with the participant's card. Only a damage roll offers to copy
-its total to an empty Amount. A new roll clears a copied total and keeps a typed amount. Copying a total
+the pressed number and keep its total with the participant's card. Only a damage roll offers `Apply 17 to…`.
+Choose a named recipient to put that total in their empty Amount. A new roll clears a copied total and keeps a typed amount. Copying a total
 never applies damage by itself. Keep the complete result in the Log and on hover. Enter in Dice keeps
 the keyboard there, including after an error. Bare combat shortcuts work inside Run. A button in
 Lookup, Notes or the rail must never pass a letter to combat.
@@ -4680,7 +4681,8 @@ Bring the opened spell into view, even after a long list. When the keyboard open
 move focus to Close. Closing returns focus to the spell name. Apply the creature’s range,
 duration and component rules. Keep any other restriction with the facts for this cast.
 Use the cast level for the preview and for rolls. Put the save DC or attack bonus and damage at the top.
-Choose a target arms the spell. Underline each number that rolls separately. Put the printed level
+Use Choose targets for a save and Choose a target for an attack. Arming a spell leaves
+concentration and outstanding saves alone. The first roll or save ruling starts concentration. Underline each number that rolls separately. Put the printed level
 before the rules when it differs from the cast level.
 When a save follows an attack on a hit or miss, show the two rolls separately in the card
 and the reader. Give each its own targeting control in Run. Both use the same cast.
@@ -4737,15 +4739,17 @@ Use the same place above a sheet and a stat block for the next step and the cont
 Reserve two lines for the hint, one for the actor and target help, and the width of
 `Reroll damage` for the first roll. Only show action instructions when there are actions in view.
 Say that a click on an underlined number rolls it separately. Keep save DCs as plain text.
-If an action has a separate save, give that save its own Choose a target link.
+If an action has a separate save, give it its own targeting link.
 Keep the buttons still as the results change. Give advantage or disadvantage once in the hint.
 When Lookup or Notes takes Escape, point to Stop instead. Put the actions on their own line.
 `Roll damage` is secondary. Use quiet buttons for `Half on save`, `Roll for them` and `Stop` (last).
 Put these actions in `button::line`. Show a rolled save immediately as `Saved (15)` or
 `Failed (4)`. For attacks, show the chance to hit on each possible target (`51% to hit`), then the
-result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A total at or
-above the AC puts the damage in Amount. A total below it, or a natural 1 that is not also a natural 20, leaves Amount
-empty, so the DM's habitual Enter deals nothing. The row says `if it hits, 10 damage`
+result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A natural 20
+fills Amount. A natural 1 leaves it empty. For other rolls, fill Amount only when the total
+meets a known AC. Otherwise explain the reason and let the DM decide whether to use the damage.
+Show `<1%` and `>99%` when rounding would imply certainty. Use Shift+F10 to repeat an
+attack on the same target. Enter alone cannot repeat it. The row says `if it hits, 10 damage`
 so the condition survives a cut. The card offers a secondary button `10 damage if it hits`
 that I also presses, which puts the damage in Amount. The offer is the attacked participant's, one state with one
 move function (`Run::move_offer`): a step, a roll, an Undo, a disarm, any change of target or half, another selection
@@ -4754,10 +4758,13 @@ target. Use the same room for conditions and results on every row. Fit the resul
 conditions, or below them when the row already has room for both. Keep every target in
 place through the roll. Give the whole result and dice on hover and in its accessible name.
 
-While a save is armed, Space on a roster row acts like a click. The first target replaces the caster.
-Use the same participants for the count, rolls, preview, damage and Undo. If this effect explicitly
-says to halve damage on success, mark every successful save for half, rounded down. Leave an
-unclear rule or a player’s unrolled save to the DM. A new saving throw resets only that row’s mark.
+While a save is armed, Space or a click adds or removes any target, including the caster
+and the last target. A modifier changes a new target’s roll. Reroll from the row menu.
+Use the same participants for the count, rolls, preview, damage and Undo. Distinguish
+half damage, no damage and a rule that needs a decision. Show `Save needed` for a player
+or a creature without a modifier. The row menu can record success or failure and set
+full or zero damage. Wait for a decision before applying damage to the group.
+A new save resets only that row’s mark.
 
 After `Roll damage`, label the next roll `Reroll damage`. Keep the marks on a damage reroll.
 The DM can change any mark by clicking it or pressing H on that row. For a group,
@@ -4801,8 +4808,7 @@ closes. The Menu key does the same where the toolkit passes it on. Hover on a ro
 `Right-click or Shift+F10 for more`. On the run page, Shift+F10 or the Menu key opens the menu of the keyboard’s
 row (the selected row, or the row Ctrl+Up and Ctrl+Down moved to). A row the keyboard moved to without selecting
 it shows the focus ring inside its edge, with no fill and no bar, apart from the turn (fill, bar and border) and the
-targets (fill). Tiles and numbers have no such menu yet (see
-Known gaps).
+targets (fill). A long list of inspiration dice scrolls to the last choice.
 
 Numbers in tables that roll (attribute Mod and Save cells, skills, a sheet's abilities, saves and skills, a death
 save's `Roll`) are accent text with a quiet underline, at least 24 px each way. Attribute rows are 24 px for this.
@@ -6992,7 +6998,8 @@ Without a connection, offer a link to Settings. If the connected account needs a
 campaign link, offer a link to Campaign. The DM can press Alt+R or the die beside
 the connected account to read recent rolls. Open the list near the control used.
 Escape returns the keyboard. During a fight one line in the header or turn strip shows
-the latest result. A reminder, a sync or save problem, or a refused Undo takes priority in
+the latest result. Put Private before the total on a private roll and in the accessible name.
+A reminder, a sync or save problem, or a refused Undo takes priority in
 the strip. On the DM screen without a fight the result uses the grid band when the grid
 fits. Select the line for history. A new roll never opens a panel, takes the keyboard or
 makes a sound. While the DM reads older rolls the list stays still. Scroll to the top to

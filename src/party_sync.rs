@@ -1324,6 +1324,7 @@ mod tests {
             Event::Roll(
                 None,
                 Roll {
+                    private: false,
                     who: who.into(),
                     label: "Check".into(),
                     total: 12,

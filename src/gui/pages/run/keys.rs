@@ -17,7 +17,7 @@ kit::key_table::actions! {
     pub(super) RunKey, KEYS {
         Next [Chord::Plain("n")] => "Next turn",
         Enter [Chord::Plain("enter")] =>
-            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it on the keyboard\u{2019}s row",
+            "Damage the targets by the amount. +5 heals, \u{2212}7 damages, =20 sets HP. With an action armed and no amount, use it once. Shift+F10 repeats an attack from the row menu",
         Heal [Chord::Shift("enter")] => "Heal the targets by the amount",
         TempHp [Chord::Plain("t")] => "Replace temporary HP with the amount",
         TypeAmount [Chord::Digit, Chord::Plain("+"), Chord::Plain("-"), Chord::Plain("\u{2212}"), Chord::Plain("=")] => "Type the amount",
@@ -30,7 +30,7 @@ kit::key_table::actions! {
         Target [Chord::Plain("space"), Chord::Click(Held::Ctrl)] =>
             "Add the row to the targets of one amount, or take it back. With an action armed, Ctrl+click rolls with disadvantage",
         Half [Chord::Plain("h")] => "Half damage for the target, rounded down",
-        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu",
+        RowMenu [Chord::Shift("f10"), Chord::Plain("menu")] => "The row\u{2019}s menu, including repeat attacks and saves",
         Escape [Chord::Plain("escape")] =>
             "Clear Amount, stop the armed action, close the panel or return to the current turn",
         Conditions [Chord::Plain("c")] => "Conditions for the keyboard row. Move with arrows or type the first letter",
@@ -43,6 +43,7 @@ kit::key_table::actions! {
         Arm [Chord::CtrlDigit] => "Arm an action; Enter or a click uses it on a row; Escape stops",
         ArmedClick [Chord::Click(Held::Shift)] => "With an action armed, roll with advantage",
         AddToFight [Chord::Ctrl("g")] => "Add to fight",
+        Dice [Chord::CtrlShift("d")] => "Open Dice beside Lookup or Notes in a narrow window",
         RollNpcs [Chord::Ctrl("r")] => "Before combat: roll NPC initiative",
     }
 }
@@ -149,6 +150,12 @@ fn take_key(
     let Some(action) = kit::key_table::find(KEYS, key, modifiers, ctrl) else {
         return;
     };
+    if action == RunKey::Dice && run.page.hide_panel() && run.state().phase == Phase::Running {
+        kit::menu::open_popup("run-quick-dice", window, cx);
+        cx.stop_propagation();
+        cx.notify();
+        return;
+    }
     let menu = take(run, action, key, place);
     match menu {
         Took::No => return,

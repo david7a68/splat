@@ -1385,7 +1385,7 @@ fn row_name(
     p: &Participant,
     turn: TurnMark,
     sync: Option<SyncState>,
-    chance: Option<i64>,
+    chance: Option<String>,
 ) -> String {
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = vec![
@@ -1403,7 +1403,7 @@ fn row_name(
         parts.push(format!("Passive Perception {value}"));
     }
     if let Some(chance) = chance {
-        parts.push(format!("{chance}% to hit"));
+        parts.push(format!("{chance} to hit"));
     }
     match turn {
         TurnMark::Current => parts.push("Current turn".into()),
@@ -1726,7 +1726,7 @@ pub(super) fn row(
         .child(cell(columns.ac_width, display(p.armor_class)))
         .when(columns.temp_width > 0., |row| {
             row.child(if plan.aiming {
-                let words = chance.map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
+                let words = chance.clone().unwrap_or_else(|| "—".to_owned());
                 kit::h_flex()
                     .flex_none()
                     .w(px(columns.temp_width))
@@ -1803,12 +1803,32 @@ pub(super) fn row(
         }) - after
             - theme::XS;
         let result = format!("{shown} · {badge}");
+        let fits = |text: &str| measure::width_at(window, Type::Small, None, text) <= room;
+        let display = if fits(&badge) {
+            badge.clone()
+        } else {
+            let short = badge.replace(" damage (half)", " ½").replace(" damage", "");
+            let short = short.replace("if it hits, ", "if hit ");
+            if fits(&short) {
+                short
+            } else {
+                // Keep the applied or conditional amount ahead of extra defence details.
+                let damage = badge.split(" · ").find(|part| {
+                    part.contains(" damage") && part.contains(|c: char| c.is_ascii_digit())
+                });
+                damage.map_or(short, |part| {
+                    part.replace(" damage (half)", " ½")
+                        .replace("if it hits, ", "if hit ")
+                        .replace(" damage", "")
+                })
+            }
+        };
         let words = div()
             .ty(Type::Small)
             .text_color(c.accent)
             .max_w(room.max(px(0.0)))
             .truncate()
-            .child(badge.clone());
+            .child(display);
         // A rolled attack's dice and run change: on hover, and as the words' name.
         let words = match detail.clone() {
             Some(detail) => kit::target(
@@ -1817,7 +1837,7 @@ pub(super) fn row(
                         .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
                         .role(gpui::Role::Label)
                         .aria_label(detail.clone()),
-                    detail.clone(),
+                    format!("{badge}\n{detail}"),
                 )),
                 detail,
             )
@@ -2022,7 +2042,8 @@ fn row_menu(
         };
         item.on_click(move |event, window, cx| act(event, window, cx))
     };
-    let mut menu = kit::LayerMenu::new(id.clone());
+    let mut menu =
+        kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
     match run.row_menu(index) {
         RowMenu::Question(question, choices) => {
             menu = menu.top(
@@ -2039,7 +2060,12 @@ fn row_menu(
         RowMenu::Sections(sections) => {
             for (heading, items) in sections {
                 for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                    let item = choice(format!("{key}:{heading}:{words}"), words, row_choice, cx);
+                    let item = choice(
+                        format!("{key}:{heading}:{at}:{words}"),
+                        words,
+                        row_choice,
+                        cx,
+                    );
                     menu = menu.item(if at == 0 {
                         item.heading_before(heading.clone())
                     } else {

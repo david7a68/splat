@@ -828,7 +828,22 @@ impl Run {
     /// What a click on this live row does now, for its hover (`row_click`).
     pub fn row_click_words(&self, index: usize) -> &'static str {
         match &self.armed() {
+            Some(armed) if self.save_caster().is_some() => {
+                if self.is_target(index) {
+                    "Click to remove this target. Right-click or Shift+F10 to change the save."
+                } else if let splat::content::dice_text::RollLink::SaveDc { ability, .. } =
+                    &armed.link
+                    && self.save_modifier(index, ability).is_some()
+                {
+                    "Click to add and roll its save. Shift: advantage. Ctrl: disadvantage."
+                } else {
+                    "Click to add. Right-click or Shift+F10 to record the save."
+                }
+            }
             Some(armed) if armed.actor == index => "This row is acting. Click another row.",
+            Some(armed) if self.player(armed.actor) => {
+                "Click and type the player’s damage. Shift or Ctrl sets advantage or disadvantage for Roll for them."
+            }
             Some(_) => {
                 "Click to roll against it. Shift+click: advantage. Ctrl+click: disadvantage."
             }
@@ -845,18 +860,19 @@ impl Run {
             return;
         }
         self.dock.step(super::rolling::Move::Withdraw);
-        self.page.mark_half(index, !self.takes_half(index));
-        if self.page.also().is_empty() && self.armed().is_some() {
-            self.dock.step(super::rolling::Move::LoneHalf);
-            self.refresh_save_damage();
+        let half = !self.takes_half(index);
+        if self.save_caster().is_some() {
+            self.set_share(index, half, super::rolling::Share::Full);
+        } else {
+            self.page.mark_half(index, half);
         }
         self.page.focus = Some(FocusTarget::Amount);
     }
 
     /// Before the first target is chosen the caster holds the card, but takes no damage.
     pub fn is_target(&self, row: usize) -> bool {
-        Some(row) != self.save_caster()
-            && (row == self.page.selected() || self.page.also().contains(&row))
+        (row == self.page.selected() || self.page.also().contains(&row))
+            && (Some(row) != self.save_caster() || self.dock.saves.contains_key(&row))
     }
 
     /// The participants the preview, the roll and Amount all act on, in turn order.
@@ -873,6 +889,9 @@ impl Run {
     /// A lone save already put its exact share in Amount. Manual damage and
     /// group rolls keep the full amount there until the command is built.
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
+        if self.avoids_damage(row) {
+            return 0;
+        }
         if self.takes_half(row) && (self.armed().is_none() || !self.page.also().is_empty()) {
             amount / 2
         } else {

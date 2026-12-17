@@ -3095,6 +3095,10 @@ fn sheet_numbers_roll() {
             .contains(&score.center()),
         "the score rolls too"
     );
+    shell.right_click(&number);
+    shell.expect_unclipped("Roll with advantage");
+    shell.press("escape");
+    shell.expect_no_target("Sheet roll", "closing the mode menu keeps the dice still");
     shell.click_at(score.center());
     let strength = RollLink::d20(D20::Check, check, "Strength");
     let rolled = shell

@@ -129,6 +129,17 @@ impl Tile {
         }
     }
 
+    fn bind(mut self, press: Press, ctx: Option<&StateContext>, entry: &RollSource) -> Self {
+        match press {
+            Press::Roll { link, occurrence } => {
+                let ask = crate::rolls::Ask::action(ctx, entry, link, occurrence);
+                self.element = kit::roll_link::bind(self.element, self.id.clone(), ask, None, ctx);
+                self
+            }
+            Press::Open(open) => self.on_click(move |event, window, cx| open(event, window, cx)),
+        }
+    }
+
     fn on_click(
         mut self,
         click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
@@ -285,40 +296,13 @@ pub fn tile(
         .children(view.facts.map(summary));
     let element = kit::target(element, view.name.clone());
     Tile::with_rules(id, element, view.name, view.rules, view.tip, Some(&press))
-        .on_click(press.click(ctx, entry))
+        .bind(press, ctx, entry)
 }
 
 impl Press {
     fn preview(&self, ctx: Option<&StateContext>, entry: &RollSource) -> bool {
         matches!((self, ctx), (Self::Roll { link, .. }, Some(ctx))
             if plain::preview_parts(ctx, entry, &[link]).is_some())
-    }
-
-    fn click(
-        self,
-        ctx: Option<&StateContext>,
-        entry: &RollSource,
-    ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-        let ctx = ctx.cloned();
-        let entry = entry.clone();
-        move |event, window, cx| match &self {
-            Press::Roll { link, occurrence } => {
-                if let Some(ctx) = &ctx {
-                    // Named at the press: the reader drawn last is not the one pressed.
-                    let keys = window.modifiers();
-                    plain::ask_pressed_at(
-                        ctx,
-                        &entry,
-                        link,
-                        *occurrence,
-                        keys.shift,
-                        keys.control || keys.platform,
-                    );
-                    window.refresh();
-                }
-            }
-            Press::Open(open) => open(event, window, cx),
-        }
     }
 }
 
@@ -389,7 +373,7 @@ pub fn spell(
             roll.view.tip,
             Some(&press),
         )
-        .on_click(press.click(Some(roll.ctx), &roll.source));
+        .bind(press, Some(roll.ctx), &roll.source);
         tile.focus = Focus::Own(kit::focus::Ring::Border);
         tile
     });

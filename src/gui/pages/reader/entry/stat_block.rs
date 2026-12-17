@@ -7,14 +7,13 @@ use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
 use crate::gui::kit::action_tile::Press;
-use crate::gui::theme::{HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL, XS, colors};
+use crate::gui::theme::{L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
 use crate::rolls::{self, plain};
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
-    Styled, div, prelude::*, px,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, prelude::*, px,
 };
 use kit::WithTooltip;
 use splat::content::Entry;
@@ -332,68 +331,20 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
 
 /// A right-aligned number in the ability table that rolls.
 fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyElement {
-    let c = colors();
-    let ctx = out.ctx.clone();
-    let entry = out.text.rolls.clone();
-    let pressed = link.clone();
-    let keyboard = out.keyboard(&format!("dice-{}", link.destination()));
-    let control = keyboard.focus.clone();
-    let id = parts::child(&out.id, format!("dice-{}", link.destination()));
-    let element = div()
-        .id(id)
-        .w(px(width))
-        .h(ABILITY_ROW)
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_end()
-        .rounded(RADIUS_CONTROL)
-        .cursor_pointer()
-        // Tab reaches it (its own focus handle and ring, `Out::keyboard`); Enter or Space
-        // rolls it.
-        .ty(Type::Stat)
-        .text_color(c.accent)
-        .hover(move |s| s.text_color(c.focus))
-        .whitespace_nowrap()
-        .role(gpui::Role::Button)
-        .aria_label(crate::rolls::hint(link))
-        .child(
-            div()
-                .border_b(HAIRLINE_WIDTH)
-                .border_color(c.accent.opacity(0.6))
-                .child({
-                    let shown = div().child(kit::markdown::select::label(text.to_owned()));
-                    #[cfg(test)]
-                    let shown = kit::shown_text(shown, text);
-                    shown
-                }),
-        )
-        .relative()
-        .children(kit::roll_link::result(ctx.as_ref(), &control))
-        .with_tooltip(crate::rolls::hint(link))
-        .on_click(move |_, window, _| {
-            if let Some(ctx) = &ctx {
-                // Named at the press: the reader drawn last is not the one pressed.
-                let keys = window.modifiers();
-                kit::roll_link::pressed(ctx, &control);
-                crate::rolls::ask_pressed(
-                    ctx,
-                    &entry,
-                    &pressed,
-                    keys.shift,
-                    keys.control || keys.platform,
-                );
-                window.refresh();
-            }
-        });
-    let name = format!("{} {text}", dice_name(link));
-    let element = keyboard.on(element, &name);
-    kit::target(element, name).into_any_element()
-}
-
-/// The name of a dice cell for tests and the harness (`Strength +6`).
-fn dice_name(link: &RollLink) -> String {
-    crate::rolls::link_label(link).to_owned()
+    let id = format!("dice-{}", link.destination());
+    let keyboard = out.keyboard(&id);
+    let name = format!("{} {text}", rolls::link_label(link));
+    let number = kit::RollNumber::new(
+        parts::child(&out.id, id),
+        text.to_owned(),
+        Type::Stat,
+        link.clone(),
+        out.text.rolls.clone(),
+    )
+    .in_cell(&keyboard.focus, out.ctx.as_ref())
+    .w(px(width))
+    .h(ABILITY_ROW);
+    kit::target(keyboard.on(number, &name), name).into_any_element()
 }
 
 /// One ability row: label, score, the modifier that rolls a check, and the save.
@@ -807,7 +758,7 @@ impl SpellLinks<'_> {
             out.push(item(read));
         }
         // On the run, a concentration spell with no roll has Cast: its caster concentrates on
-        // it (`Run::concentrate_on`, as a tile that rolls does when it arms).
+        // it (`Run::concentrate_on`, as a tile that rolls does on its first roll).
         let casts: Vec<String> = out
             .ctx
             .as_ref()

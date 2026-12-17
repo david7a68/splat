@@ -1519,6 +1519,7 @@ fn typed_text(
     id: Uuid,
     name: &str,
     kind: &WorldType,
+    has_details: bool,
 ) -> Result<String, String> {
     use crate::note_template::{Values, fill, named, note_from};
     // The session folder as the index finds it (`ContentIndex::load`).
@@ -1531,6 +1532,7 @@ fn typed_text(
             frontmatter(id, name, kind)?,
             new_body(name),
             kind.definition()
+                .filter(|_| !(has_details && *kind == WorldType::NPC))
                 .map_or("", |definition| definition.sections)
         ));
     };
@@ -2194,7 +2196,7 @@ fn create_at(
     let mut text = if kind.is_none() {
         new_body(name)
     } else {
-        let text = typed_text(campaign, id, name, kind)?;
+        let text = typed_text(campaign, id, name, kind, !details.is_empty())?;
         match field {
             Some((key, value)) => fields::patch(&text, key, value)?,
             None => text,
@@ -6953,10 +6955,12 @@ mod tests {
         assert_eq!(entry.id, id);
         assert_eq!(world_type(&entry), WorldType::NPC);
         assert_eq!(status(&entry), "alive");
-        assert!(text.ends_with(&format!(
-            "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n{}",
-            sections::NPC
-        )));
+        assert!(
+            text.ends_with(
+                "# Tally\n\n- **Look:** Ink\n- **Manner:** Bored\n- **Want:** A clean writ\n"
+            ),
+            "a generated card keeps its summary without empty prompts"
+        );
         assert!(!is_unwritten(&entry));
         let again = create_generated(&campaign, &npc).unwrap_err();
         assert!(again.contains("already exists"), "{again}");

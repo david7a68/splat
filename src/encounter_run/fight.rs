@@ -894,12 +894,15 @@ impl Fight {
                     })
                     .collect::<Vec<_>>();
                 let most = halves.iter().copied().max().unwrap_or(0);
-                let half = halves.iter().filter(|amount| **amount < most).count();
-                let saved = if half > 0 {
-                    format!("{HALF_FOR}{half}")
-                } else {
-                    String::new()
-                };
+                let half = halves.iter().filter(|&&n| n > 0 && n < most).count();
+                let none = halves.iter().filter(|&&n| n == 0).count();
+                let mut saved = String::new();
+                if half > 0 {
+                    saved = format!("{HALF_FOR}{half}");
+                }
+                if none > 0 {
+                    saved.push_str(&format!(", none for {none}"));
+                }
                 format!("{word} {}{SEVERAL_TARGETS}{saved}", commands.len())
             }
             Command::TableRoll(roll) => format!("roll {}", roll.dice),

@@ -734,7 +734,10 @@ impl Out<'_> {
         markdown
             .document(self.text.document.clone())
             .entry(self.text.name.clone())
-            .roll_source(self.text.rolls.clone())
+            .roll_source(
+                self.text.rolls.clone(),
+                self.ctx.as_ref().and_then(crate::rolls::roller),
+            )
     }
 
     /// A Markdown document of this entry, in its reader.
