@@ -2496,6 +2496,8 @@ pub struct CampaignDocument {
     pub baseline: Option<String>,
     pub text: String,
     pub selections: Vec<PackageSelection>,
+    // A choice made by name cannot gain an id that another task already has.
+    keep_by_name: BTreeMap<Uuid, String>,
 }
 
 /// A whole-package choice includes future notes without a campaign write. Check the
@@ -2706,6 +2708,7 @@ impl CampaignDocument {
             baseline: None,
             text,
             selections,
+            keep_by_name: BTreeMap::new(),
         })
     }
 
@@ -2765,6 +2768,7 @@ impl CampaignDocument {
             baseline,
             text,
             selections,
+            keep_by_name: BTreeMap::new(),
         })
     }
     /// Every entry includes future notes only when the package itself was selected.
@@ -2790,6 +2794,12 @@ impl CampaignDocument {
     }
     fn resolve_packages(&mut self, modules: &[Module]) {
         let mut manifests = None;
+        let listed = std::cell::LazyCell::new(|| {
+            content::list_formats::package_tasks(&self.text)
+                .into_iter()
+                .filter_map(|task| Uuid::parse_str(&task.id).ok())
+                .collect::<BTreeSet<_>>()
+        });
         for selection in &mut self.selections {
             if selection.package.id.is_none()
                 && selection.package.key.is_none()
@@ -2809,6 +2819,9 @@ impl CampaignDocument {
                     content::formats::Readable::new(&manifests)
                 });
                 if let Ok(id) = manifests.resolve(raw, |_| true) {
+                    if listed.contains(&id) {
+                        self.keep_by_name.insert(id, raw.to_owned());
+                    }
                     selection.package = EntryRef::id(id);
                 }
             }
@@ -2820,17 +2833,34 @@ impl CampaignDocument {
     /// The file's words with `selections` as its package choices, as `save` writes them. Nothing
     /// is written.
     pub fn text_with(&self, selections: &[PackageSelection]) -> Result<String, String> {
-        let selections = self.in_file_order(selections);
-        let text = content::formats::patch_model(
-            &self.text,
-            &[(
-                "splat_packages",
-                Some(serde_yaml_ng::to_value(&selections).map_err(|e| e.to_string())?),
-            )],
-        )?;
+        self.package_edit(selections).map(|(text, _)| text)
+    }
+
+    fn package_edit(
+        &self,
+        selections: &[PackageSelection],
+    ) -> Result<(String, Vec<usize>), String> {
+        let packages = selections
+            .iter()
+            .map(|choice| {
+                let Some(name) = choice.package.id.and_then(|id| self.keep_by_name.get(&id)) else {
+                    return serde_yaml_ng::to_value(choice);
+                };
+                let mut named = choice.clone();
+                named.name = Some(name.clone());
+                named.package.id = None;
+                named.package.link = Some(name.clone());
+                serde_yaml_ng::to_value(named)
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let (text, order) = content::list_formats::patch_packages(&self.text, packages)?;
         let mut entries = content::read_directory(&self.campaign.path)?.0;
         entries.extend(content::builtin::entries().iter().cloned());
-        content::list_formats::write_references(&text, &entries)
+        Ok((
+            content::list_formats::write_references(&text, &entries)?,
+            order,
+        ))
     }
 
     /// The one write of the package choices (Save selections and Remove). A write that drops a
@@ -2852,7 +2882,7 @@ impl CampaignDocument {
         {
             return Err(save_lock_words(path));
         }
-        let text = self.text_with(&self.selections)?;
+        let (text, order) = self.package_edit(&self.selections)?;
         #[allow(
             clippy::disallowed_methods,
             reason = "write the campaign manifest after checking package choices"
@@ -2866,30 +2896,11 @@ impl CampaignDocument {
         note_path(&self.campaign.path, &self.path)?;
         self.baseline = Some(text.clone());
         self.text = text;
-        self.selections = self.in_file_order(&self.selections);
+        self.selections = order
+            .into_iter()
+            .map(|i| self.selections[i].clone())
+            .collect();
         Ok(wrote)
-    }
-
-    /// `selections` in the order the file lists them, as the file reads after a write: the
-    /// writer ticks a package in its own line, wherever it is, and adds a package the file does
-    /// not list at the end. A package turned off keeps its line, so one turned on again reads at
-    /// that line, not at the end where the page added it.
-    fn in_file_order(&self, selections: &[PackageSelection]) -> Vec<PackageSelection> {
-        let tasks = content::list_formats::package_tasks(&self.text);
-        let line = |selection: &PackageSelection| {
-            tasks.iter().position(|task| match selection.package.id {
-                Some(id) if !task.id.is_empty() => task.id == id.to_string(),
-                _ => {
-                    task.id.is_empty()
-                        && (selection.name.as_deref() == Some(task.name.as_str())
-                            || selection.package.link.as_deref() == Some(task.name.as_str()))
-                }
-            })
-        };
-        let mut ordered = selections.to_vec();
-        // Stable: packages the file does not list keep their own order, after the listed ones.
-        ordered.sort_by_key(|selection| line(selection).unwrap_or(usize::MAX));
-        ordered
     }
 }
 
@@ -4677,7 +4688,54 @@ mod tests {
             CampaignDocument::load(&campaign).unwrap().selections,
             original_choices
         );
-        assert_eq!(fs::read_to_string(path).unwrap(), edited);
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+
+        let folders = tempfile::tempdir().unwrap();
+        let modules = ["Guide", "Book"].map(|name| {
+            let folder = folders.path().join(name);
+            write_package(&folder, &name.to_lowercase(), name, "dnd2024:package");
+            crate::library::local_module(&folder).unwrap()
+        });
+        let [guide, book] = modules.each_ref().map(|module| module.id);
+        let head = saved.split_once("## Packages").unwrap().0;
+        let load = || CampaignDocument::load_with_modules(&campaign, &modules).unwrap();
+        // Clearing Book must not move Guide to its disabled namesake or erase its subset.
+        let first = format!(
+            "{head}## Packages\n\n- [x] Guide\n- [ ] Guide ^{guide}\n  - Only: [[Goblin]]\n- [x] Book ^{book}\n"
+        );
+        fs::write(&path, &first).unwrap();
+        let mut doc = load();
+        doc.selections.retain(|s| s.package.id != Some(book));
+        doc.save().expect("clear Book with Guide enabled by name");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            first.replace("[x] Book", "[ ] Book"),
+            "only Book changes"
+        );
+        assert_eq!(
+            load().selections,
+            [PackageSelection::all(Some("Guide".into()), guide)],
+            "Guide still resolves as the whole package"
+        );
+
+        // The disabled name does not put Guide before Book. Keep even the handwritten spacing.
+        let second = format!(
+            "{head}## Packages\n\n- [ ] Guide\n  - Only:   [[Goblin]]\n- [x] Book ^{book}\n- [x] Guide ^{guide}\n"
+        );
+        fs::write(&path, &second).unwrap();
+        let mut doc = load();
+        doc.selections.insert(0, original_choices[0].clone());
+        doc.save()
+            .expect("add a third package after Book and Guide");
+        assert!(
+            fs::read_to_string(&path).unwrap().starts_with(&second),
+            "the existing tasks stay byte for byte"
+        );
+        assert_eq!(
+            load().selections,
+            doc.selections,
+            "the saved choices agree with the order on reload"
+        );
     }
     #[test]
     fn a_built_in_that_names_itself_copies_and_the_copy_names_the_copy() {
