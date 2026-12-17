@@ -2847,10 +2847,13 @@ impl CampaignDocument {
         selections: &[PackageSelection],
     ) -> Result<(String, Vec<usize>), String> {
         // Match the original named tasks before a newly chosen namesake can claim one.
-        let packages = self
-            .unresolved
-            .iter()
-            .chain(selections)
+        let choices = self.unresolved.iter().chain(selections);
+        // Callers without a catalogue still have their named tasks in selections.
+        let names = choices
+            .clone()
+            .filter_map(|s| s.package.link.as_deref())
+            .collect();
+        let packages = choices
             .map(|choice| {
                 let Some(name) = choice.package.id.and_then(|id| self.keep_by_name.get(&id)) else {
                     return serde_yaml_ng::to_value(choice);
@@ -2866,11 +2869,6 @@ impl CampaignDocument {
         let (text, order) = content::list_formats::patch_packages(&self.text, packages)?;
         let mut entries = content::read_directory(&self.campaign.path)?.0;
         entries.extend(content::builtin::entries().iter().cloned());
-        let names = self
-            .unresolved
-            .iter()
-            .filter_map(|s| s.package.link.as_deref())
-            .collect();
         let text = content::list_formats::write_resolved_except(
             &text,
             &content::formats::Readable::new(&entries),
@@ -4796,6 +4794,12 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             format!("{cleared}- [x] Guide ^{guide}\n"),
             "choosing one Guide adds its own task"
+        );
+        use_in_campaign(&campaign, book, "Book", None).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{text}- [x] Guide ^{guide}\n"),
+            "adding Book without a catalogue keeps both Guide tasks"
         );
     }
     #[test]
