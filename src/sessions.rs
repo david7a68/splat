@@ -1873,9 +1873,93 @@ fn task_range(start: usize, line: &str, words: &str) -> Range<usize> {
     at..at + words[..end].trim_end().len()
 }
 
+/// Include all indented lines that move with a plan item, even across blanks.
+fn item_end(lines: &[&str], at: usize) -> usize {
+    let mut end = at + 1;
+    for (number, line) in lines.iter().enumerate().skip(at + 1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            break;
+        }
+        end = number + 1;
+    }
+    end
+}
+
+/// The only task that can own a storyline name, and the words to link now.
+pub struct StoryTask {
+    pub range: Range<usize>,
+    pub owner: String,
+}
+
+impl StoryTask {
+    pub const NO_TASK: &str = "Put the cursor on an unfinished scene first.";
+
+    pub fn at(found: &Headings<'_>, caret: usize) -> Result<Self, &'static str> {
+        let range = thread_at(found, caret).ok_or(Self::NO_TASK)?;
+        let start = found.body()[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let owner = story_owners(found.body())
+            .into_iter()
+            .find_map(|(key, at)| (at == Some(start)).then_some(key))
+            .ok_or("Give this scene a unique block ID or change its wording first.")?;
+        Ok(Self { range, owner })
+    }
+
+    pub fn saved(found: &Headings<'_>, owner: &str) -> Option<Self> {
+        let at = story_owners(found.body()).remove(owner).flatten()?;
+        Some(Self {
+            range: thread_at(found, at)?,
+            owner: owner.to_owned(),
+        })
+    }
+}
+
+/// Count even completed or unavailable tasks before checking eligibility. Only
+/// a unique block ID follows a rename. Otherwise the whole item, including its
+/// substeps, must identify one task. An occurrence can change on a move.
+fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
+    use splat_content_ui::note_draft::headings::block_id_start;
+    use std::collections::HashMap;
+
+    fn block_id(line: &str) -> Option<&str> {
+        block_id_start(line).map(|i| &line[i..])
+    }
+    let mut counts = HashMap::new();
+    for id in body.lines().map(str::trim_end).filter_map(block_id) {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    let mut owners = HashMap::new();
+    let lines: Vec<_> = body.split('\n').collect();
+    let mut start = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let offset = start;
+        start += line.len() + 1;
+        let Some((done, _)) = task_parts(line) else {
+            continue;
+        };
+        let owner = if let Some(id) = block_id(line.trim_end()).filter(|id| counts[id] == 1) {
+            id.to_owned()
+        } else {
+            let mut item = lines[at..item_end(&lines, at)].join("\n");
+            if done {
+                item.replace_range(3..4, " ");
+            }
+            // Keep the stored first-occurrence key only for unique items.
+            format!("0 {}", item.trim_end())
+        };
+        owners
+            .entry(owner)
+            .and_modify(|at| *at = None)
+            .or_insert(Some(offset));
+    }
+    owners
+}
+
 /// The words of the unchecked task at the caret. Keep the task marker and all
 /// surrounding whitespace in the session, so carry-over and completion still work.
-pub fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
+fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
     let body = found.body();
     let before = body.get(..caret)?;
     let start = before.rfind('\n').map_or(0, |p| p + 1);

@@ -3813,7 +3813,7 @@ impl NoteHandle {
     pub(crate) fn story_title(
         &self,
         words: &str,
-        task: Range<usize>,
+        task: crate::sessions::StoryTask,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {

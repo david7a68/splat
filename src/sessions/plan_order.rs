@@ -230,16 +230,7 @@ pub(super) fn item_span(lines: &[&str], at: usize) -> Option<Range<usize>> {
     if !is_item(lines.get(at)?) {
         return None;
     }
-    let mut end = at + 1;
-    for (number, line) in lines.iter().enumerate().skip(at + 1) {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if !line.starts_with([' ', '\t']) {
-            break;
-        }
-        end = number + 1;
-    }
+    let end = crate::sessions::item_end(lines, at);
     match lines.get(end) {
         None => Some(at..end),
         Some(next) if next.trim().is_empty() || is_item(next) || next.starts_with('#') => {

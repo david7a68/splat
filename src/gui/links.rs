@@ -93,7 +93,7 @@ impl EditorDrafts {
             let mut label = format!("{prompt} · {name}");
             if let Some((prior, line)) = task_line(task) {
                 let text = line.split_once("] ").map_or(line, |(_, text)| text);
-                label.push_str(&format!(" · {text}"));
+                label.push_str(&format!(" · {}", text.replace('\n', " ")));
                 if prior > 0 {
                     label.push_str(&format!(" ({})", prior.saturating_add(1)));
                 }
@@ -153,32 +153,6 @@ impl EditorDrafts {
             .collect();
         draft.changes(drafts, !held.is_empty(), || held);
     }
-}
-
-/// Look up the task only on a menu choice. A block id follows edits and moves,
-/// but a duplicate is unsafe. Without an id, match the stored occurrence of
-/// the identical line. Apply the same eligibility checks as Make storyline.
-fn saved_task(snapshot: &Snapshot, task: &str) -> Option<std::ops::Range<usize>> {
-    let words = &snapshot.words;
-    let lines = words.split_inclusive('\n').scan(0, |start, line| {
-        let at = *start;
-        *start += line.len();
-        Some((at, line.trim_end()))
-    });
-    let at = if let Some((prior, saved)) = task_line(task) {
-        lines.filter(|(_, line)| *line == saved).nth(prior)?.0
-    } else {
-        let mut matches = lines.filter_map(|(at, line)| {
-            let id = splat_content_ui::note_draft::headings::block_id_start(line)?;
-            (&line[id..] == task).then_some(at)
-        });
-        let at = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        at
-    };
-    crate::sessions::thread_at(&snapshot.headings(), at)
 }
 
 /// The page draws its editors after the root assembles the page. Resolve an
@@ -973,7 +947,7 @@ impl kit::LinkSource for CampaignLinks {
         let place = if task.is_empty() {
             kind.definition().map(NamePlace::Command)
         } else if *kind == WorldType::STORYLINE {
-            saved_task(snapshot, task).map(NamePlace::Storyline)
+            crate::sessions::StoryTask::saved(&snapshot.headings(), task).map(NamePlace::Storyline)
         } else {
             None
         };

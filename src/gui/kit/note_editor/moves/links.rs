@@ -746,7 +746,7 @@ impl NoteState {
         match place {
             NamePlace::Storyline(task) => {
                 self.note
-                    .program(window, cx, |model| model.jump_to(task.start));
+                    .program(window, cx, |model| model.jump_to(task.range.start));
                 self.note.reveal_caret(cx);
                 self.story_title(words, task, cx)
             }
@@ -789,33 +789,20 @@ impl NoteState {
     pub(super) fn story_title(
         &mut self,
         words: &str,
-        task: Range<usize>,
+        task: crate::sessions::StoryTask,
         cx: &mut Context<Self>,
     ) -> bool {
         let model = self.note.read();
+        let crate::sessions::StoryTask { range: task, owner } = task;
         if model.source() != words || model.link_context(task.start) != Some(LinkContext::Prose) {
             return false;
         }
-        // Prefer a block id. Otherwise distinguish repeated tasks by their order among
-        // identical lines. Edits to unrelated lines never change that identity.
-        let start = words[..task.start].rfind('\n').map_or(0, |i| i + 1);
-        let line = words[start..].lines().next().unwrap_or_default().trim_end();
-        let origin = match splat_content_ui::note_draft::headings::block_id_start(line) {
-            Some(id) => line[id..].to_owned(),
-            None => {
-                let prior = words[..start]
-                    .lines()
-                    .filter(|s| s.trim_end() == line)
-                    .count();
-                format!("{prior} {line}")
-            }
-        };
         let range = model.stamp(model.byte(task.start)..model.byte(task.end));
         self.links_open(
             Stage::Create {
                 definition: &WorldDefinition::STORYLINE,
                 summary: slice(words, task).to_owned(),
-                task: origin,
+                task: owner,
             },
             range,
             LinkContext::Prose,

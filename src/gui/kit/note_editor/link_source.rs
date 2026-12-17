@@ -164,7 +164,7 @@ pub enum NpcAction {
 /// The source found a saved title for a task, or a command for this note.
 /// A saved name never owns an insertion offset.
 pub enum NamePlace {
-    Storyline(std::ops::Range<usize>),
+    Storyline(crate::sessions::StoryTask),
     Command(&'static crate::world::WorldDefinition),
 }
 

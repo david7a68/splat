@@ -5918,7 +5918,9 @@ Timeline work.
   link. Escape keeps the typed command. Keep each unfinished name with its campaign, note,
   entry type and, for Make storyline, its original task. Resume it on the same command after
   Escape, an outside press or a restart. In **Draft saved locally**, distinguish tasks by their
-  block ID or wording and occurrence. Reopen the chosen name at the matching unfinished task
+  unique block ID or by the whole task, including its substeps. Count completed and unavailable
+  tasks too. If two tasks still match, ask for a different block ID or wording before starting
+  a storyline. Reopen the chosen name at the matching unfinished task
   or unique command. If that place is missing or ambiguous, offer **Copy name** and keep the draft.
   **Discard name** clears the field. Recovery never creates a file. Changing a name clears
   only its validation error. Undo restores the command and removes the unchanged file.

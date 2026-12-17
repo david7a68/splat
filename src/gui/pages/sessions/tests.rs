@@ -7547,6 +7547,68 @@ fn interrupted_entry_names() {
         })),
         "discarding the last title ends the entry name draft"
     );
+
+    // A copied block ID does not let another scene submit this title.
+    let bridge = "- [ ] Cross the bridge. ^crossing\n";
+    let tide = "- [ ] Follow the tide. ^crossing\n";
+    set_note(&mut shell, &format!("{bridge}{tide}"));
+    story(&mut shell);
+    shell.type_text("Salt road");
+    shell.press("escape");
+    set_note(&mut shell, &format!("{tide}{bridge}"));
+    story(&mut shell);
+    shell.replace_in("Storyline title", "Tide");
+    shell.press("enter");
+    set_note(&mut shell, &format!("{bridge}{tide}"));
+    story(&mut shell);
+    assert!(
+        shell.has_text(|s| s.contains("Salt road")),
+        "submitting a copied block ID keeps the first task’s title"
+    );
+    shell.press("escape");
+
+    // The first unchecked line can change while a name waits.
+    let dawn = "- [ ] Cross the ford\n  - at dawn\n";
+    let dusk = "- [ ] Cross the ford\n  - at dusk\n";
+    set_note(&mut shell, &format!("{dawn}{dusk}"));
+    story(&mut shell);
+    shell.type_text("First light");
+    shell.press("escape");
+    set_note(&mut shell, &format!("{dusk}{}", dawn.replace("[ ]", "[x]")));
+    story(&mut shell);
+    shell.replace_in("Storyline title", "Last light");
+    shell.press("escape");
+    checkpoint(&mut shell);
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Storyline title · First light · ");
+    assert!(
+        shell.has_target("Copy name"),
+        "the completed dawn task cannot resume at dusk"
+    );
+    shell.press("escape");
+    set_note(&mut shell, &format!("{dusk}{dawn}"));
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Storyline title · First light · ");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{dusk}- [ ] Cross the ford [[First light]]\n  - at dawn\n"),
+        "a moved task keeps its title with its own substeps"
+    );
+
+    // A checked copy can still own the saved name.
+    set_note(&mut shell, &format!("{dusk}{}", dusk.replace("[ ]", "[x]")));
+    story(&mut shell);
+    assert!(
+        shell.has_text(|s| s.contains("unique block ID")),
+        "identical scenes need a distinct ID before starting another title"
+    );
+    shell.click("id:rail-saved-drafts-trigger");
+    shell.click_starting("Storyline title · Last light · ");
+    assert!(
+        shell.has_target("Copy name"),
+        "an ambiguous title stays available for copying"
+    );
 }
 
 /// The link picker in the session note (the editor's own, `kit::NoteEditor`): `[[` opens it

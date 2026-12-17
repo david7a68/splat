@@ -536,16 +536,21 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             .density(Density::Read)
             .hint("Turn the unfinished scene at the cursor into a linked World note")
             .on_click(cx.listener(move |root, _, window, cx| {
-                let opened = super::note::page_editor(root).is_some_and(|note| {
-                    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
-                        return false;
-                    };
-                    s.revision == base
-                        && sessions::thread_at(&h, note.caret(cx))
-                            .is_some_and(|range| note.story_title(&s.words, range, window, cx))
-                });
-                root.pages.sessions.planner.error =
-                    (!opened).then(|| "Put the cursor on an unfinished scene first.".to_owned());
+                let mut open = || {
+                    let missing = sessions::StoryTask::NO_TASK;
+                    let note = super::note::page_editor(root).ok_or(missing)?;
+                    let (s, h) = root
+                        .app
+                        .sessions
+                        .gv_note_headings()
+                        .filter(|(s, _)| s.revision == base)
+                        .ok_or(missing)?;
+                    let task = sessions::StoryTask::at(&h, note.caret(cx))?;
+                    note.story_title(&s.words, task, window, cx)
+                        .then_some(())
+                        .ok_or(missing)
+                };
+                root.pages.sessions.planner.error = open().err().map(str::to_owned);
                 cx.notify();
             })),
     );
