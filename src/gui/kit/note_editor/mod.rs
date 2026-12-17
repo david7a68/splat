@@ -762,8 +762,8 @@ impl RenderOnce for NoteEditor {
         // (`hold_drop`). The note under the release takes the drop (`watch`).
         let held = state.clone();
         let held_entry = state.clone();
-        let style_hint = (focused && menu.is_none())
-            .then(|| state.read(cx).style_hint(cx))
+        let caret_hint = (focused && menu.is_none())
+            .then(|| state.read(cx).caret_hint(cx))
             .flatten()
             .map(|(label, at)| {
                 let width = super::measure::width(window, Type::Small, label) + S;
@@ -807,7 +807,7 @@ impl RenderOnce for NoteEditor {
                 area.children(state.read(cx).link_hints(cx))
             })
             .children(after)
-            .children(style_hint)
+            .children(caret_hint)
             .children(menu)
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its

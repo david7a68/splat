@@ -98,6 +98,16 @@ pub enum Insert {
     Right,
 }
 
+impl Insert {
+    pub fn blocked(self, cell: Cell, rectangular: bool) -> Option<&'static str> {
+        match self {
+            Self::Above if cell.row == 0 => Some("The header must stay first."),
+            Self::Left | Self::Right if !rectangular => Some("Edit uneven rows as source."),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delete {
     Row,
@@ -347,13 +357,13 @@ impl Table {
 
     fn insert(&self, words: &str, cell: Cell, how: Insert) -> Option<(String, usize, usize)> {
         self.words(cell)?;
+        if how.blocked(cell, self.rectangular()).is_some() {
+            return None;
+        }
         let mut text = String::new();
         match how {
             Insert::Above | Insert::Below => {
                 let row = cell.row + usize::from(how == Insert::Below);
-                if row == 0 {
-                    return None;
-                }
                 let at = self.lines[row].line.end;
                 text.push_str(&words[self.range.start..at]);
                 text.push('\n');
@@ -363,9 +373,6 @@ impl Table {
                 Some((text, row, 0))
             }
             Insert::Left | Insert::Right => {
-                if !self.rectangular() {
-                    return None;
-                }
                 let column = cell.column + usize::from(how == Insert::Right);
                 let mut from = self.range.start;
                 for (i, row) in self.lines.iter().enumerate() {

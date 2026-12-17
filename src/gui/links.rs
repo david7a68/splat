@@ -42,31 +42,52 @@ enum Card {
     Held(NpcCard),
     Discarded(Uuid, Rc<Generated>),
 }
-type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
+type NameKey = (Host, WorldType, String);
+
+#[derive(Clone, Default)]
+struct Drafts {
+    cards: Rc<RefCell<BTreeMap<Host, Card>>>,
+    names: Rc<RefCell<BTreeMap<NameKey, String>>>,
+}
 
 #[derive(Default)]
-pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>, splat_content::recovery::Editor);
+pub(crate) struct EditorDrafts(BTreeMap<Uuid, Drafts>, splat_content::recovery::Editor);
 
-impl NpcDrafts {
-    pub(crate) fn held(&self, campaign: Uuid) -> Vec<(Host, String)> {
-        let Some(cards) = self.0.get(&campaign) else {
+impl EditorDrafts {
+    pub(crate) fn held(&self, campaign: Uuid) -> Vec<(Host, &'static str, String)> {
+        use splat_content::recovery::key;
+        let Some(local) = self.0.get(&campaign) else {
             return Vec::new();
         };
-        cards
-            .borrow()
-            .iter()
-            .filter_map(|(host, card)| {
-                let Card::Held(card) = card else { return None };
-                Some((host.clone(), card.draft.borrow().current().name.clone()))
-            })
-            .collect()
+        let cards = local.cards.borrow();
+        let npcs = cards.iter().filter_map(|(host, card)| {
+            let Card::Held(card) = card else { return None };
+            let npc = card.draft.borrow();
+            Some((host.clone(), key::SLASH_NPCS, format!("NPC · {}", npc.current().name)))
+        });
+        let names = local.names.borrow();
+        npcs.chain(names.iter().map(|((host, kind, _), name)| {
+            let label = kind.definition().map_or("Note name", |def| def.prompt);
+            (host.clone(), key::ENTRY_NAMES, format!("{label} · {name}"))
+        })).collect()
     }
 
     pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let Some(campaign) = drafts.campaign() else {
             return;
         };
-        let mut cards = self.0.entry(campaign).or_default().borrow_mut();
+        let local = self.0.entry(campaign).or_default();
+        let (claim, saved) = drafts
+            .claim::<Vec<(NameKey, String)>>(&self.1, splat_content::recovery::Kind::ENTRY_NAMES);
+        let mut names = local.names.borrow_mut();
+        for (key, value) in saved.into_iter().flatten() {
+            names.entry(key).or_insert(value);
+        }
+        claim.changes(drafts, !names.is_empty(), || {
+            names.iter().collect::<Vec<_>>()
+        });
+
+        let mut cards = local.cards.borrow_mut();
         let (draft, draft_work) = drafts
             .claim::<Vec<(Host, Generated)>>(&self.1, splat_content::recovery::Kind::SLASH_NPCS);
         if let Some(saved) = draft_work {
@@ -104,7 +125,12 @@ pub(crate) fn note_links(
     links.owner = root.app.campaigns.active_id().map(|campaign| {
         (
             host,
-            root.pages.slash_npcs.0.entry(campaign).or_default().clone(),
+            root.pages
+                .editor_drafts
+                .0
+                .entry(campaign)
+                .or_default()
+                .clone(),
         )
     });
     Rc::new(links)
@@ -130,7 +156,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 }
 
 struct CampaignLinks {
-    owner: Option<(Host, Cards)>,
+    owner: Option<(Host, Drafts)>,
     index: Weak<ContentIndex>,
     generation: u64,
     events: Weak<EventNames>,
@@ -787,7 +813,10 @@ impl kit::LinkSource for CampaignLinks {
             embed: made.embed.clone(),
             made: Some(kit::MadeFile {
                 name: made.name.clone(),
-                kind: kit::MadeKind::Image { folder },
+                kind: kit::MadeKind::Image {
+                    folder,
+                    path: made.path.clone(),
+                },
                 unmake: Rc::new(move |cx| {
                     let warning = crate::world::attach::unmake(&made)?;
                     let _ = root.update(cx, |root, cx| {
@@ -800,25 +829,47 @@ impl kit::LinkSource for CampaignLinks {
         })
     }
 
+    fn entry_name(&self, kind: WorldType, task: &str) -> Option<String> {
+        let (host, drafts) = self.owner.as_ref()?;
+        drafts
+            .names
+            .borrow()
+            .get(&(host.clone(), kind, task.to_owned()))
+            .cloned()
+    }
+
+    fn set_entry_name(&self, kind: WorldType, task: &str, words: &str) {
+        let Some((host, drafts)) = &self.owner else {
+            return;
+        };
+        let key = (host.clone(), kind, task.to_owned());
+        let mut names = drafts.names.borrow_mut();
+        if words.is_empty() {
+            names.remove(&key);
+        } else {
+            names.insert(key, words.to_owned());
+        }
+    }
+
     fn held_npc(&self) -> Option<NpcCard> {
-        let (host, cards) = self.owner.as_ref()?;
-        match cards.borrow().get(host)? {
+        let (host, drafts) = self.owner.as_ref()?;
+        match drafts.cards.borrow().get(host)? {
             Card::Held(card) => Some(card.clone()),
             Card::Discarded(..) => None,
         }
     }
 
     fn discarded_npc(&self) -> Option<(Uuid, Rc<Generated>)> {
-        let (host, cards) = self.owner.as_ref()?;
-        match cards.borrow().get(host)? {
+        let (host, drafts) = self.owner.as_ref()?;
+        match drafts.cards.borrow().get(host)? {
             Card::Held(_) => None,
             Card::Discarded(id, card) => Some((*id, card.clone())),
         }
     }
 
     fn npc_action(&self, action: NpcAction) -> Option<NpcCard> {
-        let (host, cards) = self.owner.as_ref()?;
-        let mut cards = cards.borrow_mut();
+        let (host, drafts) = self.owner.as_ref()?;
+        let mut cards = drafts.cards.borrow_mut();
         match (cards.get(host), action) {
             (None | Some(Card::Discarded(..)), NpcAction::Rolled(card)) => {
                 cards.insert(host.clone(), Card::Held(card));

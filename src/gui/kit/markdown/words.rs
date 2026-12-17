@@ -9,8 +9,8 @@
 use super::source::{Map, Recorder, SourceRange};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Styled,
-    StyledText, Window, div, point, px,
+    InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, Styled, Window, div,
+    point, px,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -63,20 +63,16 @@ thread_local! {
 
 /// A paragraph's words and its links' targets.
 pub(super) struct Words {
-    block: usize,
     id: ElementId,
-    text: SharedString,
-    styled: StyledText,
+    styled: super::select::Label,
     links: Option<Links>,
     source: Option<(Recorder, SourceRange, Option<Rc<Map>>)>,
 }
 
 impl Words {
-    pub fn new(id: ElementId, text: SharedString, styled: StyledText, block: usize) -> Self {
+    pub fn new(id: ElementId, styled: super::select::Label) -> Self {
         Self {
-            block,
             id,
-            text,
             styled,
             links: None,
             source: None,
@@ -186,13 +182,6 @@ impl Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) {
-        super::select::record(
-            &self.text,
-            self.styled.layout(),
-            Some((self.block, 0)),
-            window,
-            cx,
-        );
         self.styled.paint(
             global_id,
             inspector_id,
@@ -219,17 +208,17 @@ impl Words {
         #[cfg(test)]
         GLYPHS.with_borrow_mut(|request| {
             if let Some((words, layout)) = request
-                && words.as_str() == self.text.as_ref()
+                && words.as_str() == self.styled.words.as_ref()
             {
-                *layout = Some(self.styled.layout().clone());
+                *layout = Some(self.styled.text.layout().clone());
             }
         });
         if let Some((presses, range, map)) = &self.source {
-            let layout = self.styled.layout();
+            let layout = self.styled.text.layout();
             if let Some(map) = map {
                 presses.words(
                     layout.clone(),
-                    self.text.clone(),
+                    self.styled.words.clone(),
                     map.clone(),
                     range.clone(),
                 );
@@ -253,13 +242,15 @@ impl Words {
         }
         // Measured again only when the paragraph's size changes: a quiet frame measures nothing.
         if laid.borrow().size != Some(bounds.size) {
-            let layout = self.styled.layout();
+            let layout = self.styled.text.layout();
             let measured = Laid {
                 size: Some(bounds.size),
                 boxes: Rc::new(
                     ranges
                         .iter()
-                        .map(|range| line_boxes(layout, range.clone(), &self.text, bounds.origin))
+                        .map(|range| {
+                            line_boxes(layout, range.clone(), &self.styled.words, bounds.origin)
+                        })
                         .collect(),
                 ),
             };

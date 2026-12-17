@@ -171,7 +171,7 @@ impl Splat {
                 }),
             ));
         }
-        for (host, npc) in pages.slash_npcs.held(campaign) {
+        for (host, key, draft) in pages.editor_drafts.held(campaign) {
             let (place, name) = match &host {
                 Host::Session(id) => ("Session", id.map(&mut session_name).unwrap_or_default()),
                 Host::Template(path) => (
@@ -199,12 +199,12 @@ impl Splat {
                 ),
             };
             let label = match &host {
-                Host::Session(_) => format!("NPC · {npc} · {name}"),
-                _ => format!("NPC · {npc} · {place} · {name}"),
+                Host::Session(_) => format!("{draft} · {name}"),
+                _ => format!("{draft} · {place} · {name}"),
             };
             rows.push((
                 label,
-                CloseWork::local(place, key::SLASH_NPCS, move |root| {
+                CloseWork::local(place, key, move |root| {
                     let app = &mut root.app;
                     app.page = match &host {
                         Host::Session(id) => {

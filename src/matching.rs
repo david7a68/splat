@@ -13,13 +13,25 @@ pub fn find_ignoring_case(text: &str, within: Range<usize>, query: &str) -> Vec<
     Needle::new(query).matches(text, within)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindOptions {
+    pub match_case: bool,
+    pub whole_words: bool,
+}
+
 /// The DM's find words, made ready once for each change of them: in lower case, with their
 /// matcher (`memchr::memmem`, Two-Way). A find over many texts (each paragraph of a note) uses
 /// one, so a long pasted query is put in lower case and prepared once, not once per text.
 pub struct Needle {
     words: String,
-    folded: String,
-    finder: memchr::memmem::Finder<'static>,
+    options: FindOptions,
+    finder: Matcher,
+}
+
+enum Matcher {
+    Plain(memchr::memmem::Finder<'static>),
+    // A rejected partial word can overlap a whole match, e.g. "a-a" in "xa-a-a".
+    Whole(aho_corasick::AhoCorasick),
 }
 
 impl Needle {
@@ -28,44 +40,79 @@ impl Needle {
         &self.words
     }
 
+    pub fn options(&self) -> FindOptions {
+        self.options
+    }
+
     pub fn new(words: &str) -> Self {
+        Self::with_options(words, FindOptions::default())
+    }
+
+    pub fn with_options(words: &str, options: FindOptions) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         FIND_NEEDLES.with(|needles| needles.set(needles.get() + 1));
-        let folded: String = words.chars().flat_map(char::to_lowercase).collect();
-        let finder = memchr::memmem::Finder::new(folded.as_bytes()).into_owned();
+        let pattern = if options.match_case {
+            words.to_owned()
+        } else {
+            words.chars().flat_map(char::to_lowercase).collect()
+        };
+        let finder = if options.whole_words {
+            Matcher::Whole(aho_corasick::AhoCorasick::new([pattern]).expect("one search phrase"))
+        } else {
+            Matcher::Plain(memchr::memmem::Finder::new(pattern.as_bytes()).into_owned())
+        };
         Self {
             words: words.to_owned(),
-            folded,
+            options,
             finder,
         }
     }
 
-    /// The matches in `text[within]`, in order and not overlapping, ignoring case (each
-    /// character compared in lower case, whole: a character whose lower case is two letters
-    /// matches only both). Empty for empty words.
-    ///
-    /// It costs O(length of `within` + length of the words): the text is put in lower case once,
-    /// with each lower-case byte's source character, and the matcher finds the words in it
-    /// (linear time for any text and words, a pasted query that nearly matches a long run too).
-    /// A find that lands inside one character's lower case is not a match, and the next search
-    /// starts one byte on.
+    /// Source ranges, in order, without overlap. Never split a source character when
+    /// matching its lowercase letters. Check boundaries even outside the visible range.
     pub fn matches(&self, text: &str, within: Range<usize>) -> Vec<Range<usize>> {
         let mut found = Vec::new();
-        let (Some(hay), false) = (text.get(within.clone()), self.folded.is_empty()) else {
+        let Some(hay) = text.get(within.clone()).filter(|_| !self.words.is_empty()) else {
             return found;
         };
-        let (folded, source) = folded(hay);
-        let mut from = 0;
-        while let Some(at) = self.finder.find(&folded.as_bytes()[from..]) {
+        let lower = (!self.options.match_case).then(|| folded(hay));
+        let bytes = lower
+            .as_ref()
+            .map_or(hay, |(words, _)| words.as_str())
+            .as_bytes();
+        let source = |byte: usize| {
+            let at = match &lower {
+                Some((_, map)) => map[byte]?,
+                None => byte,
+            };
+            Some(within.start + at)
+        };
+        let mut accept = |start, end| {
             #[cfg(any(test, feature = "test-support"))]
             FIND_TRIED.with(|tried| tried.set(tried.get() + 1));
-            let (start, end) = (from + at, from + at + self.folded.len());
-            match (source[start], source[end]) {
-                (Some(first), Some(last)) => {
-                    found.push(within.start + first..within.start + last);
-                    from = end;
+            if let (Some(first), Some(last)) = (source(start), source(end))
+                && (!self.options.whole_words || whole_words_at(text, first..last))
+            {
+                found.push(first..last);
+                end
+            } else {
+                start + 1
+            }
+        };
+        let mut from = 0;
+        match &self.finder {
+            Matcher::Plain(finder) => {
+                while let Some(at) = finder.find(&bytes[from..]) {
+                    let start = from + at;
+                    from = accept(start, start + finder.needle().len());
                 }
-                _ => from = start + 1,
+            }
+            Matcher::Whole(finder) => {
+                for hit in finder.find_overlapping_iter(bytes) {
+                    if hit.start() >= from {
+                        from = accept(hit.start(), hit.end());
+                    }
+                }
             }
         }
         found

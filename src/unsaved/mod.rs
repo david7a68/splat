@@ -39,7 +39,7 @@ macro_rules! editors {
 
 editors! {
     Campaigns, Recording, Library, Copy, Sessions, Timeline, World, Threads, Lookup,
-    SlashNpcs, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
+    EditorDrafts, Packages, RunSettings, Encounters, Run, Party, Screen, Trackers,
 }
 
 pub(crate) use close::CloseWork;
@@ -667,11 +667,11 @@ fn register(editor: Editor) -> Registration {
                 }
             },
         },
-        SlashNpcs => Registration {
+        EditorDrafts => Registration {
             files: None,
             switch: None,
             reader: None,
-            recover: checkpoint!(Campaign(|app, pages, d, _| pages.slash_npcs.recover(d))),
+            recover: checkpoint!(Campaign(|app, pages, d, _| pages.editor_drafts.recover(d))),
             flush: None,
             lock: |_, _| None,
             forms: |_, _, _| {},

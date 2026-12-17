@@ -561,8 +561,8 @@ pub(super) fn record(
 /// Delegate the entire layout and paint to GPUI's normal text element. Keep its real
 /// layout only inside a reader, so hit testing never has to shape a second copy.
 pub(crate) struct Label {
-    words: SharedString,
-    text: StyledText,
+    pub(super) words: SharedString,
+    pub(super) text: StyledText,
     position: Option<(usize, usize)>,
     spelling: Option<Vec<Range<usize>>>,
 }

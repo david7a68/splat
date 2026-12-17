@@ -1259,11 +1259,28 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     /// selected words in a note: the DM may search other words than the link shows). Up, Down,
     /// Page Up, Page Down and Enter act in the list; `focus`: it takes the keyboard now.
     pub fn field(&self, search_name: &str, focus: bool, cx: &mut App) -> AnyElement {
+        self.hosted_field(search_name, focus, true, |_, _| {}, cx)
+    }
+
+    /// A host can keep the entry being named when the layer goes away.
+    pub(crate) fn hosted_field(
+        &self,
+        search_name: &str,
+        focus: bool,
+        search: bool,
+        changed: impl Fn(&str, &mut App) + 'static,
+        cx: &mut App,
+    ) -> AnyElement {
         let words = self.part.state.read(cx).words.clone();
         let (field_state, field_view) = (self.part.state.clone(), self.part.view.clone());
         let keys = self.part.clone();
-        TextField::new(child(&self.part.id, "search"), words)
-            .search()
+        let field = TextField::new(child(&self.part.id, "search"), words);
+        let field = if search {
+            field.search()
+        } else {
+            field.clearable(child(&self.part.id, "clear"), "Discard name")
+        };
+        field
             .placeholder(format!("{search_name}…"))
             .name(search_name.to_owned())
             .focus(focus)
@@ -1273,6 +1290,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     words.clone_into(&mut state.words);
                 });
                 field_view.update(cx, |_, cx| cx.notify());
+                changed(words, cx);
             })
             .list_keys(move |event, window, cx| keys.key(event, true, window, cx))
             .into_any_element()
@@ -1314,7 +1332,11 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             child(&self.part.id, "list"),
             format!("{} choices", self.name),
             self.part.row_height,
-            (count, PAGE),
+            // Compact commands can show one more row in the same height.
+            (
+                count,
+                (Density::Read.control() * PAGE as f32 / self.part.row_height) as usize,
+            ),
             move |range, _, cx| rows.rows(range, (&None, &create, &None), cx),
             move |event, window, cx| keys.key(event, false, window, cx),
         );

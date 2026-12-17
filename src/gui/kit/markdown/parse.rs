@@ -333,6 +333,8 @@ pub(crate) struct Table {
     pub rows: Vec<Vec<String>>,
     /// The inline marks of each cell, in the same row and column order as its text.
     pub looks: Vec<Vec<Looks>>,
+    /// Link ranges are local to the cell. Controls still use the document's source bytes.
+    pub links: std::collections::BTreeMap<(usize, usize), Vec<Link>>,
     /// Each cell's map from its words to the source, by row and column as `rows` holds them:
     /// the parser carries where a cell's words are, so a find's replace changes only bytes
     /// that hold the words drawn. Empty when the source is not tracked; a cell drawn in other
@@ -347,7 +349,7 @@ pub(crate) struct Table {
     /// Its marker is read from its rows (`roll_table::implied_marker`), not written above it:
     /// it rolls in the reader, and `Add to roll tables` can write its marker.
     pub implied: bool,
-    /// Its Roll button's control, when it has a roll marker: the table's first byte.
+    /// The Roll button’s control starts at the table, or at its rule for a linked first heading.
     pub control: Option<Control>,
 }
 
@@ -608,6 +610,7 @@ impl Block {
                 let Table {
                     rows,
                     looks,
+                    links: _,
                     sources: _,
                     columns,
                     compact,
@@ -1805,6 +1808,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
     let mut cell_looks: Vec<Vec<Looks>> = Vec::new();
+    let mut cell_links = std::collections::BTreeMap::<_, Vec<Link>>::new();
     let mut figures: Vec<Figure> = Vec::new();
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
@@ -2089,10 +2093,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         }
                     })
                 };
-                if table.is_some() {
-                    // The cell owns the press. Its label still shows the same
-                    // link as prose, including while the campaign loads.
-                    in_link = destination().is_some();
+                if let Some(cell) = table.as_ref().and_then(|rows| rows.last()?.last()) {
+                    link = destination().and_then(|target| {
+                        Some((cell.len(), target, blocks.control(range.clone())?))
+                    });
+                    in_link = link.is_some();
                     continue;
                 }
                 // An explicit destination wins over the bold words around it.
@@ -2155,8 +2160,21 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 in_link = false;
                 in_figure = false;
                 if let Some((start, target_of, control)) = link.take() {
-                    target.links.push(Link {
-                        range: start..words.text.len(),
+                    let (links, end) = if let Some(rows) = &table
+                        && let Some(row) = rows.last()
+                        && let Some(cell) = row.last()
+                    {
+                        (
+                            cell_links
+                                .entry((rows.len() - 1, row.len() - 1))
+                                .or_default(),
+                            cell.len(),
+                        )
+                    } else {
+                        (&mut target.links, words.text.len())
+                    };
+                    links.push(Link {
+                        range: start..end,
                         target: target_of,
                         control,
                     });
@@ -2226,7 +2244,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 if let Some(mut rows) = table.take() {
                     let mut sources = std::mem::take(&mut cell_sources);
                     let looks = std::mem::take(&mut cell_looks);
-                    if dense && rows.first().is_some_and(|row| row == &["Field", "Value"]) {
+                    let mut links = std::mem::take(&mut cell_links);
+                    if dense
+                        && links.is_empty()
+                        && rows.first().is_some_and(|row| row == &["Field", "Value"])
+                    {
                         rows.remove(0);
                         blocks.push_at(Block::Fields(rows), Some(range));
                         row_starts.clear();
@@ -2252,6 +2274,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     } else {
                         (0..rows.iter().map(Vec::len).max().unwrap_or(0)).collect()
                     };
+                    if compact {
+                        links.retain(|&(row, column), _| {
+                            columns.contains(&column)
+                                && !matches!(rows[row][column].as_str(), "Link" | "true" | "false")
+                        });
+                    }
                     // A table with no marker that reads safely as a die table rolls as it stands.
                     let implied = if inputs.mode != Mode::Card
                         && rolls.is_none()
@@ -2282,8 +2310,20 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     // The table's own words end at its last row: the line break after it is
                     // the next block's edge, so words added after the table (a Log line) leave
                     // its place certain and its roll state with it (`Controls::carry`).
-                    let own = range.start..range.start + parsed[range.clone()].trim_end().len();
-                    let control = rolls.is_some().then(|| blocks.control(own)).flatten();
+                    let control = rolls
+                        .is_some()
+                        .then(|| {
+                            let text = parsed[range.clone()].trim_end();
+                            // A table can start directly with a linked header, without a leading
+                            // bar. In that case the link owns byte zero. Anchor Roll to the rule.
+                            let start = if links.contains_key(&(0, 0)) {
+                                text.find('\n').unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            blocks.control(range.start + start..range.start + text.len())
+                        })
+                        .flatten();
                     // It rolls from its columns only, as `roll_table::tables_in` reads it.
                     let rolls = rolls.take().map(|marker| {
                         if rows.iter().all(|row| row.len() <= head) {
@@ -2299,6 +2339,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         Block::Table(Box::new(Table {
                             rows,
                             looks,
+                            links,
                             sources,
                             columns,
                             compact,
@@ -3830,14 +3871,13 @@ mod tests {
         let plain = |source: &str| read(source, Mode::Reader);
         let c = colors();
         let check_cell = |table: &Table, row, column, label: &str| {
-            let runs = |edit| super::super::table::cell_runs(table, row, column, Type::Stat, edit);
-            let plain = runs(false);
+            let runs = super::super::table::cell_runs(table, row, column, Type::Stat);
+            let link = &table.links[&(row, column)][0];
             assert_eq!(
-                (plain[0].color, plain[0].underline.is_some()),
-                (c.text, false),
-                "a read-only cell has no link action"
+                &table.cell(row, column)[link.range.clone()],
+                label,
+                "the cell keeps its link target"
             );
-            let runs = runs(true);
             let first = runs.first().expect("a visible link label");
             assert_eq!(&table.cell(row, column)[..first.len], label);
             assert_eq!(
@@ -4070,6 +4110,13 @@ mod tests {
             .expect("it rolls")
             .expect("its rows cover its dice");
         assert_eq!(rolls.rows[0].1.text, "Wolves [[Pack");
+        let linked =
+            indexed("[d4](https://example.org/dice) | Result\n---|---\n1-2 | Fog\n3-4 | Rain\n");
+        assert!(
+            matches!(linked.first(), Some(Block::Table(table))
+            if table.control.is_some() && table.links.contains_key(&(0, 0))),
+            "a linked header keeps both the roll and the link: {linked:?}"
+        );
         // A link over a line break is no link: its source shows, as with no index.
         let split = "Cast [[Fireball|the\nblast]] now.";
         assert_eq!(

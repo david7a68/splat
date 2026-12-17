@@ -474,6 +474,49 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
     if let Some(mark) = &popup.mark {
         layer = spelling_actions(layer, state, popup, mark, window, cx);
     }
+    // With a spelling group first, put clipboard actions above table operations.
+    // Otherwise keep the first table action on Enter.
+    let clipboard = |layer: menu::LayerMenu| {
+        let empty = popup.selection.is_none();
+        let cut = menu::MenuItem::new("Cut").key("Ctrl+X").held(empty);
+        let cut = if !empty || popup.link.is_some() || popup.mark.is_some() || popup.cell.is_some()
+        {
+            cut.rule_before()
+        } else {
+            cut
+        };
+        let cut = if empty {
+            cut.heading_before("Select words to cut or copy")
+        } else {
+            cut
+        };
+        layer
+            .item(command(state, stamp, cut, library::Cut))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Copy").key("Ctrl+C").held(empty),
+                library::Copy,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Paste").key("Ctrl+V"),
+                library::Paste,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Paste as plain text").key("Ctrl+Shift+V"),
+                super::PastePlain,
+            ))
+            .item(command(
+                state,
+                stamp,
+                menu::MenuItem::new("Select all").key("Ctrl+A"),
+                library::SelectAll,
+            ))
+    };
     match &popup.cell {
         Some(CellMenu::Paste { cell, words }) => {
             let cell = *cell;
@@ -507,52 +550,15 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
         }) => {
             let separate =
                 popup.mark.is_some() || popup.link.is_some() || popup.selection.is_some();
-            layer = table::cell_menu(layer, *cell, tables, *rectangular, *columns, separate);
+            let structure =
+                |layer| table::cell_menu(layer, *cell, tables, *rectangular, *columns, separate);
+            layer = if popup.mark.is_some() {
+                structure(clipboard(layer))
+            } else {
+                clipboard(structure(layer))
+            };
         }
-        None => {}
-    }
-    // Keep the first spelling or table action on Enter. The editing group ends
-    // every context menu except the separate multiline-paste decision.
-    if !matches!(popup.cell, Some(CellMenu::Paste { .. })) {
-        let empty = popup.selection.is_none();
-        let cut = menu::MenuItem::new("Cut").key("Ctrl+X").held(empty);
-        let cut = if !empty || popup.link.is_some() || popup.mark.is_some() || popup.cell.is_some()
-        {
-            cut.rule_before()
-        } else {
-            cut
-        };
-        let cut = if empty {
-            cut.heading_before("Select words to cut or copy")
-        } else {
-            cut
-        };
-        layer = layer
-            .item(command(state, stamp, cut, library::Cut))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Copy").key("Ctrl+C").held(empty),
-                library::Copy,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Paste").key("Ctrl+V"),
-                library::Paste,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Paste as plain text").key("Ctrl+Shift+V"),
-                super::PastePlain,
-            ))
-            .item(command(
-                state,
-                stamp,
-                menu::MenuItem::new("Select all").key("Ctrl+A"),
-                library::SelectAll,
-            ));
+        None => layer = clipboard(layer),
     }
     let at = popup.line.origin - editor.place.origin;
     Some(layer.at(at).into_any_element())
@@ -568,7 +574,13 @@ fn spelling_actions(
 ) -> menu::LayerMenu {
     let stamp = popup.stamp;
     let word = &state.read(cx).note.read().source()[mark.range.clone()];
-    for (index, suggestion) in popup.choices.iter().enumerate() {
+    // Leave room for clipboard actions alongside the table commands.
+    let limit = if popup.cell.is_some() {
+        1
+    } else {
+        popup.choices.len()
+    };
+    for (index, suggestion) in popup.choices.iter().take(limit).enumerate() {
         let (state, mark, word, with) = (
             state.clone(),
             mark.clone(),

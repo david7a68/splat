@@ -317,15 +317,16 @@ fn controls_of(
         .iter()
         .enumerate()
         .flat_map(|(at, block)| -> Box<dyn Iterator<Item = Item> + '_> {
+            let linked = move |link: &super::parse::Link| {
+                let act = Act::of("link", format!("{:?}", link.target));
+                (at, link.control, act, None, false)
+            };
             match block {
                 Block::Paragraph(paragraph) => Box::new(
                     paragraph
                         .links
                         .iter()
-                        .map(move |link| {
-                            let act = Act::of("link", format!("{:?}", link.target));
-                            (at, link.control, act, None, false)
-                        })
+                        .map(linked)
                         .chain(paragraph.fold.as_ref().map(|fold| {
                             // Its own bytes are its marker, sign and all: a control kept is the
                             // same callout, folded the same way as written.
@@ -374,7 +375,8 @@ fn controls_of(
                             let act = Act::of("table", (&table.rows, format!("{:?}", table.rolls)));
                             (at, control, act, None, true)
                         })
-                        .into_iter(),
+                        .into_iter()
+                        .chain(table.links.values().flatten().map(linked)),
                 ),
                 _ => Box::new(std::iter::empty()),
             }

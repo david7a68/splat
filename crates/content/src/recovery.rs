@@ -25,6 +25,7 @@ pub mod key {
     pub const RECORDING: &str = "recording";
     pub const RUN_SETTINGS: &str = "run-settings";
     pub const SCREEN_SETTINGS: &str = "screen-settings";
+    pub const ENTRY_NAMES: &str = "entry-names";
     pub const SLASH_NPCS: &str = "slash-npcs";
     pub const TRACKER_CHOICES: &str = "tracker-choices";
     pub const WORLD_THREADS: &str = "world-threads";
@@ -77,6 +78,7 @@ impl Kind {
     pub const PARTY_SHEET_EDITS: Self = Self(Cow::Borrowed("party/sheet-edits"));
     pub const SCREEN_SETTINGS: Self = Self(Cow::Borrowed(key::SCREEN_SETTINGS));
     pub const CANVAS: Self = Self(Cow::Borrowed("canvas"));
+    pub const ENTRY_NAMES: Self = Self(Cow::Borrowed(key::ENTRY_NAMES));
     pub const SLASH_NPCS: Self = Self(Cow::Borrowed(key::SLASH_NPCS));
     pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed(key::TRACKER_CHOICES));
     pub const WORLD_ANSWER: Self = Self(Cow::Borrowed("world-answer"));

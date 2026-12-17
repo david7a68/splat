@@ -54,6 +54,7 @@ pub(crate) use tile::TileProse;
 mod viewer;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
+pub use viewer::image_preview;
 
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
@@ -1241,7 +1242,7 @@ struct Prepared {
     /// Keep the active table's column widths across edits in the same space.
     editing: Option<(usize, Pixels, Rc<table::Laid>)>,
     /// Where each linked paragraph's links were laid out, for their targets.
-    links: HashMap<usize, words::LinkBoxes>,
+    links: HashMap<Control, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
     viewing: Option<viewer::Viewing>,
     /// The control a held left press is on (`hold`, `release`).
@@ -1253,10 +1254,10 @@ struct Prepared {
     /// place: a note link's are found in the link index, so they are kept with the blocks (made
     /// again with them, when the words, the document or the index change), not found on each
     /// frame.
-    words: HashMap<(usize, usize), KeptLink>,
+    words: HashMap<Control, KeptLink>,
     /// Each linked paragraph's pressable links (their places and ranges) and their words, kept
     /// with the blocks: an unchanged redraw builds none of it again.
-    targets: HashMap<usize, Rc<Targets>>,
+    targets: HashMap<Control, Rc<Targets>>,
     /// The matches of the find's words, while its bar is open (`KeptFound`).
     found: Option<KeptFound>,
     /// The foldable callouts held another way than written (`Folds`).
@@ -3764,8 +3765,10 @@ impl Draw {
         if let Some(checking) = self.checking_text.borrow_mut().as_mut() {
             checking.push(styled.layout().clone());
         }
-        let mut words_part =
-            words::Words::new(self.part(Part::Words(at)), text.clone(), styled, at);
+        let mut words_part = words::Words::new(
+            self.part(Part::Words(at)),
+            select::cell(text.clone(), styled, at, 0, None),
+        );
         if let Some((presses, block)) = recording {
             words_part = words_part.source(presses, block.range.clone(), words.source.clone());
         }
@@ -3775,14 +3778,37 @@ impl Draw {
         if paragraph.links.is_empty() {
             return block.child(words_part).into_any_element();
         }
-        let kept = self.kept.read(cx).targets.get(&at).cloned();
+        let words_part = self.linked_words(
+            (at, hidden),
+            &paragraph.links,
+            &text,
+            words_part,
+            window,
+            cx,
+        );
+        // The harness finds a linked paragraph by its words.
+        super::target(block.child(words_part), text).into_any_element()
+    }
+
+    /// A cell and a paragraph both place links over the actual shaped words. The
+    /// first control identifies the run of links for this preparation.
+    fn linked_words(
+        &self,
+        (at, hidden): (usize, bool),
+        links: &[parse::Link],
+        text: &SharedString,
+        words_part: words::Words,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> words::Words {
+        let key = links[0].control;
+        let kept = self.kept.read(cx).targets.get(&key).cloned();
         let targets = match kept {
             Some(targets) => targets,
             None => {
                 #[cfg(test)]
                 TARGET_BUILDS.with(|count| count.set(count.get() + 1));
-                let (places, ranges): (Vec<usize>, Vec<_>) = paragraph
-                    .links
+                let (places, ranges): (Vec<usize>, Vec<_>) = links
                     .iter()
                     .enumerate()
                     .filter(|(_, link)| !matches!(link.target, LinkTarget::Missing(_)))
@@ -3804,26 +3830,23 @@ impl Draw {
                     words,
                 });
                 self.kept.update(cx, |kept, _| {
-                    kept.targets.insert(at, targets.clone());
+                    kept.targets.insert(key, targets.clone());
                 });
                 targets
             }
         };
         let boxes = self
             .kept
-            .update(cx, |kept, _| kept.links.entry(at).or_default().clone());
+            .update(cx, |kept, _| kept.links.entry(key).or_default().clone());
         if hidden {
             // Measured, with no target.
-            let words_part = words_part.links(targets.ranges.clone(), boxes, None);
-            return block.child(words_part).into_any_element();
+            return words_part.links(targets.ranges.clone(), boxes, None);
         }
         let links = targets
             .places
             .iter()
             .zip(&targets.words)
-            .map(|(index, words)| {
-                self.link_target((at, *index), &paragraph.links[*index], words, window, cx)
-            })
+            .map(|(index, words)| self.link_target(at, &links[*index], words, window, cx))
             .collect::<Vec<_>>();
         // The words place each link's target where they lay the link out (`words::Words`).
         let place: words::PlaceLinks = Rc::new(move |boxes| {
@@ -3833,17 +3856,15 @@ impl Draw {
                 .flat_map(|(link, lines)| link(lines))
                 .collect()
         });
-        let words_part = words_part.links(targets.ranges.clone(), boxes, Some(place));
-        // The harness finds a linked paragraph by its words.
-        super::target(block.child(words_part), text).into_any_element()
+        words_part.links(targets.ranges.clone(), boxes, Some(place))
     }
 
-    /// The target of the link `index` of paragraph `at`, built from the boxes its words take in
+    /// The target of a link, built from the boxes its words take in
     /// this frame (`words::Words`): one box over each line. The first box takes the keyboard; the
     /// ring shows on every box while it has it.
     fn link_target(
         &self,
-        (at, index): (usize, usize),
+        _at: usize,
         link: &parse::Link,
         words: &SharedString,
         window: &mut Window,
@@ -3856,7 +3877,7 @@ impl Draw {
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let reveal = self.reveal_on_tab(id, &focus, window, cx);
         let view = Arc::new(self.id.clone());
-        let kept = self.kept.read(cx).words.get(&(at, index)).cloned();
+        let kept = self.kept.read(cx).words.get(&control).cloned();
         let KeptLink { tip, name, to } = match kept {
             Some(kept) => kept,
             None => {
@@ -3874,7 +3895,7 @@ impl Draw {
                     },
                 };
                 self.kept.update(cx, |kept, _| {
-                    kept.words.insert((at, index), made.clone());
+                    kept.words.insert(control, made.clone());
                 });
                 made
             }
@@ -3937,7 +3958,7 @@ impl Draw {
         // than none.
         let stop = self.column.is_some();
         #[cfg(test)]
-        let stop_row = self.stop_row(at);
+        let stop_row = self.stop_row(_at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
         let editable = presses.is_some() && target.editable();
         let words = words.clone();
@@ -4217,7 +4238,7 @@ impl Draw {
             )
             .child(super::target(
                 div().child(table::draw(
-                    (self.part(Part::Table(at)), at),
+                    (self, at),
                     table,
                     laid,
                     result.as_ref().and_then(crate::roll_table::RollResult::row),

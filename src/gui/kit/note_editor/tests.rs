@@ -277,6 +277,7 @@ impl super::LinkSource for TestLinks {
             &name,
             super::MadeKind::Image {
                 folder: "Art".to_owned(),
+                path: std::env::temp_dir().join("Art").join(&name),
             },
         );
         Ok(super::Attached {
@@ -10991,6 +10992,14 @@ fn the_link_picker() {
     shell.press("escape");
     assert_eq!(rows(&mut shell, &pair), None, "Escape closed it");
     assert_eq!(words(&pair), "Met [[ci", "Escape left the words");
+    pair.reset_note_at(&mut shell, "Met [[ci before dawn.", 8);
+    shell.type_text("nder");
+    shell.press("ctrl-k enter");
+    assert_eq!(
+        words(&pair),
+        "Met [[Creatures/Cinder Wolf|Cinder Wolf]] before dawn.",
+        "resuming stops at the caret and keeps the following prose"
+    );
     // The picker holds what was typed, by both ends: `[[` before words, then End, closes it,
     // and nothing after the caret becomes its words.
     pair.reset(&mut shell, Which::Note, "Bran owes rent", 0..0, false);
@@ -11096,6 +11105,8 @@ fn the_link_picker() {
     assert_eq!(words(&pair), "Ash Tower");
     assert_eq!(pair.draft.borrow().versions.steps(), (0, 1));
     shell.press("enter");
+    assert!(says(&mut shell, "The file appeared before Create."));
+    shell.type_text("s");
     assert!(says(&mut shell, "The file appeared before Create."));
     shell.press("escape ctrl-shift-z");
     assert_eq!(words(&pair), "Ash Towers", "Redo still owns the suffix");
@@ -11256,6 +11267,10 @@ fn the_link_picker() {
         shell.press("ctrl-z");
         assert_eq!(words(&pair), "Map: here");
         assert!(says(&mut shell, "“Mill.png” stays in Art."));
+        shell.expect_unclipped("Show files");
+        shell.press("ctrl-shift-z");
+        assert_eq!(words(&pair), "Map: ![[Cold Ford.png]]\n![[Mill.png]]");
+        shell.expect_unclipped("Show files");
         shell.expect_no_target("Undo add “Mill.png”", "text Undo already removed the embed");
         assert_eq!(
             links.created.borrow().as_slice(),
@@ -11570,6 +11585,12 @@ fn the_link_picker() {
             shell.texts().iter().any(|(words, _)| *words == footer),
             "the list says it shows the best of {count}"
         );
+        shell.press("escape enter");
+        shell.type_text("/");
+        assert!(
+            shell.shows_text("3 × 3 · Set size with /4x3") && !shell.shows_text(&footer),
+            "the slash menu fits all nine commands without the prior search count"
+        );
     }
     assert!(asked[0] > 0, "the rows in view were asked: {asked:?}");
     assert_eq!(
@@ -11633,6 +11654,33 @@ fn table_cells_in_a_note() {
         pair.note_words.borrow().contains("| --- | --- | --- |"),
         "Up wraps from Image to Insert table in the filtered commands"
     );
+
+    let uneven = "Before\n\n| Post | Watch |\n| --- | --- |\n| East |";
+    pair.reset_note_at(&mut shell, uneven, 0);
+    let post = shell
+        .text_bounds(|text| text == "Post")
+        .expect("table heading");
+    shell.click_at(post.center());
+    shell.press("ctrl-alt-up");
+    assert!(
+        shell.shows_text("The header must stay first."),
+        "{:?}",
+        shell.texts()
+    );
+    shell.press("ctrl-alt-right");
+    assert!(
+        shell.shows_text("Edit uneven rows as source."),
+        "{:?}",
+        shell.texts()
+    );
+    let short = "| Post | Watch |\n| --- | --- |\n| East | Late |";
+    pair.reset_note_at(&mut shell, short, 0);
+    shell.press("ctrl-end enter");
+    assert!(shell.shows_text("Ctrl+Alt+Down adds a row."));
+    assert_eq!(pair.note_words.borrow().as_str(), short);
+    shell.press("ctrl-alt-down");
+    assert!(!shell.shows_text("Ctrl+Alt+Down adds a row."));
+    assert!(pair.note_words.borrow().ends_with("|  |  |"));
 }
 
 #[test]

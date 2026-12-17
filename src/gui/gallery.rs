@@ -71,6 +71,7 @@ pub(crate) struct Gallery {
     receipt: Option<&'static str>,
     campaign: usize,
     spell_open: bool,
+    map: Option<tempfile::TempDir>,
     pub name: String,
     pub notes: String,
     pub remember: bool,
@@ -336,6 +337,50 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         }))
         .child(header)
         .child(div().flex_1().min_h_0().child(content))
+}
+
+/// An original map for the gallery and the viewer layout test. The small label reads FORD.
+pub(crate) fn ford() -> Option<tempfile::TempDir> {
+    let folder = tempfile::tempdir().ok()?;
+    let mut map = image::RgbImage::from_fn(3200, 1800, |x, y| {
+        image::Rgb(
+            if y.abs_diff((900. + 42. * (x as f32 / 90.).sin()) as u32) < 36 {
+                [92u8, 153, 171]
+            } else if x.abs_diff(1590 + y / 12) < 9 {
+                [163, 107, 64]
+            } else if x % 120 < 2 || y % 120 < 2 {
+                [184, 173, 132]
+            } else {
+                [225, 213, 171]
+            },
+        )
+    });
+    for (y, row) in [
+        "####  ##  ###  ### ",
+        "#    #  # #  # #  #",
+        "###  #  # ###  #  #",
+        "#    #  # # #  #  #",
+        "#     ##  #  # ### ",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (x, byte) in row.bytes().enumerate() {
+            if byte == b'#' {
+                for i in 0..4 {
+                    for j in 0..4 {
+                        map.put_pixel(
+                            1550 + x as u32 * 4 + i,
+                            810 + y as u32 * 4 + j,
+                            image::Rgb([41, 34, 25]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    map.save(folder.path().join("Ford.png")).ok()?;
+    Some(folder)
 }
 
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
@@ -768,8 +813,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         ));
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
-    ));
+        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n",
+    )).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
+        "g-map".into(), folder.path().join("Ford.png"), "The ford".into(), theme::XXL * 3.,
+    )));
     let preview = div().w(px(276.)).max_w_full().child(kit::markdown::card(
         "## Crossing\n\nFollow the ferry upstream to **Ash Bank** before the tide turns.\n\nAsk the boatman who paid.",
         px(276.), theme::XL * 3., &mut Default::default(), window,
