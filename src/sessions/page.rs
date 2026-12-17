@@ -1203,9 +1203,7 @@ pub struct Sessions {
     /// The last link update: its result and Undo, or why it changed no link, with all of its
     /// state (`kept::LinkUpdate`).
     link_updates: design::Results<kept::Page, kept::LinkUpdate>,
-    /// The plan's results (a scene act, the deleted run), by kind, each with
-    /// its data: the one owner of that data (`kept::PlanMark`).
-    plan_marks: design::Results<kept::PlanOwner, kept::PlanMark>,
+    deleted_run: design::Results<kept::Page, kept::DeletedRun>,
     folder_text: String,
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
@@ -1217,7 +1215,7 @@ pub struct Sessions {
     reveal_event: bool,
     open_planned: std::collections::HashMap<Uuid, (usize, String)>,
     show_fight_log: bool,
-    /// One link or summary change per note. Drawing a plan reads only that session's result.
+    /// One plan or summary change per note. Drawing a plan reads only that session's result.
     note_changes: std::collections::HashMap<
         kept::OfSession,
         design::Results<kept::OfSession, kept::NoteChange>,
@@ -2652,7 +2650,6 @@ impl Sessions {
                                     true
                                 });
                             }
-                            self.scene_marks_moved(&from, &to);
                             self.carries.moved(&from, &to);
                         }
                     }
@@ -2778,7 +2775,7 @@ impl Sessions {
         self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
-        self.plan_marks = design::Results::new();
+        self.deleted_run = design::Results::new();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
@@ -3166,12 +3163,10 @@ impl Sessions {
         if self.notes_open && session != self.current() {
             self.notes_open = false;
         }
-        // The plan's scene results are the session's: another session ends them.
+        // Only the view changes. The note keeps its last act and Undo.
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = plan::Scenes::default();
-            self.end_plan_mark(kept::PlanKind::SceneAdded);
-            self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
@@ -5524,7 +5519,7 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
-                self.keep_link_edit(kept::LinkEdit::Notes, name, undo);
+                self.keep_note_edit(kept::NoteEdit::Notes, name, undo);
                 self.gv_show_in_note(end);
                 true
             }
@@ -5708,8 +5703,8 @@ impl Sessions {
         match crate::sessions::with_shown(result, not_shown) {
             Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
                 self.scenes.reveal_added = Some(draft.revision());
-                self.keep_link_edit(
-                    kept::LinkEdit::Plan,
+                self.keep_note_edit(
+                    kept::NoteEdit::Plan,
                     crate::sessions::plain_links(link),
                     undo,
                 );
@@ -6722,6 +6717,7 @@ impl Sessions {
         if open {
             self.draft = None;
         }
+        self.note_changes.remove(&self.of_session(Some(id)));
         let scene = self.scene_drafts.delete(id, error.is_none());
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {

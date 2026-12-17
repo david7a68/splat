@@ -348,7 +348,8 @@ pub(super) fn render(
         .add_fight_focus
         .get_or_insert_with(|| cx.focus_handle())
         .clone();
-    if root.app.sessions.gv_take_plan_focus() {
+    let opening = root.app.sessions.gv_take_plan_focus();
+    if opening {
         window.focus(&fight_focus, cx);
     }
     // Narrow plans keep all four labels. Use compact buttons without icons.
@@ -368,6 +369,7 @@ pub(super) fn render(
     ];
     // Count the strip, rows, open fields and Undo when sharing space with the note.
     let empty = (view.rows.is_empty()
+        && !view.folded
         && view.scene_field.is_none()
         && footer.is_empty()
         && rests.is_empty())
@@ -397,6 +399,7 @@ pub(super) fn render(
             probes: &probes,
             scroll: &scroll,
             width: last.width,
+            opening,
         },
         window,
         cx,
@@ -457,6 +460,7 @@ fn pane(
 
 /// Where the rows write their measures, the plan's scroll, and the rows' width as last measured.
 struct Measures<'a> {
+    opening: bool,
     beside: bool,
     probes: &'a Rc<RefCell<Probes>>,
     scroll: &'a ScrollHandle,
@@ -509,6 +513,11 @@ fn body(
             .position(|row| matches!(row, PlanRow::Event(event) if event.id == *target))
             .map(|at| (at + 1).min(count - 1))
     });
+    // At opening the plan can still shrink to its measured height. Place the
+    // first unfinished scene at the top, clear of that moving bottom edge.
+    let next = (measures.opening && view.rows.iter().all(|row| matches!(row, PlanRow::Scene(_))))
+        .then(|| view.rows.iter().position(|row| matches!(row, PlanRow::Scene(scene) if !scene.done)))
+        .flatten();
     for (at, row) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
@@ -562,7 +571,9 @@ fn body(
             }
         });
         rows.push(
-            if opening || target == Some(at) || view.reveal_added == Some(at) {
+            if next == Some(at) {
+                kit::reveal::revealed(element, Some(kit::reveal::Align::Top))
+            } else if opening || target == Some(at) || view.reveal_added == Some(at) {
                 div()
                     .relative()
                     .w_full()

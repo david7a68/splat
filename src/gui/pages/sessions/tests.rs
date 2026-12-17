@@ -4661,6 +4661,62 @@ fn plan_add_and_undo() {
     }
 }
 
+#[test]
+fn scene_undo_follows_its_session() {
+    let mut shell = Shell::new("session-scene-undo", Seed::Campaign);
+    new_session_on_page(&mut shell, "The crossing");
+    let other = session_file(&mut shell);
+    new_session(&mut shell, "The bell");
+    let file = session_file(&mut shell);
+    set_plan_text(&mut shell, "- [ ] Meet the ferryman\n- [ ] Stop the barges\n");
+    shell.press("ctrl-s");
+    let before = std::fs::read(&file).unwrap();
+    let draft = note_words(&mut shell);
+    shell.click("Plan");
+    let remove = |shell: &mut Shell| {
+        shell.click_through(&["More actions for Meet the ferryman", "Remove from plan"]);
+    };
+    remove(&mut shell);
+    shell.click("id:last-time-link");
+    set_plan_text(&mut shell, "- [ ] Check the ferry\n");
+    shell.press("ctrl-s");
+    let edited = std::fs::read(&other).unwrap();
+    shell.press("alt-left");
+    let undo = "Undo remove Meet the ferryman";
+    shell.click(undo);
+    assert_eq!(
+        (note_words(&mut shell), std::fs::read(&file).unwrap(), std::fs::read(other).unwrap()),
+        (draft, before, edited)
+    );
+    remove(&mut shell);
+    let outside = std::fs::read_to_string(&file).unwrap() + "The tide turned.\n";
+    std::fs::write(&file, &outside).unwrap();
+    shell.click(undo);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), outside);
+}
+
+#[test]
+fn scene_only_plan_layout() {
+    let views = crate::gui::harness::layout(
+        "session-scene-only", Seed::Campaign,
+        |shell| {
+            new_session_on_page(shell, "The water rises");
+            let plan: String = (1..=20).map(|i| {
+                let mark = if i < 12 { "x" } else { " " };
+                format!("- [{mark}] Check district {i}\n")
+            }).collect();
+            set_plan_text(shell, &plan);
+            shell.click("Plan");
+        },
+        |shell| {
+            shell.expect_unclipped("Not done: Check district 12");
+            shell.whole_rows("plan-scene-box-")
+        },
+    );
+    assert!(views.minimum < views.narrow && views.compact < views.desktop);
+    assert_eq!((views.desktop, views.tall, views.full_4k), (20, 20, 20));
+}
+
 /// A scene typed in the Scene field becomes a plan row; ticking it marks it done in the note.
 #[test]
 fn plan_scene_add_and_tick() {

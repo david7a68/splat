@@ -6039,10 +6039,11 @@ stays where it was for another line. The menu holds, for a scene that links
 exactly one NPC or creature while no run is open, `Start fight` first (`icons::RUN`, accessible name `Start a
 fight with <name>`), blocked as the editor's is. After any moves, **Edit scene** selects the words in
 the draft without the checkbox. **Remove from plan** comes last. Its footer result
-offers `Undo remove <words>`. Plan counts all rows, including completed scenes.
+offers `Undo remove <words>`. Changing sessions keeps this Undo with its note. Plan counts all rows, including completed scenes.
 The plan preview hides
 scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 scenes, in the plan`).
-Scenes fold first, so that the next fight's row and its primary action stay in view. Each row counts as it is
+In a mixed plan, scenes fold first to keep the next fight and its primary action in view.
+A plan with only scenes scrolls to the first unfinished scene on opening and never folds them. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. Opening details or a Log leaves the scenes in place.
 A result or the Scene field never changes the fold. Keep the heading at one height.
 When scenes fold, show an `N scenes` fold heading above the Add strip.

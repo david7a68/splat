@@ -2628,11 +2628,15 @@ impl Sessions {
         let session = self.selected;
         self.end_plan_results_after_edits(book);
         self.scenes.end_what_changed(self.draft.as_ref());
-        self.end_scene_marks();
         self.follow_plan_line();
         self.rewards.see(self.draft.as_ref(), session, book);
         let projection = self.plan_projection(book, session, plan, index);
-        let (folded, fold_line) = self.scene_fold(projection.scene_count);
+        let scenes_only = projection.events_here == 0 && projection.items.len() == projection.scene_count;
+        let (folded, fold_line) = if scenes_only {
+            (false, false)
+        } else {
+            self.scene_fold(projection.scene_count)
+        };
         let reveal = self.row_reveal.take().map(|(id, _, _)| id);
         let mut reveal_open = None;
         let days = &projection.days;
@@ -3238,20 +3242,7 @@ impl Sessions {
     ) -> Vec<FooterLine> {
         let session = self.selected;
         let projection = self.plan_projection(book, session, plan, index);
-        // This view draws no message among the rows or under the Scene field: each scene
-        // result is in the footer, so its Undo stays in reach (a removal whose line another
-        // scene now has, a tick refused at its row, an add while the field stays open).
-        let footer = |result: bool| result.then_some(super::plan::Place::Footer);
-        let shown = super::plan::Shown {
-            added: footer(self.plan_mark(super::kept::PlanKind::SceneAdded).is_some()),
-            removed: footer(
-                self.plan_mark(super::kept::PlanKind::SceneRemoved)
-                    .is_some(),
-            ),
-            fault: footer(self.scenes.fault.is_some()),
-        };
-        let messages =
-            self.plan_footer_messages(frame, book, plan, shown, &projection.planned_results);
+        let messages = self.plan_footer_messages(frame, book, plan, &projection.planned_results);
         messages.into_plain()
     }
 
