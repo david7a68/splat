@@ -22,7 +22,7 @@ static MODE: LazyLock<Mode> = LazyLock::new(|| {
     }
 });
 
-pub(super) static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
+static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
     let folder = match *MODE {
         Mode::Review => "gpui",
         Mode::Fast => "gpui-fast",
@@ -36,15 +36,20 @@ pub(super) static DIRECTORY: LazyLock<PathBuf> = LazyLock::new(|| {
 
 #[allow(
     clippy::disallowed_methods,
-    reason = "a test report outside the campaign"
+    reason = "test images and reports outside the campaign"
 )]
+pub(super) fn create_output(name: &str) -> std::fs::File {
+    let path = DIRECTORY.join(name);
+    std::fs::File::create(&path).unwrap_or_else(|error| panic!("cannot create {path:?}: {error}"))
+}
+
 fn record(name: &str) {
     static REPORT: LazyLock<Mutex<std::fs::File>> = LazyLock::new(|| {
         let file = match *MODE {
             Mode::Review => "captures.jsonl",
             Mode::Fast => "layout-only.jsonl",
         };
-        Mutex::new(std::fs::File::create(DIRECTORY.join(file)).expect("create the capture report"))
+        Mutex::new(create_output(file))
     });
     let row = serde_json::json!({
         "capture": format!("{name}.png"),
@@ -135,13 +140,9 @@ impl Shell {
                 self.profile.png_bytes += bytes.len();
                 self.profile.pngs += 1;
                 let started = profile::start();
-                let path = DIRECTORY.join(format!("{name}.png"));
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a test capture outside the campaign"
-                )]
-                std::fs::write(&path, bytes)
-                    .unwrap_or_else(|error| panic!("{name}: could not save {path:?}: {error}"));
+                create_output(&format!("{name}.png"))
+                    .write_all(&bytes)
+                    .unwrap_or_else(|error| panic!("{name}: could not save capture: {error}"));
                 self.profile.write_us += profile::micros(started);
                 Some(image)
             }

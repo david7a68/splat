@@ -1,5 +1,5 @@
 //! Optional per-window costs. Concurrent windows overlap, so use libtest for elapsed time.
-use super::capture::DIRECTORY;
+use super::capture::create_output;
 use std::io::Write;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
@@ -30,20 +30,12 @@ pub(super) struct Profile {
 }
 
 impl Drop for Profile {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a test profile outside the campaign"
-    )]
     fn drop(&mut self) {
         if !*ENABLED || std::thread::panicking() {
             return;
         }
-        static LOG: LazyLock<Mutex<std::fs::File>> = LazyLock::new(|| {
-            Mutex::new(
-                std::fs::File::create(DIRECTORY.join("windows.jsonl"))
-                    .expect("create the GUI profile"),
-            )
-        });
+        static LOG: LazyLock<Mutex<std::fs::File>> =
+            LazyLock::new(|| Mutex::new(create_output("windows.jsonl")));
         let row = serde_json::json!({"test": std::thread::current().name(), "window": self});
         writeln!(LOG.lock().unwrap(), "{row}").expect("write the GUI profile");
     }

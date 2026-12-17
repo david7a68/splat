@@ -50,6 +50,8 @@ devenv shell -- cargo test --locked -p splat-content
 ```
 
 `devenv shell -- check` runs formatting and Clippy for the workspace.
+The design lint reads Rust sources across packages, including GUI tests.
+For a focused check of those rules, run `devenv shell -- cargo test --locked -p splat-design --lib`.
 When checks overlap, run the widest one you need. An unfiltered
 `devenv shell -- cargo test --locked -p splat`, `devenv shell -- cargo test --locked --workspace`
 or `devenv test` already runs the full GUI suite and writes its captures. A successful run
