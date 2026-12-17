@@ -1087,9 +1087,14 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     let aegis = shell.target_starting("Aegis · DC 15 Wisdom");
     tab_to_entry(&mut shell, &aegis);
     shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
-    shell.expect_unclipped("Link card");
+    let card = shell.expect_unclipped("Link card");
     assert!(shell.shows_text("Read spell"));
-    assert!(shell.shows_text("DC 15 Wisdom"));
+    assert!(
+        shell
+            .unique_text(|words, at| words == "DC 15 Wisdom" && card.contains(&at.center()))
+            .is_some(),
+        "the preview itself shows the save, even when the tile repeats it"
+    );
     assert!(!shell.shows_text("Rolls damage only."));
     shell.press("enter");
     shell.expect_no_target("Link card", "the description is open");
