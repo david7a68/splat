@@ -1043,16 +1043,18 @@ fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<Stri
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
-        Err(error) => return recording_entries(&directory, std::iter::once(Err(error))),
+        Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
     };
     recording_entries(
         &directory,
+        session,
         entries.map(|entry| entry.map(|file| file.path())),
     )
 }
 
 fn recording_entries(
     directory: &Path,
+    session: Uuid,
     entries: impl Iterator<Item = std::io::Result<PathBuf>>,
 ) -> (Vec<Recording>, Option<String>) {
     let fault = |error: std::io::Error| {
@@ -1102,7 +1104,7 @@ fn recording_entries(
             review: crate::processing::review_path(&path).exists(),
             warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
             status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: page::Suggestion::list(&path),
+            markers: page::Suggestion::list(&path, session),
             path,
         })
         .collect();
@@ -6225,6 +6227,7 @@ mod tests {
         assert!(!list[1].transcript);
         let (partial, problem) = recording_entries(
             &folder,
+            session,
             [
                 Ok(list[0].path.clone()),
                 Err(std::io::ErrorKind::PermissionDenied.into()),

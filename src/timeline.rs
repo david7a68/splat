@@ -1065,6 +1065,30 @@ impl BookRevision {
     }
 }
 
+/// One recording suggestion. Its source, key and initial event fields travel together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordedMarker {
+    session: Uuid,
+    key: String,
+    legacy: String,
+    marker: Marker,
+}
+
+impl RecordedMarker {
+    pub fn new(session: Uuid, recording: &str, marker: Marker) -> Self {
+        Self {
+            session,
+            key: marker.key(session, recording),
+            legacy: marker.legacy_key(recording),
+            marker,
+        }
+    }
+
+    pub fn marker(&self) -> &Marker {
+        &self.marker
+    }
+}
+
 /// What the book's events give as a whole, made with one walk of them once per change of the
 /// book's shape (`Book::shape`), never per frame or per typed letter: each event's start and
 /// day, the clock now, each event's place by its id, and each session's events.
@@ -1075,9 +1099,8 @@ pub struct Shape {
     now: Option<u64>,
     at: std::collections::HashMap<String, usize>,
     sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>>,
-    // Place can change without a shape revision. Check each matching key against the
-    // event's current words at lookup. Usually there is just one.
-    markers: std::collections::HashMap<String, Vec<usize>>,
+    /// The first event added from each recording suggestion, in story order.
+    markers: std::collections::HashMap<String, usize>,
     /// The fights played in each journey, by the journey's id (`Within`).
     fights_in: std::collections::HashMap<String, Vec<usize>>,
 }
@@ -1097,10 +1120,7 @@ impl Shape {
         let mut markers = std::collections::HashMap::new();
         for (at, event) in events.iter().enumerate() {
             if !event.marker.is_empty() {
-                markers
-                    .entry(event.marker.clone())
-                    .or_insert_with(Vec::new)
-                    .push(at);
+                markers.entry(event.marker.clone()).or_insert(at);
             }
             if let Some(within) = &event.within {
                 fights_in
@@ -3125,39 +3145,35 @@ impl Book {
         self.events.insert(at.unwrap_or(from), event);
     }
 
-    /// The event added from this marker, however it was renamed since.
-    pub fn suggested_event(
-        &self,
-        key: &str,
-        marker: &Marker,
-        session: Option<Uuid>,
-    ) -> Option<&Event> {
-        self.shape().markers.get(key)?.iter().find_map(|&at| {
-            let event = self.events.get(at)?;
-            (event.own_session() == session
-                && event.place == marker.place
-                && event.duration == marker.duration)
-                .then_some(event)
-        })
+    /// The event added from this suggestion, even after an edit or a move.
+    pub fn suggested_event(&self, source: &RecordedMarker) -> Option<&Event> {
+        let shape = self.shape();
+        let at = shape
+            .markers
+            .get(&source.key)
+            .or_else(|| shape.markers.get(&source.legacy))?;
+        self.events.get(*at)
     }
 
     /// A transcript suggestion becomes a normal Timeline add. Both views use this one ticket.
     pub fn add_marker(
         &mut self,
-        marker: &Marker,
-        key: &str,
-        session: Option<Uuid>,
-    ) -> crate::design::results::Ticket {
-        let id = self.add(marker.kind, session);
+        source: &RecordedMarker,
+    ) -> Option<crate::design::results::Ticket> {
+        if self.suggested_event(source).is_some() {
+            return None;
+        }
+        let marker = source.marker();
+        let id = self.add(marker.kind, Some(source.session));
         let event = self.event_mut(&id).expect("the event just added");
         event.title.clone_from(&marker.title);
         event.place.clone_from(&marker.place);
         event.duration.clone_from(&marker.duration);
-        event.marker = key.to_owned();
+        event.marker.clone_from(&source.key);
         if !marker.at.is_empty() {
             event.notes = format!("Near {} in the recording.", marker.at);
         }
-        self.record_added(&id).expect("the marker just added")
+        Some(self.record_added(&id).expect("the marker just added"))
     }
 
     /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
@@ -5225,16 +5241,17 @@ mod tests {
 
     #[test]
     fn a_marker_becomes_an_event_only_when_the_dm_adds_it() {
-        let session = Some(Uuid::from_u128(2));
+        let session = Uuid::from_u128(2);
         let marker = parse_markers(
             "<!-- splat:event kind=\"travel\" at=\"00:10:00\" title=\"To Emberfall\" duration=\"3 days\" -->",
         )
         .remove(0);
-        let key = marker.key("night");
-        let mut book = Book::default();
-        assert!(book.suggested_event(&key, &marker, session).is_none());
-        let ticket = book.add_marker(&marker, &key, session);
-        let event = book.suggested_event(&key, &marker, session).unwrap();
+        let original = RecordedMarker::new(session, "night", marker.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = book(dir.path());
+        assert!(book.suggested_event(&original).is_none());
+        let ticket = book.add_marker(&original).unwrap();
+        let event = book.suggested_event(&original).unwrap();
         let id = event.id.clone();
         assert_eq!(book.added_view(&ticket).unwrap().value().id(), id);
         assert_eq!(
@@ -5250,29 +5267,81 @@ mod tests {
             "a late press keeps the edit"
         );
         assert_eq!(
-            book.suggested_event(&key, &marker, session)
+            book.suggested_event(&original)
                 .map(|event| event.id.as_str()),
             Some(id.as_str())
         );
-        let other = book.add(Kind::Travel, session);
+        let other = book.add(Kind::Travel, Some(session));
         book.event_mut(&other).unwrap().title = "To Emberfall".into();
-        assert!(
-            book.suggested_event(&marker.key("another night"), &marker, session)
-                .is_none()
-        );
-        let next = marker.key("another night");
-        let added = book.add_marker(&marker, &next, session);
+        let next = RecordedMarker::new(session, "another night", marker.clone());
+        assert!(book.suggested_event(&next).is_none(), "another recording");
+        let added = book.add_marker(&next).unwrap();
         book.edit_event(&id, |event| event.place = "Ford".into());
         assert!(book.undo_added(&added).is_some());
-        assert!(book.suggested_event(&next, &marker, session).is_none());
-        assert!(book.suggested_event(&key, &marker, session).is_none());
-        let changed = Marker {
-            place: "Ford".into(),
-            ..marker
-        };
+        assert!(
+            book.suggested_event(&next).is_none(),
+            "the other Add was undone"
+        );
         assert_eq!(
-            book.suggested_event(&key, &changed, session).unwrap().place,
-            "Ford"
+            book.suggested_event(&original)
+                .map(|event| event.place.as_str()),
+            Some("Ford"),
+            "the original suggestion still leads to the edited place"
+        );
+        book.edit_event(&id, |event| event.duration = "4 days".into());
+        assert_eq!(
+            book.suggested_event(&original)
+                .map(|event| event.duration.as_str()),
+            Some("4 days"),
+            "the original suggestion still leads to the edited duration"
+        );
+        let moved = Uuid::from_u128(3);
+        book.choose(
+            &book.of_event(&id),
+            EventChoice::Session {
+                from: Some(session),
+                to: Some(moved),
+            },
+        );
+        book.save();
+        book.reload();
+        assert_eq!(
+            book.suggested_event(&original).and_then(Event::own_session),
+            Some(moved),
+            "the same suggestion follows a move after reopening"
+        );
+        let count = book.events().len();
+        book.add_marker(&original);
+        assert_eq!(
+            book.events().len(),
+            count,
+            "a late Add cannot count Travel twice"
+        );
+        let offered = |host, marker| {
+            book.suggested_event(&RecordedMarker::new(host, "night", marker))
+                .is_none()
+        };
+        assert!(offered(moved, marker.clone()), "another session");
+        let mut place = marker.clone();
+        place.place = "Ford".into();
+        assert!(offered(session, place), "different original place");
+        let mut duration = marker.clone();
+        duration.duration = "4 days".into();
+        assert!(offered(session, duration), "different original duration");
+        let mut title = marker;
+        title.title = "The road".into();
+        assert!(offered(session, title), "different original title");
+
+        // Previously saved markers carry only the original recording, time, kind and title.
+        book.edit_event(&id, |event| {
+            event.marker = "night 00:10:00 travel To Emberfall".into()
+        });
+        book.save();
+        book.reload();
+        assert_eq!(
+            book.suggested_event(&original).map(|event| &event.id),
+            Some(&id),
+            "a saved marker still links to its edited event"
         );
     }
 

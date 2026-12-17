@@ -597,8 +597,7 @@ pub struct Suggestion {
     revision: [u8; 32],
     nth: usize,
     index: usize,
-    marker: timeline::Marker,
-    key: String,
+    source: timeline::RecordedMarker,
     title: String,
     facts: String,
 }
@@ -609,7 +608,7 @@ impl Suggestion {
         sha2::Sha256::digest(text.as_bytes()).into()
     }
 
-    pub(super) fn list(path: &Path) -> Vec<std::sync::Arc<Self>> {
+    pub(super) fn list(path: &Path, session: Uuid) -> Vec<std::sync::Arc<Self>> {
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let mut list = Vec::new();
         for made in [Made::Marked, Made::Summary] {
@@ -636,8 +635,7 @@ impl Suggestion {
                     revision,
                     nth,
                     index: list.len(),
-                    key: marker.key(&name),
-                    marker,
+                    source: timeline::RecordedMarker::new(session, &name, marker),
                     title,
                     facts,
                 }));
@@ -764,7 +762,7 @@ impl ShownPart {
                 let prefix = &text[..marker.offset];
                 let start = (marker.offset - prefix.matches(WARNING).count() * WARNING.len())
                     .checked_sub(cleaned_len - body.len())?;
-                let words = marker.suggestion.marker.reading_words();
+                let words = marker.suggestion.source.marker().reading_words();
                 let after = body.get(start..)?.strip_prefix(&words)?;
                 before = &body[..start];
                 Some(ShownMarker {

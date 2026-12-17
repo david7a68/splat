@@ -7937,8 +7937,8 @@ Row rules span only the combined width. Show the placement below On the Timeline
 If the Timeline file cannot be read, block Add in both the list and the transcript and link to the error.
 
 A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
-or On the Timeline after its words. Show the time, place and duration there. Match events by session,
-recording, time, original title, kind, place and duration so conflicting suggestions stay distinct.
+or On the Timeline after its words. Show the time, place and duration there. Match the original suggestion
+by session, recording, time, title, kind, place and duration. Editing or moving the event keeps its link.
 If the source changed, the line says “The recording changed.” and offers
 no Add. On a first switch between transcripts, match the nearest time. Returning to an unchanged
 view restores its part, marker and scroll position. A separate reading starts at its own place.

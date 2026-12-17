@@ -3930,8 +3930,8 @@ impl Sessions {
                     .markers
                     .iter()
                     .map(|suggestion| {
-                        let marker = &suggestion.marker;
-                        let added = book.suggested_event(&suggestion.key, marker, self.selected).map(|event| event.id.clone());
+                        let marker = suggestion.source.marker();
+                        let added = book.suggested_event(&suggestion.source).map(|event| event.id.clone());
                         let placement = added.as_ref().map_or_else(String::new, |id| {
                             let at = book.position(id);
                             let before = at.and_then(|at| at.checked_sub(1));
@@ -4080,12 +4080,9 @@ impl Sessions {
                         Some((suggestion.clone(), text)),
                     );
                 } else if book.unreadable().is_none()
-                    && book
-                        .suggested_event(&suggestion.key, &suggestion.marker, session)
-                        .is_none()
+                    && let Some(ticket) = book.add_marker(&suggestion.source)
                 {
-                    self.marker_add =
-                        Some(book.add_marker(&suggestion.marker, &suggestion.key, session));
+                    self.marker_add = Some(ticket);
                     book.save();
                 }
             }
@@ -4118,24 +4115,19 @@ impl Sessions {
                 .any(|recording| recording.path == path && suggestion.listed(recording));
             let action = if !listed {
                 MarkerAction::Changed
-            } else if let Some(event) =
-                book.suggested_event(&suggestion.key, &suggestion.marker, self.selected)
-            {
+            } else if let Some(event) = book.suggested_event(&suggestion.source) {
                 MarkerAction::Added(event.id.clone())
             } else {
                 MarkerAction::Add(suggestion.clone())
             };
+            let marker = suggestion.source.marker();
             MarkerLine {
-                facts: [
-                    &suggestion.marker.at,
-                    &suggestion.marker.place,
-                    &suggestion.marker.duration,
-                ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(" · "),
+                facts: [&marker.at, &marker.place, &marker.duration]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
                 words: line.words.clone(),
                 after: line.after.clone(),
                 path: path.clone(),

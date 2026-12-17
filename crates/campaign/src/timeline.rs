@@ -83,7 +83,7 @@ pub struct Event {
     session: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Uuid>,
-    /// The marker this came from, so that a rename does not offer it again.
+    /// The original recording suggestion, independent of edits to this event.
     #[serde(default, skip_serializing_if = "is_empty")]
     pub marker: String,
     /// The DM said this long rest brought everyone back to full. It records their ruling.
@@ -684,7 +684,21 @@ impl Marker {
     }
 
     /// Which marker this is, across the times a recording's list is read.
-    pub fn key(&self, recording: &str) -> String {
+    pub fn key(&self, session: Uuid, recording: &str) -> String {
+        serde_json::json!([
+            session,
+            recording,
+            self.at,
+            self.kind,
+            self.title,
+            self.place,
+            self.duration
+        ])
+        .to_string()
+    }
+
+    /// Older Timeline files only identified a marker by these four fields.
+    pub fn legacy_key(&self, recording: &str) -> String {
         format!(
             "{recording} {} {} {}",
             self.at,

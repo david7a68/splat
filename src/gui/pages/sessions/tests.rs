@@ -2332,10 +2332,16 @@ fn session_recording_states() {
         "Add names the suggested place and duration"
     );
     shell.click("Add this event to the Timeline");
-    let key = format!(
-        "{} 00:12:00 short_rest Camp",
-        recording.file_stem().unwrap().to_str().unwrap()
-    );
+    let key = serde_json::json!([
+        shell.read_app(|app| app.sessions.gv_selected().unwrap()),
+        recording.file_stem().unwrap().to_str().unwrap(),
+        "00:12:00",
+        "short_rest",
+        "Camp",
+        "Ford",
+        "1 hour"
+    ])
+    .to_string();
     let event = shell
         .read(|root| {
             root.app
