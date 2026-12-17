@@ -94,14 +94,14 @@ impl Draft {
         snapshot: &Snapshot,
     ) {
         let creature = snapshot.stat_id(creature);
-        let before = self.setup.roster.clone();
-        replace_roster(&mut self.setup.roster, selected, creature, all, snapshot);
-        let old = roster_name(&before[selected], None, &snapshot.known_creature_names);
-        let rows = before
-            .iter()
-            .zip(&self.setup.roster)
-            .filter(|(was, now)| was.creature != now.creature)
-            .count();
+        let old = roster_name(
+            &self.setup.roster[selected],
+            None,
+            &snapshot.known_creature_names,
+        );
+        let (before, after) =
+            replace_roster(&mut self.setup.roster, selected, creature, all, snapshot);
+        let rows = before.len();
         let new = snapshot
             .catalogue
             .entries
@@ -109,7 +109,7 @@ impl Draft {
             .map_or_else(|| "the new creature".to_owned(), |e| e.entry.name.clone());
         self.new_results.push(DraftUndo::Replacement {
             before,
-            after: self.setup.roster.clone(),
+            after,
             words: replacement_words(&old, rows, &new),
             replaced: old,
         });

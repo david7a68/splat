@@ -272,7 +272,7 @@ impl List {
             .name(format!("Add loot to {name}"))
             .search()
             .clearable(self.id("clear-description"), "Clear item")
-            .placeholder("Find an item or type your own…")
+            .placeholder(super::ITEM_PROMPT)
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 let s = list.state(root);
                 s.add = words.to_owned();

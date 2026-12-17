@@ -50,6 +50,13 @@ fn beside_lookup(root: &SplatRoot) -> bool {
         && root.app.encounters.builder_open()
 }
 
+/// Even with both side columns at their minimum, keep Lookup against the editor.
+/// The right edge stays fixed while either splitter moves.
+pub(crate) fn work_limit(root: &SplatRoot) -> Option<Pixels> {
+    beside_lookup(root)
+        .then(|| super::common::editor_limit(PANEL_MIN_WIDTH) + M * 2.0 + PANEL_MIN_WIDTH)
+}
+
 /// Both searches take the same share of the room they are given. Leave the editor
 /// enough room to show both panes. With tabs, Lookup keeps its usual width.
 pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {

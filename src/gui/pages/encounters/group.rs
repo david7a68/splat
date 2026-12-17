@@ -437,32 +437,35 @@ fn member_row(
                 items,
             )),
     );
-    if let Some((words, error)) = &member.fault {
+    if let Some(problem) = &member.fault {
         // The fault, its help under its words, then its repair at them.
-        block = block.child(
-            kit::Message::new(
-                if *error {
-                    kit::Tone::Error
-                } else {
-                    kit::Tone::Warning
-                },
-                words.clone(),
-            )
-            .small()
-            .detail(kit::help(
-                "Choose a replacement, check the packages it uses, or remove this member.",
-            ))
-            .action(
-                kit::Button::secondary(
-                    member_id(at, "member-packages", index),
-                    "Open Campaign packages",
+        let message = kit::Message::new(
+            if problem.error {
+                kit::Tone::Error
+            } else {
+                kit::Tone::Warning
+            },
+            problem.words.clone(),
+        )
+        .small();
+        block = block.child(if problem.check_packages {
+            message
+                .detail(kit::help(
+                    "Choose a replacement, check the packages it uses, or remove this member.",
+                ))
+                .action(
+                    kit::Button::secondary(
+                        member_id(at, "member-packages", index),
+                        "Open Campaign packages",
+                    )
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
+                    })),
                 )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
-                })),
-            ),
-        );
+        } else {
+            message.detail(kit::help("Choose a replacement or remove this member."))
+        });
         if member.open {
             let key = member.key.clone();
             let gone = key.clone();

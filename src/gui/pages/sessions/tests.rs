@@ -9541,6 +9541,13 @@ fn plan_group_assembly() {
         shell.wait(std::time::Duration::from_millis(50));
     }
     let at = found.expect("the Guard among Lookup's results");
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.press("shift-f10");
+    assert!(
+        shell.has_target("Add to Ash Pack"),
+        "Lookup names the group in the plan"
+    );
+    shell.press("escape");
     let from = shell
         .expect_bounds(&format!("id:lookup-result-{at}"), "the Guard's row")
         .center();

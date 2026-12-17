@@ -3902,7 +3902,7 @@ refusal, an empty group), then the encounter file's flags as typed faults: an un
 any other flag a warning, the last one with the file's line (path, `Edit in Obsidian`, `Show file`). The creature
 pane's footer holds Save's refusal; its body fills the room under the heading and actions (the creature's text is
 an editor as tall as its room). The group editor's footer holds the discard's result and the
-newest member result, then Save's reason, then the file's warnings. Rules and runs gives its form to its pane
+member results with the newest first, then Save's reason, then the file's warnings. Rules and runs gives its form to its pane
 (`Footer::pane_then`): the footer starts `S` below the form while the form fits, and is pinned at the tab's bottom only
 when the form scrolls. Its messages are read from their owners after the form's acts, so the frame of an edit, a
 Discard or a failed Save already shows what that act left. It holds the discard's result, then the reasons: the unread
@@ -4066,9 +4066,13 @@ The three Add participants tabs each keep their own words and focus their search
 Enter in either editor’s name field opens the Add pane and focuses its search, even under tabs.
 A healthy group has a Members button. A partial group offers Who can join with a warning
 and identifies who needs repair before Add. For later keeps the roster
-as the destination. The destination picker checks the current target. Creatures keeps the search, filters (including Habitat),
+as the destination. Number new groups when their default name is taken. Use the card number to tell equal names apart
+in the destination picker, the current target and Lookup. Lookup’s Add command and drag label name
+the destination, including a group in a plan. The destination picker checks the current target. Creatures keeps the search, filters (including Habitat),
 sorting and the repair actions. Groups searches saved groups available to any encounter. Put eligibility below the controls and open the member list directly under that row. Keep Add in place.
-Add copies the members that can join to the starting roster with their sides, counts and changes.
+Let a group name wrap above its actions when they cannot share a line. Add copies the members
+that can join to the starting roster with their sides, counts and changes. Preview the resulting
+starting difficulty. Say which sides take a different relation to the party in this encounter.
 For later makes an editable copy of the complete group for this encounter. Repair missing members before
 copying. Undo copy and Undo add act independently. Editing, removing or saving the copy ends its Undo.
 This includes a member’s pending reward or effect. Before a group moves to another encounter or
@@ -4086,7 +4090,8 @@ Start fight gives each creature its own state and uses the campaign’s initiati
 
 Add, Enter and a drop leave `Added <name>.` with `Undo add <name>` in the editor footer. An encounter
 row owns its result. Add party and a saved group’s Add each have one Undo for the rows they added
-together. A group member owns its Add. Adding one more to the last row also says `Count is now 2.`
+together. Give repeated groups’ Add results and Undo actions their current row numbers.
+A group member owns its Add. Adding one more to the last row also says `Count is now 2.`
 with the new count. Undo takes back only the increase or the added rows. Other rows and notes keep
 their edits. Changing or removing an added row ends that Add’s Undo. Save ends the draft’s results.
 Undo discard restores them with the draft. Adding a Library copy has its own Undo. It takes the row
@@ -4260,7 +4265,8 @@ The summary, count, marks and navigation treat two complete links to the same cr
 equivalent. Keep both spellings visible. A note containing that ID still compares as text.
 When a discard also removes the note, name both actions in the result. Undo restores both.
 
-Saving the encounter ends the replacement result and its Undo, including when Start saves first.
+A replacement belongs to the rows it changed. Undo restores just those rows and keeps unrelated
+edits. Saving the encounter ends the replacement result and its Undo, including when Start saves first.
 Save encounter updates the open fight’s read-aloud text and notes in Prep. Its roster and combat
 state stay, and other changes wait for the next fight. Put this guidance beside the actions for an unfinished fight.
 An unfinished encounter offers Resume fight and a quiet Start another fight. When the fight is
@@ -4275,7 +4281,8 @@ uses an `EdgeColumn` at the right. It keeps its natural or chosen width and leav
 width for the roster. The header and the roster use the same layout decision during a drag.
 Give a blocked control its reason on hover, focus and activation. Keep field errors and failed
 actions visible. Show groups, then loot below the roster. Put Fight options after notes.
-Keep the notes and roster columns together on a wide screen. In a group card, start empty
+Keep the notes and roster columns together on a wide screen. Bound the combined width of either
+editor and Lookup so the reference stays beside the finder, including after a splitter moves. In a group card, start empty
 notes folded under Add notes. The frame's Add slot keeps the width of `Adding here` with its
 check in every frame, so every name field ends at one edge and does not move with the Add target. Each encounter group has a frame below the roster with name,
 side, members and notes. The target frame has an accent outline. The Encounters page keeps groups in one
@@ -4307,7 +4314,10 @@ shows at its own place: on the member's row, in the one member-fault form with i
 place of its own is Save's reason in the footer. The group name field and Belongs to end at one edge: the column's edge, or
 `FORM_WIDTH` when that comes first by at least `XL`. So the edges are the same or clearly apart. In an
 encounter's group frame, the name starts at the frame's left edge and ends at `FORM_WIDTH` or before its
-actions. Removing any member shows `Removed <name>.` and `Undo remove member` in the editor's footer. Undo restores the full member at its place and keeps other draft edits.
+actions. Keep each member’s latest action with that member in its group. Removing a member shows
+`Removed <name>.` and `Undo remove <name>` in the footer. Undo restores its place, count and changes
+and keeps other draft edits. If a creature disappears, name it from the last read in the row and its
+repair. When creating a shared group from a fight, use a free name, numbering it if needed.
 
 A group opened from **Plan** takes the place of the plan rows.
 Plan summaries start directly below name and action, without an extra item gap,

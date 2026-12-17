@@ -469,6 +469,28 @@ struct Setup {
     #[serde(flatten)]
     extra: Mapping,
 }
+fn actor_key() -> String {
+    format!("actor_{}", Uuid::new_v4().simple())
+}
+
+impl Setup {
+    fn add_slot(&mut self, id: Uuid, party: bool, key: String) -> &mut Slot {
+        for (key, value) in content::list_formats::default_sides() {
+            self.sides.entry(key).or_insert(value);
+        }
+        self.roster.push_mut(Slot {
+            key,
+            creature: Some(EntryRef::id(id)),
+            party_slot: None,
+            side: if party { "party" } else { "enemies" }.into(),
+            count: RowCount::ONE,
+            controller: Slot::controller(party),
+            initial: Mapping::new(),
+            overrides: Mapping::new(),
+            extra: Mapping::new(),
+        })
+    }
+}
 fn sync_by_default() -> bool {
     true
 }
@@ -1166,7 +1188,13 @@ impl Draft {
                     false
                 });
             }
-            DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
+            DraftUndo::Replacement { before, .. } => {
+                for row in before {
+                    if let Some(at) = self.slot_index(&row.key) {
+                        self.setup.roster[at].clone_from(row);
+                    }
+                }
+            }
             DraftUndo::MovedRow { row, place, .. } => {
                 if let Some(at) = self.slot_index(&row.key) {
                     let slot = self.setup.roster.remove(at);
@@ -1343,20 +1371,7 @@ impl Draft {
     }
 
     fn add(&mut self, id: Uuid, party: bool) -> &mut Slot {
-        for (key, value) in content::list_formats::default_sides() {
-            self.setup.sides.entry(key).or_insert(value);
-        }
-        self.setup.roster.push_mut(Slot {
-            key: format!("actor_{}", Uuid::new_v4().simple()),
-            creature: Some(EntryRef::id(id)),
-            party_slot: None,
-            side: if party { "party" } else { "enemies" }.into(),
-            count: RowCount::ONE,
-            controller: Slot::controller(party),
-            initial: Mapping::new(),
-            overrides: Mapping::new(),
-            extra: Mapping::new(),
-        })
+        self.setup.add_slot(id, party, actor_key())
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
     fn save(
@@ -2705,16 +2720,21 @@ fn replace_roster(
     creature: Uuid,
     all: bool,
     snapshot: &Snapshot,
-) {
+) -> (Vec<Slot>, Vec<Slot>) {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
     let missing = roster[selected].creature.clone();
     for (i, slot) in roster.iter_mut().enumerate() {
         if i == selected || (all && slot.creature == missing) {
+            before.push(slot.clone());
             let old_name = roster_name(slot, None, &snapshot.known_creature_names);
             slot.creature = Some(EntryRef::id(creature));
             slot.party_slot = None;
             slot.overrides.insert("name".into(), old_name.into());
+            after.push(slot.clone());
         }
     }
+    (before, after)
 }
 
 impl Draft {
@@ -3003,7 +3023,14 @@ impl Snapshot {
             &self.scale,
             extra,
         );
-        if extra.is_none() || after.unknown > 0 {
+        if extra.is_none() {
+            return "XP not known".into();
+        }
+        Self::starting_words(after)
+    }
+
+    fn starting_words(after: crate::difficulty::Difficulty) -> String {
+        if after.unknown > 0 {
             "XP not known".into()
         } else if let Some(rating) = after.rating {
             rating.form(false)
@@ -3412,7 +3439,7 @@ struct EditorOwner {
     root: std::path::PathBuf,
     draft: Uuid,
     kind: DraftResult,
-    slot: Option<String>,
+    slot: String,
 }
 
 design::results::result_scope!(EditorOwner, root: std::path::Path);
@@ -3498,7 +3525,7 @@ enum DraftUndo {
         from: Option<EntryRef>,
         destination: String,
     },
-    /// The replacement of missing roster rows (FA2): the roster before and after, and its words.
+    /// The replacement of missing roster rows (FA2): only those rows before and after.
     Replacement {
         before: Vec<Slot>,
         after: Vec<Slot>,
@@ -3564,7 +3591,7 @@ impl DraftUndo {
     fn named_row(&self) -> Option<(&str, &str)> {
         match self {
             Self::Added {
-                name: Addition::Named(name),
+                name: Addition::Named(name) | Addition::Group(name),
                 rows,
             } => Some((&rows[0].key, name)),
             Self::Increased { name, row } | Self::MovedRow { name, row, .. } => {
@@ -3585,24 +3612,24 @@ impl DraftUndo {
         }
     }
     /// A row owns its result by key. The first row identifies a batch.
-    fn slot(&self) -> Option<String> {
+    fn slot(&self) -> String {
         match self {
-            Self::Added { rows, .. } => Some(rows[0].key.clone()),
-            Self::Increased { row, .. } | Self::MovedRow { row, .. } => Some(row.key.clone()),
-            Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
-            Self::RemovedGroup { group, .. } => Some(group.results_key().to_string()),
-            Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => Some(key.to_string()),
-            Self::Replacement { .. } => None,
+            Self::Added { rows, .. } | Self::Replacement { after: rows, .. } => rows[0].key.clone(),
+            Self::Increased { row, .. } | Self::MovedRow { row, .. } => row.key.clone(),
+            Self::RemovedRow { slot, .. } => slot.key.clone(),
+            Self::RemovedGroup { group, .. } => group.results_key().to_string(),
+            Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => key.to_string(),
         }
     }
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
-            Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
+            Self::Added { rows, .. } | Self::Replacement { after: rows, .. } => {
+                rows.iter().all(|row| draft.setup.roster.contains(row))
+            }
             Self::Increased { row, .. } | Self::MovedRow { row, .. } => {
                 draft.setup.roster.contains(row)
             }
-            Self::Replacement { after, .. } => *after == draft.setup.roster,
             Self::CopiedGroup { untouched, .. } => untouched.strong_count() > 0,
             Self::MovedGroup { watch, .. } => watch.alive(),
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
@@ -3671,7 +3698,12 @@ impl DraftUndo {
                     Addition::Named(name) => (crate::sentence!("Added “{}”.", name), name.clone()),
                     Addition::Party => (crate::sentence!("Added the party."), "party".to_owned()),
                     Addition::Group(name) => (
-                        crate::sentence!("Added “{}” to the roster.", name),
+                        match &place {
+                            Some(rows) => {
+                                crate::sentence!("Added “{}” to the roster ({}).", name, rows)
+                            }
+                            None => crate::sentence!("Added “{}” to the roster.", name),
+                        },
                         format!("{name} to the roster"),
                     ),
                 };
@@ -4067,10 +4099,10 @@ pub enum FooterPress {
 }
 
 /// Whose member result it is: the campaign and the group draft's content (`results_key`). A
-/// draft keeps one removal or replacement, and an Add or move per member.
+/// draft keeps the last action on each member, including after removal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MemberOwner {
-    row: Option<Uuid>,
+    row: Uuid,
     root: std::path::PathBuf,
     draft: Uuid,
 }
@@ -4085,6 +4117,27 @@ struct MemberMark {
     /// Its group draft's key: the result ends when no copy of its draft is left.
     draft: results_key::KeyWatch,
     undo: groups::MemberUndo,
+}
+
+fn removed_places(
+    results: &design::Results<MemberOwner, MemberMark>,
+    root: &std::path::Path,
+    draft: Uuid,
+) -> Vec<usize> {
+    let mut places: Vec<_> = results
+        .newest_first(root)
+        .filter_map(|shown| {
+            let mark = shown.value();
+            match &mark.undo {
+                groups::MemberUndo::Removed { index, .. } if mark.owner.draft == draft => {
+                    Some(*index)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    places.sort_unstable();
+    places
 }
 
 impl MemberMark {
@@ -5402,7 +5455,7 @@ impl Encounters {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
         }
-        self.begin_group();
+        self.begin_group("");
         self.group_in_plan = true;
         PlanOpen::Opened
     }
@@ -5410,16 +5463,13 @@ impl Encounters {
     /// Keep other drafts safe when a search leads out of the fight.
     pub fn new_group_from_run(&mut self, name: &str) {
         if self.replacement_held().is_none() {
-            self.begin_group();
-            if !name.is_empty() {
-                self.edit_group(|group| group.name(name));
-            }
+            self.begin_group(name);
         }
     }
 
-    fn begin_group(&mut self) {
+    fn begin_group(&mut self, name: &str) {
         self.clear_notice();
-        self.new_group();
+        self.new_named_group(name);
         self.discarded_group = None;
         self.editor_pane = EditorPane::Add;
     }
@@ -7375,12 +7425,22 @@ impl Encounters {
             .into_iter()
             .map(|shown| {
                 shown.outcome(frame, |mark| {
-                    mark.undo.outcome(
-                        mark.owner
-                            .slot
-                            .as_deref()
-                            .and_then(|key| places.remove(key)),
-                    )
+                    let mut place = places.remove(mark.owner.slot.as_str());
+                    if place.is_some()
+                        && let DraftUndo::Added { rows, .. } = &mark.undo
+                        && rows.len() > 1
+                    {
+                        let positions = draft
+                            .setup
+                            .roster
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, row)| rows.contains(row))
+                            .map(|(at, _)| (at + 1).to_string())
+                            .collect::<Vec<_>>();
+                        place = Some(format!("rows {}", positions.join(", ")));
+                    }
+                    mark.undo.outcome(place)
                 })
             })
             .collect()
@@ -7500,9 +7560,7 @@ impl Encounters {
     fn undo_editor(&mut self, ticket: design::results::Ticket) {
         let mut results = std::mem::take(&mut self.editor_results);
         let _ = results.undo_by(ticket, |mark| match self.draft.as_mut() {
-            // The check runs at the press, on the draft as the body left it: a roster change
-            // made in this pass (a move, a removal, an added row) refuses the restore, so the
-            // newer change stays.
+            // Recheck the affected rows at the press, after any edits in this frame.
             Some(draft) if draft.results_key.id() == mark.owner.draft && mark.undo.holds(draft) => {
                 draft.undo_result(&mark.undo);
                 Ok(())
@@ -7515,8 +7573,8 @@ impl Encounters {
     }
 
     /// Move each group draft's new member result into the store, with its data (its order is
-    /// issued now, in the frame of the act), and end a replacement whose member was removed or
-    /// no longer holds its creature (a move keeps it: it names its member by identity). A discarded draft's result stays in the store, hidden (its
+    /// issued now, in the frame of the act). Each member keeps its latest action. A discarded
+    /// draft's result stays in the store, hidden (its
     /// `results_key` is not the clean draft's), and shows again with Undo discard (review of
     /// PR 339).
     fn record_member_results(&mut self) {
@@ -7534,7 +7592,16 @@ impl Encounters {
                 self.member_results
                     .end_unreachable(|mark| mark.owner.draft != key);
             }
-            for undo in draft.take_member_new() {
+            for mut undo in draft.take_member_new() {
+                // Keep the original places of members still away, even when two removals
+                // take the same visible row. Undo may bring either one back first.
+                if let groups::MemberUndo::Removed { index, .. } = &mut undo {
+                    for place in removed_places(&self.member_results, &root, key) {
+                        if place <= *index {
+                            *index += 1;
+                        }
+                    }
+                }
                 self.member_results.record(MemberMark {
                     owner: MemberOwner {
                         root: root.clone(),
@@ -7572,7 +7639,7 @@ impl Encounters {
                 else {
                     return None;
                 };
-                Some((mark.owner.row?, name.as_str()))
+                Some((mark.owner.row, name.as_str()))
             }),
             drafts.values().flat_map(|&draft| {
                 let group = (drafts.len() > 1).then_some(draft);
@@ -7585,7 +7652,7 @@ impl Encounters {
         for shown in results {
             messages.kept(shown.outcome(frame, |mark| {
                 mark.outcome(
-                    mark.owner.row.and_then(|id| places.remove(&id)),
+                    places.remove(&mark.owner.row),
                     &drafts[&mark.owner.draft].name(),
                 )
             }));
@@ -7622,8 +7689,18 @@ impl Encounters {
     /// The Undo of the member result a footer press names by its ticket: the group draft that
     /// owns it gets its member back. `Gone` does nothing.
     fn undo_member(&mut self, ticket: design::results::Ticket) {
-        let mut results = std::mem::take(&mut self.member_results);
-        let _ = results.undo_by(ticket, |mark| {
+        let Some(shown) = self.member_results.get_by(&ticket) else {
+            return;
+        };
+        let mark = shown.value();
+        let absent = match &mark.undo {
+            groups::MemberUndo::Removed { index, .. } => {
+                removed_places(&self.member_results, &mark.owner.root, mark.owner.draft)
+                    .partition_point(|place| place < index)
+            }
+            _ => 0,
+        };
+        let _ = self.member_results.undo_by(ticket, |mark| {
             let draft = self
                 .group_draft
                 .iter_mut()
@@ -7633,9 +7710,8 @@ impl Encounters {
                         .flat_map(|draft| draft.groups.iter_mut()),
                 )
                 .find(|draft| draft.results_key() == mark.owner.draft);
-            draft.ok_or(())?.undo_member_result(&mark.undo)
+            draft.ok_or(())?.undo_member_result(&mark.undo, absent)
         });
-        self.member_results = results;
         self.expanded = None;
     }
 
@@ -9657,6 +9733,29 @@ mod tests {
         );
         assert_eq!(draft.setup.roster[0].initial, before[0].initial);
         assert_eq!(draft.setup.roster[0].side, before[0].side);
+
+        let cultist = creature(dir.path(), "Ember Cultist", false);
+        let mut draft = Draft::new();
+        draft.add(cultist, false);
+        draft.add(cultist, false);
+        let before = draft.setup.roster.clone();
+        fs::remove_file(dir.path().join("Ember Cultist.md")).unwrap();
+        for all in [false, true] {
+            draft.setup.roster.clone_from(&before);
+            draft.replace_missing(0, wolf, all, &snapshot);
+            let undo = draft.take_new_results().pop().unwrap();
+            let mut expected = before.clone();
+            expected.push(draft.add(guard, false).clone());
+            assert!(
+                undo.holds(&draft),
+                "unrelated Add keeps replacement Undo, all={all}"
+            );
+            draft.undo_result(&undo);
+            assert_eq!(
+                draft.setup.roster, expected,
+                "only repaired rows come back, all={all}"
+            );
+        }
     }
 
     #[test]

@@ -665,10 +665,11 @@ fn result_row(
     // heading): into a note as its link, into an encounter as a creature. A found note's row
     // does not drag.
     let drag = root.app.lookup.result_file(at).map(|file| {
-        (
-            file,
-            kit::drag::Ghost::new(icons::LIBRARY, row.title.clone()),
-        )
+        let label = add_target(root, &file).map_or_else(
+            || row.title.clone(),
+            |(_, (_, name))| format!("{} → {name}", row.title),
+        );
+        (file, kit::drag::Ghost::new(icons::LIBRARY, label))
     });
     let fitted = match root.pages.lookup.fitted.1.get(&key) {
         Some(fitted) => fitted.clone(),
@@ -937,13 +938,13 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
         commands.push(kit::RowCommand::unavailable_link());
     }
     // Offer exactly the same file and eligibility rule as dropping the row.
-    if let Some(roster) = open_roster(root)
-        && root.app.encounters.drop_adds(roster, &file).is_some()
-    {
+    if let Some((roster, destination)) = add_target(root, &file) {
         commands.push(kit::RowCommand::menu(
-            "Add to roster",
+            format!("Add to {}", destination.1),
             move |root: &mut SplatRoot, _, cx| {
-                if open_roster(root) == Some(roster) {
+                if open_roster(root) == Some(roster)
+                    && root.app.encounters.drop_destination(roster).as_ref() == Some(&destination)
+                {
                     root.app.encounters.add_dropped(roster, &file);
                     cx.notify();
                 }
@@ -960,6 +961,19 @@ fn event_link(
     let book = &root.app.timeline;
     let event = &book.events()[book.position(id)?];
     Some((book.of_event(id), event.kind))
+}
+
+fn add_target(
+    root: &SplatRoot,
+    file: &kit::drag::Entry,
+) -> Option<(
+    splat_encounters_ui::encounters::model::Roster,
+    (uuid::Uuid, String),
+)> {
+    let roster = open_roster(root)?;
+    let page = &root.app.encounters;
+    page.drop_adds(roster, file)?;
+    Some((roster, page.drop_destination(roster)?))
 }
 
 fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::model::Roster> {

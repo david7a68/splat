@@ -3110,7 +3110,13 @@ fn group_finder_with_eligibility_and_members() {
             ready(shell);
             open_encounter(shell, "Shrine of Cinders");
             shell.click("id:participant-groups");
+            let add = shell.bounds("Add Lost Patrol");
             shell.click("Who can join from Lost Patrol");
+            assert_eq!(
+                shell.bounds("Add Lost Patrol"),
+                add,
+                "Add stays in place as eligibility opens"
+            );
         },
         |shell| {
             shell.expect_unclipped("Who can join from Lost Patrol");
@@ -3125,6 +3131,99 @@ fn group_finder_with_eligibility_and_members() {
             && views.desktop.height < views.tall.height
             && views.full_4k.height >= views.tall.height,
         "{views:?}"
+    );
+
+    // A shared prefix must leave both distinguishing words visible at minimum width.
+    let mut shell = Shell::small("encounter-group-prefixes", Seed::OwnedGroups);
+    let names = [
+        ("Lost Patrol", "Lost Patrol East"),
+        ("Rival Team", "Lost Patrol West"),
+    ];
+    for (original, name) in names {
+        let path = shell
+            .campaign()
+            .path
+            .join(format!("Encounter Groups/{original}.md"));
+        let note = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, note.replace(original, name)).unwrap();
+    }
+    ready(&mut shell);
+    reload(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("id:participant-groups");
+    shell.type_in("Find a group", "Lost Patrol");
+    shell.capture_layout("encounter-group-prefixes");
+    for (_, name) in names {
+        let needed = shell.read_window(|window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, name)
+        });
+        assert!(
+            shell
+                .text_bounds(|words| words == name)
+                .is_some_and(|bounds| bounds.size.width.ceil() >= needed),
+            "the full group name fits: {name}"
+        );
+    }
+}
+
+#[test]
+fn lookup_adds_to_the_chosen_group_with_the_finder_hidden() {
+    let mut shell = Shell::small("encounter-destinations", Seed::Campaign);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    let xp = roster_difficulty(&mut shell);
+    let new = "New group for this encounter";
+    shell.click_through(&[new, new]);
+    assert_eq!(
+        shell
+            .read_app(|app| app.encounters.add_destination())
+            .as_deref(),
+        Some("New group 2"),
+        "new cards have distinct defaults"
+    );
+    shell.replace_in("Group name: New group 2", "New group");
+    let choose = "Choose where to add creatures";
+    shell.click(choose);
+    shell.capture("encounter-destinations__01-menu__960x640");
+    shell.press("home down enter");
+    assert_eq!(
+        shell
+            .read_app(|app| app.encounters.add_destination())
+            .as_deref(),
+        Some("Group 1 · New group"),
+        "Home then Down chooses the first card"
+    );
+    shell.click(choose);
+    shell.press("end enter");
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.click_starting("Roster ");
+    shell.click(crate::lookup::SEARCH_NAME);
+    shell.type_text("Guard");
+    shell.press("shift-f10");
+    shell.capture("encounter-destinations__02-lookup__960x640");
+    assert!(
+        shell.has_target("Add to Group 2 · New group"),
+        "Lookup names the second card"
+    );
+    shell.press("down enter");
+    assert_eq!(
+        shell.update(|root, _, _| root
+            .app
+            .encounters
+            .owned_groups(&root.ctx)
+            .unwrap()
+            .cards
+            .iter()
+            .map(|c| c.fields.members.len())
+            .collect::<Vec<_>>()),
+        [0, 1],
+        "only the chosen group gets the Guard"
+    );
+    assert_eq!(
+        roster_difficulty(&mut shell),
+        xp,
+        "a later arrival leaves starting XP alone"
     );
 }
 
@@ -4100,7 +4199,13 @@ fn browse_loot_sources() {
         },
         |shell| {
             shell.expect_unclipped("Add loot to the encounter");
-            shell.whole_rows("loot-suggest-item:")
+            let rows = shell.whole_rows("loot-suggest-item:");
+            if shell.size().width == px(960.) {
+                shell.click("Filter loot by rarity");
+                shell.click_starting("Uncommon (");
+                shell.capture_layout("encounter-item-filtered");
+            }
+            rows
         },
     );
     assert!(
@@ -4853,7 +4958,12 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     shell.type_in("New group", "Cult Cell");
     shell.type_in("Find a creature", "Ember");
     shell.click("Add Ember Cultist");
+    shell.replace_in("Find a creature", "Cinder");
+    shell.click("Add Cinder Wolf");
+    let wolf = cultist.with_file_name("Cinder Wolf.md");
+    let wolf_text = std::fs::read(&wolf).unwrap();
     shell.update_app(|app| app.encounters.hold_reads = true);
+    std::fs::remove_file(&wolf).unwrap();
     std::fs::remove_file(&cultist).unwrap();
     shell.press("ctrl-s");
     shell.update_app(|app| app.encounters.hold_reads = false);
@@ -4883,7 +4993,18 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         Some(true),
         "Save group: nothing saved"
     );
+    for name in ["Ember Cultist", "Cinder Wolf"] {
+        assert!(
+            shell.has_target(&format!("Replace {name}")),
+            "the repair names {name}"
+        );
+        assert!(
+            shell.has_text(|words| words.contains(name) && words.contains("was deleted")),
+            "the row explains the loss of {name}"
+        );
+    }
     shell.capture("encounter-deleted-creature__00-group-save-refused__1200x800");
+    std::fs::write(&wolf, wolf_text).unwrap();
     std::fs::write(&cultist, &text).unwrap();
     shell.click("Discard");
     reload(&mut shell);
@@ -5038,6 +5159,19 @@ fn editor_layout(name: &str, roster: Roster) {
         let lookup = measure(shell, &lookup_name);
         shell.expect_unclipped(crate::lookup::SEARCH_NAME);
         assert_eq!(shell.lookup_query(), "Guard");
+        if shell.size().width == px(3840.) {
+            let edge = "Resize Lookup column";
+            let from = shell.bounds(edge).unwrap().center();
+            shell.drag(from, point(from.x - px(64.), from.y));
+            let divider = shell.bounds(edge).unwrap().center();
+            assert_eq!(divider.x, from.x - px(64.), "Lookup follows its splitter");
+            let end = shell.bounds(search).unwrap().right();
+            assert!(
+                divider.x - end <= crate::gui::theme::XXL * 2.,
+                "keep the finder beside Lookup: {end:?} to {divider:?}"
+            );
+            shell.capture_layout(&format!("{name}-lookup-resized"));
+        }
         if roster == Roster::Encounter {
             shell.click("Close Lookup");
             shell.expect_unclipped(search);
@@ -5947,10 +6081,20 @@ fn list_formats_group() {
         shell.type_in("Find a group", "Bridge guards");
         assert!(shell.has_text(|s| s.contains("HP lots")));
         list_capture(shell, size, "08-group-in-arrivals");
-        shell.press("escape");
+        if size == "1200x800" {
+            shell.click("New group “Bridge guards”");
+            shell.type_in("Find a creature", "Wolf");
+            shell.click_through(&["Add Wolf", "Save group", "id:run-strip-back"]);
+            assert!(
+                path.with_file_name("Bridge guards 2.md").is_file(),
+                "the new shared group saves under a free name"
+            );
+        } else {
+            shell.press("escape");
+        }
         shell.click("View encounters");
         ready(shell);
-        open_group(shell, "Bridge guards");
+        open_group(shell, "Bridge guards.md");
         assert!(shell.has_text(|s| s.contains("HP lots")));
         assert!(
             shell.has_text(|s| s.contains("Scout (as Goblin Warrior)") && s.contains("HP lots")),
@@ -5971,7 +6115,7 @@ fn list_formats_group() {
         let corrected = before.replace("HP lots", "HP +2");
         fs::write(&path, &corrected).unwrap();
         reload(shell);
-        open_group(shell, "Bridge guards");
+        open_group(shell, "Bridge guards.md");
         shell.click("More actions for Scout");
         assert!(shell.shows_text("Alt+Up") && shell.shows_text("Alt+Down"));
         list_capture(shell, size, "10-member-menu");

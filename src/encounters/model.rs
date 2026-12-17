@@ -743,9 +743,29 @@ impl Encounters {
 
     /// New group, from the list's header or its empty state.
     pub fn new_group(&mut self) {
+        self.new_named_group("");
+    }
+
+    pub(super) fn new_named_group(&mut self, name: &str) {
+        let group = GroupDraft::new();
+        let base = if name.trim().is_empty() {
+            group.title()
+        } else {
+            name
+        };
+        let name = groups::free_name(
+            base,
+            self.snapshot.iter().flat_map(|s| {
+                s.plan_groups
+                    .iter()
+                    .map(|g| g.name.as_str())
+                    .chain(s.templates.iter().map(|t| t.name.as_str()))
+            }),
+        );
         self.search.clear();
         self.group_in_plan = false;
-        self.group_draft = Some(GroupDraft::new());
+        self.group_draft = Some(group);
+        self.edit_group(|group| group.name(&name));
         self.expanded = None;
         self.focus_name = true;
         self.error = None;
@@ -1588,13 +1608,35 @@ impl Draft {
 
     /// Every side a row names is one of the encounter's sides.
     pub(super) fn keep_sides(&mut self) {
-        self.include_sides(&Sides::default());
+        self.setup.include_sides(&Sides::default());
+    }
+}
+
+impl Setup {
+    /// A preview uses the same side declarations, counts and changes as Add.
+    /// Only rows that actually join the roster need a new identity.
+    fn include_group(&mut self, group: &RunGroup, key: impl Fn() -> String) {
+        for member in &group.members {
+            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
+            let party = row_count::is_party(side);
+            for _ in 0..if party { member.count } else { 1 } {
+                let slot = self.add_slot(member.entry.id, false, key());
+                slot.side.clone_from(&group.side);
+                slot.count = if party {
+                    RowCount::ONE
+                } else {
+                    RowCount::new(member.count)
+                };
+                slot.overrides = member.overrides.to_mapping();
+            }
+        }
+        self.include_sides(&group.sides);
     }
 
     fn include_sides(&mut self, group: &Sides) {
-        for slot in &self.setup.roster {
+        for slot in &self.roster {
             for name in [slot.side.as_str(), slot.side_now()] {
-                sides::include(&mut self.setup.sides, name, group);
+                sides::include(&mut self.sides, name, group);
             }
         }
     }
@@ -2105,17 +2147,59 @@ impl Encounters {
         })
     }
 
+    /// Both the picker and Lookup use the card order to distinguish identical names.
+    fn add_targets(&self) -> Vec<(Uuid, String, bool)> {
+        let Some(draft) = &self.draft else {
+            return Vec::new();
+        };
+        let mut names = std::collections::HashSet::new();
+        let mut repeated = std::collections::HashSet::new();
+        for group in &draft.groups {
+            let name = splat::content::links::fold(group.title());
+            if !names.insert(name.clone()) {
+                repeated.insert(name);
+            }
+        }
+        draft
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(at, group)| {
+                let name = group.title();
+                let label = if name.is_empty() {
+                    format!("Group {}", at + 1)
+                } else if repeated.contains(&splat::content::links::fold(name)) {
+                    format!("Group {} · {name}", at + 1)
+                } else {
+                    name.to_owned()
+                };
+                (
+                    group.id(),
+                    label,
+                    draft.add_to.as_deref() == Some(group.path()),
+                )
+            })
+            .collect()
+    }
+
     /// Add participants (`add_pane`) of `roster`, as data: the encounter's, or Add creatures in
     /// the group editor (every creature no NPC links, none on a roster). The ranking is kept
     /// until its key changes.
     pub fn add_view(&mut self, roster: Roster, filter: Filter) -> Option<AddView> {
         let snapshot = self.snapshot.as_ref()?;
+        let targets = match roster {
+            Roster::Encounter => self.add_targets(),
+            Roster::Group => Vec::new(),
+        };
         let (party, adding_to, on_roster) = match roster {
             Roster::Encounter => {
                 let draft = self.draft.as_mut()?;
                 let party = draft.party_button(snapshot);
                 let has_groups = !draft.groups.is_empty();
-                let target = draft.target_group().map(|group| group.name());
+                let target = targets
+                    .iter()
+                    .find(|(_, _, selected)| *selected)
+                    .map(|(_, label, _)| label.clone());
                 let on_roster = target.is_none().then_some(&*draft);
                 (
                     party,
@@ -2158,24 +2242,7 @@ impl Encounters {
             roster,
             party,
             adding_to,
-            targets: self
-                .draft
-                .as_ref()
-                .filter(|_| roster == Roster::Encounter)
-                .map(|draft| {
-                    draft
-                        .groups
-                        .iter()
-                        .map(|group| {
-                            (
-                                group.id(),
-                                group.name(),
-                                draft.add_to.as_deref() == Some(group.path()),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            targets,
             search: self.search.clone(),
             filter,
             sort: self.result_sort,
@@ -2186,13 +2253,37 @@ impl Encounters {
 
     /// Use a stable group identity, even while its card moves or is renamed.
     pub fn add_destination(&self) -> Option<String> {
-        let draft = self.draft.as_ref()?;
-        let path = draft.add_to.as_deref()?;
-        draft
-            .groups
-            .iter()
-            .find(|group| group.path() == path)
-            .map(GroupDraft::name)
+        self.add_targets()
+            .into_iter()
+            .find(|(_, _, selected)| *selected)
+            .map(|(_, name, _)| name)
+    }
+
+    /// The identity and words on a Lookup command while this destination is open.
+    pub fn drop_destination(&self, roster: Roster) -> Option<(Uuid, String)> {
+        match roster {
+            Roster::Encounter => {
+                let draft = self.draft.as_ref()?;
+                Some(
+                    self.add_targets()
+                        .into_iter()
+                        .find(|(_, _, selected)| *selected)
+                        .map_or_else(|| (draft.id, "roster".into()), |(id, name, _)| (id, name)),
+                )
+            }
+            Roster::Group => {
+                let group = self.group_draft.as_ref()?;
+                let name = group.title();
+                Some((
+                    group.id(),
+                    if name.is_empty() {
+                        "group".into()
+                    } else {
+                        name.to_owned()
+                    },
+                ))
+            }
+        }
     }
 
     pub fn choose_destination(&mut self, group: Option<Uuid>) {
@@ -2892,9 +2983,43 @@ impl GroupMatches {
             .then_some("Repair the group before copying it.")
     }
 
-    pub fn row(&self, at: usize) -> Option<(String, String, Option<String>)> {
+    pub fn row(&self, at: usize, page: &Encounters) -> Option<(String, String, Option<String>)> {
         let group = self.group(at)?;
-        Some((group.name.clone(), group.heading(), group.problem.clone()))
+        let mut detail = group.heading();
+        if group.problem.is_none() {
+            let snapshot = page.snapshot.as_ref()?;
+            let mut setup = page.draft.as_ref()?.setup.clone();
+            let first = setup.roster.len();
+            setup.include_group(group, String::new);
+            let after = roster_difficulty(
+                &setup,
+                &snapshot.catalogue,
+                &snapshot.known_creature_names,
+                &snapshot.scale,
+                None,
+            );
+            detail.push_str(&format!(
+                " · After Add: {}",
+                Snapshot::starting_words(after)
+            ));
+            let mut warned = BTreeSet::new();
+            for row in &setup.roster[first..] {
+                let side = row.side_now().trim();
+                let role = sides::encounter(&setup.sides, side);
+                if role != group.sides.role(side) && warned.insert(side) {
+                    let relation = if role == Role::Foe {
+                        "hostile"
+                    } else {
+                        "neutral"
+                    };
+                    detail.push_str(&format!(
+                        ". In this encounter, {} are {relation} to the party.",
+                        design::reader::human_label(side)
+                    ));
+                }
+            }
+        }
+        Some((group.name.clone(), detail, group.problem.clone()))
     }
 }
 
@@ -2948,21 +3073,7 @@ impl Encounters {
             return;
         };
         draft.add_rows(super::Addition::Group(group.name.clone()), |draft| {
-            for member in &group.members {
-                let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-                let party = row_count::is_party(side);
-                for _ in 0..if party { member.count } else { 1 } {
-                    let slot = draft.add(member.entry.id, false);
-                    slot.side.clone_from(&group.side);
-                    slot.count = if party {
-                        RowCount::ONE
-                    } else {
-                        RowCount::new(member.count)
-                    };
-                    slot.overrides = member.overrides.to_mapping();
-                }
-            }
-            draft.include_sides(&group.sides);
+            draft.setup.include_group(group, actor_key);
         });
     }
 

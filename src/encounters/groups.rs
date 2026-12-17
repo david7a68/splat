@@ -429,17 +429,17 @@ fn assess_member<'a>(
     overrides: Result<&Overrides, &str>,
 ) -> MemberAssessment<'a> {
     let catalogue = &snapshot.catalogue;
-    let entry = catalogue
-        .resolve_ref(reference)
-        .ok()
-        .and_then(|id| catalogue.entries.get(&id))
-        .map(|item| &item.entry);
+    let entry = view::entry_of(snapshot, reference);
     let source = if let Some(entry) = entry
         && let Some(creature) = snapshot.creature_by_id(entry.id)
     {
         MemberSource::Found(entry, creature)
     } else {
-        let (kind, cause) = unresolved_member(catalogue, reference);
+        let (kind, cause) = if entry.is_none() && missing_known(snapshot, reference) {
+            (FaultKind::NotInPackages, super::MISSING_CREATURE)
+        } else {
+            unresolved_member(catalogue, reference)
+        };
         MemberSource::Unavailable(entry, kind, cause)
     };
     let changed = match (entry, overrides) {
@@ -497,10 +497,12 @@ pub(super) enum MemberUndo {
 }
 
 impl MemberUndo {
-    pub(super) fn row_id(&self) -> Option<Uuid> {
+    pub(super) fn row_id(&self) -> Uuid {
         match self {
-            Self::Added { member, .. } | Self::Moved { member, .. } => Some(member.id.0),
-            _ => None,
+            Self::Added { member, .. }
+            | Self::Moved { member, .. }
+            | Self::Removed { member, .. } => member.id.0,
+            Self::Replaced(result) => result.member.0,
         }
     }
 
@@ -534,8 +536,8 @@ impl MemberUndo {
         match self {
             Self::Added { name, .. } => super::row_step(Verb::Add, name, place),
             Self::Moved { name, .. } => super::row_step(Verb::Move, name, place),
-            Self::Replaced(_) => UndoStep::of(Verb::Replace, "member"),
-            Self::Removed { .. } => UndoStep::of(Verb::Remove, "member"),
+            Self::Replaced(result) => UndoStep::of(Verb::Replace, result.name.clone()),
+            Self::Removed { name, .. } => UndoStep::of(Verb::Remove, name.clone()),
         }
     }
     /// Whether its Undo still applies: a replacement's member (by its identity, which a move
@@ -558,9 +560,25 @@ impl MemberUndo {
 #[derive(Clone)]
 pub(super) struct Replaced {
     member: MemberId,
+    name: String,
     before: EntryRef,
     after: EntryRef,
     words: String,
+}
+
+/// Number new defaults and copies by the same rule as name validation.
+pub(super) fn free_name<'a>(base: &str, taken: impl Iterator<Item = &'a str>) -> String {
+    let names: std::collections::HashSet<_> = taken
+        .map(|name| splat::content::links::fold(name.trim()))
+        .collect();
+    let base = base.trim();
+    let mut name = base.to_owned();
+    let mut number = 1;
+    while names.contains(&splat::content::links::fold(&name)) {
+        number += 1;
+        name = format!("{base} {number}");
+    }
+    name
 }
 
 impl GroupDraft {
@@ -686,6 +704,9 @@ impl GroupDraft {
             notes: NoteBody::new(&notes),
         })
     }
+    pub(super) fn title(&self) -> &str {
+        self.name.trim()
+    }
     pub(super) fn name(&self) -> String {
         self.name.clone()
     }
@@ -743,7 +764,11 @@ impl GroupDraft {
     /// Undo one member result, from the data its store holds with its ticket: the creature,
     /// the member or the unread row comes back, and other draft edits stay. A replacement whose
     /// member was removed or changed since (in this pass too) is refused, and nothing changes.
-    pub(super) fn undo_member_result(&mut self, undo: &MemberUndo) -> Result<(), ()> {
+    pub(super) fn undo_member_result(
+        &mut self,
+        undo: &MemberUndo,
+        absent: usize,
+    ) -> Result<(), ()> {
         if !undo.holds(self) {
             return Err(());
         }
@@ -769,9 +794,10 @@ impl GroupDraft {
                 }
             }
             MemberUndo::Removed { index, member, .. } => {
-                self.setup
-                    .members
-                    .insert((*index).min(self.setup.members.len()), member.clone());
+                self.setup.members.insert(
+                    (index - absent).min(self.setup.members.len()),
+                    member.clone(),
+                );
             }
         }
         Ok(())
@@ -981,7 +1007,6 @@ impl GroupDraft {
         // error (`FaultKind::InvalidChange`).
         // FA1: Save's check names a member as every view does. A draft's lines may have
         // moved since the note was read, so it names no line.
-        let changed = member.overrides.get("name").and_then(Value::as_str);
         let overrides = view::checked_changes(&member.overrides);
         let assessed = assess_member(
             snapshot,
@@ -989,15 +1014,11 @@ impl GroupDraft {
             &self.setup.side,
             overrides.as_ref().map_err(String::as_str),
         );
-        let base = assessed.entry().map(|entry| entry.name.as_str());
-        let shown = match (changed, base) {
-            (Some(changed), _) if !changed.trim().is_empty() => changed.trim().to_owned(),
-            (_, Some(base)) => base.to_owned(),
-            _ => missing_member_name(None, member.creature.link.as_deref()),
-        };
+        let base = member_base(snapshot, &member.creature);
+        let shown = shown_name(&member.overrides, base.clone());
         let in_place =
             |text: String, kind: FaultKind| Refusal::in_row(text, kind, member.id.0, &shown);
-        let fault = |cause: &str| member_fault(&shown, base, None, cause);
+        let fault = |cause: &str| member_fault(&shown, Some(&base), None, cause);
         let not_in_place = |cause: &str| Refusal::refused(fault(cause), RefusalPlace::Footer);
         if !(1..=MAX_COUNT).contains(&member.count) {
             return Err(not_in_place(&format!(
@@ -1008,7 +1029,7 @@ impl GroupDraft {
             .eligible()
             .map(|_| ())
             .map_err(|issue| match issue {
-                MemberIssue::Reference(_, _) if base.is_some() => {
+                MemberIssue::Reference(_, _) if assessed.entry().is_some() => {
                     not_in_place("this creature is unavailable in campaign content")
                 }
                 MemberIssue::Reference(kind, cause) => in_place(fault(cause), kind),
@@ -1301,6 +1322,25 @@ fn member_fault_name(shown: &str, base: Option<&str>) -> String {
         Some(base) if !base.is_empty() && base != shown => format!("{shown} (as {base})"),
         _ => shown.to_owned(),
     }
+}
+
+fn missing_known(snapshot: &Snapshot, reference: &EntryRef) -> bool {
+    snapshot
+        .known_creature_names
+        .contains_key(&reference.label())
+        && snapshot.catalogue.unreadable_ref(reference).is_none()
+}
+
+fn member_base(snapshot: &Snapshot, reference: &EntryRef) -> String {
+    view::entry_of(snapshot, reference)
+        .map(|entry| entry.name.clone())
+        .or_else(|| {
+            snapshot
+                .known_creature_names
+                .get(&reference.label())
+                .cloned()
+        })
+        .unwrap_or_else(|| missing_member_name(None, reference.link.as_deref()))
 }
 
 fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
@@ -2064,18 +2104,8 @@ fn draft_member_summary(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         .members
         .iter()
         .map(|member| {
-            let name = snapshot
-                .catalogue
-                .resolve_ref(&member.creature)
-                .ok()
-                .and_then(|id| snapshot.catalogue.entries.get(&id))
-                .map(|entry| entry.entry.name.as_str())
-                .unwrap_or("Unknown creature");
-            format!(
-                "{} × {}",
-                member.count,
-                shown_name(&member.overrides, name.to_owned())
-            )
+            let name = member_base(snapshot, &member.creature);
+            format!("{} × {}", member.count, shown_name(&member.overrides, name))
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -2119,13 +2149,7 @@ pub(super) fn revisions_issued() -> u64 {
 /// Remove the member at `index`: its data goes with the result to the page's store.
 fn remove_member(draft: &mut GroupDraft, index: usize, snapshot: &Snapshot) {
     let member = draft.setup.members.remove(index);
-    let base = snapshot
-        .catalogue
-        .resolve_ref(&member.creature)
-        .ok()
-        .and_then(|id| snapshot.catalogue.entries.get(&id))
-        .map(|entry| entry.entry.name.clone())
-        .unwrap_or_else(|| missing_member_name(None, member.creature.link.as_deref()));
+    let base = member_base(snapshot, &member.creature);
     let name = shown_name(&member.overrides, base);
     draft.member_new.push(MemberUndo::Removed {
         index,
@@ -2645,7 +2669,7 @@ mod tests {
             root: active.path.clone(),
             draft: draft.results_key.id(),
             kind: DraftResult::Replacement,
-            slot: None,
+            slot: draft.setup.roster[0].key.clone(),
         };
         page.record_editor_results();
         assert!(
@@ -2701,7 +2725,7 @@ mod tests {
         });
         draft.touch();
         let owner = super::super::MemberOwner {
-            row: None,
+            row: draft.member_new[0].row_id(),
             root: active.path.clone(),
             draft: draft.results_key(),
         };
@@ -2732,7 +2756,7 @@ mod tests {
         for _ in 0..2 {
             let draft = page.group_draft.as_mut().unwrap();
             let owner = super::super::MemberOwner {
-                row: None,
+                row: draft.setup.members[0].id.0,
                 root: active.path.clone(),
                 draft: draft.results_key(),
             };
@@ -2779,6 +2803,62 @@ mod tests {
         assert_eq!(page.group_draft.as_ref().unwrap().setup.members.len(), 3);
         page.undo_member(tickets.pop().unwrap());
         assert_eq!(page.group_draft.as_ref().unwrap().setup, before);
+
+        // Two removals, then two repairs. Undo of the first leaves the second intact.
+        let group = page.group_draft.as_mut().unwrap();
+        group.setup.members[0].count = 3;
+        group.setup.members[0]
+            .overrides
+            .insert("name".into(), "Captain".into());
+        let captain = group.setup.members[0].clone();
+        let members = page.group_frame(None).unwrap().fields.members;
+        for member in &members {
+            page.member_act(member.target, MemberAct::Remove);
+        }
+        let first_ticket = |page: &mut Encounters| {
+            page.record_member_results();
+            page.member_results
+                .newest_first(&active.path)
+                .last()
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let stale = first_ticket(&mut page);
+        let ticket = first_ticket(&mut page);
+        page.undo_member(ticket);
+        assert_eq!(
+            page.group_draft.as_ref().unwrap().setup.members,
+            std::slice::from_ref(&captain),
+            "Undo restores the captain alone with count and changes"
+        );
+        page.undo_member(stale);
+        assert!(
+            !page.member_results.is_empty(),
+            "a stale ticket leaves the other member’s Undo"
+        );
+        let ticket = first_ticket(&mut page);
+        page.undo_member(ticket);
+        let group = page.group_draft.as_mut().unwrap();
+        assert_eq!(
+            group.setup.members[0].id.0, captain.id.0,
+            "the captain keeps first place after both Undos"
+        );
+        let missing = EntryRef::id(Uuid::new_v4());
+        group.setup.members[0].creature = missing.clone();
+        group.setup.members[1].creature = EntryRef::id(Uuid::new_v4());
+        page.replace_member(members[0].target, wolf);
+        page.replace_member(members[1].target, goblin);
+        let ticket = first_ticket(&mut page);
+        page.undo_member(ticket);
+        let group = page.group_draft.as_ref().unwrap();
+        assert_eq!(
+            (
+                &group.setup.members[0].creature,
+                &group.setup.members[1].creature
+            ),
+            (&missing, &EntryRef::id(goblin)),
+            "only the captain needs repair again"
+        );
     }
 
     /// Round 28 (K3 review): a member's key is its identity in the draft. A move keeps each key
@@ -3541,7 +3621,22 @@ mod tests {
             "Undo both Adds in order"
         );
         page.add_saved_group(&matches, 0);
+        let preview = |page: &Encounters| matches.row(0, page).unwrap().1;
+        assert!(
+            preview(&page).ends_with("After Add: XP 100"),
+            "matching sides keep the watch alone hostile: {}",
+            preview(&page)
+        );
         page.set_hostility(None, "rivals", true);
+        assert!(
+            preview(&page).contains("After Add: XP 300"),
+            "the preview counts the hostile rivals: {}",
+            preview(&page)
+        );
+        assert!(
+            preview(&page).contains("Rivals are hostile to the party"),
+            "the warning names the side that changes"
+        );
         page.add_saved_group(&matches, 0);
         assert_eq!(xp(&page), 300, "the encounter decides for both copies");
         page.copy_group_for_later(&matches, 0);
@@ -3549,6 +3644,35 @@ mod tests {
             page.hostility(Some(view::GroupAt::Owned(0)), "rivals"),
             Some(false)
         );
+
+        page.draft = Some(Draft::new());
+        page.add_saved_group(&matches, 0);
+        page.add_separate_row(super::super::model::Roster::Encounter, guard);
+        page.add_saved_group(&matches, 0);
+        let rest = page.roster_slots()[2..].to_vec();
+        let lines = page.editor_footer(&design::outcome::PaneFrame::new(), &campaign.path);
+        let labels: Vec<_> = lines
+            .iter()
+            .filter_map(|line| line.undo.as_ref())
+            .filter(|undo| undo.label.contains("Rival team"))
+            .map(|undo| undo.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Undo add Rival team to the roster rows 4, 5",
+                "Undo add Rival team to the roster rows 1, 2"
+            ],
+            "both batches name their own rows"
+        );
+        let ticket = page
+            .editor_results
+            .newest_first(&campaign.path)
+            .last()
+            .unwrap()
+            .ticket_for_caller_test();
+        page.undo_editor(ticket);
+        assert_eq!(page.roster_slots(), rest, "the Guard and second batch stay");
     }
 
     #[test]
@@ -4738,12 +4862,11 @@ mod tests {
         };
         let ctx = StateContext::new();
         let campaigns = crate::campaigns::Campaigns::default();
-        let owner = |draft| super::super::MemberOwner {
-            row: None,
-            root: campaign.path.clone(),
-            draft,
+        let has = |page: &Encounters, draft| {
+            page.member_results
+                .newest_first(&campaign.path)
+                .any(|shown| shown.value().owner.draft == draft)
         };
-        let has = |page: &Encounters, draft| page.member_results.get(&owner(draft)).is_some();
         for round in 0..20 {
             // Each group removes a member, as the member list does: the data, then the mark.
             let draft = page.draft.as_mut().unwrap();
@@ -4795,8 +4918,8 @@ mod tests {
             assert!(has(&page, kept), "another group's result stays");
             assert_eq!(
                 page.member_results.newest_first(&campaign.path).count(),
-                1,
-                "round {round}: the old result ended, and no entry builds up"
+                round + 1,
+                "round {round}: only the other group’s distinct removals remain"
             );
         }
     }

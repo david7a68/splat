@@ -205,7 +205,7 @@ pub(super) fn sources(
                 move |at, _, app| {
                     entity.update(app, |root, cx| {
                         choices
-                            .row(at, root.pages.encounters.group_preview, cx)
+                            .row(at, Some(root), cx)
                             .unwrap_or_else(div)
                             .into_any_element()
                     })
@@ -244,15 +244,10 @@ impl ChoicesFor {
         }
     }
 
-    fn row(
-        &self,
-        at: usize,
-        opened: Option<(usize, uuid::Uuid)>,
-        cx: &mut Context<SplatRoot>,
-    ) -> Option<Div> {
+    fn row(&self, at: usize, root: Option<&SplatRoot>, cx: &mut Context<SplatRoot>) -> Option<Div> {
         let (name, detail, blocked, present) = match self {
             Self::Groups(matches) => {
-                let (name, detail, blocked) = matches.row(at)?;
+                let (name, detail, blocked) = matches.row(at, &root?.app.encounters)?;
                 (name, detail, blocked, false)
             }
             Self::Party(rows) => {
@@ -269,7 +264,7 @@ impl ChoicesFor {
         let preview = if let Self::Groups(matches) = self {
             matches.preview(at).map(|group| {
                 let pick = (at, group.id);
-                if opened == Some(pick) {
+                if root.and_then(|root| root.pages.encounters.group_preview) == Some(pick) {
                     details = Some(
                         kit::v_flex()
                             .gap(XS)
@@ -356,7 +351,7 @@ impl ChoicesFor {
             )
         };
         let info = kit::secondary_text(blocked.unwrap_or(detail));
-        let title = kit::body_text(name).truncate();
+        let title = kit::body_text(name);
         let controls = kit::h_flex()
             .gap(XS)
             .children(preview)
@@ -367,8 +362,10 @@ impl ChoicesFor {
                 .py(XS)
                 .child(
                     kit::h_flex()
-                        .gap(S)
-                        .child(title.flex_1().min_w_0())
+                        .flex_wrap()
+                        .gap_x(S)
+                        .justify_between()
+                        .child(title)
                         .child(controls),
                 )
                 .child(info)
@@ -381,7 +378,7 @@ impl ChoicesFor {
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(title)
+                        .child(title.truncate())
                         .child(info.truncate()),
                 )
                 .child(controls)

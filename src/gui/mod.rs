@@ -700,7 +700,9 @@ impl SplatRoot {
     /// A canvas can use the whole window, as can the draft with Lookup closed.
     fn work_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
         let room = window.viewport_size().width - self.rail_width(window, cx);
-        if self.app.page == Page::Sessions
+        if let Some(limit) = pages::encounters::work_limit(self) {
+            room.min(limit)
+        } else if self.app.page == Page::Sessions
             && self.app.lookup.place() == crate::lookup::Place::Panel
             && self.app.sessions.gv_left_panel() != (crate::sessions::page::Panel::Canvas, true)
         {

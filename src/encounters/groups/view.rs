@@ -456,7 +456,7 @@ pub fn apply_change(block: &mut Mapping, edit: ChangeEdit) -> bool {
 }
 
 /// The creature a reference names in this read, if it has an entry.
-fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Option<&'a Entry> {
+pub(super) fn entry_of<'a>(snapshot: &'a Snapshot, reference: &EntryRef) -> Option<&'a Entry> {
     snapshot
         .catalogue
         .resolve_ref(reference)
@@ -486,6 +486,13 @@ pub struct GroupFields {
     pub notes: NoteField,
 }
 
+/// An unresolved creature and the repair offered with its message.
+pub struct MemberProblem {
+    pub words: String,
+    pub error: bool,
+    pub check_packages: bool,
+}
+
 /// One member of a group.
 pub struct MemberRow {
     pub creature: Option<Uuid>,
@@ -504,8 +511,7 @@ pub struct MemberRow {
     pub open: bool,
     /// The change words at the end of its detail line while its form is closed.
     pub change_word: Option<String>,
-    /// A missing creature's fault (its words, and whether it is an error).
-    pub fault: Option<(String, bool)>,
+    pub fault: Option<MemberProblem>,
     /// A change that cannot stand, while its form is closed.
     pub change_fault: Option<String>,
     /// Under that fault, each change with the value it replaces (`change_rows`): its label,
@@ -1107,10 +1113,7 @@ impl Encounters {
                     return;
                 };
                 let member = &group.setup.members[to];
-                let base = entry_of(snapshot, &member.creature).map_or_else(
-                    || missing_member_name(None, member.creature.link.as_deref()),
-                    |entry| entry.name.clone(),
-                );
+                let base = member_base(snapshot, &member.creature);
                 group.member_new.push(MemberUndo::Moved {
                     name: shown_name(&member.overrides, base),
                     member: member.clone(),
@@ -1272,11 +1275,7 @@ impl Encounters {
         };
         let member = &mut group.setup.members[index];
         let reference = EntryRef::id(snapshot.stat_id(creature));
-        let name = missing_member_name(None, member.creature.link.as_deref());
-        let name = Overrides::parse(&member.overrides)
-            .ok()
-            .and_then(|overrides| overrides.name)
-            .map_or(name, |changed| changed.trim().to_owned());
+        let name = shown_name(&member.overrides, member_base(snapshot, &member.creature));
         let chosen = entry_of(snapshot, &reference)
             .map_or_else(|| reference.label(), |entry| entry.name.clone());
         let result = Replaced {
@@ -1284,6 +1283,7 @@ impl Encounters {
             before: std::mem::replace(&mut member.creature, reference.clone()),
             after: reference,
             words: format!("Replaced {name} with {chosen}."),
+            name,
         };
         group.member_new.push(MemberUndo::Replaced(result));
         group.members_saved = None;
@@ -1313,10 +1313,7 @@ fn member_row(
     );
     let entry = assessed.entry();
     let overrides = entry.and(parsed.as_ref().ok());
-    let base = entry.map_or_else(
-        || missing_member_name(None, member.creature.link.as_deref()),
-        |entry| entry.name.clone(),
-    );
+    let base = member_base(snapshot, &member.creature);
     let edit_name = if entry.is_none() {
         format!("Replace {base}")
     } else {
@@ -1388,15 +1385,17 @@ fn member_row(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|changed| !changed.is_empty());
-            Some((
-                member_fault(
+            let deleted = missing_known(snapshot, &member.creature);
+            Some(MemberProblem {
+                words: member_fault(
                     changed.unwrap_or(&name),
-                    member.creature.link.is_some().then_some(name.as_str()),
+                    (member.creature.link.is_some() || deleted).then_some(name.as_str()),
                     line,
                     cause,
                 ),
-                kind.tone() == Tone::Error,
-            ))
+                error: kind.tone() == Tone::Error,
+                check_packages: !deleted,
+            })
         }
         _ => None,
     };
@@ -1627,18 +1626,11 @@ impl Encounters {
             return;
         };
         let mut group = GroupDraft::for_encounter(draft.id);
+        group.name = free_name(
+            source.map_or(&group.name, |source| &source.name),
+            draft.groups.iter().map(GroupDraft::title),
+        );
         if let Some(source) = source {
-            let names: std::collections::HashSet<_> = draft
-                .groups
-                .iter()
-                .map(|other| splat::content::links::fold(other.name.trim()))
-                .collect();
-            group.name.clone_from(&source.name);
-            let mut number = 1;
-            while names.contains(&splat::content::links::fold(&group.name)) {
-                number += 1;
-                group.name = format!("{} {number}", source.name);
-            }
             group.notes.loaded(&source.notes);
             group.setup.side.clone_from(&source.side);
             group.setup.sides.clone_from(&source.sides);

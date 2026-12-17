@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use uuid::Uuid;
 
+const ITEM_PROMPT: &str = "Find or describe an item";
 const QUICK_SUGGESTIONS: usize = 6;
 
 struct Undo {
@@ -620,7 +621,7 @@ pub(super) fn list(
         kit::TextField::new(list.id("quick-mirror"), state.add.clone())
             .name("Quick loot")
             .search()
-            .placeholder("Find an item or type your own…")
+            .placeholder(ITEM_PROMPT)
             .disabled(true),
     );
     let title = if state.mode == Mode::Tables {
