@@ -1285,7 +1285,7 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
             label: name,
             ability: ability.to_owned(),
             dc,
-            half: false,
+            success: splat::content::dice_text::OnSave::Unknown,
             damage: parts,
         }
     } else if !parts.is_empty() {

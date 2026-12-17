@@ -956,13 +956,22 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
                         .with_tooltip(roll.line()),
                 )
                 .when(run.copyable_roll() == Some(total), |line| {
-                    line.child(
-                        kit::Button::secondary("run-transfer", format!("Use {total}"))
+                    let mut menu = kit::MenuButton::new(
+                        "run-transfer-menu",
+                        kit::Button::secondary("run-transfer", format!("Apply {total} to…"))
                             .density(Density::Read)
-                            .name(format!("Put {total} in Amount"))
-                            .hint("Copy this total to Amount")
-                            .on_click(on_run(cx, move |run| run.copy_roll(total))),
-                    )
+                            .hint("Choose who gets this damage. Enter applies it."),
+                    );
+                    for &index in &run.state().order {
+                        let target = run.shown_row(index);
+                        let p = &run.state().participants[index];
+                        let name = p.shown_name();
+                        let item = kit::MenuItem::keyed(p.key.clone(), name.clone())
+                            .accessible_name(format!("Put {total} in Amount for {name}"))
+                            .on_click(on_run(cx, move |run| run.copy_roll(total, target)));
+                        menu = menu.item(item);
+                    }
+                    line.child(menu)
                 }),
         );
     }
@@ -1000,7 +1009,12 @@ pub(super) fn compact_actions(
     let actor = &run.state().participants[row];
     if let Some(armed) = run.armed_view() {
         let name = actor.shown_name();
-        let title = format!("{name} · {}", rolls::link_label(&armed.link));
+        let mode = match run.target_mode() {
+            Some(Mode::Advantage) => " · Advantage",
+            Some(Mode::Disadvantage) => " · Disadvantage",
+            _ => "",
+        };
+        let title = format!("{name} · {}{mode}", rolls::link_label(&armed.link));
         let player_target = armed
             .actions
             .iter()
@@ -1014,11 +1028,6 @@ pub(super) fn compact_actions(
                 "Click each target."
             } else {
                 "Click a target."
-            };
-            let hint = match run.armed().map(|action| action.mode) {
-                Some(Mode::Advantage) => "Click a target with advantage.",
-                Some(Mode::Disadvantage) => "Click a target with disadvantage.",
-                _ => hint,
             };
             return kit::h_flex()
                 .gap(theme::S)

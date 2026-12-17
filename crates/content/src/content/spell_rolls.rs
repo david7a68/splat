@@ -110,7 +110,7 @@ pub fn spell_rolls(
                 label: name.to_owned(),
                 ability: ability.to_owned(),
                 dc,
-                half: !damage.is_empty() && super::dice_text::half_on_success(effect),
+                success: super::dice_text::on_save(effect, &damage),
                 damage,
             });
         }
@@ -326,6 +326,7 @@ fn split_flat(dice: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::dice_text::OnSave;
     use super::*;
 
     const CASTER: Caster = Caster {
@@ -346,17 +347,18 @@ mod tests {
     fn a_save_spell_rolls_its_failure_damage_with_the_casters_dc() {
         // SRD 5.2.1 text. A flat amount, and a type chosen from a list, are damage.
         let guardian = "Any enemy that moves to a space within 10 feet of the guardian for the first time on a turn or starts its turn there makes a Dexterity saving throw, taking 20 Radiant damage on a failed save or half as much damage on a successful one. The guardian vanishes when it has dealt a total of 60 damage.";
-        let Some(RollLink::SaveDc { damage, half, .. }) =
-            spell_roll("Guardian of Faith", guardian, 4, 4, &CASTER)
+        let Some(RollLink::SaveDc {
+            damage, success, ..
+        }) = spell_roll("Guardian of Faith", guardian, 4, 4, &CASTER)
         else {
             panic!("Guardian of Faith saves");
         };
-        assert!(half);
+        assert_eq!(success, OnSave::Half);
         assert_eq!(damage, vec![part("20", "Radiant")]);
         let unclear = "The target makes a Dexterity saving throw, taking 20 Radiant damage on a failed save. A nearby ally takes half as much damage.";
         assert!(matches!(
             spell_roll("Burst", unclear, 4, 4, &CASTER),
-            Some(RollLink::SaveDc { half: false, damage, .. }) if damage == vec![part("20", "Radiant")]
+            Some(RollLink::SaveDc { success: OnSave::Unknown, damage, .. }) if damage == vec![part("20", "Radiant")]
         ));
         let glyph = "Explosive Rune. When triggered, the glyph erupts with magical energy in a 20-foot-radius Sphere centered on the glyph. Each creature in the area makes a Dexterity saving throw. A creature takes 5d8 Acid, Cold, Fire, Lightning, or Thunder damage (your choice when you create the glyph) on a failed save or half as much damage on a successful one.";
         let Some(RollLink::SaveDc { damage, .. }) =
@@ -376,7 +378,7 @@ mod tests {
                 label: "Storm of Vengeance".into(),
                 ability: "Constitution".into(),
                 dc: 13,
-                half: false,
+                success: OnSave::NoDamage,
                 damage: vec![part("2d6", "Thunder")],
             })
         );
@@ -387,7 +389,7 @@ mod tests {
                 label: "Moonbeam".into(),
                 ability: "Constitution".into(),
                 dc: 13,
-                half: true,
+                success: OnSave::Half,
                 damage: vec![part("2d10", "Radiant")],
             })
         );
@@ -404,7 +406,7 @@ mod tests {
                 label: "Befuddlement".into(),
                 ability: "Intelligence".into(),
                 dc: 13,
-                half: true,
+                success: OnSave::Half,
                 damage: vec![part("10d12", "Psychic")],
             })
         );
@@ -475,7 +477,7 @@ mod tests {
                     label: "Ice Knife".into(),
                     ability: "Dexterity".into(),
                     dc: 23,
-                    half: false,
+                    success: OnSave::NoDamage,
                     damage: vec![part("3d6", "Cold")],
                 },
             ]
@@ -526,11 +528,13 @@ mod tests {
         };
         assert_eq!(damage, vec![part("4d4", "Acid")]);
         let geas = "The target must succeed on a Wisdom saving throw or have the Charmed condition for the duration. The target automatically succeeds if it can’t understand your command.\nWhile Charmed, the creature takes 5d10 Psychic damage if it acts in a manner directly counter to your command.";
-        let Some(RollLink::SaveDc { damage, half, .. }) = spell_roll("Geas", geas, 5, 5, &CASTER)
+        let Some(RollLink::SaveDc {
+            damage, success, ..
+        }) = spell_roll("Geas", geas, 5, 5, &CASTER)
         else {
             panic!("Geas saves");
         };
-        assert!(damage.is_empty() && !half);
+        assert!(damage.is_empty() && success == OnSave::Unknown);
         let guardians = "the creature must make a Wisdom saving throw. On a failed save, the creature takes 3d8 Radiant damage (if you are good or neutral) or 3d8 Necrotic damage (if you are evil). On a successful save, the creature takes half as much damage.";
         let Some(RollLink::SaveDc { damage, .. }) =
             spell_roll("Spirit Guardians", guardians, 3, 3, &CASTER)
@@ -547,12 +551,13 @@ mod tests {
         assert!(damage.is_empty());
         // Two types on a failure both count; a growth that names one type adds to it alone.
         let strike = "Each creature in a 10-foot-radius, 40-foot-high Cylinder centered on a point within range makes a Dexterity saving throw. A creature takes 5d6 Fire damage and 5d6 Radiant damage on a failed save or half as much damage on a successful one.\n\nUsing a Higher-Level Spell Slot. The Fire damage and the Radiant damage increase by 1d6 for each spell slot level above 5.";
-        let Some(RollLink::SaveDc { damage, half, .. }) =
-            spell_roll("Flame Strike", strike, 5, 6, &CASTER)
+        let Some(RollLink::SaveDc {
+            damage, success, ..
+        }) = spell_roll("Flame Strike", strike, 5, 6, &CASTER)
         else {
             panic!("Flame Strike saves");
         };
-        assert!(half);
+        assert_eq!(success, OnSave::Half);
         assert_eq!(damage, vec![part("6d6", "Fire"), part("6d6", "Radiant")]);
     }
 
@@ -567,7 +572,7 @@ mod tests {
                 label: "Hold Person".into(),
                 ability: "Wisdom".into(),
                 dc: 13,
-                half: false,
+                success: OnSave::Unknown,
                 damage: Vec::new(),
             })
         );

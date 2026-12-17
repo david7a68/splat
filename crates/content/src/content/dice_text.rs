@@ -73,6 +73,14 @@ pub enum D20 {
     DeathSave,
 }
 
+/// Only an explicit success clause can settle the damage without a ruling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnSave {
+    Half,
+    NoDamage,
+    Unknown,
+}
+
 /// What a press on a rollable number asks for. `label` names the feature, ability or skill.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RollLink {
@@ -96,8 +104,7 @@ pub enum RollLink {
         label: String,
         ability: String,
         dc: i64,
-        /// True when the text says a success takes half damage.
-        half: bool,
+        success: OnSave,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         damage: Vec<DamagePart>,
     },
@@ -107,6 +114,20 @@ pub enum RollLink {
 const ROLL_LINK: &str = "splat-roll:";
 
 impl RollLink {
+    pub fn save_fact(&self) -> Option<&'static str> {
+        match self {
+            Self::SaveDc {
+                success: OnSave::Half,
+                ..
+            } => Some("half on a success"),
+            Self::SaveDc {
+                success: OnSave::NoDamage,
+                ..
+            } => Some("no damage on a success"),
+            _ => None,
+        }
+    }
+
     /// A d20 roll with no damage to follow it.
     pub fn d20(what: D20, bonus: i64, label: impl Into<String>) -> Self {
         Self::D20 {
@@ -312,9 +333,37 @@ fn condition(text: &str, before: Option<usize>, start: usize, end: usize) -> Opt
     })
 }
 
+pub(super) fn on_save(text: &str, damage: &[DamagePart]) -> OnSave {
+    if damage.is_empty() {
+        return OnSave::Unknown;
+    }
+    if half_on_success(text) {
+        return OnSave::Half;
+    }
+    let plain = text.replace(['*', '_'], "").to_ascii_lowercase();
+    let first = plain.split(['.', ';', '\n']).next().unwrap_or_default();
+    if first.contains("saving throw or take ")
+        || first.contains("saving throw or suffer ")
+        || plain.split(['.', ';', '\n']).any(|clause| {
+            matches!(
+                clause.trim(),
+                "success: no damage"
+                    | "success: no effect"
+                    | "on a successful save, the target takes no damage"
+                    | "on a successful save, a creature takes no damage"
+                    | "on a successful save, it takes no damage"
+            )
+        })
+    {
+        OnSave::NoDamage
+    } else {
+        OnSave::Unknown
+    }
+}
+
 /// Require the half to belong to an explicit success clause in this save's text.
 /// A later effect can deal half as much damage for an unrelated reason.
-pub(super) fn half_on_success(text: &str) -> bool {
+fn half_on_success(text: &str) -> bool {
     let target_takes = |words: &str| {
         matches!(
             words,
@@ -640,7 +689,7 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
                 label: label.to_owned(),
                 ability: (*ability).to_owned(),
                 dc: *dc,
-                half: !damage.is_empty() && half_on_success(&text[range.end..end]),
+                success: on_save(&text[range.end..end], &damage),
                 damage,
             },
         });
@@ -880,7 +929,7 @@ mod tests {
                 label: "Fire Breath".into(),
                 ability: "Dexterity".into(),
                 dc: 21,
-                half: true,
+                success: OnSave::Half,
                 damage: vec![part("12d10", "Fire")],
             }
         );
@@ -894,7 +943,7 @@ mod tests {
         let spans = find(old, "Fireball");
         assert!(matches!(
             &spans[0].link,
-            RollLink::SaveDc { dc: 13, half: true, ability, .. } if ability == "Dexterity"
+            RollLink::SaveDc { dc: 13, success: OnSave::Half, ability, .. } if ability == "Dexterity"
         ));
         let both = "Dexterity Saving Throw: DC 12 Dexterity saving throw. Failure: 7 (2d6) Fire damage. Half damage on success.";
         let spans = find(both, "Burst");
@@ -903,7 +952,7 @@ mod tests {
             &spans[0].link,
             RollLink::SaveDc {
                 dc: 12,
-                half: true,
+                success: OnSave::Half,
                 ..
             }
         ));
@@ -912,16 +961,19 @@ mod tests {
             .into_iter()
             .filter_map(|span| match span.link {
                 RollLink::SaveDc {
-                    dc, half, damage, ..
-                } => Some((dc, half, damage)),
+                    dc,
+                    success,
+                    damage,
+                    ..
+                } => Some((dc, success, damage)),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(
             shares,
             [
-                (12, false, vec![part("1d6", "Psychic")]),
-                (14, true, vec![part("2d6", "Fire")]),
+                (12, OnSave::Unknown, vec![part("1d6", "Psychic")]),
+                (14, OnSave::Half, vec![part("2d6", "Fire")]),
             ]
         );
     }

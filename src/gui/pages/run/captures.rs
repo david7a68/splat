@@ -166,9 +166,17 @@ fn run_rolls() {
     shell.press("enter escape");
     assert!(shell.read_run(|run| run.armed().is_none()));
     shell.click(ATTACKER);
-    // Bite armed with advantage by a Shift+click on its tile (a tile has no mode menu yet:
-    // docs/design-system.md, Known gaps).
     let bite = shell.target_starting("Bite");
+    shell.right_click(&bite);
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.capture("run-rolls__04-source-modes__1200x800");
+    shell.click("Roll with advantage");
+    assert_eq!(
+        shell.read_run(|run| run.armed().map(|a| a.mode)),
+        Some(crate::rolls::Mode::Advantage),
+        "the source menu arms the attack"
+    );
+    shell.press("escape");
     let tile = shell.bounds(&bite).expect("the Bite tile");
     shell.click_at_with(
         tile.center(),
@@ -406,17 +414,24 @@ fn run_rolls() {
         );
         shell.click_at_with(at, keys);
         assert!(!shell.has_text(|words| words.contains("Escape stops.")));
-        let hint = match mode {
-            crate::rolls::Mode::Advantage => "Click a target with advantage.",
-            _ => "Click a target with disadvantage.",
+        let title = match mode {
+            crate::rolls::Mode::Advantage => "Cinder Wolf 1 · Bite · Advantage",
+            _ => "Cinder Wolf 1 · Bite · Disadvantage",
         };
-        assert!(shell.shows_text(hint));
+        assert!(shell.shows_text(title), "the mode stays with the attack");
+        assert!(shell.shows_text("Click a target."));
         shell.expect_unclipped("Stop");
         assert_eq!(
             shell.read_run(|run| run.armed().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
             "the compact Bite reads {keys:?}"
         );
+        shell.replace_in("Amount", "17");
+        assert!(
+            shell.shows_text("Enter applies Amount."),
+            "the pending step comes first"
+        );
+        shell.press("ctrl-a backspace");
         on_run(&mut shell, Run::disarm);
     }
     select(&mut shell, CASTER);
@@ -554,7 +569,7 @@ fn save_damage_keyboard_targets() {
     let full = shell.read_run(|run| run.amount().parse::<i64>().unwrap());
     assert_eq!(
         shell.read_run(|run| run.row_badge(target)),
-        Some(format!("{full} damage"))
+        Some("Save needed".into())
     );
     shell.press("h");
     let half = full / 2;
@@ -734,6 +749,10 @@ fn reader_drags(shell: &mut Shell) {
             (false, log),
             "drag on {label}"
         );
+        // The right click can now open a mode menu. Close it before selecting text.
+        if shell.has_target("Roll with advantage") {
+            shell.press("escape");
+        }
         if label == "Init +2" {
             let button = shell.bounds(&name).unwrap();
             shell.drag(
@@ -2184,6 +2203,23 @@ fn run_lookup_layout() {
             let hidden = shell.read_run(|run| run.page.hide_panel());
             shell.click("Stop");
             shell.type_in(crate::lookup::SEARCH_NAME, "fireball");
+            if hidden {
+                shell.press("ctrl-shift-d");
+                shell.expect_unclipped("Roll dice");
+                let window = shell.size();
+                shell.capture(&format!(
+                    "run-lookup-dock__temp-dice__{}x{}",
+                    f32::from(window.width),
+                    f32::from(window.height)
+                ));
+                let lines = shell.read_run(Run::log_len);
+                shell.press("enter enter escape");
+                assert_eq!(
+                    shell.read_run(Run::log_len),
+                    lines + 2,
+                    "the temporary roller keeps focus"
+                );
+            }
             shell.press("enter");
             let reading = shell.read_app(|app| app.lookup.current_id().expect("the spell"));
             let scroll = shell.update(|root, _, _| root.pages.lookup.jump.scroll(reading));
@@ -3628,7 +3664,7 @@ fn live_spellbook() {
             dice.bottom() <= time.top(),
             "the cast comes before the reference facts"
         );
-        shell.expect_unclipped("Choose a target for Lightning Bolt");
+        shell.expect_unclipped("Choose targets for Lightning Bolt");
         let left = |shell: &mut Shell, row: usize, name: &str| {
             shell.read_run(|run| {
                 run.state().participants[row]
@@ -3654,16 +3690,31 @@ fn live_spellbook() {
         shell.expect_unclipped("Roll result");
         assert!(shell.read_run(|run| run.dock_roll().is_none()));
         shell.click("id:run-transfer");
+        capture(&mut shell, "06a-choose-recipient");
+        shell.click(&format!("Put {result} in Amount for Cinder Wolf 2"));
         assert_eq!(
             shell.read_run(|run| run.amount().to_owned()),
             result.to_string()
         );
+        assert_eq!(
+            shell.read_run(|run| run.state().participants[run.page.selected()].shown_name()),
+            "Cinder Wolf 2"
+        );
+        on_run(&mut shell, |run| run.select(mage));
+        assert!(
+            shell.read_run(|run| run.amount().is_empty()),
+            "selecting a new target retires copied damage"
+        );
+        shell.click(Query::under("run-reader", "Lightning Bolt"));
+        shell.click("12d6");
+        shell.click("id:run-transfer");
+        let total = shell.read_run(|run| run.card_roll().unwrap().total);
+        shell.click(&format!("Put {total} in Amount for Archmage"));
         shell.click("12d6");
         assert!(
             shell.read_run(|run| run.amount().is_empty()),
             "a new result retires copied damage"
         );
-        shell.click("id:run-transfer");
         shell.replace_in("Amount", "17");
         shell.click("12d6");
         assert_eq!(
@@ -3721,8 +3772,8 @@ fn live_spellbook() {
         shell.click(Query::under("run-reader", "Lightning Bolt"));
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
-        shell.scroll_into_view("Choose a target for Lightning Bolt");
-        shell.click("Choose a target for Lightning Bolt");
+        shell.scroll_into_view("Choose targets for Lightning Bolt");
+        shell.click("Choose targets for Lightning Bolt");
         let armed = shell.read_run(|run| {
             run.armed_view()
                 .expect("the lich targets a spell")
@@ -3772,7 +3823,7 @@ fn live_spellbook() {
         );
         shell.click(Query::under("run-reader", "Fireball").role(gpui::Role::Button));
         shell.expect_unclipped("Spend Fireball · 1 of 1 left");
-        shell.expect_unclipped("Choose a target for Fireball");
+        shell.expect_unclipped("Choose targets for Fireball");
         capture(&mut shell, "11-fireball");
         if w == 1200 {
             // The claw’s secondary save can be targeted without rolling the attack.

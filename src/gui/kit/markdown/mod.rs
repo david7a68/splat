@@ -116,7 +116,7 @@ pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
 /// Where a press on a link goes: the host's handlers and the app's state context.
 #[derive(Clone, Default)]
 struct Follow {
-    roll_source: Option<RollSource>,
+    roll_source: Option<(RollSource, Option<usize>)>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnNote>,
@@ -197,7 +197,7 @@ pub struct Markdown {
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<Landing>,
     entry: Option<SharedString>,
-    roll_source: Option<RollSource>,
+    roll_source: Option<(RollSource, Option<usize>)>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
@@ -794,8 +794,8 @@ impl Markdown {
     }
 
     /// An entry's Markdown, numbers and tiles share one preview.
-    pub(crate) fn roll_source(mut self, source: RollSource) -> Self {
-        self.roll_source = Some(source);
+    pub(crate) fn roll_source(mut self, source: RollSource, roller: Option<usize>) -> Self {
+        self.roll_source = Some((source, roller));
         self
     }
 
@@ -3892,6 +3892,23 @@ impl Draw {
             .ctx
             .clone()
             .filter(|_| matches!(target, LinkTarget::Roll(_)));
+        let modes = match target {
+            LinkTarget::Roll(link @ splat::content::dice_text::RollLink::D20 { .. })
+                if self.follow.on_target.is_none() =>
+            {
+                let from = From {
+                    file: self.file.as_ref(),
+                    entry: self.entry.as_ref(),
+                };
+                let source = self.follow.roll_source(from);
+                Some(crate::rolls::Ask {
+                    intent: crate::rolls::Intent::Number,
+                    roller: self.follow.roll_source.as_ref().and_then(|(_, row)| *row),
+                    ..crate::rolls::Ask::action(None, &source, link.clone(), None)
+                })
+            }
+            _ => None,
+        };
         let press: super::OnAct = {
             let control = focus.clone();
             let to = to.clone();
@@ -3983,6 +4000,15 @@ impl Draw {
                         element = element.tooltip(super::tooltip::tip(tip.clone()));
                     }
                     if line == 0 {
+                        if let Some(ask) = &modes {
+                            element = super::roll_link::modes(
+                                element,
+                                link_id.clone(),
+                                ask.clone(),
+                                Some(focus.clone()),
+                                answer.as_ref(),
+                            );
+                        }
                         if reveal {
                             element =
                                 element.child(super::reveal::reveal(super::reveal::Align::Least));
@@ -4387,7 +4413,10 @@ impl Draw {
                         .map(|button| source::control(button, self.presses.as_ref()))
                     })
                     .child(
-                        super::TextField::new(self.part(Part::Typed(id)), typed)
+                        super::TextField::new(self.part(Part::Typed(id)), typed.clone())
+                            .when(!typed.trim().is_empty(), |field| {
+                                field.trailing(super::secondary_text("Enter"))
+                            })
                             .on_focused(typed_focused)
                             // The DM's own dice: the words say whose roll it is, and the field
                             // shows the row it lands on.
@@ -4433,7 +4462,9 @@ impl Draw {
                                 .flex()
                                 .items_center()
                                 .child(super::target(
-                                    super::text::one_line(Type::Body, c.text, result),
+                                    super::text::one_line(Type::Body, c.text, result.clone())
+                                        .id(self.part(Part::Result(id)))
+                                        .tooltip(super::tooltip::tip(result.into())),
                                     words,
                                 )),
                             ROLL_RESULT,
@@ -4520,6 +4551,7 @@ enum Part {
     Card(ControlId),
     Figure(ControlId),
     Roll(ControlId),
+    Result(ControlId),
     Typed(ControlId),
     /// `Add to roll tables` under a table that rolls with no marker.
     Mark(ControlId),
@@ -4547,6 +4579,7 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Card(id) => format!("card-{id}"),
         Part::Figure(id) => format!("figure-{id}"),
         Part::Roll(id) => format!("roll-{id}"),
+        Part::Result(id) => format!("roll-result-{id}"),
         Part::Typed(id) => format!("typed-{id}"),
         Part::Mark(id) => format!("mark-table-{id}"),
         Part::Copy(id) => format!("copy-roll-{id}"),
@@ -4599,6 +4632,27 @@ fn warning(words: &str) -> AnyElement {
 struct From<'a> {
     file: Option<&'a NoteFile>,
     entry: Option<&'a SharedString>,
+}
+
+impl Follow {
+    fn roll_source(&self, from: From<'_>) -> RollSource {
+        if let Some((source, _)) = &self.roll_source {
+            return source.clone();
+        }
+        let name = from
+            .entry
+            .map(|name| name.as_ref())
+            .or_else(|| {
+                std::path::Path::new(from.file?.path())
+                    .file_stem()?
+                    .to_str()
+            })
+            .unwrap_or("Note");
+        match from.file {
+            Some(file) => RollSource::file(name, crate::lookup::Folder::Campaign, file.clone()),
+            None => RollSource::text(name),
+        }
+    }
 }
 
 /// Follow a pressed link: the caller's handler, else the reader's routing. `to` is where its
@@ -4692,25 +4746,7 @@ fn follow(
         }
         LinkTarget::Roll(link) => {
             if let Some(ctx) = ctx {
-                // Entry readers supply their own source. A plain document or an embed
-                // belongs to the campaign file it shows.
-                let source = handlers.roll_source.clone().unwrap_or_else(|| {
-                    let name = from
-                        .entry
-                        .map(|name| name.as_ref())
-                        .or_else(|| {
-                            std::path::Path::new(from.file?.path())
-                                .file_stem()?
-                                .to_str()
-                        })
-                        .unwrap_or("Note");
-                    match from.file {
-                        Some(file) => {
-                            RollSource::file(name, crate::lookup::Folder::Campaign, file.clone())
-                        }
-                        None => RollSource::text(name),
-                    }
-                });
+                let source = handlers.roll_source(from);
                 let keys = window.modifiers();
                 crate::rolls::ask_pressed(
                     ctx,

@@ -2,6 +2,7 @@
 //! Receiving a message never opens the layer or changes a selection in the fight.
 use super::theme::{Density, S, Type, XS, colors};
 use super::{SplatRoot, icons, kit};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party::party_sync::{
     Reader,
@@ -105,7 +106,10 @@ fn minute(entry: &Entry) -> &str {
 
 fn summary(entry: &Entry) -> String {
     match &entry.report {
-        Report::Roll(roll) => format!("{}   {} · {}", roll.total, roll.who, roll.label),
+        Report::Roll(roll) => {
+            let prefix = if roll.private { "Private · " } else { "" };
+            format!("{prefix}{}   {} · {}", roll.total, roll.who, roll.label)
+        }
         Report::Lost => "Rolls offline".into(),
         Report::Reconnected => "Rolls reconnected".into(),
     }
@@ -127,15 +131,21 @@ pub(super) fn hint(reader: &Reader) -> String {
     format!("{text}\n{action}")
 }
 
-/// The total leads so a long label gives way first.
+/// Privacy and total lead so a long label gives way first.
 pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let label = summary(reader.rolls.entries().front()?);
+    let entry = reader.rolls.entries().front()?;
+    let label = summary(entry);
+    let private = matches!(&entry.report, Report::Roll(roll) if roll.private);
     Some(
         kit::Button::quiet("latest-beyond-roll", label)
-            .name("Show recent D&D Beyond rolls")
+            .name(if private {
+                "Private roll. Show recent D&D Beyond rolls"
+            } else {
+                "Show recent D&D Beyond rolls"
+            })
             .hint(hint(reader))
             .density(Density::Scan)
-            .icon(icons::DICE)
+            .when(!private, |button| button.icon(icons::DICE))
             .fit()
             .on_click(cx.listener(|root, _, window, cx| toggle(root, window, cx)))
             .into_any_element(),

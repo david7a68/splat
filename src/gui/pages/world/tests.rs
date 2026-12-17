@@ -4967,6 +4967,10 @@ fn world_table_rolls_with_no_marker() {
     );
     shell.click("Your roll for Gift");
     shell.type_text("x");
+    assert!(
+        shell.shows_text("Enter"),
+        "show how to use the physical die"
+    );
     shell.press("enter");
     shell.expect_no_target(
         "Copy the roll on Gift",

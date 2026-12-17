@@ -213,21 +213,41 @@ fn ask(
     mode: Mode,
     intent: Intent,
 ) {
-    #[cfg(any(test, feature = "test-support"))]
-    ASKS.with(|asks| asks.set(asks.get() + 1));
-    let roller = ctx.get(ROLLER);
-    ctx.set(
-        ASK,
-        Ask {
+    Ask {
+        mode,
+        intent,
+        ..Ask::action(Some(ctx), entry, link, occurrence)
+    }
+    .send(ctx);
+}
+
+impl Ask {
+    pub fn action(
+        ctx: Option<&StateContext>,
+        entry: &RollSource,
+        link: RollLink,
+        occurrence: Option<SpellOccurrence>,
+    ) -> Self {
+        Self {
+            roller: ctx.and_then(roller),
+            entry: entry.clone(),
             link,
             occurrence,
-            mode,
-            roller,
-            entry: entry.clone(),
+            mode: Mode::Normal,
             inspired: false,
-            intent,
-        },
-    );
+            intent: Intent::Action,
+        }
+    }
+
+    pub fn send(self, ctx: &StateContext) {
+        #[cfg(any(test, feature = "test-support"))]
+        ASKS.with(|asks| asks.set(asks.get() + 1));
+        ctx.set(ASK, self);
+    }
+}
+
+pub fn inspired(ctx: &StateContext) -> bool {
+    ctx.get(INSPIRED).unwrap_or_default()
 }
 
 /// How a right-click on a d20 roll can roll it: the mode, and whether inspiration pays for
@@ -264,7 +284,15 @@ pub fn link_label(link: &RollLink) -> &str {
 
 /// What a press on this number does, in words, for hover.
 pub fn hint(link: &RollLink) -> String {
-    // No right-click menu yet (docs/design-system.md, Known gaps): the hover promises none.
+    let mut words = inline_hint(link);
+    if matches!(link, RollLink::D20 { .. }) {
+        words.push_str(" Right-click or Shift+F10 for more.");
+    }
+    words
+}
+
+/// A spell’s target button accepts modifiers without opening a mode menu.
+pub fn inline_hint(link: &RollLink) -> String {
     let keys = " Shift: advantage. Ctrl: disadvantage.";
     match link {
         RollLink::D20 {
@@ -1331,8 +1359,8 @@ fn tile_facts(chip: &Chip) -> Option<String> {
     } else if let Some(within) = feet_after(&text, "within ") {
         facts.push(format!("within {within} ft"));
     }
-    if matches!(chip.link, RollLink::SaveDc { half: true, .. }) {
-        facts.push("half on a success".to_owned());
+    if let Some(fact) = chip.link.save_fact() {
+        facts.push(fact.to_owned());
     }
     let mut facts = facts.join(" · ");
     if let Some(first) = facts.get_mut(..1) {
@@ -1632,10 +1660,10 @@ mod tests {
             "+4 · 1d6+3 slashing, 1d6 fire"
         );
         assert_eq!(with_changes(&sickle, (0, 0)), sickle);
-        // The hover names the keys a press reads, and no menu that does not exist.
+        // The hover names both shortcuts and the source menu.
         assert_eq!(
             hint(&sickle),
-            "Roll 1d20 + 3: Scorching Sickle attack and damage. Shift: advantage. Ctrl: disadvantage."
+            "Roll 1d20 + 3: Scorching Sickle attack and damage. Shift: advantage. Ctrl: disadvantage. Right-click or Shift+F10 for more."
         );
         // `make` rolls the same: the bonus, and the damage change on the first part.
         let mut random = Random::controlled([10, 1, 1]);

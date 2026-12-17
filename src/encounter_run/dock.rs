@@ -168,6 +168,13 @@ impl Run {
                 self.page.focus = Some(FocusTarget::Amount);
             }
             Ok((act, amount)) => {
+                if act == Act::Damage
+                    && let Some(reason) = self.pending_save()
+                {
+                    self.dock.step(Move::Refuse(reason));
+                    self.page.focus = Some(FocusTarget::Amount);
+                    return;
+                }
                 let command = self.amount_command(amount, act);
                 if let Err(reason) = self.apply(command) {
                     self.dock.step(Move::Refuse(reason));

@@ -127,9 +127,10 @@ Moving the current participant takes effect after **Next turn**.
   If a change fails, Splat keeps the amount and targets and says why.
   Use a row's half mark to round its damage down for a save.
 - For a saving throw, click each target or use Ctrl+Up or Ctrl+Down and Space.
-  Select **Roll damage** to see each target's share. If the effect says a
-  successful save halves the damage, Splat marks each successful roll for half.
-  For a player who rolls at the table, set the mark yourself. Click a mark or
+  You can include the caster. Click again to remove a target.
+  Select **Roll damage** to see each target's share. A successful save can
+  halve the damage or prevent it. If Splat needs a ruling or a player rolls
+  at the table, use the row menu to record it. Click a mark or
   press H to change it. For one target, type the exact amount. For a group,
   type the full amount before halving. Check each row, then select **Apply**
   or press Enter. Undo restores the targets, rolls and amounts.
@@ -161,14 +162,15 @@ Moving the current participant takes effect after **Next turn**.
   fight.
 - Damage to a row marked Conc gives its save's DC on the row. Select the DC to
   roll a creature's save with its Constitution save bonus, or open the row's
-  menu (Shift+F10) to roll it or record it. A spell tile of a spell that needs
-  concentration marks its caster.
+  menu (Shift+F10) to roll it or record it. A spell that needs concentration starts it
+  on the first roll or ruling. You can stop before then and keep the old spell.
 - Rolled damage of a type that the target resists, is immune or vulnerable to
   shows on its row with the damage after it, such as `Resists fire: 6`. The
   row's menu puts that number in Amount. A defence with conditions, such as
   `from magic weapons`, shows its words and both numbers. You decide.
 - **Copy log** in the Log tab copies the whole log, oldest first, as text.
 - Enter a dice expression such as `2d6 + 3` in **Dice**, then select **Roll**.
+  Beside Lookup or Notes, Ctrl+Shift+D opens Dice when space is short.
   The result goes in the log. Undo applies to the preceding change. The roll
   stays in the log.
 

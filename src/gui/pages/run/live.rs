@@ -227,6 +227,21 @@ pub(super) fn render(
             .child(kit::layer::room_end())
             .when(hide_panel, |page| {
                 page.child(kit::layer::room_start(px(0.0)))
+                    .when(
+                        kit::menu::is_open(&"run-quick-dice".into(), window, cx),
+                        |page| {
+                            let roller = div()
+                                .w(roster_width.min(px(420.0)))
+                                .p(theme::S)
+                                .child(dock::dice(run, cx));
+                            page.child(kit::menu::layer_for(
+                                &"run-quick-dice".into(),
+                                roller,
+                                window,
+                                cx,
+                            ))
+                        },
+                    )
                     .child(panel::compact_actions(run, roster_width, window, cx))
                     .child(kit::layer::room_end())
             })

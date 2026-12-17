@@ -197,6 +197,11 @@ fn creature_stat_block_and_its_dice() {
     for (link, name, at_start) in presses {
         scroll_to(&mut shell, &both, &name);
         let bounds = shell.bounds(&name).expect("the target's place");
+        if at_start {
+            shell.right_click(&name);
+            shell.expect_unclipped("Roll with advantage");
+            shell.press("escape");
+        }
         // A Skills link's target covers its skill's name, at the row's start.
         shell.click_at(if at_start {
             point(bounds.left() + px(8.0), bounds.center().y)
@@ -299,6 +304,9 @@ fn creature_stat_block_and_its_dice() {
         reached.iter().any(|name| name.ends_with("Rend")),
         "Tab reached the Rend tile: {reached:?}"
     );
+    shell.press("shift-f10");
+    shell.expect_unclipped("Roll with disadvantage");
+    shell.press("escape");
     // Issue 982: a stat block with a long section of its own builds only the rows near the
     // view.
     let mut dragon = builtin("definitions/creatures/adult_black_dragon.md");

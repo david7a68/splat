@@ -18,6 +18,7 @@ use tungstenite::{Message, stream::MaybeTlsStream};
 /// One result, as reported by the campaign broker. A single message can contain several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roll {
+    pub private: bool,
     pub who: String,
     pub label: String,
     pub total: i64,
@@ -236,6 +237,7 @@ fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
             Some(Event::Roll(
                 id,
                 Roll {
+                    private,
                     who: who.to_owned(),
                     label,
                     total,
@@ -361,6 +363,7 @@ mod tests {
             Event::Roll(
                 Some("a:0".into()),
                 Roll {
+                    private: false,
                     who: "Iselle".into(),
                     label: "Perception check".into(),
                     total: 19,
@@ -370,6 +373,7 @@ mod tests {
             Event::Roll(
                 Some("a:2".into()),
                 Roll {
+                    private: false,
                     who: "Iselle".into(),
                     label: "Perception custom type".into(),
                     total: 5,
@@ -394,6 +398,7 @@ mod tests {
             let Event::Roll(_, roll) = result else {
                 unreachable!()
             };
+            roll.private = true;
             roll.detail.insert_str(0, "Private · ");
         }
         assert_eq!(packet(&message), private);

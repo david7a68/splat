@@ -228,7 +228,7 @@ pub(super) fn amount_feedback(
             kit::Button::secondary("run-hit-offer", format!("{amount} damage if it hits"))
                 .density(Density::Read)
                 .name(format!("If it hits: put {amount} damage in Amount"))
-                .hint("The total is below its AC. Put the damage in Amount if it hits.")
+                .hint("Put the damage in Amount if it hits.")
                 .when(!run.page.lookup_open(), |button| button.key("I"))
                 .on_click(on_run(cx, Run::take_hit_offer))
                 .into_any_element(),

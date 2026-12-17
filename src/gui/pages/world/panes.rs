@@ -320,6 +320,7 @@ fn card_view(
         .children(kit::npc_card::npc_parts(
             ("world-npc-name".into(), "world-npc-reroll".into()),
             &card.npc,
+            &card.destination,
             on_words(cx, |root, words| {
                 root.app.world_page.set_generated_name(words)
             }),

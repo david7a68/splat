@@ -11622,6 +11622,8 @@ fn beyond_rolls_during_play() {
                 root.app.party.reader.simulate_connection(true);
             });
             beyond_packet(shell, 2, "Kestrel", "Investigation", 9);
+            shell.expect_unclipped("Private roll. Show recent D&D Beyond rolls");
+            shell.capture(&format!("screen-beyond-rolls__private__{size}"));
             beyond_packet(shell, 3, "Iselle", "Perception", 15);
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 3);
             assert_eq!(before, shell.expect_unclipped("tab Rolls"));

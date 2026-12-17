@@ -1029,6 +1029,13 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         return div().into_any_element();
     };
     let (sources, problems) = lookup.generator_facts();
+    let destination = match lookup
+        .create_error()
+        .filter(|error| crate::world::entry_name_error(error))
+    {
+        Some(reason) => Err(reason.to_owned()),
+        None => crate::world::npc_destination(lookup.index().as_deref(), &npc.name),
+    };
     let mut column = kit::v_flex()
         .gap(XS)
         .child(kit::rule())
@@ -1036,6 +1043,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         .children(crate::gui::kit::npc_card::npc_parts(
             ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
             npc,
+            &destination,
             kit::on_edit(cx, |root, words: &str| {
                 root.app.lookup.set_generated_name(words);
             }),
@@ -1071,13 +1079,6 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             .into_any_element()
     });
     column = column.children(sources);
-    let destination = match lookup
-        .create_error()
-        .filter(|error| crate::world::entry_name_error(error))
-    {
-        Some(reason) => Err(reason.to_owned()),
-        None => crate::world::npc_destination(lookup.index().as_deref(), &npc.name),
-    };
     let actions = kit::npc_card::actions(
         [
             "lookup-save-npc",
