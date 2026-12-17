@@ -2102,7 +2102,7 @@ pub(in crate::gui::pages::screen) fn check_pin(
         return Err(reason.into());
     }
     if let Some(campaign) = root.app.campaigns.active_campaign() {
-        let note = crate::world::file_fault::read_note(&campaign.path, path)?;
+        let note = crate::world::file_fault::read_indexed_note(&campaign, path)?;
         let name = root.app.lookup.index().and_then(|index| {
             index
                 .at_path(path)
