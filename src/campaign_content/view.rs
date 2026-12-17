@@ -892,11 +892,14 @@ impl CampaignContent {
             .is_some_and(|s| s.selection == Selection::All)
         {
             let mut choices = document.ordered();
-            let at = choices
-                .iter()
-                .position(|s| s.package.id == Some(module))
-                .unwrap();
-            let before = Some((at, choices[at].clone()));
+            let Some((at, choice)) = choices
+                .iter_mut()
+                .enumerate()
+                .find(|(_, s)| s.package.id == Some(module))
+            else {
+                return;
+            };
+            let before = Some((at, choice.clone()));
             let entries: Vec<_> = package
                 .entries
                 .iter()
@@ -907,7 +910,7 @@ impl CampaignContent {
             if entries.is_empty() {
                 choices.remove(at);
             } else {
-                choices[at].selection = Selection::Selected { entries };
+                choice.selection = Selection::Selected { entries };
             }
             document.replace(catalogue, choices);
             let name = snapshot.label(module);
