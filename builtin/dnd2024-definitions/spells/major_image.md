@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 147 -->
-
-Level 3 Illusion (Bard, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: 120 feet\
-Components: V, S, M (a bit of fleece)\
-Duration: Concentration, up to 10 minutes
+## Description
 
 You create the image of an object, a creature, or some other visible phenomenon that is no larger than a 20-foot Cube. The image appears at a spot that you can see within range and lasts for the duration. It seems real, including sounds, smells, and temperature appropriate to the thing depicted, but it can’t deal damage or cause conditions.
 
@@ -44,8 +36,6 @@ If you are within range of the illusion, you can take a Magic action to cause th
 Physical interaction with the image reveals it to be an illusion, for things can pass through it. A creature that takes a Study action to examine the image can determine that it is an illusion with a successful Intelligence (Investigation) check against your spell save DC. If a creature discerns the illusion for what it is, the creature can see through the image, and its other sensory qualities become faint to the creature.
 
 Using a Higher-Level Spell Slot. The spell lasts until dispelled, without requiring Concentration, if cast with a level 4+ spell slot.
-
-Original layout: [[../../srd-5.2.1/pages/147|page 147]].
 
 
 

@@ -250,10 +250,20 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.result_destination(at))
     {
-        column = column.child(kit::text::one_line(Type::Strong, colors().text, card.name));
-        if !card.facts.is_empty() {
+        column = column.child(kit::text::one_line(
+            Type::Strong,
+            colors().text,
+            card.name.clone(),
+        ));
+        if let Some(spell) = &card.spell {
+            return column
+                .child(kit::spell::facts(spell, |_| None))
+                .child(room.preview(&spell.description))
+                .into_any_element();
+        }
+        if !card.facts().is_empty() {
             let facts = card
-                .facts
+                .facts()
                 .iter()
                 .map(|(label, value)| format!("{label} {value}"))
                 .collect::<Vec<_>>()

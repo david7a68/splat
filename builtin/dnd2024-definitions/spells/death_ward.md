@@ -20,28 +20,20 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric, Paladin |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | 8 hours |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 122 -->
-
-Level 4 Abjuration (Cleric, Paladin)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: 8 hours
+## Description
 
 You touch a creature and grant it a measure of protection from death. The first time the target would drop to 0 Hit Points before the spell ends, the target instead drops to 1 Hit Point, and the spell ends.
 
 If the spell is still in effect when the target is subjected to an effect that would kill it instantly without dealing damage, that effect is negated against the target, and the spell ends.
-
-Original layout: [[../../srd-5.2.1/pages/122|page 122]].
 
 
 
@@ -116,12 +108,3 @@ maximum:
   value: 8
   unit: hour
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

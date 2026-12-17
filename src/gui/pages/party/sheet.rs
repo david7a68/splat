@@ -15,9 +15,47 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot};
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetEntry, array, calendar_time,
-    overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, text, val,
+    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SheetBody, SheetEntry, SpellFilter, array,
+    calendar_time, overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, text,
+    val,
 };
+
+pub(super) struct Spellbook {
+    owner: uuid::Uuid,
+    hash: String,
+    revision: crate::design::memo::Revision,
+    entries: std::sync::Arc<[SheetEntry]>,
+}
+
+/// A replacement sheet changes the content hash or the party reader's revision.
+/// Keep the parsed HTML and casting facts with the sheet, never with a spell name.
+pub(crate) fn entries(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    page: usize,
+) -> std::sync::Arc<[SheetEntry]> {
+    if page != 2 {
+        return sheet_entries(record, page).into();
+    }
+    let owner = record.definition.splat_id;
+    let revision = root.app.party.reader.revision.revision();
+    let mut cache = root.pages.party.spells.borrow_mut();
+    if let Some(saved) = cache.as_ref()
+        && saved.owner == owner
+        && saved.hash == record.source.content_hash
+        && saved.revision == revision
+    {
+        return saved.entries.clone();
+    }
+    let entries = std::sync::Arc::<[SheetEntry]>::from(sheet_entries(record, page));
+    *cache = Some(Spellbook {
+        owner,
+        hash: record.source.content_hash.clone(),
+        revision,
+        entries: entries.clone(),
+    });
+    entries
+}
 
 fn id(words: String) -> ElementId {
     ElementId::Name(SharedString::from(words))
@@ -197,7 +235,7 @@ pub(super) fn view(
         column = column.child(sync_heading(root, record, window));
         body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
-        let entries = sheet_entries(record, page);
+        let entries = entries(root, record, page);
         let filter = if page == 0 {
             searching
         } else {
@@ -455,7 +493,7 @@ pub(crate) struct Reader {
     /// Keeps one host's open entries apart from another's (`party`, `run`).
     pub key: &'static str,
     /// The page's entries before filtering, including repeated names.
-    pub entries: Vec<SheetEntry>,
+    pub entries: std::sync::Arc<[SheetEntry]>,
     /// The lowercase text of `Filter this page`.
     pub search: String,
     /// The run's row whose numbers roll for it, or `None`: a press is then a preview.
@@ -879,7 +917,21 @@ fn toggle(
     key: String,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&bool, &mut Window, &mut gpui::App) + 'static {
+    toggle_entry(key, false, cx)
+}
+
+fn toggle_entry(
+    key: String,
+    spell: bool,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&bool, &mut Window, &mut gpui::App) + 'static {
     kit::on_edit(cx, move |root, open: &bool| {
+        if spell {
+            root.pages
+                .party
+                .reveal_spell
+                .set((*open).then(|| key.clone()));
+        }
         if *open {
             root.pages.party.open.insert(key.clone());
         } else {
@@ -1098,23 +1150,28 @@ fn details(
         _ => {}
     }
     let entries = reader.entries;
+    let reveal = (page == 2)
+        .then(|| root.pages.party.reveal_spell.take())
+        .flatten();
+    let filter = SpellFilter::parse(&search).filter(|_| page == 2);
     let mut copies = std::collections::HashMap::new();
     let filtered: Vec<_> = entries
         .iter()
         .map(|entry| {
             // Occurrences distinguish matching names before the filter hides any of them.
-            let copy = copies.entry((&entry.0, entry.3)).or_insert(0usize);
+            let copy = copies.entry((&entry.name, entry.level)).or_insert(0usize);
             *copy += 1;
-            (entry, *copy)
+            (entry, *copy, entry.matching_fact(&search))
         })
-        .filter(|((name, source, _, _, preparation), _)| {
-            if page == 2
-                && let Some(matches) =
-                    splat_party::party::Preparation::matches(&search, *preparation)
-            {
-                return matches;
+        .filter(|(entry, _, matched)| {
+            if let Some(filter) = filter {
+                return filter.matches(entry);
             }
-            search.is_empty() || format!("{name} {source}").to_lowercase().contains(&search)
+            search.is_empty()
+                || matched.is_some()
+                || format!("{} {}", entry.name, entry.meta)
+                    .to_lowercase()
+                    .contains(&search)
         })
         .collect();
     if page != 2 {
@@ -1138,8 +1195,8 @@ fn details(
         ));
     }
     let mut level_counts = std::collections::BTreeMap::new();
-    for (row, _) in &filtered {
-        *level_counts.entry(row.3).or_insert(0) += 1;
+    for (row, _, _) in &filtered {
+        *level_counts.entry(row.level).or_insert(0) += 1;
     }
     if filtered.is_empty() && (search.is_empty() || attack_count == 0) {
         column = column.child(kit::text(
@@ -1154,7 +1211,10 @@ fn details(
         ));
     }
     let mut last_level = None;
-    for (at, ((name, meta, description, level, _), copy)) in filtered.into_iter().enumerate() {
+    for (at, (entry, copy, matched)) in filtered.into_iter().enumerate() {
+        let SheetEntry {
+            name, level, body, ..
+        } = entry;
         if page == 2 && (at == 0 || last_level != *level) {
             column = column.child(section(
                 &match level {
@@ -1169,17 +1229,10 @@ fn details(
         }
         let open_key = format!("{owner}-{name:?}-{level:?}-{copy}");
         let open = root.pages.party.open.contains(&open_key);
-        // A search by a printed fact explains why this cantrip matched.
-        let facts = (!meta.is_empty()).then_some(meta.as_str());
-        let (heading, detail) = if page == 2 && *level == Some(0) {
-            let matched = meta
-                .split(" · ")
-                .find(|fact| !search.is_empty() && fact.to_lowercase().contains(&search));
-            (matched, facts)
-        } else {
-            (facts, None)
-        };
-        let words = heading.map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
+        let heading = entry.heading(open, matched);
+        let words = heading
+            .as_deref()
+            .map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
         let line = kit::wrapping_row()
             .gap_x(S)
             .flex_1()
@@ -1187,13 +1240,27 @@ fn details(
             .min_h(Density::Read.row())
             .justify_between()
             .child(kit::body_text(name.clone()).min_w_0())
-            .children(heading.map(|words| kit::secondary_text(words.to_owned()).min_w_0()));
+            .children(heading.map(|words| kit::fact::secondary_summary(words).min_w_0()));
         let row = FoldHeading::new(id(format!("party-entry-{open_key}")), words, open)
             .child(line)
-            .on_toggle(toggle(open_key, cx));
+            .on_toggle(toggle_entry(open_key.clone(), page == 2, cx));
         column = column.child(row);
         if open {
-            column = column.child(div().pl(ICON_SLOT).pb(S).child(prose(detail, description)));
+            let detail = match body {
+                SheetBody::Prose(description) => prose(None, description),
+                SheetBody::Spell(spell) => kit::spell::compact(
+                    id(format!("party-spell-{open_key}")),
+                    spell,
+                    kit::spell::Mode::Reference,
+                )
+                .max_w(READER_MEASURE)
+                .into_any_element(),
+            };
+            let align = (reveal.as_ref() == Some(&open_key)).then_some(kit::reveal::Align::Least);
+            column = column.child(kit::reveal::revealed(
+                div().pl(ICON_SLOT).pb(S).child(detail),
+                align,
+            ));
         }
     }
     column.into_any_element()

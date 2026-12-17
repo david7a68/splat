@@ -114,6 +114,7 @@ pub mod roll_link;
 pub mod save_row;
 pub mod scroll;
 pub mod section;
+pub mod spell;
 pub(crate) mod spelling;
 pub mod status;
 pub mod stepper;

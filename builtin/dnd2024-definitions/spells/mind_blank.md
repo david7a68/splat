@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Bard, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | 24 hours |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 149 -->
-
-Level 8 Abjuration (Bard, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: 24 hours
+## Description
 
 Until the spell ends, one willing creature you touch has Immunity to Psychic damage and the Charmed condition. The target is also unaffected by anything that would sense its emotions or alignment, read its thoughts, or magically detect its location, and no spell—not even Wish—can gather information about the target, observe it remotely, or control its mind.
-
-Original layout: [[../../srd-5.2.1/pages/149|page 149]].
 
 
 
@@ -79,12 +71,3 @@ Original layout: [[../../srd-5.2.1/pages/149|page 149]].
 | ` effects ` | ` ["sense_emotions", "sense_alignment", "read_thoughts", "magically_detect_location"] ` |
 | ` spells ` | ` ["gather_information_about_target", "remote_observation", "mind_control"] ` |
 | ` includes_wish ` | ` true ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

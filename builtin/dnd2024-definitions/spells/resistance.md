@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric, Druid |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 158 -->
-
-Abjuration Cantrip (Cleric, Druid)\
-Casting Time: Action\
-Range: Touch\
-Component: V, S\
-Duration: Concentration, up to 1 minute
+## Description
 
 You touch a willing creature and choose a damage type: Acid, Bludgeoning, Cold, Fire, Lightning, Necrotic, Piercing, Poison, Radiant, Slashing, or Thunder. When the creature takes damage of the chosen type before the spell ends, the creature reduces the total damage taken by 1d4. A creature can benefit from this spell only once per turn.
-
-Original layout: [[../../srd-5.2.1/pages/158|page 158]].
 
 
 
@@ -94,12 +86,3 @@ maximum:
   value: 1
   unit: minute
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

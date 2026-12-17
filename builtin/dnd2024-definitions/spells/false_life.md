@@ -20,28 +20,20 @@ splat_sources:
 | School | Necromancy |
 | Classes | Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (a drop of alcohol) |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 129 -->
-
-Level 1 Necromancy (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V, S, M (a drop of alcohol)\
-Duration: Instantaneous
+## Description
 
 You gain 2d4 + 4 Temporary Hit Points.
 
 Using a Higher-Level Spell Slot. You gain 5 additional Temporary Hit Points for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/129|page 129]].
 
 
 
@@ -95,7 +87,5 @@ dice:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: self
 > ```
 

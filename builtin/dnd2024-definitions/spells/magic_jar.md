@@ -20,22 +20,16 @@ splat_sources:
 | School | Necromancy |
 | Classes | Wizard |
 | Casting Time | 1 minute |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (a gem, crystal, or reliquary worth 500+ GP) |
 | Duration | Until dispelled |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 146 -->
-
-Level 6 Necromancy (Wizard)\
-Casting Time: 1 minute\
-Range: Self\
-Components: V, S, M (a gem, crystal, or reliquary worth 500+ GP)\
-Duration: Until dispelled
+## Description
 
 Your body falls into a catatonic state as your soul leaves it and enters the container you used for the spell’s Material component. While your soul inhabits the container, you are aware of your surroundings as if you were in the container’s space. You can’t move or take Reactions. The only action you can take is to project your soul up to 100 feet out of the container, either returning to your living body (and ending the spell) or attempting to possess a Humanoid’s body.
 
@@ -50,8 +44,6 @@ While possessing a body, you can take a Magic action to return from the host bod
 If the container is destroyed or the spell ends, your soul returns to your body. If your body is more than 100 feet away from you or if your body is dead, you die. If another creature’s soul is in the container when it is destroyed, the creature’s soul returns to its body if the body is alive and within 100 feet. Otherwise, that creature dies.
 
 When the spell ends, the container is destroyed.
-
-Original layout: [[../../srd-5.2.1/pages/146|page 146]].
 
 
 
@@ -206,7 +198,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: self
 > ```
 

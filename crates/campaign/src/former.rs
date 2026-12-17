@@ -1,8 +1,8 @@
-//! Convert former roster headers and side declarations together in one write per note.
+//! Convert former spells and encounters in one checked write per note.
 //! Saved formats are `advance once` (`AGENTS.md`). The conversion
 //! runs when the campaign loads, over the notes that load read (no second walk), and goes with
-//! `list_formats::former`.
-use crate::content::{Folder, layout::FlagKind, list_formats::former};
+//! `spell_former` and `list_formats::former`.
+use crate::content::{Folder, layout::FlagKind, list_formats::former, spell_former};
 use crate::file_batch::{self, Written};
 use std::path::Path;
 
@@ -15,25 +15,39 @@ pub struct Converted {
     pub kept: Vec<(String, String)>,
 }
 
-/// Convert each flagged encounter in `folder`. Replace it only while it holds the bytes the
+/// Convert each flagged encounter or spell in `folder`. Replace it only while it holds the bytes the
 /// load read. Leave a changed or unreadable note alone and name it in `kept`.
 pub fn convert(root: &Path, folder: &Folder) -> Converted {
+    advance(root, folder, true)
+}
+
+/// Registered packages belong to their authors. Only an explicit request
+/// converts their spells, leaving every other kind of entry alone.
+pub fn convert_spells(root: &Path, folder: &Folder) -> Converted {
+    advance(root, folder, false)
+}
+
+fn advance(root: &Path, folder: &Folder, encounters: bool) -> Converted {
     let mut converted = Converted::default();
     for entry in folder
         .entries
         .iter()
-        .filter(|entry| entry.kind == "encounter")
+        .filter(|entry| entry.kind == "spell" || (encounters && entry.kind == "encounter"))
     {
         let flagged = |kind| entry.flags.iter().any(|flag| flag.kind == kind);
         let roster = flagged(FlagKind::FormerRoster);
         let sides = flagged(FlagKind::FormerSides);
-        if !roster && !sides {
+        let spell = flagged(FlagKind::FormerSpell);
+        if !roster && !sides && !spell {
             continue;
         }
         let Some(text) = folder.text(&entry.path) else {
             continue;
         };
         let convert = || {
+            if spell {
+                return spell_former::convert(entry, text);
+            }
             let counted = if roster {
                 former::convert(&entry.path, text)?
             } else {

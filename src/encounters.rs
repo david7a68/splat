@@ -12252,7 +12252,7 @@ mod tests {
             .insert("initial_presence".into(), "absent".into());
         d.save(&campaign, &[]).unwrap();
         // The Roster with the former header, without Count, as Splat wrote it before. Saved
-        // formats advance once: the campaign's load converts it (`roster_former`), each row's
+        // formats advance once: the campaign's load converts it (`former`), each row's
         // Count 1, and nothing else changes; a second load changes no bytes.
         let file = dir.path().join(&d.path);
         let counted = fs::read_to_string(&file).unwrap();
@@ -12269,7 +12269,7 @@ mod tests {
         let read = splat::content::read_folder(dir.path()).unwrap();
         let edited = format!("{uncounted}\nThe DM's edit.\n");
         fs::write(&file, &edited).unwrap();
-        let kept = splat_campaign::roster_former::convert(dir.path(), &read);
+        let kept = splat_campaign::former::convert(dir.path(), &read);
         assert_eq!(
             (kept.changed, kept.kept.len()),
             (0, 1),

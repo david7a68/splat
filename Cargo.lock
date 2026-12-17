@@ -6934,6 +6934,7 @@ name = "splat-party"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "htmd",
  "keyring",
  "reqwest",
  "serde",

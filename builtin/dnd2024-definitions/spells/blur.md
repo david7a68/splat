@@ -20,26 +20,18 @@ splat_sources:
 | School | Illusion |
 | Classes | Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 114 -->
-
-Level 2 Illusion (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V\
-Duration: Concentration, up to 1 minute
+## Description
 
 Your body becomes blurred. For the duration, any creature has Disadvantage on attack rolls against you. An attacker is immune to this effect if it perceives you with Blindsight or Truesight.
-
-Original layout: [[../../srd-5.2.1/pages/114|page 114]].
 
 
 
@@ -73,12 +65,3 @@ Original layout: [[../../srd-5.2.1/pages/114|page 114]].
 | ` disadvantage ` | ` true ` |
 | ` duration ` | ` spell_duration ` |
 | ` immune_if_attacker_perceives_caster_using ` | ` ["blindsight", "truesight"] ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

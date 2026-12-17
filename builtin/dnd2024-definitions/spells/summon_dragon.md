@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 166 -->
-
-Level 5 Conjuration (Wizard)\
-Casting Time: Action\
-Range: 60 feet\
-Components: V, S, M (an object with the image of a dragon engraved on it worth 500+ GP)\
-Duration: Concentration, up to 1 hour
+## Description
 
 You call forth a Dragon spirit. It manifests in an unoccupied space that you can see within range and uses the Draconic Spirit stat block. The creature disappears when it drops to 0 Hit Points or when the spell ends.
 
@@ -69,8 +61,6 @@ Multiattack. The spirit makes a number of Rend attacks equal to half the spellâ€
 Rend. Melee Attack Roll: Bonus equals your spell attack modifier, reach 10 feet. Hit: 1d6 + 4 + the spellâ€™s level Piercing damage.
 
 Breath Weapon. Dexterity Saving Throw: DC equals your spell save DC, each creature in a 30-foot Cone. Failure: 2d6 damage of a type this spirit has Resistance to (your choice when you cast the spell). Success: Half damage.
-
-Original layout: [[../../srd-5.2.1/pages/166|page 166]].
 
 
 

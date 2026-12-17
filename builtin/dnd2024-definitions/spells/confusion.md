@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 117 -->
-
-Level 4 Enchantment (Bard, Druid, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 90 feet\
-Components: V, S, M (three nut shells)\
-Duration: Concentration, up to 1 minute
+## Description
 
 Each creature in a 10-foot-radius Sphere centered on a point you choose within range must succeed on a Wisdom saving throw, or that target can’t take Bonus Actions or Reactions and must roll 1d10 at the start of each of its turns to determine its behavior for that turn, consulting the table below.
 
@@ -49,8 +41,6 @@ Each creature in a 10-foot-radius Sphere centered on a point you choose within r
 At the end of each of its turns, an affected target repeats the save, ending the spell on itself on a success.
 
 Using a Higher-Level Spell Slot. The Sphere’s radius increases by 5 feet for each spell slot level above 4.
-
-Original layout: [[../../srd-5.2.1/pages/117|page 117]].
 
 
 

@@ -673,7 +673,12 @@ fn result_row(
     Some(
         Row::new(("lookup-result", at), full.clone())
             .selected(row.selected)
-            .object(row.to, row.active)
+            .object(
+                row.to,
+                &root.pages.lookup.result_keys,
+                row.active.then_some(at),
+                window,
+            )
             .drags(drag)
             .child(
                 kit::v_flex()

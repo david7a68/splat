@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 124 -->
-
-Level 6 Transmutation (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 60 feet\
-Components: V, S, M (a lodestone and dust)\
-Duration: Instantaneous
+## Description
 
 You launch a green ray at a target you can see within range. The target can be a creature, a nonmagical object, or a creation of magical force, such as the wall created by Wall of Force.
 
@@ -44,8 +36,6 @@ A creature targeted by this spell makes a Dexterity saving throw. On a failed sa
 This spell automatically disintegrates a Large or smaller nonmagical object or a creation of magical force. If such a target is Huge or larger, this spell disintegrates a 10-foot-Cube portion of it.
 
 Using a Higher-Level Spell Slot. The damage increases by 3d6 for each spell slot level above 6.
-
-Original layout: [[../../srd-5.2.1/pages/124|page 124]].
 
 
 

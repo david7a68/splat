@@ -1,6 +1,6 @@
 //! One-time campaign conversion for roster headers and side declarations.
 //! The reader flags former notes so the load can convert both changes in one
-//! checked write. See `splat_campaign::roster_former`. Keep the roster cells
+//! checked write. See `splat_campaign::former`. Keep the roster cells
 //! intact, including any rows that the reader cannot understand.
 use super::super::sides;
 use super::{Column, Entry, Flag, FlagKind, Mapping, Value, owned_table, table};

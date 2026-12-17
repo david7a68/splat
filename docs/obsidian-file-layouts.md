@@ -66,6 +66,32 @@ warning in the reader.
 Table shape hints preserve compound identities and text ranges. Explicit
 ritual and concentration rows preserve both true and false values.
 
+### Spell descriptions
+
+Keep the casting facts in the `## Spell` table. Write the spell's effects under
+`## Description`. Keep the options, tables, cantrip upgrades and higher-level
+casting text there too. Use `###` for headings inside the description.
+A new `##` heading, such as `## Personal notes`, ends the description.
+Splat keeps the sources in the properties and the mechanics under `## Rule`.
+
+When a campaign opens, Splat adds the heading once to each old spell with a
+valid table. An old `## Source text` becomes `## Description`. Splat removes
+the repeated casting header only when that section matches the published
+spell. It keeps personal notes and checks the generated text of an imported
+spell before renewing its checksum. If that check fails or a file changes
+during conversion, Splat leaves the file alone.
+
+An external package stays unchanged when you open it. To convert the spells
+in a package you maintain, run this command from the Splat repository.
+
+```sh
+devenv shell -- cargo run --locked --bin convert-spells -- /path/to/package
+```
+
+The command updates spell files in place. It skips converted spells and names
+files that need attention. Exit status 1 means a file needs review. Exit status
+2 means the arguments were invalid or the folder could not be opened.
+
 ## Campaign and World notes
 
 - Campaign files use flat properties, package task items and a Rule/Choice

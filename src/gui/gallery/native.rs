@@ -28,6 +28,12 @@ impl Host for Browser {
 
 impl Browser {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The built-in spell link in Controls needs no campaign.
+        let context = crate::state_context::StateContext::new();
+        if let Ok(index) = crate::lookup::ContentIndex::load(&[], None) {
+            context.set(crate::requests::LINK_INDEX, std::sync::Arc::new(index));
+        }
+        cx.set_global(kit::markdown::Host(context));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let lost = cx.on_focus_lost(window, |root, window, cx| {
@@ -39,12 +45,19 @@ impl Browser {
                 kit::markdown::select::cancel(window, cx);
             }
         });
-        let escape = cx.intercept_keystrokes(|event, window, cx| {
+        let cards = kit::link_card::Owner::default();
+        let owner = cards.clone();
+        let escape = cx.intercept_keystrokes(move |event, window, cx| {
+            if kit::link_card::page_key(&owner, &event.keystroke, window) {
+                cx.stop_propagation();
+                return;
+            }
             if event.keystroke.key == "escape"
                 && !event.keystroke.modifiers.modified()
-                && !kit::field::clears_on_escape(window)
-                && (kit::menu::escape_open_popup(window, cx)
-                    || kit::dialog::escape_open_dialog(window, cx))
+                && (kit::link_card::escape(&owner, window, cx)
+                    || (!kit::field::clears_on_escape(window)
+                        && (kit::menu::escape_open_popup(window, cx)
+                            || kit::dialog::escape_open_dialog(window, cx))))
             {
                 cx.stop_propagation();
             }
@@ -52,7 +65,7 @@ impl Browser {
         Self {
             samples: Gallery::default(),
             focus,
-            cards: Default::default(),
+            cards,
             _keys: vec![lost, activation, escape, kit::menu::watch_keys(cx)],
         }
     }
@@ -71,11 +84,13 @@ impl Render for Browser {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        let cards = self.cards.clone();
         gui::window_surface()
             .key_context("SplatRoot")
             .px(theme::M)
             .py(theme::S)
-            .capture_any_mouse_down(|event, window, cx| {
+            .capture_any_mouse_down(move |event, window, cx| {
+                kit::link_card::pressed(&cards, window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();
                 }

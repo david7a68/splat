@@ -117,14 +117,13 @@ fn show_entries(
     scroll
 }
 
-/// Scroll the column until the target `name` is wholly in the window, then settle.
+/// Scroll until the whole target is inside the reader’s visible column.
 fn scroll_to(shell: &mut Shell, scroll: &ScrollHandle, name: &str) {
-    let height = shell.size().height;
+    let column = scroll.bounds();
     for _ in 0..60 {
-        if shell
-            .bounds(name)
-            .is_some_and(|bounds| bounds.top() >= px(0.0) && bounds.bottom() <= height)
-        {
+        if shell.bounds(name).is_some_and(|bounds| {
+            bounds.top() >= column.top() && bounds.bottom() <= column.bottom()
+        }) {
             return;
         }
         let offset = scroll.offset();
@@ -393,6 +392,129 @@ fn class_traits_and_features_open_their_entries() {
     panic!("Tab never reached {name}");
 }
 
+/// A tile previews the particular cast, including spells absent from the campaign.
+#[test]
+fn creature_spell_card_layout() {
+    use crate::gui::kit::link_card::WAIT;
+    use crate::gui::pages::reader::tests::rest_pointer;
+    let views = crate::gui::harness::layout(
+        "reader-creature-spell",
+        Seed::Empty,
+        |shell| {
+            shell.expect_index();
+            let scroll = show_entry(
+                shell,
+                READER,
+                builtin("definitions/creatures/archmage.md"),
+                "Creature",
+                Rc::new(Cell::new(None)),
+            );
+            scroll_to(shell, &scroll, "Prestidigitation");
+            let tile = shell.expect_unclipped("Prestidigitation");
+            rest_pointer(shell, tile.center());
+            shell.wait(WAIT + std::time::Duration::from_millis(50));
+        },
+        |shell| {
+            let tile = shell.expect_unclipped("Prestidigitation");
+            let card = shell.expect_unclipped("Link card");
+            assert!(!card.intersects(&tile));
+            assert!(shell.shows_text("Components: V, S"));
+            let hint = shell
+                .text_bounds(|s| s == "Read spell")
+                .expect("what a press does");
+            assert!(card.contains(&hint.center()));
+            let last = shell.has_text(|s| s.starts_with("Minor Creation."));
+            shell.scroll(
+                card.center(),
+                gpui::ScrollDelta::Lines(point(0., -100.)),
+                Default::default(),
+            );
+            assert!(
+                shell.has_text(
+                    |s| s.starts_with("Minor Creation.") && s.contains("no monetary worth")
+                )
+            );
+            shell.press("escape");
+            shell.expect_no_target("Link card", "Escape closes the card");
+            let bolt = shell.scroll_into_view("Lightning Bolt");
+            rest_pointer(shell, bolt);
+            shell.wait(WAIT + std::time::Duration::from_millis(50));
+            let preview = shell.expect_unclipped("Link card");
+            assert!(
+                shell.shows_text("Level: 7"),
+                "show the archmage’s cast level"
+            );
+            let (_, cast) = shell
+                .unique_text(|s, bounds| {
+                    preview.contains(&bounds.center()) && s == "DC 17 Dexterity · 12d6 lightning"
+                })
+                .expect("this cast’s damage and save");
+            let printed = shell
+                .text_bounds(|s| s == "Printed rules · Level 3")
+                .expect("the base level");
+            assert!(cast.bottom() <= printed.top());
+            let size = shell.size();
+            shell.capture(&format!(
+                "reader-bolt-preview__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.press("escape");
+            let scroll = show_entry(
+                shell,
+                READER,
+                builtin("definitions/creatures/ancient_silver_dragon.md"),
+                "Creature",
+                Rc::new(Cell::new(None)),
+            );
+            scroll_to(shell, &scroll, "Ice Knife · Hit or miss");
+            let save = shell.expect_unclipped("Ice Knife · Hit or miss");
+            rest_pointer(shell, save.center());
+            shell.wait(WAIT + std::time::Duration::from_millis(50));
+            let preview = shell.expect_unclipped("Link card");
+            shell
+                .unique_text(|s, bounds| {
+                    preview.contains(&bounds.center()) && s == "DC 23 Dexterity · 3d6 cold"
+                })
+                .expect("the explosion is its own roll");
+            assert!(shell.shows_text("Rolls damage only."));
+            shell.capture(&format!(
+                "reader-knife-preview__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.press("escape");
+            let scroll = show_entry(
+                shell,
+                READER,
+                builtin("definitions/creatures/pit_fiend.md"),
+                "Creature",
+                Rc::new(Cell::new(None)),
+            );
+            scroll_to(shell, &scroll, "Hold Monster");
+            let tile = shell.expect_unclipped("Hold Monster");
+            rest_pointer(shell, tile.center());
+            shell.wait(WAIT + std::time::Duration::from_millis(50));
+            let preview = shell.expect_unclipped("Link card");
+            assert!(!preview.intersects(&tile));
+            assert!(shell.shows_text("DC 21 Wisdom"));
+            assert!(shell.shows_text("Components: V, S"));
+            assert!(shell.shows_text("Printed rules · Level 5"));
+            shell.capture(&format!(
+                "reader-replacement-preview__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            (card.size.height, last)
+        },
+    );
+    assert!(views.minimum.0 < views.tall.0, "{views:?}");
+    assert!(
+        !views.minimum.1 && views.tall.1 && views.full_4k.1,
+        "{views:?}"
+    );
+}
+
 #[test]
 fn rollable_spells_can_be_read_without_rolling() {
     // Use the built-in source alone. A campaign can also define Fireball.
@@ -401,17 +523,54 @@ fn rollable_spells_can_be_read_without_rolling() {
     let scroll = show_entry(
         &mut shell,
         READER,
+        builtin("definitions/creatures/archmage.md"),
+        "Creature",
+        opened.clone(),
+    );
+    // The target supplies the save. There is no damage roll to preview.
+    scroll_to(&mut shell, &scroll, "Detect Thoughts");
+    let tile = shell.expect_unclipped("Detect Thoughts");
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    assert!(shell.shows_text("Read spell"));
+    assert!(shell.shows_text("DC 17 Wisdom"));
+    shell.click("Detect Thoughts");
+    assert_eq!(
+        opened.take(),
+        Some(builtin("definitions/spells/detect_thoughts.md").id)
+    );
+    let scroll = show_entry(
+        &mut shell,
+        READER,
         builtin("definitions/creatures/pit_fiend.md"),
         "Creature",
         opened.clone(),
     );
     let spell = builtin("definitions/spells/fireball.md").id;
+    scroll_to(&mut shell, &scroll, "Hold Monster");
+    shell.click("Hold Monster");
+    assert_eq!(
+        opened.take(),
+        Some(builtin("definitions/spells/hold_monster.md").id)
+    );
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    shell.settle();
     let read = "Read Fireball";
     assert!(
         shell.has_target(read),
         "the cast has a description link: {:?}",
         crate::gui::kit::probe::names()
     );
+    scroll_to(&mut shell, &scroll, "Fireball");
+    let tile = shell.expect_unclipped("Fireball");
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, tile.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    assert!(shell.shows_text("Range: 150 feet"));
+    assert!(shell.shows_text("Preview roll"));
+    assert_eq!(opened.get(), None);
+    shell.press("escape");
     scroll_to(&mut shell, &scroll, read);
     shell.click(read);
     assert_eq!(opened.take(), Some(spell));
@@ -588,13 +747,21 @@ fn the_reader_hides_storage_and_machine_lines() {
             );
         }
         if fields.contains("casting_time: Action") {
-            for fact in ["Self", "V", "1 minute", "Action"] {
+            use crate::gui::theme::{Type, TypeFace};
+            for (fact, bare) in [
+                ("Level: 1", "1"),
+                ("Casting time: Action", "Action"),
+                ("Range: Self", "Self"),
+                ("Components: V", "V"),
+                ("Duration: 1 minute", "1 minute"),
+            ] {
                 assert_eq!(once(fact), 1, "{fact}: {text:?}");
+                assert_eq!(once(bare), 0, "a separate value repeats {fact}: {text:?}");
                 let value = shell.text_bounds(|s| s == fact).unwrap();
                 assert_eq!(
                     value.size.height,
-                    crate::gui::theme::XL,
-                    "{fact} uses the stat row pitch"
+                    Type::Small.line_px(),
+                    "{fact} fits on one line of casting facts"
                 );
             }
         }

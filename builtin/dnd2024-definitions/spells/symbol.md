@@ -20,22 +20,16 @@ splat_sources:
 | School | Abjuration |
 | Classes | Bard, Cleric, Druid, Wizard |
 | Casting Time | 1 minute |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (powdered diamond worth 1,000+ GP, which the spell consumes) |
 | Duration | Until dispelled or triggered |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 167 -->
-
-Level 7 Abjuration (Bard, Cleric, Druid, Wizard)\
-Casting Time: 1 minute\
-Range: Touch\
-Components: V, S, M (powdered diamond worth 1,000+ GP, which the spell consumes)\
-Duration: Until dispelled or triggered
+## Description
 
 You inscribe a harmful glyph either on a surface (such as a section of floor or wall) or within an object that can be closed (such as a book or chest). The glyph can cover an area no larger than 10 feet in diameter. If you choose an object, it must remain in place; if it is moved more than 10 feet from where you cast this spell, the glyph is broken, and the spell ends without being triggered.
 
@@ -60,8 +54,6 @@ Pain. Each target must succeed on a Constitution saving throw or have the Incapa
 Sleep. Each target must succeed on a Wisdom saving throw or have the Unconscious condition for 10 minutes. A creature awakens if it takes damage or if someone takes an action to shake it awake.
 
 Stunning. Each target must succeed on a Wisdom saving throw or have the Stunned condition for 1 minute.
-
-Original layout: [[../../srd-5.2.1/pages/167|page 167]].
 
 
 
@@ -254,7 +246,5 @@ stunning:
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

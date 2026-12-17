@@ -6,10 +6,10 @@ pub mod changes;
 pub mod encounter_run;
 pub mod file_batch;
 pub mod folder_check;
+pub mod former;
 pub mod loot;
 pub mod note;
 pub mod roll_table;
-pub mod roster_former;
 pub mod timeline;
 pub mod trackers;
 

@@ -20,28 +20,20 @@ splat_sources:
 | School | Necromancy |
 | Classes | Cleric |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 143 -->
-
-Level 1 Necromancy (Cleric)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 A creature you touch makes a Constitution saving throw, taking 2d10 Necrotic damage on a failed save or half as much damage on a successful one.
 
 Using a Higher-Level Spell Slot. The damage increases by 1d10 for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/143|page 143]].
 
 
 
@@ -115,12 +107,3 @@ success:
     numerator: 1
     denominator: 2
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

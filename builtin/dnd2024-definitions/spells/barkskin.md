@@ -20,26 +20,18 @@ splat_sources:
 | School | Transmutation |
 | Classes | Druid, Ranger |
 | Casting Time | Bonus Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a handful of bark) |
 | Duration | 1 hour |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 112 -->
-
-Level 2 Transmutation (Druid, Ranger)\
-Casting Time: Bonus Action\
-Range: Touch\
-Component: V, S, M (a handful of bark)\
-Duration: 1 hour
+## Description
 
 You touch a willing creature. Until the spell ends, the target’s skin assumes a bark-like appearance, and the target has an Armor Class of 17 if its AC is lower than that.
-
-Original layout: [[../../srd-5.2.1/pages/112|page 112]].
 
 
 
@@ -90,7 +82,5 @@ Original layout: [[../../srd-5.2.1/pages/112|page 112]].
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

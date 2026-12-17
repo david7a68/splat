@@ -126,6 +126,9 @@ pub enum FlagKind {
     /// Custom sides written before the DM could choose hostility.
     #[serde(skip)]
     FormerSides,
+    /// A spell whose prose has no Description heading yet.
+    #[serde(skip)]
+    FormerSpell,
 }
 
 /// The value of an [`FlagKind::Unread`] flag, where a screen looks for that one value.

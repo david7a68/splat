@@ -20,28 +20,20 @@ splat_sources:
 | School | Enchantment |
 | Classes | Bard, Paladin |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Concentration, up to 1 minute |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 140 -->
-
-Level 1 Enchantment (Bard, Paladin)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Concentration, up to 1 minute
+## Description
 
 A willing creature you touch is imbued with bravery. Until the spell ends, the creature is immune to the Frightened condition and gains Temporary Hit Points equal to your spellcasting ability modifier at the start of each of its turns.
 
 Using a Higher-Level Spell Slot. You can target one additional creature for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/140|page 140]].
 
 
 
@@ -95,12 +87,3 @@ amount:
 | --- | --- |
 | ` per_slot_above ` | ` 1 ` |
 | ` additional_targets ` | ` 1 ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

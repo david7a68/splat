@@ -25,6 +25,8 @@ splat_sources:
 | Duration | instantaneous |
 
 
+## Description
+
 Mechanics transcribed from SRD 5.2.1. See the source reference for the complete text.
 
 > [!note]- Splat data (edit in Splat)

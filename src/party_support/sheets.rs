@@ -1,4 +1,5 @@
 //! Character viewer, with combat sync on from the time Splat connects to D&D Beyond.
+use crate::library::reader::SpellDisplay;
 use crate::party_bar::HpFrom;
 use crate::rolls::Chip;
 use crate::state_context::StateContext;
@@ -12,6 +13,7 @@ use splat::character::EntitySnapshot;
 use splat::content::dice_text::{D20, DamagePart, RollLink};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 #[path = "linked.rs"]
@@ -843,9 +845,117 @@ pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) 
     ))
 }
 
-pub type SheetEntry = (String, String, String, Option<u64>, Option<Preparation>);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct SheetEntry {
+    pub name: String,
+    pub meta: String,
+    pub body: SheetBody,
+    pub level: Option<u64>,
+    pub preparation: Option<Preparation>,
+    ritual: bool,
+    /// Position in sheet_chips, paired before search or grouping changes either list.
+    pub attack: Option<usize>,
+}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Exact filters take precedence over a mention in a name or description.
+#[derive(Clone, Copy)]
+pub enum SpellFilter {
+    Prepared,
+    Preparation(Preparation),
+    Ritual,
+    Concentration,
+}
+
+impl SpellFilter {
+    pub fn parse(search: &str) -> Option<Self> {
+        match search.trim() {
+            "prepared" => Some(Self::Prepared),
+            "always prepared" => Some(Self::Preparation(Preparation::Always)),
+            "not prepared" | "unprepared" => Some(Self::Preparation(Preparation::Unprepared)),
+            "unknown" | "preparation unknown" => Some(Self::Preparation(Preparation::Unknown)),
+            "ritual" => Some(Self::Ritual),
+            "concentration" => Some(Self::Concentration),
+            _ => None,
+        }
+    }
+
+    pub fn matches(self, entry: &SheetEntry) -> bool {
+        match self {
+            Self::Prepared => matches!(
+                entry.preparation,
+                Some(Preparation::Prepared | Preparation::Always)
+            ),
+            Self::Preparation(state) => entry.preparation == Some(state),
+            Self::Ritual => entry.ritual,
+            Self::Concentration => entry.matching_fact("concentration").is_some(),
+        }
+    }
+}
+
+impl SheetEntry {
+    /// Match the words the spell actually prints, including the label and any material.
+    /// The bare Concentration filter selects spells that require it.
+    pub fn matching_fact(&self, search: &str) -> Option<String> {
+        let SheetBody::Spell(spell) = &self.body else {
+            return None;
+        };
+        if search.is_empty() {
+            return None;
+        }
+        let filter = SpellFilter::parse(search);
+        spell.facts.iter().find_map(|(label, value)| {
+            if matches!(filter, Some(SpellFilter::Concentration)) {
+                return (label == "Concentration" && value == "Yes").then(|| label.clone());
+            }
+            if matches!(filter, Some(SpellFilter::Ritual))
+                && (!self.ritual || label != "Casting time")
+            {
+                return None;
+            }
+            let words = design::fact::words(label, [value]);
+            words.to_lowercase().contains(search).then_some(words)
+        })
+    }
+
+    /// An open spell already shows all its casting facts. Keep preparation on
+    /// its control. A closed cantrip only needs the fact that matched a search.
+    pub fn heading(&self, open: bool, matched: Option<String>) -> Option<String> {
+        if matches!(self.body, SheetBody::Spell(_)) {
+            if open {
+                return self
+                    .preparation
+                    .and_then(Preparation::label)
+                    .map(str::to_owned);
+            }
+            if self.level == Some(0) || self.meta.is_empty() {
+                return matched;
+            }
+            if let Some(fact) = matched
+                && !self.meta.contains(&fact)
+            {
+                return Some(format!("{} · {fact}", self.meta));
+            }
+        }
+        (!self.meta.is_empty()).then(|| self.meta.clone())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum SheetBody {
+    Prose(String),
+    Spell(Arc<SpellDisplay>),
+}
+
+impl SheetBody {
+    pub fn words(&self) -> &str {
+        match self {
+            Self::Prose(words) => words,
+            Self::Spell(display) => &display.description,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preparation {
     Prepared,
     Always,
@@ -854,6 +964,15 @@ pub enum Preparation {
 }
 
 impl Preparation {
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Always => Some("Always prepared"),
+            Self::Unprepared => Some("Not prepared"),
+            Self::Unknown => Some("Preparation unknown"),
+            Self::Prepared => None,
+        }
+    }
+
     fn of(spell: &Value) -> Self {
         if spell["alwaysPrepared"] == true {
             Self::Always
@@ -865,16 +984,103 @@ impl Preparation {
             }
         }
     }
+}
 
-    pub fn matches(search: &str, state: Option<Self>) -> Option<bool> {
-        match search.trim() {
-            "prepared" => Some(matches!(state, Some(Self::Prepared | Self::Always))),
-            "always prepared" => Some(state == Some(Self::Always)),
-            "not prepared" | "unprepared" => Some(state == Some(Self::Unprepared)),
-            "unknown" | "preparation unknown" => Some(state == Some(Self::Unknown)),
-            _ => None,
+/// Imported HTML is never loaded. Keep the words of links and the formatting of
+/// lists, emphasis and tables. A custom spell may already be written in Markdown.
+fn spell_markdown(description: &str) -> Arc<str> {
+    if !description.contains('<') {
+        return description.into();
+    }
+    htmd::HtmlToMarkdown::builder()
+        .skip_tags(vec!["head", "script", "style", "img", "svg", "iframe"])
+        .add_handler(
+            vec!["a"],
+            |handlers: &dyn htmd::element_handler::Handlers,
+             element: &htmd::element_handler::Element| {
+                Some(handlers.walk_children(element.node, element.context))
+            },
+        )
+        .build()
+        .convert(description)
+        .unwrap_or_else(|_| splat::character::description_text(description))
+        .into()
+}
+
+/// The same provider fields make the Library's imported note and the live sheet.
+/// The short line is for finding or choosing a spell. Its body keeps all the facts.
+fn sheet_spell(
+    grant: &Value,
+    def: &Value,
+    desc: &str,
+    extra: &mut Vec<String>,
+) -> Arc<SpellDisplay> {
+    let mut fields = splat::character::spell_casting(def);
+    // A partial sheet has no answer for this fact. Only show an explicit yes or no.
+    fields["concentration"] = def["concentration"].clone();
+    if fields["casting_time"]["amount"].is_u64() && fields["casting_time"]["unit"].is_null() {
+        fields["casting_time"]["unit"] = "(see description)".into();
+    }
+    if fields["range"]["feet"] == 0 {
+        // Zero is a placeholder. Keep a named origin like Touch, or let the
+        // matching attack supply the distance when the spell gives none.
+        fields["range"]["feet"] = Value::Null;
+    }
+    let ritual_only = grant["castOnlyAsRitual"] == true;
+    if ritual_only {
+        fields["ritual"] = false.into();
+    }
+    let casting = serde_yaml_ng::to_value(fields).expect("spell fields are JSON values");
+    let mut display = SpellDisplay::from_casting(&casting, spell_markdown(desc));
+    // The same definition can be granted twice with different casting rules.
+    // Keep the printed level and time separate from this copy's requirements.
+    if ritual_only {
+        let time = display
+            .facts
+            .iter()
+            .position(|(key, _)| key == "Casting time");
+        if let Some(at) = time {
+            display.facts[at].0 = "Base casting time".into();
+        }
+        display.facts.insert(
+            time.unwrap_or(display.facts.len()),
+            ("Casting time".into(), "Ritual only".into()),
+        );
+    }
+    if let Some(level) = grant["castAtLevel"].as_u64()
+        && level > 0
+        && Some(level) != def["level"].as_u64()
+    {
+        display
+            .facts
+            .push(("Cast at level".into(), level.to_string()));
+    }
+    if let Some(dc) = grant["overrideSaveDc"].as_u64().filter(|dc| *dc > 0) {
+        display.facts.push(("Save DC".into(), dc.to_string()));
+    }
+    if let Some(words) = grant["restriction"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        display.facts.push(("Restriction".into(), words.into()));
+    }
+    if let Some(dice) = def["damage"]["diceString"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        display.facts.push(("Printed damage".into(), dice.into()));
+    }
+    for (label, value) in &display.facts {
+        match label.as_str() {
+            "Range" | "Casting time" | "Cast at level" | "Save DC" | "Printed damage" => {
+                extra.push(format!("{label}: {value}"))
+            }
+            "Concentration" if value == "Yes" => extra.push(label.clone()),
+            _ => {}
         }
     }
+    Arc::new(display)
 }
 
 pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
@@ -889,10 +1095,14 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
         let Some(name) = def["name"].as_str() else {
             return;
         };
-        let desc = def["description"]
-            .as_str()
-            .or_else(|| def["snippet"].as_str())
-            .unwrap_or("No description supplied.");
+        let desc = if page == 2 {
+            splat::character::spell_description(def)
+        } else {
+            def["description"]
+                .as_str()
+                .or_else(|| def["snippet"].as_str())
+        }
+        .unwrap_or("No description supplied.");
         let source = match source {
             "race" => "Species",
             "class" => "Class",
@@ -915,60 +1125,36 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                     ""
                 }
             ),
-            2 => match preparation {
-                Some(Preparation::Always) => "Always prepared".into(),
-                Some(Preparation::Unprepared) => "Not prepared".into(),
-                Some(Preparation::Unknown) => "Preparation unknown".into(),
-                _ => String::new(),
-            },
+            2 => preparation
+                .and_then(Preparation::label)
+                .unwrap_or_default()
+                .into(),
             _ => source.into(),
         };
         let mut extra = Vec::new();
         if !meta.is_empty() {
             extra.push(meta);
         }
-        if let Some(dice) = def["damage"]["diceString"].as_str() {
-            extra.push(format!("Printed damage: {dice}"));
-        }
-        if let Some(ac) = def["armorClass"].as_u64() {
-            extra.push(format!("Armor value: {ac}"));
-        }
-        if page == 2 {
-            if let Some(range) = def["range"]["rangeValue"].as_u64() {
-                extra.push(if range == 0 {
-                    format!(
-                        "Range: {}",
-                        def["range"]["origin"].as_str().unwrap_or("see description")
-                    )
-                } else {
-                    format!("Range: {range} ft")
-                });
+        let body = if page == 2 {
+            SheetBody::Spell(sheet_spell(v, def, desc, &mut extra))
+        } else {
+            if let Some(dice) = def["damage"]["diceString"].as_str() {
+                extra.push(format!("Printed damage: {dice}"));
             }
-            if def["concentration"] == true {
-                extra.push("Concentration".into());
+            if let Some(ac) = def["armorClass"].as_u64() {
+                extra.push(format!("Armor value: {ac}"));
             }
-            if def["ritual"] == true {
-                extra.push("Ritual".into());
-            }
-            if let Some(time) = def["activation"]["activationTime"].as_u64() {
-                let unit = match def["activation"]["activationType"].as_u64() {
-                    Some(1) => "action",
-                    Some(3) => "bonus action",
-                    Some(4) => "reaction",
-                    Some(6) => "minute",
-                    Some(7) => "hour",
-                    _ => "(see description)",
-                };
-                extra.push(format!("Casting time: {time} {unit}"));
-            }
-        }
-        entries.push((
-            name.into(),
-            extra.join(" · "),
-            splat::character::description_text(desc),
-            def["level"].as_u64(),
+            SheetBody::Prose(splat::character::description_text(desc))
+        };
+        entries.push(SheetEntry {
+            name: name.into(),
+            meta: extra.join(" · "),
+            body,
+            level: def["level"].as_u64(),
             preparation,
-        ));
+            ritual: page == 2 && (def["ritual"] == true || v["castOnlyAsRitual"] == true),
+            attack: None,
+        });
     };
     match page {
         0 | BACKGROUND_PAGE => {}
@@ -1023,23 +1209,27 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     if page == 4
         && let (_, Some((_, feature))) = splat::character::profile::background(d)
     {
-        entries.push((
-            feature.name,
-            "Background".into(),
-            feature.description,
-            None,
-            None,
-        ));
+        entries.push(SheetEntry {
+            name: feature.name,
+            meta: "Background".into(),
+            body: SheetBody::Prose(feature.description),
+            level: None,
+            preparation: None,
+            ritual: false,
+            attack: None,
+        });
     }
-    entries.sort_by(|a, b| {
-        if page == 2 {
-            a.3.cmp(&b.3).then_with(|| a.0.cmp(&b.0))
-        } else {
-            a.0.cmp(&b.0)
+    if page == 2 {
+        // Remove duplicate grants before consuming attacks in sheet order.
+        let mut seen = std::collections::HashSet::new();
+        entries.retain(|entry| seen.insert(entry.clone()));
+        pair_attacks(record, &mut entries);
+        entries.sort_by(|a, b| a.level.cmp(&b.level).then_with(|| a.name.cmp(&b.name)));
+    } else {
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        if page != 3 && page != 1 {
+            entries.dedup();
         }
-    });
-    if page != 3 && page != 1 {
-        entries.dedup();
     }
     entries
 }
@@ -1067,8 +1257,8 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
     let kind = text(&attack["damage"]["type"]);
     let mut words = format!("{name} · {} {kind}", attack_damage(attack));
     // Where it lands, as a stat block says it, so the tile shows it as other tiles do.
-    if let Some(lands) = attack_reach(attack) {
-        words.push_str(&format!(". {lands}."));
+    if let Some((label, distance)) = attack_reach(attack) {
+        words.push_str(&format!(". {label} {distance}."));
     }
     let parts: Vec<DamagePart> = attack["damage"]["value"]["diceString"]
         .as_str()
@@ -1108,7 +1298,7 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
 
 /// Where a sheet's attack lands, in a stat block's words: `Reach 5 ft` or `Range 80/320 ft`.
 /// `None` when the sheet gives no distance.
-fn attack_reach(attack: &Value) -> Option<String> {
+fn attack_reach(attack: &Value) -> Option<(&'static str, String)> {
     let range = &attack["range"];
     let feet = range["value"].as_u64().filter(|feet| *feet > 0)?;
     let reach = range["label"].as_str() == Some("Reach")
@@ -1117,21 +1307,57 @@ fn attack_reach(attack: &Value) -> Option<String> {
             .is_some_and(|origin| origin == "Melee");
     Some(
         match range["longRangeValue"].as_u64().filter(|long| *long > feet) {
-            Some(long) if !reach => format!("Range {feet}/{long} ft"),
-            _ if reach => format!("Reach {feet} ft"),
-            _ => format!("Range {feet} ft"),
+            Some(long) if !reach => ("Range", format!("{feet}/{long} ft")),
+            _ if reach => ("Reach", format!("{feet} ft")),
+            _ => ("Range", format!("{feet} ft")),
         },
     )
 }
 
-/// A character's actions, from its sheet's attacks.
-pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
+/// Only attacks with a roll or save have an action in Run. Keep that order for Party too.
+fn attacks(record: &EntitySnapshot) -> impl Iterator<Item = (Chip, &Value)> {
     record
         .character
         .attacks
         .iter()
-        .filter_map(attack_chip)
-        .collect()
+        .filter_map(|raw| Some((attack_chip(raw)?, raw)))
+}
+
+/// Take each matching attack once, including duplicates. The card, open spell
+/// and linked sheet all use these same facts, even after filtering the list.
+fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
+    let mut by_name = std::collections::HashMap::<_, std::collections::VecDeque<_>>::new();
+    for (at, (chip, raw)) in attacks(record).enumerate() {
+        by_name
+            .entry(crate::rolls::link_label(&chip.link).to_lowercase())
+            .or_default()
+            .push_back((at, raw));
+    }
+    for entry in entries {
+        let SheetBody::Spell(display) = &mut entry.body else {
+            continue;
+        };
+        let Some((at, raw)) = by_name
+            .get_mut(&entry.name.to_lowercase())
+            .and_then(|queue| queue.pop_front())
+        else {
+            continue;
+        };
+        entry.attack = Some(at);
+        if let Some((label, distance)) = attack_reach(raw)
+            && !display
+                .facts
+                .iter()
+                .any(|(key, _)| matches!(key.as_str(), "Range" | "Reach"))
+        {
+            Arc::make_mut(display).facts.push((label.into(), distance));
+        }
+    }
+}
+
+/// A character's actions, from its sheet's attacks.
+pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
+    attacks(record).map(|(chip, _)| chip).collect()
 }
 
 /// A UTC date and time, so two runs saved on one day can be told apart.
@@ -1248,6 +1474,127 @@ mod sheet_now_tests {
             fetched,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sheet_spells_keep_their_own_facts_and_formatted_text() {
+        let mut record = wizard(10);
+        record.source.raw["spells"] = json!({"class": [
+            {"prepared": false, "definition": {
+                "name": "Mark", "level": 1, "school": "illusion", "components": [1, 2, 3],
+                "componentsDescription": "ink", "range": {"rangeValue": 0, "origin": "Touch"},
+                "activation": {"activationType": 3, "activationTime": 1}, "ritual": true,
+                "duration": {"durationInterval": 1, "durationUnit": "Hour"},
+                "description": "<p><strong>Magic Mark.</strong> Choose:</p><ul><li>Sun</li><li><a href='https://example.com'>Moon</a></li></ul><table><tr><th>Color</th><th>Time</th></tr><tr><td>Blue</td><td>Night</td></tr></table><script>ignore()</script>"
+            }},
+            {"prepared": true, "definition": {
+                "name": "Mark", "level": 1, "description": "  ", "snippet": "**Wind & rain**\n\n- Mist\n- Fog",
+                "ritual": true, "concentration": true
+            }}
+        ]});
+        for feet in [60, 90] {
+            record.character.attacks.push(json!({
+                "name": "Mark", "toHit": 6, "range": {"value": feet}
+            }));
+        }
+        let entries = super::sheet_entries(&record, 2);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0].matching_fact("range").as_deref(),
+            Some("Range: Touch")
+        );
+        assert_eq!(
+            entries[1].matching_fact("range").as_deref(),
+            Some("Range: 90 ft")
+        );
+        assert_eq!(
+            entries[0].heading(true, None).as_deref(),
+            Some("Not prepared")
+        );
+        assert_eq!(entries[1].heading(true, None), None);
+        for entry in &entries {
+            assert!(entry.heading(false, None).unwrap().contains("Ritual"));
+            let super::SheetBody::Spell(spell) = &entry.body else {
+                panic!("expected spell")
+            };
+            assert!(
+                spell
+                    .facts
+                    .iter()
+                    .all(|(_, value)| !value.trim().is_empty())
+            );
+        }
+        let super::SheetBody::Spell(first) = &entries[0].body else {
+            unreachable!()
+        };
+        for (label, value) in [
+            ("Casting time", "1 bonus action or Ritual"),
+            ("Components", "V, S, M (ink)"),
+            ("Range", "Touch"),
+            ("Duration", "1 hour"),
+        ] {
+            assert!(
+                first.facts.contains(&(label.into(), value.into())),
+                "{first:?}"
+            );
+        }
+        for word in ["**Magic Mark.**", "Sun", "Moon", "|", "Night"] {
+            assert!(first.description.contains(word), "{first:?}");
+        }
+        assert!(!first.description.contains("example.com"));
+        assert!(!first.description.contains("ignore()"));
+        assert_eq!(entries[1].body.words(), "**Wind & rain**\n\n- Mist\n- Fog");
+        assert!(
+            !first.facts.iter().any(|(name, _)| name == "Concentration"),
+            "an omitted field is unknown"
+        );
+        // A display sort must not swap the attacks of two grants. Zero without
+        // a named range means the sheet has no distance for this spell.
+        let grants = &mut record.source.raw["spells"]["class"];
+        grants[0]["definition"]["level"] = 2.into();
+        grants[1]["definition"]["range"] = json!({"rangeValue": 0});
+        let sorted = super::sheet_entries(&record, 2);
+        assert_eq!(
+            sorted[0].matching_fact("range").as_deref(),
+            Some("Range: 90 ft")
+        );
+        assert_eq!(
+            sorted[1].matching_fact("range").as_deref(),
+            Some("Range: Touch")
+        );
+        assert_eq!(sorted[0].attack, entries[1].attack);
+        assert_eq!(sorted[1].attack, entries[0].attack);
+    }
+
+    #[test]
+    fn spell_grants_keep_their_own_casting_rules() {
+        let mut record = wizard(10);
+        let base = json!({"prepared": true, "definition": {
+            "name": "Ward", "level": 1, "activation": {"activationType": 1, "activationTime": 1}
+        }});
+        let mut granted = base.clone();
+        granted["castOnlyAsRitual"] = true.into();
+        granted["castAtLevel"] = 3.into();
+        granted["restriction"] = "While holding the staff".into();
+        granted["overrideSaveDc"] = 15.into();
+        record.source.raw["spells"] = json!({"class": [base, granted, base]});
+        let copies = super::sheet_entries(&record, 2);
+        assert_eq!(copies.len(), 2, "only identical copies collapse");
+        let ritual = super::SpellFilter::Ritual;
+        assert!(!ritual.matches(&copies[0]));
+        assert!(ritual.matches(&copies[1]));
+        for fact in [
+            "Casting time: Ritual only",
+            "Base casting time: 1 action",
+            "Cast at level: 3",
+            "Save DC: 15",
+            "Restriction: While holding the staff",
+        ] {
+            assert_eq!(
+                copies[1].matching_fact(&fact.to_lowercase()).as_deref(),
+                Some(fact)
+            );
+        }
     }
 
     #[test]

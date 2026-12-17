@@ -20,26 +20,18 @@ splat_sources:
 | School | Evocation |
 | Classes | Cleric, Druid, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (ruby dust worth 50+ GP, which the spell consumes) |
 | Duration | Until dispelled |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 119 -->
-
-Level 2 Evocation (Cleric, Druid, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (ruby dust worth 50+ GP, which the spell consumes)\
-Duration: Until dispelled
+## Description
 
 A flame springs from an object that you touch. The effect casts Bright Light in a 20-foot radius and Dim Light for an additional 20 feet. It looks like a regular flame, but it creates no heat and consumes no fuel. The flame can be covered or hidden but not smothered or quenched.
-
-Original layout: [[../../srd-5.2.1/pages/119|page 119]].
 
 
 
@@ -97,7 +89,5 @@ Original layout: [[../../srd-5.2.1/pages/119|page 119]].
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: touch
 > ```
 

@@ -22,6 +22,8 @@ splat_name: Ember Wave
 | Duration | instantaneous |
 
 
+## Description
+
 A homebrew spell for a shared damage roll and separate saving throws. Choose
 up to three creatures you can see within 30 feet. Each makes a Dexterity save,
 taking the rolled Fire damage on failure or half on success.

@@ -46,10 +46,14 @@ pub struct State {
     sheet_width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The open caret sections and entries of the sheet, by key.
     pub(crate) open: std::collections::HashSet<String>,
+    /// One request to bring the description into view, owned by its sheet and occurrence.
+    reveal_spell: std::cell::Cell<Option<String>>,
     /// The spell in each character's reader, independent of the current filter.
     spell: std::collections::HashMap<uuid::Uuid, SpellReader>,
     /// The sheet's content entry and character check, for Technical details.
     pub(crate) checked: Option<sheet::Checked>,
+    /// The selected sheet's prepared spell descriptions, shared with Run.
+    spells: std::cell::RefCell<Option<sheet::Spellbook>>,
     /// What the party bar holds through a fight (`party_bar::Hold`).
     pub(crate) bar_hold: Option<splat_party::party_bar::Hold>,
     /// The party bar's `N more`, a keyboard stop.

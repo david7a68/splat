@@ -9,6 +9,7 @@ publish = false
 test-support = ["splat-content-ui/test-support"]
 
 [dependencies]
+htmd = "0.7"
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }

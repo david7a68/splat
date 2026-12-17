@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Bard, Cleric, Druid, Paladin, Ranger |
 | Casting Time | Bonus Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 144 -->
-
-Level 2 Abjuration (Bard, Cleric, Druid, Paladin, Ranger)\
-Casting Time: Bonus Action\
-Range: Touch\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 You touch a creature and end one condition on it: Blinded, Deafened, Paralyzed, or Poisoned.
-
-Original layout: [[../../srd-5.2.1/pages/144|page 144]].
 
 
 
@@ -75,12 +67,3 @@ Original layout: [[../../srd-5.2.1/pages/144|page 144]].
 | --- | --- |
 | ` count ` | ` 1 ` |
 | ` choices ` | ` ["blinded", "deafened", "paralyzed", "poisoned"] ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

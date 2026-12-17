@@ -90,6 +90,26 @@ fn written_optional_spell_rows_do_not_repeat_in_reader_prose() {
     assert!(entry.body.contains("| Range Text | Within sight |"));
     let reading = super::stat_blocks::reading_body(&entry, &entry.body);
     assert!(reading.contains("Keep this spell text."));
+    assert!(reading.contains("## Description\n\nKeep this spell text."));
+    let described = old.replace(
+        "Keep this spell text.",
+        "## Description\n\nKeep this spell text.",
+    );
+    assert_eq!(described.write("Rook.md").unwrap(), written);
+    let personal = old.replace(
+        "Keep this spell text.",
+        "A glow.\n\n## Personal notes\n\nMy idea.",
+    );
+    let personal = personal.write("Rook.md").unwrap();
+    assert!(personal.contains("## Description\n\nA glow.\n\n## Personal notes\n\nMy idea."));
+    let touch = old.replace(
+        "range: {feet: 30}, range_text: 'Within sight'",
+        "range: {mode: touch}",
+    );
+    let touch = touch.write("Rook.md").unwrap();
+    assert!(touch.contains("| Range | Touch |"));
+    assert!(!touch.contains("splat_spell_extras"));
+    assert_eq!(touch.model()["splat_spell"]["range"]["mode"], "touch");
     for row in ["| Ritual |", "| Concentration |", "| Range Text |"] {
         assert!(!reading.contains(row), "{reading}");
     }

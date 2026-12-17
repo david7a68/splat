@@ -451,6 +451,19 @@ impl KeyList {
             .as_ref()
             .is_some_and(|focus| focus.is_focused(window))
     }
+
+    /// Cards and focus rings follow the same row, including when the search
+    /// field moves it. The stored selection alone does not own the keyboard.
+    pub(super) fn keyboard_row(&self, window: &Window) -> Option<usize> {
+        let active = self.active.row()?;
+        row_has_keyboard(self.focus.as_ref()?, self.objects.field.as_ref(), window)
+            .then_some(active)
+    }
+}
+
+fn row_has_keyboard(focus: &FocusHandle, field: Option<&FocusHandle>, window: &Window) -> bool {
+    window.last_input_was_keyboard()
+        && (focus.is_focused(window) || field.is_some_and(|field| field.is_focused(window)))
 }
 
 /// What a row of a view's key list does.
@@ -1429,12 +1442,8 @@ impl<V: 'static> Keys<V> {
         move |range, window, cx| {
             // The keyboard's row shows its ring while the list has the keyboard, or its search
             // field does (the field moves the active row: the DM sees which one Enter takes).
-            let typed = window.last_input_was_keyboard();
-            let listed = typed && focus.is_focused(window);
-            let searched = typed
-                && active.is_some()
-                && field.as_ref().is_some_and(|field| field.is_focused(window));
-            let ring = listed || searched;
+            let ring =
+                row_has_keyboard(&focus, field.as_ref().filter(|_| active.is_some()), window);
             let in_range = active.filter(|row| range.contains(row));
             let mut range_stop = None;
             let drawn = rows(range.clone(), window, cx);
