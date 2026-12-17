@@ -619,10 +619,25 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 ),
         );
     let spell_id = gpui::ElementId::from("g-spell");
-    let description = "A small object gives light.";
+    let display = std::sync::Arc::new(crate::library::reader::SpellDisplay {
+        printed_level: None,
+        facts: vec![
+            ("Level".into(), "2".into()),
+            ("School".into(), "Enchantment".into()),
+            ("Casting time".into(), "Action".into()),
+            ("Range".into(), "60 feet".into()),
+        ],
+        description: "A humanoid must make a Wisdom saving throw or be Paralyzed.".into(),
+    });
+    let mut spell_view =
+        crate::rolls::plain::spell_tile("Hold Person", "DC 14 Wisdom", display.clone());
+    spell_view.set_spell(display.clone());
+    if !gallery.spell_open {
+        spell_view.facts = Some("Casting time: Action · Range: 60 feet".into());
+    }
     let spell = kit::action_tile::tile(
-        spell_id.clone(),
-        crate::rolls::plain::spell_tile("Light", "", description),
+        spell_id,
+        spell_view,
         kit::action_tile::Press::Disclosure {
             open: gallery.spell_open,
             toggle: std::rc::Rc::new(kit::clicked(cx, |root| {
@@ -665,15 +680,25 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 .on_click(kit::clicked(cx, |root| root.gallery_mut().campaign = 2)),
         )
         .child(kit::text::stat_heading("Spellcasting").mt(L).mb(theme::XS))
-        .child(flex_row().child(kit::focus::stop(
-            spell,
-            spell_id,
-            None,
-            kit::focus::Ring::Edge,
-        )))
+        .child(flex_row().child(spell))
         .when(gallery.spell_open, |column| {
-            column.child(kit::body_text(description))
-        });
+            column.child(kit::spell::compact(
+                "g-spell-description",
+                &display,
+                kit::spell::Mode::Reference,
+            ))
+        })
+        .child(
+            kit::Link::object(
+                "g-spell-card",
+                "Prestidigitation",
+                kit::markdown::link_index_of(cx).map(|index| index.bold_name("Prestidigitation")),
+            )
+            .on_click(kit::clicked(cx, show("Prestidigitation"))),
+        )
+        .child(kit::secondary_text(
+            "Tab to the link. Try Page Down, then scroll over the link. Escape closes the card.",
+        ));
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",

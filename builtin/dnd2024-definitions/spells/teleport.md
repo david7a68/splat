@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 168 -->
-
-Level 7 Conjuration (Bard, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 10 feet\
-Components: V\
-Duration: Instantaneous
+## Description
 
 This spell instantly transports you and up to eight willing creatures that you can see within range, or a single object that you can see within range, to a destination you select. If you target an object, it must be Large or smaller, and it can’t be held or carried by an unwilling creature.
 
@@ -73,8 +65,6 @@ Similar Area. You and your group (or the target object) appear in a different ar
 Off Target. You and your group (or the target object) appear 2d12 miles away from the destination in a random direction. Roll 1d8 for the direction: 1, east; 2, southeast; 3, south; 4, southwest; 5, west; 6, northwest; 7, north; or 8, northeast.
 
 On Target. You and your group (or the target object) appear where you intended.
-
-Original layout: [[../../srd-5.2.1/pages/168|page 168]].
 
 
 

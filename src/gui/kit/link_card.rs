@@ -1,7 +1,7 @@
 //! The card of a link to a campaign or Library object: after the pointer rests on the link, or
 //! the keyboard stays on it, for `WAIT`, a small raised card shows where the link goes
 //! (`lookup::card::Destination`, the value its press opens): the object's name and kind, its
-//! main facts and its first line, or why it opens nothing in particular.
+//! main facts and its first line, or a spell’s full description.
 //!
 //! The card belongs to the link parts: an object link (`kit::Link::object`) and every note link
 //! and bold name the Reader's Markdown draws call [`prepare`], [`hook`] and [`layer`]. No page
@@ -10,22 +10,27 @@
 //! The window owns the card (`Owner`, a field of the window's root): its state, its wait, and
 //! what the last frame drew. The card ends when its link is not drawn, when the card could not
 //! be drawn (its link scrolled out of its room), when the window stops being the active one,
-//! when its link's destination changes, when the pointer or the keyboard leaves the link, at a
-//! press of any button anywhere, while a menu is open, and at Escape. Escape is taken only
+//! when its link's destination changes, when the pointer or the keyboard leaves the link and
+//! its spell card, at an outside press, while a menu is open, and at Escape. Escape is taken only
 //! for a card the last frame drew.
+//!
+//! A spell tile already knows its rules, including any changes for this cast. It supplies
+//! that display directly and keeps its own press, keyboard handling and action hint.
 //!
 //! Cost: a link gives only its destination; nothing is read from the index before the wait
 //! ends, and the card's words are made once per show. The card opens on the kit's layer
 //! (`kit::layer::passive`) from the link's whole box (every line of a wrapped link), so it
 //! covers no part of the link: under it, or above it near the room's bottom, inside its room.
-//! It takes no press and no part of Ctrl+F's find.
+//! A spell can scroll within that room. The card takes no part in Ctrl+F's find.
 use super::layer;
-use crate::gui::theme::{HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, XS, colors};
+use crate::gui::theme::{
+    HAIRLINE_WIDTH, RADIUS_LAYER, READER_MEASURE, S, TOOLTIP_WIDTH, Type, XS, colors,
+};
 pub use crate::lookup::card::Destination;
 use crate::lookup::card::{Card, LINK_MANY, LINK_MISSING};
 use gpui::{
-    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, ParentElement, Pixels, Stateful,
-    Styled, Task, Window, WindowId, div, prelude::*,
+    AnyElement, App, Bounds, ElementId, FocusHandle, IntoElement, ParentElement, Pixels,
+    ScrollHandle, Stateful, Styled, Task, Window, WindowId, div, prelude::*,
 };
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -33,6 +38,18 @@ use std::time::Duration;
 
 /// How long the pointer rests on a link, or the keyboard stays on it, before its card shows.
 pub const WAIT: Duration = Duration::from_millis(500);
+
+/// A link resolves once after the wait. A tile keeps the exact spell from its sheet or
+/// creature, even when another source has the same name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Subject {
+    Link(Destination),
+    Spell {
+        name: String,
+        display: std::sync::Arc<crate::library::reader::SpellDisplay>,
+        preview: super::spell::Preview,
+    },
+}
 
 /// What brought the card: it ends when that leaves the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +70,7 @@ pub enum State {
     Waiting {
         link: ElementId,
         cause: Cause,
-        to: Destination,
+        to: Subject,
         under: Vec<ElementId>,
     },
     /// The card shows, with what it says. `checked`: a frame has started since it was made, so
@@ -61,7 +78,7 @@ pub enum State {
     Shown {
         link: ElementId,
         cause: Cause,
-        to: Destination,
+        to: Subject,
         card: Rc<Card>,
         under: Vec<ElementId>,
         checked: bool,
@@ -83,7 +100,7 @@ pub enum Move {
         link: ElementId,
         at: ElementId,
         cause: Cause,
-        to: Destination,
+        to: Subject,
     },
     /// The pointer left the box `at` of the link, or the keyboard left the link.
     Leave {
@@ -93,7 +110,7 @@ pub enum Move {
     },
     /// The wait for `link` ended.
     Waited { link: ElementId },
-    /// The card was made for the waiting link.
+    /// The card was made for the waiting link or refreshed for a changed note.
     Made { card: Card },
     /// Escape: `drawn` when the last frame drew the card.
     Escape { drawn: bool },
@@ -170,7 +187,12 @@ impl State {
             } => Self::Hidden {
                 link: link.clone(),
                 cause: *cause,
-                under: under.clone(),
+                // The hidden card has no hover box left to report a leave.
+                under: under
+                    .iter()
+                    .filter(|at| **at != spell_body())
+                    .cloned()
+                    .collect(),
             },
             other => other.clone(),
         }
@@ -192,6 +214,14 @@ impl State {
                         _ => true,
                     };
                     if same {
+                        // Moving between keyboard and pointer on the same link
+                        // keeps its wait, scroll position or Escape dismissal.
+                        match self {
+                            Self::Waiting { cause: owner, .. }
+                            | Self::Shown { cause: owner, .. }
+                            | Self::Hidden { cause: owner, .. } => *owner = cause,
+                            Self::Idle => unreachable!(),
+                        }
                         // Another box of the same link, or the same link again.
                         if cause == Cause::Pointer
                             && let Some(under) = self.under_mut()
@@ -250,6 +280,13 @@ impl State {
                     cause,
                     to,
                     under,
+                }
+                | Self::Shown {
+                    link,
+                    cause,
+                    to,
+                    under,
+                    ..
                 } => (
                     Self::Shown {
                         link: link.clone(),
@@ -309,6 +346,10 @@ impl State {
 pub struct Cards {
     state: State,
     wait: Option<Task<()>>,
+    /// Only index-backed cards need to be checked after a content refresh.
+    generation: Option<u64>,
+    /// A new scroll for each showing of a spell.
+    spell: Option<ScrollHandle>,
     /// The card's link was drawn (or the pointer came to it) since the frame being drawn began,
     /// and in the frame before.
     link_now: bool,
@@ -382,7 +423,17 @@ fn moved(owner: &Owner, change: Move, window: &mut Window, cx: &mut App) -> bool
         let mut cards = owner.borrow_mut();
         // A link the pointer came to was drawn in the last frame.
         let entered = matches!(change, Move::Enter { .. });
+        let made = matches!(change, Move::Made { .. });
         let effect = cards.state.step(change);
+        if made || !matches!(cards.state, State::Shown { .. }) {
+            cards.spell = match &cards.state {
+                State::Shown { card, .. } => match &**card {
+                    Card::Object(facts) => facts.spell.as_ref().map(|_| ScrollHandle::new()),
+                    _ => None,
+                },
+                _ => None,
+            };
+        }
         if entered {
             cards.link_now = true;
         }
@@ -415,26 +466,46 @@ fn moved(owner: &Owner, change: Move, window: &mut Window, cx: &mut App) -> bool
                 State::Waiting { to, .. } => to.clone(),
                 _ => return false,
             };
-            match build(&to, cx) {
-                Some(card) => {
-                    moved(owner, Move::Made { card }, window, cx);
-                }
-                None => {
-                    moved(owner, Move::Press, window, cx);
-                }
-            }
+            update_card(owner, &to, window, cx);
         }
     }
     effect == Effect::Taken
 }
 
-/// The card of `to`, from the app's link index: one look-up.
-fn build(to: &Destination, cx: &App) -> Option<Card> {
+/// Resolve a link after the wait, then only when its index changes. A sync can
+/// change the words without changing the destination. Keep the scroll on an
+/// unrelated edit. A tile already supplied its particular cast or sheet spell.
+fn update_card(owner: &Owner, to: &Subject, window: &mut Window, cx: &mut App) {
+    let card = match to {
+        Subject::Link(to) => {
+            let index = super::markdown::link_index_of(cx);
+            let generation = index.as_ref().map(|index| index.generation());
+            {
+                let mut cards = owner.borrow_mut();
+                if matches!(cards.state, State::Shown { .. }) && cards.generation == generation {
+                    return;
+                }
+                cards.generation = generation;
+            }
+            index.and_then(|index| index.card(to))
+        }
+        Subject::Spell { name, display, .. } => Some(Card::Object(
+            crate::lookup::card::Facts::for_spell(name.clone(), (**display).clone()),
+        )),
+    };
     #[cfg(test)]
     BUILDS.with(|count| count.set(count.get() + 1));
-    let ctx = cx.try_global::<super::markdown::Host>()?.0.clone();
-    let index = ctx.get(crate::requests::LINK_INDEX)?;
-    index.card(to)
+    if let State::Shown { card: shown, .. } = &owner.borrow().state
+        && card.as_ref() == Some(shown.as_ref())
+    {
+        return;
+    }
+    moved(
+        owner,
+        card.map_or(Move::Press, |card| Move::Made { card }),
+        window,
+        cx,
+    );
 }
 
 /// The root's Escape, first of all (`EscapeOrder`): hide the card the last frame drew and take
@@ -445,15 +516,38 @@ pub fn escape(owner: &Owner, window: &mut Window, cx: &mut App) -> bool {
     moved(owner, Move::Escape { drawn }, window, cx)
 }
 
-/// A press of any button anywhere in the window (the root's capture), or a followed link.
+/// Let Page Up and Page Down scroll the spell on the focused link. Arrows,
+/// Tab and Enter keep their usual work on the link or its list.
+pub fn page_key(owner: &Owner, key: &gpui::Keystroke, window: &mut Window) -> bool {
+    if key.modifiers.modified() || !matches!(key.key.as_str(), "pageup" | "pagedown") {
+        return false;
+    }
+    let cards = owner.borrow();
+    cards.card_now
+        && cards.state.cause() == Some(Cause::Keyboard)
+        && cards
+            .spell
+            .as_ref()
+            .is_some_and(|scroll| super::scroll::key_step(scroll, &key.key, window))
+}
+
+/// Leave a press on a spell's scrollbar to the bar.
 pub fn pressed(owner: &Owner, window: &mut Window, cx: &mut App) {
+    if owner
+        .borrow()
+        .spell
+        .as_ref()
+        .is_some_and(|scroll| scroll.bounds().contains(&window.mouse_position()))
+    {
+        return;
+    }
     moved(owner, Move::Press, window, cx);
 }
 
 /// A followed link, from a part that does not hold the card's owner.
 pub fn followed(window: &mut Window, cx: &mut App) {
     if let Some(owner) = drawing(window) {
-        pressed(&owner, window, cx);
+        moved(&owner, Move::Press, window, cx);
     }
 }
 
@@ -475,7 +569,7 @@ pub fn keyboard_on(focus: &FocusHandle, window: &Window) -> bool {
 /// changed starts again.
 pub fn prepare(
     link: &ElementId,
-    to: &Destination,
+    to: &Subject,
     keyboard: bool,
     window: &mut Window,
     cx: &mut App,
@@ -500,7 +594,7 @@ pub fn prepare(
         };
         (ours, cards.state.cause(), changed)
     };
-    if (keyboard && !ours) || changed.is_some() {
+    if (keyboard && (!ours || cause != Some(Cause::Keyboard))) || changed.is_some() {
         let (cause, at) = match changed {
             Some(at) => (cause.unwrap_or(Cause::Pointer), at),
             None => (Cause::Keyboard, link.clone()),
@@ -529,6 +623,10 @@ pub fn prepare(
             cx,
         );
     }
+    if ours && matches!(to, Subject::Link(_)) && matches!(owner.borrow().state, State::Shown { .. })
+    {
+        update_card(&owner, to, window, cx);
+    }
     let card = match &owner.borrow().state {
         State::Shown {
             link: now, card, ..
@@ -548,12 +646,43 @@ pub fn hook(
     element: Stateful<gpui::Div>,
     link: ElementId,
     at: ElementId,
-    to: Destination,
+    to: Subject,
     drawn: &Drawn,
 ) -> Stateful<gpui::Div> {
     let Some(owner) = drawn.owner.clone() else {
         return element;
     };
+    let element = if drawn.card.is_some()
+        && let Some(scroll) = &owner.borrow().spell
+    {
+        let scroll = scroll.clone();
+        element.on_scroll(move |event, window, cx| {
+            if scroll.max_offset().y > Pixels::ZERO {
+                super::scroll::pan_by(
+                    &scroll,
+                    event.delta.pixel_delta(window.line_height()),
+                    window,
+                );
+                cx.stop_propagation();
+            }
+        })
+    } else {
+        element
+    };
+    pointer_box(element, owner, link, at, to)
+}
+
+fn spell_body() -> ElementId {
+    "spell-card-body".into()
+}
+
+fn pointer_box(
+    element: Stateful<gpui::Div>,
+    owner: Owner,
+    link: ElementId,
+    at: ElementId,
+    to: Subject,
+) -> Stateful<gpui::Div> {
     element.on_hover(move |hovered, window, cx| {
         let change = if *hovered {
             Move::Enter {
@@ -591,11 +720,7 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Opt
         base.child(layer::passive(
             &ElementId::Name("link-card".into()),
             move |widest, tallest| {
-                card_box(&card, &owner, widest, tallest)
-                    .when(editable, |card| {
-                        card.child(super::secondary_text("Right-click for Edit label"))
-                    })
-                    .into_any_element()
+                card_box(&card, &owner, widest, tallest, editable).into_any_element()
             },
         ))
         .into_any_element(),
@@ -603,15 +728,21 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Opt
 }
 
 /// The card's box: the name in `Strong`, the kind in muted `Small`, each fact on its own line
-/// (`Label: value`) and the first line on one line, cut with `…`; or the words of a link that
-/// opens no one object. It tells the window when it is painted.
-fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui::Div {
+/// (`Label: value`) and the first line cut with `…`. A spell's facts wrap above its whole
+/// description. A link with no single destination says so. Report each paint to the window.
+fn card_box(
+    card: &Card,
+    owner: &Owner,
+    widest: Pixels,
+    tallest: Pixels,
+    editable: bool,
+) -> gpui::Div {
     let c = colors();
     let painted = Rc::downgrade(owner);
     let base = super::v_flex()
         .relative()
+        .whitespace_normal()
         .gap(XS / 2.0)
-        .max_w(TOOLTIP_WIDTH.min(widest))
         .max_h(tallest)
         .overflow_hidden()
         .px(S)
@@ -633,7 +764,62 @@ fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui
             .size_0(),
         );
     let base = super::target(base, "Link card");
-    match card {
+    let edit = |card: gpui::Div| {
+        card.when(editable, |card| {
+            card.child(super::secondary_text("Right-click for Edit label"))
+        })
+    };
+    if let Card::Object(facts) = card
+        && let Some(spell) = &facts.spell
+        && let Cards {
+            spell: Some(scroll),
+            state: State::Shown { link, to, .. },
+            ..
+        } = &*owner.borrow()
+    {
+        let preview = match to {
+            Subject::Spell { preview, .. } => Some(preview),
+            Subject::Link(_) => None,
+        };
+        let action = preview.map_or(super::spell::Action::Read, |p| p.action);
+        let content = super::v_flex()
+            .w_full()
+            .gap(S)
+            .child(
+                super::wrapping_row()
+                    .gap_x(S)
+                    .child(super::text(Type::Strong, c.text, facts.name.clone()))
+                    .child(super::secondary_text(facts.kind.clone()))
+                    .child(super::text(Type::Small, c.accent, action.label())),
+            )
+            .child(super::spell::compact(
+                "spell-card-text",
+                spell,
+                super::spell::Mode::Preview(preview),
+            ));
+        let card = base
+            .w(READER_MEASURE.min(widest))
+            .child(super::scroll::fitting_column_with(
+                "spell-card-scroll",
+                scroll,
+                edit(content),
+            ));
+        // The card and the small gap to its trigger are one more hover box
+        // of the same link. Moving to the scrollbar keeps the original wait.
+        let at = spell_body();
+        let hover = div()
+            .id(at.clone())
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(-XS)
+            .bottom(-XS)
+            .occlude();
+        let hover = pointer_box(hover, owner.clone(), link.clone(), at, to.clone());
+        return div().relative().child(hover).child(card);
+    }
+    let base = base.max_w(TOOLTIP_WIDTH.min(widest));
+    edit(match card {
         Card::Many => base.child(super::text(Type::Small, c.text, LINK_MANY)),
         Card::Missing => base.child(super::text(Type::Small, c.text, LINK_MISSING)),
         Card::Object(facts) => base
@@ -643,7 +829,7 @@ fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui
                 facts.kind == "Creature",
                 |base| {
                     let summary = facts
-                        .facts
+                        .facts()
                         .iter()
                         .map(|(label, value)| {
                             if label == "Speed" {
@@ -659,7 +845,7 @@ fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui
                     })
                 },
                 |base| {
-                    base.children(facts.facts.iter().map(|(label, value)| {
+                    base.children(facts.facts().iter().map(|(label, value)| {
                         super::text(
                             Type::Small,
                             c.text,
@@ -675,7 +861,7 @@ fn card_box(card: &Card, owner: &Owner, widest: Pixels, tallest: Pixels) -> gpui
                     facts.line.clone(),
                 ))
             }),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -686,10 +872,10 @@ mod tests {
         ElementId::Name(link.to_owned().into())
     }
 
-    fn to(words: &str) -> Destination {
-        Destination::Nothing {
+    fn to(words: &str) -> Subject {
+        Subject::Link(Destination::Nothing {
             words: words.to_owned(),
-        }
+        })
     }
 
     /// The pointer or the keyboard comes to `link` (its box `link`).

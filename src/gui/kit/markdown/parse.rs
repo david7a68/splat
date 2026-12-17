@@ -658,6 +658,8 @@ pub(crate) enum Mode {
     Tile,
     /// The Reader's prose one step smaller (`ProseCompact`).
     Compact,
+    /// Compact prose in a link card. No nested links, rolls or folds.
+    Card,
     /// Compact field rows in `Stat` type (`show_compact`, `show_skills`).
     Dense,
     /// A plan row's words (`show_row_words`): `Body` on `XL` lines; `muted` for a done scene.
@@ -1754,7 +1756,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         Mode::Compact if inputs.source.written() => Type::Prose,
         Mode::Dense => Type::Stat,
         Mode::Row { .. } => Type::Body,
-        Mode::Compact => Type::ProseCompact,
+        Mode::Compact | Mode::Card => Type::ProseCompact,
         Mode::Reader | Mode::Tile => Type::Prose,
     };
     let line = if row.is_some() { XL } else { prose.line_px() };
@@ -2070,10 +2072,13 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Html(ref text) if text.trim().starts_with("<!-- splat:inventory") => {
                 inventory_table = true;
             }
-            Event::Html(ref text) if crate::roll_table::rolls_marker(text).is_some() => {
+            Event::Html(ref text)
+                if inputs.mode != Mode::Card && crate::roll_table::rolls_marker(text).is_some() =>
+            {
                 rolls = crate::roll_table::rolls_marker(text);
             }
             Event::Text(ref text) if in_figure && &**text == "image" => {}
+            Event::Start(Tag::Link { .. }) if inputs.mode == Mode::Card => {}
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let destination = || {
                     LinkTarget::from_destination(&dest_url).or_else(|| {
@@ -2248,7 +2253,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         (0..rows.iter().map(Vec::len).max().unwrap_or(0)).collect()
                     };
                     // A table with no marker that reads safely as a die table rolls as it stands.
-                    let implied = if rolls.is_none()
+                    let implied = if inputs.mode != Mode::Card
+                        && rolls.is_none()
                         && !compact
                         && let Some(marker) = crate::roll_table::implied_marker(&rows)
                     {
@@ -2474,8 +2480,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Strong) => {
                 strong_depth += 1;
                 if strong_depth == 1 {
-                    strong_link = (!in_link && heading.is_none() && table.is_none())
-                        .then_some((words.text.len(), range.start));
+                    strong_link = (inputs.mode != Mode::Card
+                        && !in_link
+                        && heading.is_none()
+                        && table.is_none())
+                    .then_some((words.text.len(), range.start));
                 }
             }
             Event::End(TagEnd::Strong) => {
@@ -2532,8 +2541,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     let line_end = range.start + found.line_end;
                     // The source editor and the Markdown keys' guard read all the words.
                     // Only a formatted view folds a callout.
-                    let foldable =
-                        found.fold != callout::Fold::None && !inputs.source.source_view() && drawn;
+                    let foldable = inputs.mode != Mode::Card
+                        && found.fold != callout::Fold::None
+                        && !inputs.source.source_view()
+                        && drawn;
                     let marker = range.start + found.marker.start..range.start + found.marker.end;
                     let state = match fold_key.filter(|_| foldable) {
                         Some(key) => (inputs.folds)(key),

@@ -8,8 +8,7 @@ use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH};
 use crate::rolls::{Chip, plain};
 use gpui::Pixels;
 use splat_content::combat::Pool;
-use splat_party::party::Preparation;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 pub(super) fn is_slot(pool: &Pool) -> bool {
@@ -37,7 +36,9 @@ struct Attack {
 
 struct Spell {
     key: String,
-    entry: SheetEntry,
+    name: String,
+    heading: Option<String>,
+    display: std::sync::Arc<crate::library::reader::SpellDisplay>,
     attack: Option<Attack>,
 }
 
@@ -51,6 +52,7 @@ struct Sheet<'a> {
     root: &'a SplatRoot,
     record: &'a EntitySnapshot,
     search: &'a str,
+    filter: Option<SpellFilter>,
 }
 
 impl Sheet<'_> {
@@ -67,7 +69,7 @@ impl Sheet<'_> {
     }
 
     fn entry_matches(&self, entry: &SheetEntry) -> bool {
-        self.matches(&entry.0) || self.matches(&entry.1) || self.matches(&entry.2)
+        self.matches(&entry.name) || self.matches(&entry.meta) || self.matches(entry.body.words())
     }
 
     /// Allocate each roll once, before filtering. Repeated names keep their
@@ -79,39 +81,38 @@ impl Sheet<'_> {
             .map(|(at, chip)| (Some(at), chip))
             .collect();
         let views = plain::roll_tiles(&self.root.ctx, &chips);
-        let mut by_name = HashMap::<String, VecDeque<usize>>::new();
         let mut attacks: Vec<_> = chips
             .into_iter()
             .zip(views)
             .enumerate()
-            .map(|(place, ((_, chip), view))| {
-                by_name
-                    .entry(view.name.to_lowercase())
-                    .or_default()
-                    .push_back(place);
-                Some(Attack { place, chip, view })
-            })
+            .map(|(place, ((_, chip), view))| Some(Attack { place, chip, view }))
             .collect();
         let mut levels = BTreeMap::<Option<u64>, Level>::new();
         let mut count = 0;
-        for (at, entry) in sheet_entries(self.record, 2).into_iter().enumerate() {
-            let attack = by_name
-                .get_mut(&entry.0.to_lowercase())
-                .and_then(VecDeque::pop_front)
-                .and_then(|i| attacks[i].take());
-            let shown = Preparation::matches(self.search, entry.4).unwrap_or_else(|| {
-                self.entry_matches(&entry)
-                    || self.matches(&level_name(entry.3))
-                    || attack.as_ref().is_some_and(|a| self.matches(&a.chip.label))
-            });
+        for (at, entry) in super::entries(self.root, self.record, 2).iter().enumerate() {
+            let SheetBody::Spell(display) = &entry.body else {
+                continue;
+            };
+            let attack = entry.attack.and_then(|i| attacks.get_mut(i)?.take());
+            let matched = entry.matching_fact(self.search);
+            let shown = if let Some(filter) = self.filter {
+                filter.matches(entry)
+            } else {
+                matched.is_some()
+                    || self.entry_matches(entry)
+                    || self.matches(&level_name(entry.level))
+                    || attack.as_ref().is_some_and(|a| self.matches(&a.view.label))
+            };
             if shown {
-                count += usize::from(attack.is_some());
-                let key = self.key(&format!("spell-{at}-{:?}-{:?}", entry.0, entry.3));
-                levels
-                    .entry(entry.3)
-                    .or_default()
-                    .spells
-                    .push(Spell { key, entry, attack });
+                count += usize::from(attack.as_ref().is_some_and(|a| a.chip.can_preview()));
+                let key = self.key(&format!("spell-{at}-{:?}-{:?}", entry.name, entry.level));
+                levels.entry(entry.level).or_default().spells.push(Spell {
+                    heading: entry.heading(self.open(&key), matched),
+                    key,
+                    name: entry.name.clone(),
+                    display: display.clone(),
+                    attack,
+                });
             }
         }
         for (key, pool) in &self.record.definition.splat_resources {
@@ -130,11 +131,9 @@ impl Sheet<'_> {
         let attacks: Vec<_> = attacks
             .into_iter()
             .flatten()
-            .filter(|a| {
-                Preparation::matches(self.search, None).is_none() && self.matches(&a.chip.label)
-            })
+            .filter(|a| self.filter.is_none() && self.matches(&a.view.label))
             .collect();
-        count += attacks.len();
+        count += attacks.iter().filter(|a| a.chip.can_preview()).count();
         (attacks, levels, count)
     }
 
@@ -170,9 +169,23 @@ impl Sheet<'_> {
         .into_any_element()
     }
 
-    fn roll(&self, attack: Attack) -> AnyElement {
+    fn action(&self, attack: Attack) -> AnyElement {
+        let id = id(self.key(&format!("attack-{}", attack.place)));
+        if !attack.chip.can_preview() {
+            // A save without a spell or damage has no action on this page.
+            return kit::named_target(
+                kit::v_flex()
+                    .id(id)
+                    .child(kit::body_text(attack.view.name))
+                    .child(kit::secondary_text(attack.view.detail))
+                    .children(attack.view.facts.map(kit::secondary_text)),
+                gpui::Role::Label,
+                attack.view.label,
+            )
+            .into_any_element();
+        }
         action_tile::compact(
-            id(self.key(&format!("attack-{}", attack.place))),
+            id,
             attack.view,
             action_tile::Press::Roll {
                 link: attack.chip.link,
@@ -186,19 +199,24 @@ impl Sheet<'_> {
     /// Character actions and traits keep the full description and the source
     /// together. A filter numbers identical entries before it hides any of them.
     fn entries(&self, page: usize) -> Vec<(String, SheetEntry)> {
-        if Preparation::matches(self.search, None).is_some() {
+        if self.filter.is_some() {
             return Vec::new();
         }
         sheet_entries(self.record, page)
             .into_iter()
             .enumerate()
             .filter(|(_, row)| self.entry_matches(row))
-            .map(|(i, row)| (self.key(&format!("entry-{page}-{i}-{:?}", row.0)), row))
+            .map(|(i, row)| (self.key(&format!("entry-{page}-{i}-{:?}", row.name)), row))
             .collect()
     }
 
     fn description(&self, key: String, entry: SheetEntry, cx: &Context<SplatRoot>) -> AnyElement {
-        let (name, source, description, ..) = entry;
+        let SheetEntry {
+            name,
+            meta: source,
+            body,
+            ..
+        } = entry;
         let open = self.open(&key);
         let words = if source.is_empty() {
             name.clone()
@@ -212,7 +230,7 @@ impl Sheet<'_> {
         kit::v_flex()
             .child(row)
             .when(open, |v| {
-                v.child(div().pl(ICON_SLOT).pb(S).child(prose(None, &description)))
+                v.child(div().pl(ICON_SLOT).pb(S).child(prose(None, body.words())))
             })
             .into_any_element()
     }
@@ -225,7 +243,7 @@ impl Sheet<'_> {
     ) -> Option<gpui::Div> {
         let entries = self.entries(1);
         let filtered = !self.search.is_empty();
-        if count == 0 && entries.is_empty() && filtered {
+        if count == 0 && attacks.is_empty() && entries.is_empty() && filtered {
             return None;
         }
         let key = self.key("actions");
@@ -251,10 +269,11 @@ impl Sheet<'_> {
         let mut column = kit::v_flex().gap(XS).child(header);
         if !attacks.is_empty() {
             column = column.child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .gap(XS)
-                    .children(attacks.into_iter().map(|a| tile_box().child(self.roll(a)))),
+                kit::flex_row().flex_wrap().gap(XS).children(
+                    attacks
+                        .into_iter()
+                        .map(|a| tile_box().child(self.action(a))),
+                ),
             );
         }
         if filtered || open {
@@ -318,6 +337,7 @@ impl Sheet<'_> {
         mut levels: BTreeMap<Option<u64>, Level>,
         cx: &Context<SplatRoot>,
     ) -> Option<gpui::Div> {
+        let reveal = self.root.pages.party.reveal_spell.take();
         let filtered = !self.search.is_empty();
         let casting = &self.record.character.casting;
         let bonuses = ["spellAttacks", "saveDcs", "modifiers"]
@@ -373,7 +393,9 @@ impl Sheet<'_> {
             }
             for spell in group.spells {
                 if self.open(&spell.key) {
-                    details.push(self.spell_text(&spell, cx));
+                    let align =
+                        (reveal.as_ref() == Some(&spell.key)).then_some(kit::reveal::Align::Least);
+                    details.push(kit::reveal::revealed(self.spell_text(&spell, cx), align));
                 }
                 tiles = tiles.child(self.spell_tile(spell, cx));
             }
@@ -387,37 +409,37 @@ impl Sheet<'_> {
     fn spell_tile(&self, spell: Spell, cx: &Context<SplatRoot>) -> gpui::Div {
         let Spell {
             key,
-            entry: (name, meta, desc, level, ..),
+            name,
+            heading,
+            display,
             attack,
         } = spell;
         let open = self.open(&key);
-        let expand = toggle(key.clone(), cx);
+        let expand = toggle_entry(key.clone(), true, cx);
         let press = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
             expand(&!open, window, cx)
         };
-        if let Some(mut attack) = attack {
-            if !meta.is_empty() {
-                attack.view.tip.push(meta.clone());
-                attack.view.facts = Some(meta);
+        let view = if let Some(mut attack) = attack {
+            attack.view.set_spell(display);
+            if open || heading.is_some() {
+                attack.view.facts = heading;
             }
-            return tile_box().child(self.roll(attack)).child(
-                kit::IconButton::new(id(key), icons::LIBRARY, format!("Read {name}"))
-                    .toggled(open)
-                    .on_click(press),
-            );
-        }
-        let matched = meta
-            .split(" · ")
-            .find(|s| !self.search.is_empty() && self.matches(s));
-        let facts = if level == Some(0) {
-            matched.unwrap_or("")
+            if attack.chip.can_preview() {
+                if open {
+                    attack.view = attack.view.without_spell_card();
+                }
+                return tile_box().child(self.action(attack)).child(
+                    kit::IconButton::new(id(key), icons::LIBRARY, format!("Read {name}"))
+                        .toggled(open)
+                        .on_click(press),
+                );
+            }
+            attack.view.icon = icons::SPELL;
+            attack.view.tip.clear();
+            attack.view
         } else {
-            &meta
+            plain::spell_tile(&name, heading.as_deref().unwrap_or_default(), display)
         };
-        let mut view = plain::spell_tile(&name, facts, &desc);
-        if !meta.is_empty() {
-            view.tip.insert(0, meta);
-        }
         tile_box().child(action_tile::compact(
             id(key),
             view,
@@ -431,7 +453,7 @@ impl Sheet<'_> {
     }
 
     fn spell_text(&self, spell: &Spell, cx: &Context<SplatRoot>) -> AnyElement {
-        let (name, meta, desc, ..) = &spell.entry;
+        let name = &spell.name;
         let mut title =
             kit::h_flex()
                 .gap(M)
@@ -462,7 +484,14 @@ impl Sheet<'_> {
             .pl(S)
             .pb(S)
             .child(title)
-            .child(prose((!meta.is_empty()).then_some(meta), desc))
+            .child(
+                kit::spell::compact(
+                    id(format!("{}-description", spell.key)),
+                    &spell.display,
+                    kit::spell::Mode::Reference,
+                )
+                .max_w(READER_MEASURE),
+            )
             .into_any_element()
     }
 
@@ -475,28 +504,38 @@ impl Sheet<'_> {
         let mut column = kit::v_flex().child(title("Traits"));
         let mut links = kit::wrapping_row().gap_x(M);
         let mut opened = Vec::new();
-        for (key, (name, source, words, ..)) in entries {
+        for (
+            key,
+            SheetEntry {
+                name,
+                meta: source,
+                body,
+                ..
+            },
+        ) in entries
+        {
+            let words = body.words();
             let open = self.open(&key);
             let handler = toggle(key.clone(), cx);
             let link = Link::new(id(key), name.clone())
                 .small()
-                .hint(words.clone())
+                .hint(words.to_owned())
                 .on_click(move |_, window, cx| handler(&!open, window, cx));
             if summary {
                 column = column.child(
                     kit::h_flex().gap(S).child(link).child(
-                        kit::text::one_line(Type::ProseCompact, colors().text, words.clone())
+                        kit::text::one_line(Type::ProseCompact, colors().text, words.to_owned())
                             .flex_1()
                             .min_w_0(),
                     ),
                 );
                 if open {
-                    column = column.child(prose(Some(&source), &words));
+                    column = column.child(prose(Some(&source), words));
                 }
             } else {
                 links = links.child(link);
                 if open {
-                    opened.push(prose(Some(&format!("{name} · {source}")), &words));
+                    opened.push(prose(Some(&format!("{name} · {source}")), words));
                 }
             }
         }
@@ -593,6 +632,7 @@ pub(super) fn body(
         root,
         record,
         search: search.trim(),
+        filter: SpellFilter::parse(search),
     };
     let (attacks, levels, count) = sheet.groups();
     let actions = sheet.actions(attacks, count, cx);

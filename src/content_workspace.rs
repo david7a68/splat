@@ -2364,7 +2364,7 @@ impl Closure {
 }
 
 /// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
-/// encounter with a former roster or side declaration (`splat_campaign::roster_former`), then
+/// spell or encounter with a former layout (`splat_campaign::former`), then
 /// reads the folder again after a conversion or refusal. A note that does not convert stays as it is, a
 /// wrong file that its own flag names.
 pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {
@@ -2375,9 +2375,9 @@ fn finish_campaign_read(
     root: &Path,
     folder: Arc<content::Folder>,
 ) -> Result<Arc<content::Folder>, String> {
-    let converted = splat_campaign::roster_former::convert(root, &folder);
+    let converted = splat_campaign::former::convert(root, &folder);
     // Another page may have converted the file first, so even a refused
-    // write can mean this reading still has the old roster.
+    // write can mean this reading still has the old layout.
     if converted.changed > 0 || !converted.kept.is_empty() {
         content::read_folder(root)
     } else {
@@ -4059,6 +4059,11 @@ mod tests {
             Uuid::new_v4()
         );
         fs::write(dir.path().join(path), old).unwrap();
+        let spell = include_str!("../tests/fixtures/writer/spell.md");
+        let former_spell = spell.replace("## Description\n\n", "");
+        let changed_spell = former_spell.replace("000000000001", "000000000002");
+        fs::write(dir.path().join("Glow.md"), &former_spell).unwrap();
+        fs::write(dir.path().join("Flame.md"), &changed_spell).unwrap();
         // Both loaders read the old file before the first finishes converting it.
         let pending = content::read_folder(dir.path()).unwrap();
         let first = read_campaign_folder(dir.path()).unwrap();
@@ -4070,6 +4075,28 @@ mod tests {
                 .contains("| enemies | 1 | [[Rook]]")
         );
         assert_eq!(second.text(path), first.text(path));
+        assert_eq!(first.text("Glow.md"), Some(spell));
+        assert_eq!(second.text("Glow.md"), Some(spell));
+        // A sync has put the old spell back, with a change. The outstanding
+        // conversion must refuse it. A fresh load keeps the words and upgrades it.
+        let before = content::read_folder(dir.path()).unwrap();
+        fs::write(dir.path().join("Flame.md"), &changed_spell).unwrap();
+        let waiting = content::read_folder(dir.path()).unwrap();
+        let outside = changed_spell.replace("Keep this prose.", "My new words.");
+        fs::write(dir.path().join("Flame.md"), &outside).unwrap();
+        let refused = splat_campaign::former::convert(dir.path(), &waiting);
+        assert_eq!(refused.changed, 0);
+        assert_eq!(refused.kept[0].0, "Flame.md");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Flame.md")).unwrap(),
+            outside
+        );
+        let fresh = read_campaign_folder(dir.path()).unwrap();
+        assert_eq!(fresh.text("Glow.md"), before.text("Glow.md"));
+        assert_eq!(
+            fresh.note("Flame.md").unwrap().spell().unwrap().description,
+            "My new words."
+        );
     }
 
     #[test]

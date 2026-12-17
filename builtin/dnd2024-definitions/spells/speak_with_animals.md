@@ -20,28 +20,20 @@ splat_sources:
 | School | Divination |
 | Classes | Bard, Druid, Ranger, Warlock |
 | Casting Time | Action or Ritual |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | 10 minutes |
 | Ritual | Yes |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 164 -->
-
-Level 1 Divination (Bard, Druid, Ranger, Warlock)\
-Casting Time: Action or Ritual\
-Range: Self\
-Components: V, S\
-Duration: 10 minutes
+## Description
 
 For the duration, you can comprehend and verbally communicate with Beasts, and you can use any of the Influence action’s skill options with them.
 
 Most Beasts have little to say about topics that don’t pertain to survival or companionship, but at minimum, a Beast can give you information about nearby locations and monsters, including whatever it has perceived within the past day.
-
-Original layout: [[../../srd-5.2.1/pages/164|page 164]].
 
 
 
@@ -94,12 +86,3 @@ Original layout: [[../../srd-5.2.1/pages/164|page 164]].
 | ` minimum_perception_history_hours ` | ` 24 ` |
 | ` typical_topic_limits ` | ` ["survival", "companionship"] ` |
 | ` answers_depend_on ` | ` beast_knowledge ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

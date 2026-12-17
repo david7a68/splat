@@ -3074,6 +3074,143 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     shell.capture("reader__link-card-corner__960x1080");
 }
 
+/// A spell on a link half way down its pane. It can use the room on either side of the link,
+/// up to the reading measure. Scroll the same spell to its final option with the wheel and keys.
+#[test]
+fn spell_link_card_layout() {
+    use kit::link_card::{Cause, State, WAIT};
+    let wait = WAIT + std::time::Duration::from_millis(50);
+    let sizes = crate::gui::harness::layout(
+        "reader-spell-card",
+        Seed::World,
+        |shell| {
+            shell.expect_index();
+            let width = shell.size().width / 3.0;
+            shell.show_preview(Rc::new(move |root, _, _| {
+                let to = root
+                    .app
+                    .lookup
+                    .index()
+                    .unwrap()
+                    .bold_name("Prestidigitation");
+                kit::v_flex()
+                    .size_full()
+                    .p(L)
+                    .bg(colors().page)
+                    .child(
+                        kit::v_flex()
+                            .relative()
+                            .w(width)
+                            .h_full()
+                            .justify_center()
+                            .child(kit::layer::room_start(px(0.0)))
+                            .child(
+                                kit::flex_row().child(
+                                    kit::Link::object(
+                                        "spell-preview",
+                                        "Prestidigitation",
+                                        Some(to),
+                                    )
+                                    .on_click(|_, _, _| {}),
+                                ),
+                            )
+                            .child(kit::layer::room_end()),
+                    )
+                    .into_any_element()
+            }));
+            let link = shell.expect_unclipped("Prestidigitation");
+            rest_pointer(shell, link.center());
+            shell.wait(wait);
+        },
+        |shell| {
+            let link = shell.expect_unclipped("Prestidigitation");
+            let card = shell.expect_unclipped("Link card");
+            assert!(!card.intersects(&link));
+            assert!(card.size.width <= READER_MEASURE);
+            assert!(shell.shows_text("Components: V, S"));
+            let opening = shell
+                .text_bounds(|words| words.contains("You create a magical effect"))
+                .expect("the opening paragraph");
+            assert!(
+                opening.size.height >= crate::gui::theme::Type::ProseCompact.line_px() * 3.0,
+                "the opening wraps within the card: {opening:?}"
+            );
+            let last = |shell: &mut Shell| {
+                shell
+                    .text_bounds(|words| words.contains("no monetary worth"))
+                    .is_some_and(|end| end.bottom() <= card.bottom() && end.top() >= card.top())
+            };
+            if shell.size().height == px(2160.0) {
+                assert!(last(shell), "all the options fit on a tall screen");
+            }
+            if shell.size().height == px(640.0) {
+                assert!(!last(shell), "the last option starts below the card");
+                let gap = if card.top() > link.top() {
+                    (card.top() + link.bottom()) / 2.0
+                } else {
+                    (card.bottom() + link.top()) / 2.0
+                };
+                rest_pointer(shell, gpui::point(link.center().x, gap));
+                rest_pointer(shell, card.center());
+                let end = -shell.size().height * 3.0;
+                shell.scroll(
+                    card.center(),
+                    gpui::ScrollDelta::Pixels(gpui::point(px(0.0), end)),
+                    Default::default(),
+                );
+                assert!(last(shell), "the wheel reaches Minor Creation");
+                rest_pointer(shell, gpui::point(px(1.0), px(1.0)));
+                shell.expect_no_target("Link card", "leaving the card hides it");
+                for _ in 0..80 {
+                    shell.press("tab");
+                    if matches!(
+                        card_state(shell),
+                        State::Waiting {
+                            cause: Cause::Keyboard,
+                            ..
+                        }
+                    ) {
+                        break;
+                    }
+                }
+                shell.wait(wait);
+                assert!(
+                    shell.shows_text("Components: V, S") && !last(shell),
+                    "a new show starts at the top"
+                );
+                shell.press("pagedown pagedown pagedown pagedown pagedown pagedown");
+                assert!(last(shell), "Page Down reaches Minor Creation");
+                shell.press("pageup");
+                assert!(!last(shell));
+                shell.press("pagedown");
+                assert!(last(shell));
+                rest_pointer(shell, link.center());
+                shell.expect_unclipped("Link card");
+                assert!(
+                    last(shell),
+                    "moving to the same link keeps the reading position"
+                );
+                shell.scroll(
+                    link.center(),
+                    gpui::ScrollDelta::Pixels(gpui::point(px(0.0), -end)),
+                    Default::default(),
+                );
+                assert!(!last(shell), "the wheel over the link moves the same card");
+                shell.press("escape");
+                shell.wait(wait);
+                shell.expect_no_target("Link card", "Escape hides the spell");
+            }
+            card.size
+        },
+    );
+    assert!(sizes.minimum.height < sizes.narrow.height);
+    assert!(sizes.narrow.width < sizes.compact.width && sizes.compact.width < sizes.desktop.width);
+    assert!(
+        sizes.compact.height < sizes.desktop.height && sizes.desktop.height < sizes.tall.height
+    );
+    assert_eq!(sizes.tall, sizes.full_4k);
+}
+
 /// Each kind of object a link opens has a card with its facts, made by the call its press makes:
 /// the card names the very object the press opens. A link to two notes or to none says so in the
 /// Reader's words. Invented entries only.
@@ -3105,7 +3242,7 @@ fn a_link_card_names_what_its_press_opens() {
         "Spells/Ember Thread.md",
         0x4e02,
         "splat_kind: spell\nsplat_name: Ember Thread\nsplat_spell: {level: 2, school: evocation, casting_time: Action, range_text: 60 feet, duration: up to 1 minute, concentration: true, ritual: false}\n",
-        "\n# Ember Thread\n\nA line of light ties two foes.\n",
+        "\n# Ember Thread\n\n## description\n\nA line of light ties two foes.\n",
     );
     note(
         "Items/Lantern of Quiet.md",
@@ -3265,7 +3402,7 @@ fn a_link_card_names_what_its_press_opens() {
             assert_eq!(object.kind, kind, "{words:?}");
         }
         let said: Vec<String> = object
-            .facts
+            .facts()
             .iter()
             .map(|(label, value)| kit::fact::words(label, [value.as_str()]))
             .collect();
@@ -3290,6 +3427,17 @@ fn a_link_card_names_what_its_press_opens() {
         }
         // The press opens the object the card named.
         shell.click(words);
+        if kind == "Spell" {
+            assert_eq!(
+                shell
+                    .texts()
+                    .iter()
+                    .filter(|(text, _)| text == line)
+                    .count(),
+                1,
+                "a lower-case description heading presents one copy"
+            );
+        }
         let opened = shell.read(|root| {
             let id = crate::gui::pages::lookup::reading(root)?;
             let index = root.app.lookup.index()?;
@@ -3329,4 +3477,23 @@ fn a_link_card_names_what_its_press_opens() {
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT + std::time::Duration::from_millis(50));
     shell.capture("reader__link-card-creature__1920x1080");
+
+    // The same link stays under the pointer while a sync updates its target.
+    let link = shell.expect_unclipped("Ember Thread");
+    rest_pointer(&mut shell, link.center());
+    shell.wait(WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    let line = "A line of light ties two foes.";
+    assert!(drawn(&mut shell, line));
+    let path = campaign.join("Spells/Ember Thread.md");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let more = "The thread glows until dawn.";
+    std::fs::write(&path, before.replace(line, &format!("{line}\n\n{more}"))).unwrap();
+    shell.new_index_in_one_frame();
+    shell.settle();
+    shell.expect_unclipped("Link card");
+    assert!(drawn(&mut shell, more), "the card follows the edited spell");
+    shell.click("Ember Thread");
+    shell.expect_no_target("Link card", "Lookup now shows the spell");
+    assert!(drawn(&mut shell, more));
 }

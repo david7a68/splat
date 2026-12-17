@@ -20,28 +20,20 @@ splat_sources:
 | School | Abjuration |
 | Classes | Bard, Wizard |
 | Casting Time | 1 hour |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a silver rod worth 10+ GP) |
 | Duration | 24 hours |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 137 -->
-
-Level 6 Abjuration (Bard, Wizard)\
-Casting Time: 1 hour\
-Range: Touch\
-Components: V, S, M (a silver rod worth 10+ GP)\
-Duration: 24 hours
+## Description
 
 You create a ward that protects up to 2,500 square feet of floor space. The warded area can be up to 20 feet tall, and you shape it as one 50-foot square, one hundred 5-foot squares that are contiguous, or twenty-five 10-foot squares that are contiguous.
 
 When you cast this spell, you can specify individuals that are unaffected by the spell’s effects. You can also specify a password that, when spoken aloud within 5 feet of the warded area, makes the speaker immune to its effects.
-
-<!-- SRD page 138 -->
 
 The spell creates the effects below within the warded area. Dispel Magic has no effect on Guards and Wards itself, but each of the following effects can be dispelled. If all four are dispelled, Guards and Wards ends. If you cast the spell every day for 365 days on the same area, the spell thereafter lasts until all its effects are dispelled.
 
@@ -62,8 +54,6 @@ Other Spell Effect. Place one of the following magical effects within the warded
 •  Gust of Wind in one corridor or room (the wind blows continuously while the spell lasts)
 
 •  Suggestion in one 5-foot square; any creature that enters that square receives the suggestion mentally
-
-Original layout: [[../../srd-5.2.1/pages/137|page 137]], [[../../srd-5.2.1/pages/138|page 138]].
 
 
 
@@ -274,7 +264,5 @@ options:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

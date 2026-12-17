@@ -150,6 +150,13 @@ fn search_open_and_back() {
     shell.press("down");
     let second = shell.read(entry_name);
     assert_ne!(first, second, "Down opens the next match");
+    let wait = crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50);
+    shell.wait(wait);
+    shell.expect_unclipped("Link card");
+    shell.press("tab");
+    shell.wait(wait);
+    shell.expect_no_target("Link card", "the field no longer has the keyboard");
+    shell.press("shift-tab");
     // Down moves only over the rows the list shows, five of more.
     assert!(count > 6, "fire finds more than the list shows: {count}");
     for _ in 0..count {

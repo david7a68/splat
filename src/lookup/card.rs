@@ -5,7 +5,7 @@
 //! session note's link by its exact name among the searched entries (`exact_name`), a row's
 //! link by the entry's id and file (`entry`). The press opens that value and the card shows it
 //! (`card`): the two cannot name two objects. The card's facts are the index's: an entry's
-//! fields and a kept first line, never a new parse of its file.
+//! fields and cached preview, never a new read of its file.
 use super::{ContentIndex, Item};
 use crate::library::presentation;
 use crate::world::Go;
@@ -121,8 +121,10 @@ pub enum Card {
 pub struct Facts {
     pub name: String,
     pub kind: String,
-    pub facts: Vec<(String, String)>,
+    facts: Vec<(String, String)>,
     pub line: String,
+    /// The entire spell description, including printed upgrades and tables.
+    pub spell: Option<crate::library::reader::SpellDisplay>,
 }
 
 impl ContentIndex {
@@ -233,14 +235,49 @@ impl ContentIndex {
     }
 
     fn facts_of(&self, item: &Item) -> Facts {
+        let mut facts = item
+            .card
+            .get_or_init(|| Box::new(Facts::of(item)))
+            .as_ref()
+            .clone();
+        // Names can change with the surrounding index, independently of the note.
+        facts.name = self.name_of(item).to_owned();
+        facts
+    }
+}
+
+impl Facts {
+    pub fn for_spell(name: String, display: crate::library::reader::SpellDisplay) -> Self {
+        Self {
+            name,
+            kind: "Spell".into(),
+            spell: Some(display),
+            ..Self::default()
+        }
+    }
+
+    pub fn facts(&self) -> &[(String, String)] {
+        self.spell
+            .as_ref()
+            .map_or(&self.facts, |spell| &spell.facts)
+    }
+
+    fn of(item: &Item) -> Self {
         let entry = &item.entry;
         let creature = entry.fields.get("splat_creature");
-        let spell = entry.fields.get("splat_spell");
+        if let Some(spell) = entry.spell() {
+            let words = crate::note_editor::comments::without_comments(spell.description);
+            return Self {
+                line: shorten(words.trim().lines().next().unwrap_or_default()),
+                ..Self::for_spell(
+                    String::new(),
+                    crate::library::reader::SpellDisplay::new(&spell, item.is_builtin()),
+                )
+            };
+        }
         let magic = entry.fields.get("splat_item");
         let (kind, facts) = if let Some(creature) = creature.filter(|_| entry.kind == "creature") {
             ("Creature".to_owned(), creature_facts(entry, creature))
-        } else if let Some(spell) = spell {
-            ("Spell".to_owned(), spell_facts(spell))
         } else if let Some(magic) = magic {
             let kind = if magic.get("rarity").is_some() {
                 "Magic item"
@@ -259,10 +296,10 @@ impl ContentIndex {
             (presentation::kind_word(&entry.kind), Vec::new())
         };
         Facts {
-            name: self.name_of(item).to_owned(),
             kind,
             facts,
-            line: item.first_line.get_or_init(|| first_line(item)).clone(),
+            line: first_line(item),
+            ..Self::default()
         }
     }
 }
@@ -301,36 +338,6 @@ fn creature_facts(entry: &splat::content::Entry, creature: &Value) -> Vec<(Strin
     .collect()
 }
 
-/// Level, school, casting time, range, duration and concentration.
-fn spell_facts(spell: &Value) -> Vec<(String, String)> {
-    let level = spell
-        .get("level")
-        .and_then(Value::as_u64)
-        .map(|level| match level {
-            0 => "Cantrip".to_owned(),
-            level => level.to_string(),
-        });
-    let either = |a: &str, b: &str| shown(spell.get(a)).or_else(|| shown(spell.get(b)));
-    let concentration = spell
-        .get("concentration")
-        .and_then(Value::as_bool)
-        .map(|yes| if yes { "Yes" } else { "No" }.to_owned());
-    [
-        ("Level", level),
-        (
-            "School",
-            shown(spell.get("school")).map(|school| presentation::book_case(&school)),
-        ),
-        ("Casting time", either("casting_time", "casting_time_text")),
-        ("Range", either("range_text", "range")),
-        ("Duration", either("duration", "duration_text")),
-        ("Concentration", concentration),
-    ]
-    .into_iter()
-    .filter_map(|(label, value)| Some((label.to_owned(), value?)))
-    .collect()
-}
-
 /// Kind and rarity.
 fn item_facts(item: &Value) -> Vec<(String, String)> {
     let kind = shown(item.get("weapon_category")).or_else(|| shown(item.get("category")));
@@ -359,6 +366,10 @@ fn first_line(item: &Item) -> String {
     } else {
         summary.lines().next().unwrap_or_default()
     };
+    shorten(line)
+}
+
+fn shorten(line: &str) -> String {
     match line.char_indices().nth(FIRST_LINE) {
         Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
         None => line.to_owned(),

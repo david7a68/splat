@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 134 -->
-
-Level 7 Evocation (Bard, Warlock, Wizard)\
-Casting Time: Action\
-Range: 100 feet\
-Components: V, S, M (ruby dust worth 1,500+ GP, which the spell consumes)\
-Duration: Concentration, up to 1 hour
+## Description
 
 An immobile, Invisible, Cube-shaped prison composed of magical force springs into existence around an area you choose within range. The prison can be a cage or a solid box, as you choose.
 
@@ -46,8 +38,6 @@ When you cast the spell, any creature that is completely inside the cage’s are
 A creature inside the cage can’t leave it by nonmagical means. If the creature tries to use teleportation or interplanar travel to leave, it must first make a Charisma saving throw. On a successful save, the creature can use that magic to exit the cage. On a failed save, the creature doesn’t exit the cage and wastes the spell or effect. The cage also extends into the Ethereal Plane, blocking ethereal travel.
 
 This spell can’t be dispelled by Dispel Magic.
-
-Original layout: [[../../srd-5.2.1/pages/134|page 134]].
 
 
 

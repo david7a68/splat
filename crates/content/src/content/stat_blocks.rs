@@ -409,6 +409,20 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                 spell.remove("range");
                 spell.insert("range_text".into(), raw.into());
             }
+            // Keep the model used by the rules, even though Self and Touch are
+            // printed in the same cell as a distance. A new distance still reads as feet.
+            if shape.split(',').any(|s| s == "range_mode")
+                && let Some(Value::String(raw)) = spell.remove("range_text")
+            {
+                spell.insert(
+                    "range".into(),
+                    Value::Mapping(
+                        [("mode".into(), raw.to_lowercase().into())]
+                            .into_iter()
+                            .collect(),
+                    ),
+                );
+            }
             if shape.split(',').any(|s| s == "casting_time")
                 && let Some(raw) = spell
                     .remove("casting_time")
@@ -1145,6 +1159,134 @@ fn literal_type(fields: &Mapping) -> bool {
         .is_some_and(|m| m.get("type").and_then(Value::as_str) != Some(raw.as_str()))
 }
 
+/// Both the saved table and the reader use these spell values, before Markdown escaping.
+pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
+    let mut rows = Vec::new();
+    let word = |name: &str| {
+        spell
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    for &name in SPELL_ROWS {
+        let value = match name {
+            "Level" => spell
+                .get("level")
+                .and_then(Value::as_u64)
+                .map_or_else(String::new, |n| {
+                    if n == 0 {
+                        "Cantrip".into()
+                    } else {
+                        n.to_string()
+                    }
+                }),
+            "School" => title_words(word("school")),
+            "Classes" => spell
+                .get("classes")
+                .and_then(Value::as_sequence)
+                .map(|s| {
+                    s.iter()
+                        .filter_map(Value::as_str)
+                        .map(|value| title_words(value.into()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default(),
+            "Casting Time" => {
+                let mut s = word("casting_time");
+                if let Some(time) = spell.get("casting_time").and_then(Value::as_mapping) {
+                    let amount = time
+                        .get("amount")
+                        .and_then(Value::as_u64)
+                        .map(|n| format!("{n} "))
+                        .unwrap_or_default();
+                    s = format!(
+                        "{amount}{}",
+                        time.get("unit").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+                if spell.get("ritual").and_then(Value::as_bool) == Some(true)
+                    && !s.to_lowercase().contains("ritual")
+                {
+                    s.push_str(" (Ritual)");
+                }
+                s
+            }
+            "Range" => {
+                let range = spell.get("range");
+                if let Some(n) = range.and_then(|r| r.get("feet")).and_then(Value::as_u64) {
+                    format!("{n} feet")
+                } else if let Some(text) = spell
+                    .get("range_text")
+                    .and_then(Value::as_str)
+                    .or_else(|| range.and_then(Value::as_str))
+                {
+                    text.to_owned()
+                } else {
+                    let mode = range.and_then(|r| r.get("mode")).and_then(Value::as_str);
+                    printed_identity(mode.unwrap_or_default().to_owned())
+                }
+            }
+            "Components" => {
+                let mut s = spell
+                    .get("components")
+                    .and_then(Value::as_sequence)
+                    .map(|s| {
+                        s.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| match s {
+                                "verbal" => "V",
+                                "somatic" => "S",
+                                "material" => "M",
+                                _ => s,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                if let Some(description) = spell
+                    .get("material")
+                    .and_then(|m| {
+                        m.as_str()
+                            .or_else(|| m.get("description").and_then(Value::as_str))
+                    })
+                    .filter(|s| !s.is_empty())
+                {
+                    s.push_str(&format!(" ({description})"));
+                }
+                s
+            }
+            _ => {
+                let raw = word("duration");
+                if spell.get("concentration").and_then(Value::as_bool) == Some(true)
+                    && !raw.to_lowercase().starts_with("concentration")
+                {
+                    format!("Concentration, {raw}")
+                } else {
+                    raw
+                }
+            }
+        };
+        rows.push((name, value));
+    }
+    for (name, key) in [("Ritual", "ritual"), ("Concentration", "concentration")] {
+        if let Some(value) = spell.get(key).and_then(Value::as_bool) {
+            rows.push((name, if value { "Yes" } else { "No" }.into()));
+        }
+    }
+    if spell
+        .get("range")
+        .and_then(|v| v.get("feet"))
+        .and_then(Value::as_u64)
+        .is_some()
+        && let Some(raw) = spell.get("range_text").and_then(Value::as_str)
+    {
+        rows.push(("Range Text", raw.into()));
+    }
+    rows
+}
+
 pub fn render(fields: &Mapping, kind: &str) -> String {
     let mut rows: Vec<(&str, String)> = Vec::new();
     match kind {
@@ -1224,114 +1366,7 @@ pub fn render(fields: &Mapping, kind: &str) -> String {
                 }
             }
         }
-        "spell" => {
-            for name in SPELL_ROWS {
-                let value = match *name {
-                    "Level" => val(fields, "splat_spell", "level")
-                        .and_then(Value::as_u64)
-                        .map_or_else(String::new, |n| {
-                            if n == 0 {
-                                "Cantrip".into()
-                            } else {
-                                n.to_string()
-                            }
-                        }),
-                    "School" => title_words(string(fields, "splat_spell", "school")),
-                    "Classes" => val(fields, "splat_spell", "classes")
-                        .and_then(Value::as_sequence)
-                        .map(|s| {
-                            s.iter()
-                                .filter_map(Value::as_str)
-                                .map(|value| title_words(value.into()))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        })
-                        .unwrap_or_default(),
-                    "Casting Time" => {
-                        let mut s = string(fields, "splat_spell", "casting_time");
-                        if let Some(time) =
-                            val(fields, "splat_spell", "casting_time").and_then(Value::as_mapping)
-                        {
-                            let amount = time
-                                .get("amount")
-                                .and_then(Value::as_u64)
-                                .map(|n| format!("{n} "))
-                                .unwrap_or_default();
-                            s = format!(
-                                "{amount}{}",
-                                time.get("unit").and_then(Value::as_str).unwrap_or("")
-                            );
-                        }
-                        if val(fields, "splat_spell", "ritual").and_then(Value::as_bool)
-                            == Some(true)
-                            && !s.to_lowercase().contains("ritual")
-                        {
-                            s.push_str(" (Ritual)");
-                        }
-                        s
-                    }
-                    "Range" => val(fields, "splat_spell", "range")
-                        .and_then(|r| r.get("feet"))
-                        .and_then(Value::as_u64)
-                        .map_or_else(
-                            || string(fields, "splat_spell", "range_text"),
-                            |n| format!("{n} feet"),
-                        ),
-                    "Components" => {
-                        let mut s = val(fields, "splat_spell", "components")
-                            .and_then(Value::as_sequence)
-                            .map(|s| {
-                                s.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(|s| match s {
-                                        "verbal" => "V",
-                                        "somatic" => "S",
-                                        "material" => "M",
-                                        _ => s,
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            })
-                            .unwrap_or_default();
-                        if let Some(description) = val(fields, "splat_spell", "material")
-                            .and_then(|m| {
-                                m.as_str()
-                                    .or_else(|| m.get("description").and_then(Value::as_str))
-                            })
-                            .filter(|s| !s.is_empty())
-                        {
-                            s.push_str(&format!(" ({description})"));
-                        }
-                        s
-                    }
-                    _ => {
-                        let raw = string(fields, "splat_spell", "duration");
-                        if val(fields, "splat_spell", "concentration").and_then(Value::as_bool)
-                            == Some(true)
-                            && !raw.to_lowercase().starts_with("concentration")
-                        {
-                            format!("Concentration, {raw}")
-                        } else {
-                            raw
-                        }
-                    }
-                };
-                rows.push((name, value));
-            }
-            for (name, key) in [("Ritual", "ritual"), ("Concentration", "concentration")] {
-                if let Some(value) = val(fields, "splat_spell", key).and_then(Value::as_bool) {
-                    rows.push((name, if value { "Yes" } else { "No" }.into()));
-                }
-            }
-            if val(fields, "splat_spell", "range")
-                .and_then(|v| v.get("feet"))
-                .and_then(Value::as_u64)
-                .is_some()
-                && let Some(raw) = val(fields, "splat_spell", "range_text").and_then(Value::as_str)
-            {
-                rows.push(("Range Text", raw.into()));
-            }
-        }
+        "spell" => rows = spell_rows(fields.get("splat_spell").unwrap_or(&Value::Null)),
         _ => {
             rows.push((
                 "Type",
@@ -1492,6 +1527,12 @@ pub(super) fn section_and_extras(
             .is_none()
     {
         shapes.push("range_text");
+    } else if at_path(fields, "splat_spell/range/mode").is_some_and(Value::is_string)
+        && at_path(fields, "splat_spell/range/feet")
+            .and_then(Value::as_u64)
+            .is_none()
+    {
+        shapes.push("range_mode");
     }
 
     if kind == "creature" {
@@ -1650,7 +1691,7 @@ pub fn data_roots(kind: &str) -> &'static [&'static str] {
     roots(kind)
 }
 
-pub fn insert_section(text: &str, body: &str) -> String {
+pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     let at = offset_events(text, Options::empty())
         .find_map(|(event, range)| {
             matches!(
@@ -1662,9 +1703,22 @@ pub fn insert_section(text: &str, body: &str) -> String {
             )
             .then_some(range.end)
         })
-        .unwrap_or(text.len());
+        .unwrap_or(if kind == "spell" { 0 } else { text.len() });
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = text.to_owned();
+    // An authored spell, like a sheet import, can supply prose directly below
+    // its name. A generator or a rewrite can already supply the named section.
+    if kind == "spell"
+        && Document::new(text)
+            .section_at_level(super::spell::DESCRIPTION, Some(HeadingLevel::H2))
+            .is_none()
+    {
+        let start = text.len() - text[at..].trim_start_matches(['\r', '\n']).len();
+        out.insert_str(
+            start,
+            &format!("## {}{newline}{newline}", super::spell::DESCRIPTION),
+        );
+    }
     out.insert_str(
         at,
         &format!("{newline}{newline}{}", body.replace('\n', newline)),

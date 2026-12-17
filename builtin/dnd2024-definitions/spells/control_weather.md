@@ -20,22 +20,16 @@ splat_sources:
 | School | Transmutation |
 | Classes | Cleric, Druid, Wizard |
 | Casting Time | 10 minutes |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (burning incense) |
 | Duration | Concentration, up to 8 hours |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 120 -->
-
-Level 8 Transmutation (Cleric, Druid, Wizard)\
-Casting Time: 10 minutes\
-Range: Self\
-Components: V, S, M (burning incense)\
-Duration: Concentration, up to 8 hours
+## Description
 
 You take control of the weather within 5 miles of you for the duration. You must be outdoors to cast this spell, and it ends early if you go indoors.
 
@@ -63,8 +57,6 @@ When you change the weather conditions, find a current condition on the followin
 | 4 | Cool | 4 | Gale |
 | 5 | Cold | 5 | Storm |
 | 6 | Freezing |  |  |
-
-Original layout: [[../../srd-5.2.1/pages/120|page 120]].
 
 
 
@@ -165,7 +157,5 @@ wind_stages:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: self
 > ```
 

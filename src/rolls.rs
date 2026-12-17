@@ -285,6 +285,13 @@ pub fn hint(link: &RollLink) -> String {
         }
         RollLink::Dice { dice, .. } => format!("Roll {dice}."),
         RollLink::SaveDc {
+            label,
+            ability,
+            dc,
+            damage,
+            ..
+        } if damage.is_empty() => format!("{label}: roll each creature’s DC {dc} {ability} save."),
+        RollLink::SaveDc {
             label, ability, dc, ..
         } => format!("{label}: roll its damage and each creature’s DC {dc} {ability} save."),
     }
@@ -655,6 +662,11 @@ pub struct Chip {
 }
 
 impl Chip {
+    /// A save without damage can target a creature in Run, but has no dice for a preview.
+    pub fn can_preview(&self) -> bool {
+        !matches!(&self.link, RollLink::SaveDc { damage, .. } if damage.is_empty())
+    }
+
     pub fn new(link: RollLink, text: String) -> Option<Self> {
         let label = match &link {
             RollLink::D20 {
@@ -1194,7 +1206,7 @@ pub fn tile_words(chip: &Chip) -> (String, Option<String>) {
 }
 
 /// A tile's numbers: `+4 · 2d4+2 piercing, 1d6 fire` or `DC 12 Dexterity · 2d6 fire`.
-fn tile_detail(link: &RollLink) -> String {
+pub fn tile_detail(link: &RollLink) -> String {
     match link {
         RollLink::D20 { bonus, damage, .. } if damage.is_empty() => design::signed(*bonus),
         RollLink::D20 { bonus, damage, .. } => {
@@ -1760,6 +1772,18 @@ pub mod plain {
         place_in(all, chip)
     }
 
+    /// An action has plain rules. A spell carries its resolved casting facts and Markdown.
+    #[derive(Clone, Debug)]
+    pub enum Rules {
+        /// The full spell is open beside the tile. Keep just the action instructions.
+        Instructions,
+        Text(String),
+        Spell {
+            display: Arc<crate::library::reader::SpellDisplay>,
+            numbers: Option<String>,
+        },
+    }
+
     /// The words of one tile and its state.
     #[derive(Clone, Debug)]
     pub struct TileView {
@@ -1773,10 +1797,25 @@ pub mod plain {
         pub facts: Option<String>,
         /// Armed in the run: its frame and fill are the accent's.
         pub armed: bool,
-        /// The hover lines: its rules text, then what a press does.
+        pub rules: Rules,
+        /// What a press does, including any shortcuts or adjustments.
         pub tip: Vec<String>,
         /// Its accessible name.
         pub label: String,
+    }
+
+    impl TileView {
+        pub fn without_spell_card(mut self) -> Self {
+            self.rules = Rules::Instructions;
+            self
+        }
+
+        pub fn set_spell(&mut self, display: Arc<crate::library::reader::SpellDisplay>) {
+            self.rules = Rules::Spell {
+                display,
+                numbers: Some(self.detail.replace('\u{a0}', " ")),
+            };
+        }
     }
 
     /// The width of a tile, when two fit on a line.
@@ -1797,7 +1836,7 @@ pub mod plain {
                 let lit = armed.as_ref().is_some_and(|view| view.marks(chip));
                 let keys = number.map_or_else(String::new, |n| format!(" Ctrl+{n}."));
                 let facts = tile_facts(chip);
-                let mut tip = vec![chip.text.clone()];
+                let mut tip = Vec::new();
                 if shown != chip.link {
                     tip.push(format!("Printed {}", tile_detail(&chip.link)));
                 }
@@ -1821,26 +1860,49 @@ pub mod plain {
                     ),
                     facts,
                     armed: lit,
+                    rules: Rules::Text(chip.text.clone()),
                     tip,
                 }
             })
             .collect()
     }
 
-    /// A tile that opens an entry (a spell with no attack or save): its icon, name and facts.
-    pub fn open_tile(name: &str, facts: &str, text: &str) -> TileView {
-        let mut view = spell_tile(name, facts, text);
-        view.tip.push(format!("Click to read {name}."));
+    /// A second save follows the attack even if it misses. Keep the damage separate.
+    pub fn spell_numbers(
+        ctx: Option<&StateContext>,
+        spell: &crate::library::spells::SpellTile,
+    ) -> Option<String> {
+        let detail = |link: &RollLink| match ctx {
+            Some(ctx) => tile_detail(&adjusted(ctx, link)),
+            None => tile_detail(link),
+        };
+        let mut numbers = detail(&spell.chip.as_ref()?.link);
+        if let Some(save) = &spell.hit_or_miss {
+            numbers.push_str(&format!("\nHit or miss · {}", detail(&save.link)));
+        }
+        Some(numbers)
+    }
+
+    /// A read-only tile still gives the save DC when there is no damage to roll.
+    pub fn open_tile(spell: &crate::library::spells::SpellTile) -> TileView {
+        let mut view = spell_tile(&spell.name, &spell.facts, spell.display.clone());
+        if let Some(chip) = &spell.chip {
+            let numbers = tile_detail(&chip.link);
+            view.detail = keep_together(&numbers);
+            view.facts = Some(spell.facts.clone());
+            view.label = format!("{} · {numbers}. {}", spell.name, spell.facts);
+            view.set_spell(spell.display.clone());
+        }
         view.label.push_str(". Opens its description.");
         view
     }
 
     /// A sheet shows the description in place. The control supplies its current action.
-    pub fn spell_tile(name: &str, facts: &str, text: &str) -> TileView {
-        let mut tip = Vec::new();
-        if !text.is_empty() {
-            tip.push(text.to_owned());
-        }
+    pub fn spell_tile(
+        name: &str,
+        facts: &str,
+        display: Arc<crate::library::reader::SpellDisplay>,
+    ) -> TileView {
         TileView {
             icon: design::icons::SPELL,
             name: name.to_owned(),
@@ -1848,7 +1910,11 @@ pub mod plain {
             detail: facts.to_owned(),
             facts: None,
             armed: false,
-            tip,
+            rules: Rules::Spell {
+                display,
+                numbers: None,
+            },
+            tip: Vec::new(),
             label: if facts.is_empty() {
                 name.to_owned()
             } else {

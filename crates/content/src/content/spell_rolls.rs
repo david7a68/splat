@@ -1,4 +1,4 @@
-//! What a spell rolls when a creature casts it, from the spell's printed rules: its attack or
+//! What a spell rolls when a creature casts it, from the spell's printed rules: its attack,
 //! its save, and its damage at the level it is cast. A stat block lists spells by name, and
 //! the caster gives the numbers: its spell save DC and its bonus to hit with spell attacks.
 use super::dice_text::{D20, DamagePart, RollLink, ability, damage_kind, dice_at, plain_dice};
@@ -33,11 +33,7 @@ impl Caster {
     }
 }
 
-/// What `name` rolls when it is cast at level `cast`, from its rules text: an attack with the
-/// damage of a hit, or a save with the damage of a failure. `level` is the spell's own level;
-/// the paragraph `Using a Higher-Level Spell Slot.` adds the dice of each level above it.
-/// `None` when the spell rolls nothing, when the caster lacks the number it needs, or when a
-/// cantrip's damage grows by a level that a stat block does not give.
+/// The first roll of a spell. Use [`spell_rolls`] for effects that follow an attack.
 pub fn spell_roll(
     name: &str,
     rules: &str,
@@ -45,66 +41,81 @@ pub fn spell_roll(
     cast: u32,
     caster: &Caster,
 ) -> Option<RollLink> {
-    let paragraphs: Vec<&str> = rules
-        .split("\n\n")
-        .flat_map(str::lines)
+    spell_rolls(name, rules, level, cast, caster)
+        .into_iter()
+        .next()
+}
+
+/// The attack or save when cast, followed by a save that applies hit or miss.
+/// Each effect gets its own damage at `cast`, counting slot increases from `level`.
+/// Omit rolls that need an unknown caster number or a cantrip's character level.
+pub fn spell_rolls(
+    name: &str,
+    rules: &str,
+    level: u32,
+    cast: u32,
+    caster: &Caster,
+) -> Vec<RollLink> {
+    let scaling = super::spell::Scaling::of(rules);
+    let text = scaling
+        .base
+        .lines()
         .map(|line| line.trim().trim_end_matches('\\').trim_end())
         .filter(|line| !line.is_empty())
-        .collect();
-    let upcast = paragraphs
-        .iter()
-        .find_map(|p| p.strip_prefix("Using a Higher-Level Spell Slot."));
-    let cantrip_upgrade = paragraphs.iter().any(|p| p.starts_with("Cantrip Upgrade."));
-    let text = paragraphs
-        .iter()
-        .filter(|p| {
-            !p.starts_with("Using a Higher-Level Spell Slot.") && !p.starts_with("Cantrip Upgrade.")
-        })
-        .copied()
         .collect::<Vec<_>>()
         .join("\n");
-    let lower = text.to_lowercase();
+    let lower = text.to_ascii_lowercase();
     let attack = ["melee spell attack", "ranged spell attack"]
         .iter()
         .filter_map(|words| lower.find(words))
         .min();
     let save = save_at(&text);
-    let (marker, link) = match (attack, save) {
-        (Some(at), save) if save.is_none_or(|(save, _)| at < save) => (at, Mark::Attack),
-        (_, Some((at, ability))) => (at, Mark::Save(ability)),
-        _ => return None,
+    let damage_at_cast = |effect: &str| {
+        let mut damage = damage_after(effect, caster.modifier);
+        if level == 0 && scaling.cantrip_upgrade.is_some() && !damage.is_empty() {
+            return None;
+        }
+        if let Some(upcast) = scaling.higher_slot {
+            grow(&mut damage, upcast, level, cast);
+        }
+        Some(damage)
     };
-    let mut damage = damage_after(&text, marker, caster.modifier);
-    if level == 0 && cantrip_upgrade && !damage.is_empty() {
-        return None;
-    }
-    if let Some(upcast) = upcast {
-        grow(&mut damage, upcast, level, cast);
-    }
-    match link {
-        Mark::Attack => Some(RollLink::D20 {
+    let mut rolls = Vec::new();
+    if let Some(at) = attack.filter(|&at| save.is_none_or(|(save, _)| at < save)) {
+        // A later save can be an alternative mode (Arcane Hand). Only the explicit
+        // trigger makes it a separate effect of this attack (Ice Knife).
+        let end = save.map_or(text.len(), |(end, _)| end);
+        let follow_up = lower[at..end].find("hit or miss");
+        let hit = &text[at..follow_up.map_or(end, |offset| at + offset)];
+        let (Some(bonus), Some(damage)) = (caster.attack, damage_at_cast(hit)) else {
+            return rolls;
+        };
+        rolls.push(RollLink::D20 {
             what: D20::Attack,
-            bonus: caster.attack?,
+            bonus,
             label: name.to_owned(),
             damage,
-        }),
-        Mark::Save(ability) => {
-            // What a success does may be a line or two after the save, but not past the next
-            // save, which is another effect's (`Turn 3. ... Dexterity saving throw ...`).
-            let after = &text[marker..];
-            let own = after
-                .find(" saving throw")
-                .map_or(after.len(), |n| n + " saving throw".len());
-            let after = save_at(&after[own..]).map_or(after, |(next, _)| &after[..own + next]);
-            Some(RollLink::SaveDc {
-                label: name.to_owned(),
-                ability: ability.to_owned(),
-                dc: caster.dc?,
-                half: !damage.is_empty() && super::dice_text::half_on_success(after),
-                damage,
-            })
+        });
+        if follow_up.is_none() {
+            return rolls;
         }
     }
+    if let (Some((at, ability)), Some(dc)) = (save, caster.dc) {
+        // A later save belongs to another effect, including its damage on success.
+        let after = &text[at..];
+        let own = ability.len() + " saving throw".len();
+        let effect = save_at(&after[own..]).map_or(after, |(next, _)| &after[..own + next]);
+        if let Some(damage) = damage_at_cast(effect) {
+            rolls.push(RollLink::SaveDc {
+                label: name.to_owned(),
+                ability: ability.to_owned(),
+                dc,
+                half: !damage.is_empty() && super::dice_text::half_on_success(effect),
+                damage,
+            });
+        }
+    }
+    rolls
 }
 
 /// The damage types of the rules, as a growth sentence may name one.
@@ -123,11 +134,6 @@ const DAMAGE_TYPES: [&str; 13] = [
     "Slashing",
     "Thunder",
 ];
-
-enum Mark {
-    Attack,
-    Save(&'static str),
-}
 
 /// The first `<Ability> saving throw`, and the ability.
 /// Not `saving throws`, which a benefit names (`Advantage on Constitution saving throws`),
@@ -161,15 +167,15 @@ fn sentence_end(text: &str, at: usize) -> usize {
 }
 
 /// The damage that the attack's hit or the save's failure deals: each `2d6 Fire damage` in
-/// the sentence of `marker` and the one after it. A part after `or` is another choice, and a
+/// the first sentence and the one after it. A part after `or` is another choice, and a
 /// part that comes later (`at the end of its next turn`) or on a condition (`if it acts`) is
 /// not part of this roll.
 /// `modifier` is the caster's spellcasting ability modifier, for damage `equal to 3d6 plus
 /// your spellcasting ability modifier`.
-fn damage_after(text: &str, marker: usize, modifier: Option<i64>) -> Vec<DamagePart> {
+fn damage_after(text: &str, modifier: Option<i64>) -> Vec<DamagePart> {
     // The next sentence may start the next line: `... makes a Wisdom saving throw.` then
     // `On a failed save, the target takes 10d12 Psychic damage`.
-    let first = sentence_end(text, marker);
+    let first = sentence_end(text, 0);
     let next = text[first..]
         .find(|c: char| !c.is_whitespace())
         .map_or(text.len(), |n| first + n);
@@ -178,7 +184,7 @@ fn damage_after(text: &str, marker: usize, modifier: Option<i64>) -> Vec<DamageP
     } else {
         sentence_end(text, next)
     };
-    let scope = &text[marker..end];
+    let scope = &text[..end];
     let mut parts = Vec::new();
     let mut last = 0;
     let mut at = 0;
@@ -448,6 +454,47 @@ mod tests {
             modifier: None,
         };
         assert_eq!(spell_roll("Guiding Bolt", bolt, 1, 1, &no_bonus), None);
+        // The Ancient Silver Dragon casts Ice Knife at level 2. Only the explosion grows.
+        let knife = "Make a ranged spell attack against the target. On a hit, the target takes 1d10 Piercing damage. Hit or miss, the shard then explodes. The target and each creature within 5 feet of it must succeed on a Dexterity saving throw or take 2d6 Cold damage.\n\nUsing a Higher-Level Spell Slot. The Cold damage increases by 1d6 for each spell slot level above 1.";
+        let dragon = Caster {
+            attack: Some(15),
+            dc: Some(23),
+            modifier: Some(8),
+        };
+        let attack = RollLink::D20 {
+            what: D20::Attack,
+            bonus: 15,
+            label: "Ice Knife".into(),
+            damage: vec![part("1d10", "Piercing")],
+        };
+        assert_eq!(
+            spell_rolls("Ice Knife", knife, 1, 2, &dragon),
+            vec![
+                attack.clone(),
+                RollLink::SaveDc {
+                    label: "Ice Knife".into(),
+                    ability: "Dexterity".into(),
+                    dc: 23,
+                    half: false,
+                    damage: vec![part("3d6", "Cold")],
+                },
+            ]
+        );
+        assert_eq!(
+            spell_rolls("Ice Knife", knife, 1, 2, &Caster { dc: None, ..dragon }),
+            vec![attack]
+        );
+        // Arcane Hand's save belongs to another action.
+        let hand = "Clenched Fist. Make a melee spell attack. On a hit, the target takes 5d8 Force damage.\nForceful Hand. The target must succeed on a Strength saving throw, or the hand pushes the target.";
+        assert_eq!(
+            spell_rolls("Arcane Hand", hand, 5, 5, &CASTER),
+            vec![RollLink::D20 {
+                what: D20::Attack,
+                bonus: 5,
+                label: "Arcane Hand".into(),
+                damage: vec![part("5d8", "Force")],
+            }]
+        );
         // Damage `equal to` dice, plus the caster's spellcasting ability modifier when known.
         let blade = "As a Magic action, you can make a melee spell attack with the fiery blade. On a hit, the target takes Fire damage equal to 3d6 plus your spellcasting ability modifier.\n\nUsing a Higher-Level Spell Slot. The damage increases by 1d6 for each spell slot level above 2.";
         let Some(RollLink::D20 { damage, .. }) = spell_roll("Flame Blade", blade, 2, 2, &CASTER)

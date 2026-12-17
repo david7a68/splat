@@ -248,6 +248,8 @@ fn list_and_sheet() {
         let id = app.party.reader.selected.clone().unwrap();
         let mut sheet = app.party.sheet(&id).unwrap().clone();
         sheet.source.raw["customActions"] = serde_json::json!([{"name": "Disengage"}]);
+        sheet.source.raw["spells"]["class"][1]["definition"]["concentration"] = false.into();
+        add_cantrip(&mut sheet);
         for n in 1..=7 {
             sheet.character.attacks.push(serde_json::json!({
                 "name": format!("Spark {n}"), "toHit": 4,
@@ -272,6 +274,21 @@ fn list_and_sheet() {
     assert!(!shell.has_text(|s| s.contains("match this filter.")));
     assert!(!shell.shows_text(no_matches), "the attack matches");
     shell.capture("party__04c-filtered-attack__1200x800");
+    let fire_bolt = shell.expect_unclipped("Fire Bolt");
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, fire_bolt.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    let card = shell.expect_unclipped("Link card");
+    assert!(
+        shell
+            .unique_text(|words, at| words == "Range: 120 ft" && card.contains(&at.center()))
+            .is_some(),
+        "the spell card keeps the range supplied only by its attack"
+    );
+    shell.press("escape");
+    for search in ["2d10", "120 ft"] {
+        shell.replace_in("Filter this page", search);
+        shell.expect_unclipped("Fire Bolt");
+    }
     shell.click("Fire Bolt");
     assert!(
         shell.read(|root| {
@@ -292,6 +309,18 @@ fn list_and_sheet() {
     shell.expect_unclipped("Action descriptions 1");
     assert!(shell.shows_text("Disengage"));
     assert!(!shell.shows_text(no_matches), "the description matches");
+    for (search, fact) in [
+        ("illusion", "School: Illusion"),
+        ("v, s", "Components: V, S"),
+    ] {
+        shell.replace_in("Filter this page", search);
+        shell.expect_unclipped(&format!("Ash Veil · {fact}"));
+    }
+    shell.replace_in("Filter this page", "concentration");
+    shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
+    shell.expect_unclipped("Ash Veil · Concentration");
+    shell.replace_in("Filter this page", "concentration: no");
+    shell.expect_unclipped("Mage Hand · Concentration: No");
     shell.replace_in("Filter this page", "not on this sheet");
     assert!(shell.shows_text(no_matches));
     shell.expect_unclipped("Clear sheet filter");
@@ -395,8 +424,11 @@ fn full_ribbon(shell: &mut Shell) {
 
 #[test]
 fn linked_sheet_layout() {
-    let views =
-        crate::gui::harness::layout("party-overview", Seed::Campaign, full_ribbon, |shell| {
+    let views = crate::gui::harness::layout(
+        "party-overview",
+        Seed::Campaign,
+        full_ribbon,
+        |shell| {
             let view = shell.expect_unclipped("party-sheet-body");
             let ribbon = shell.expect_unclipped("Party members");
             let bag = shell.expect_unclipped("Party inventory");
@@ -476,8 +508,96 @@ fn linked_sheet_layout() {
                     f32::from(size.height)
                 ));
             }
-            (view.size, shell.whole_rows("party-member-"))
-        });
+            shell.click("Stat block");
+            shell.update_app(|app| {
+                let mut sheet = app.party.sheet("9100002").unwrap().clone();
+                add_cantrip(&mut sheet);
+                app.party.take_read(sheet);
+            });
+            shell.click("Ash Veil");
+            shell.capture(&format!(
+                "party-sheet-spell__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            let spell = cantrip_layout(shell);
+            shell.click("Read Fire Bolt");
+            assert!(
+                shell.shows_text("Hurl a mote of fire at a creature or object."),
+                "the second open spell must come into view at {size:?}"
+            );
+            assert!(shell.shows_text("Range: 120 ft"));
+            shell.capture(&format!(
+                "party-sheet-second-spell__layout__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.expect_no_target("Sheet roll", "reading the printed damage does not roll it");
+            // Two copies have the same printed rules. Only the one from the
+            // staff must be cast as a ritual, at a particular level and DC.
+            shell.update_app(|app| {
+                let mut sheet = app.party.sheet("9100002").unwrap().clone();
+                let ward = serde_json::json!({
+                    "name": "Ember Ward", "level": 1, "range": {"origin": "Touch"},
+                    "activation": {"activationType": 1, "activationTime": 1},
+                    "description": "A creature that crosses the ward must make a Wisdom saving throw."
+                });
+                sheet.source.raw["spells"]["class"].as_array_mut().unwrap().extend([
+                    serde_json::json!({"prepared": true, "definition": ward}),
+                    serde_json::json!({"prepared": true, "definition": ward,
+                        "castOnlyAsRitual": true, "castAtLevel": 3, "overrideSaveDc": 15,
+                        "restriction": "While holding the staff"}),
+                ]);
+                app.party.take_read(sheet);
+            });
+            shell.click("Filter stat block");
+            shell.type_in("Filter this page", "ember ward");
+            let normal = shell.target_starting("Ember Ward · Casting time: 1 action");
+            let ritual = shell.target_starting("Ember Ward · Casting time: Ritual only");
+            shell.expect_unclipped(&normal);
+            let tile = shell.expect_unclipped(&ritual);
+            crate::gui::pages::reader::tests::rest_pointer(shell, tile.center());
+            shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+            shell.expect_unclipped("Link card");
+            let facts = [
+                "Base casting time: 1 action",
+                "Cast at level: 3",
+                "Save DC: 15",
+                "Restriction: While holding the staff",
+            ];
+            for fact in facts {
+                assert!(shell.shows_text(fact), "{fact} on the card at {size:?}");
+            }
+            shell.capture(&format!(
+                "party-granted-spell__card__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            shell.click(&ritual);
+            shell.expect_no_target("Link card", "the opened spell replaces the card");
+            shell.expect_unclipped(&normal);
+            for fact in facts {
+                assert!(
+                    shell.shows_text(fact),
+                    "{fact} in the open spell at {size:?}"
+                );
+            }
+            shell.capture(&format!(
+                "party-granted-spell__open__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            (view.size, shell.whole_rows("party-member-"), spell)
+        },
+    );
+    assert!(
+        views.narrow.2.height > views.desktop.2.height,
+        "wider spellcasting columns need fewer lines: {views:?}"
+    );
+    assert!(
+        !views.minimum.2.fireball && views.narrow.2.fireball,
+        "{views:?}"
+    );
     assert!(views.minimum.0.height < views.narrow.0.height);
     assert!(
         views.compact.0.height < views.desktop.0.height
@@ -524,6 +644,11 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Casting details");
     shell.click("Read Fire Bolt");
     assert!(shell.shows_text("Hurl a mote of fire at a creature or object."));
+    assert!(shell.shows_text("Range: 120 ft"));
+    let fire_bolt = shell.expect_unclipped("Fire Bolt");
+    crate::gui::pages::reader::tests::rest_pointer(&mut shell, fire_bolt.center());
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_no_target("Link card", "the attack already has an open description");
     shell.expect_no_target("Sheet roll", "reading a spell does not roll it");
     shell.click("Read Fire Bolt");
     let first = card(&mut shell, "9100001");
@@ -611,6 +736,27 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_unclipped("Sheet comparisons");
     shell.capture("party-ribbon__lookup__960x640");
     shell.press("escape");
+    focus_ribbon(&mut shell);
+    shell.press("home right enter");
+    assert_eq!(chosen(&mut shell), "9100002");
+    shell.update_app(|app| {
+        let mut wizard = app.party.sheet("9100002").unwrap().clone();
+        let spells = &mut wizard.source.raw["spells"]["class"];
+        spells[2]["definition"]["ritual"] = true.into();
+        spells.as_array_mut().unwrap().push(serde_json::json!({
+            "definition": {"name": "Spiritual Weapon", "level": 2}
+        }));
+        app.party.take_read(wizard);
+    });
+    shell.click_through(&["Filter spells", "Ritual"]);
+    shell.expect_unclipped("Light · Casting time: Ritual");
+    shell.expect_no_target(
+        "Spiritual Weapon",
+        "a mention in the spell name is not a tag",
+    );
+    shell.expect_no_target("Ritual Adept", "the filter shows spells only");
+    assert!(!shell.shows_text("Spiritual Weapon"));
+    assert!(!shell.has_text(|s| s.contains("Ritual Adept")));
     shell.click("id:party-shared");
     shell.expect_unclipped("Add item");
 }
@@ -622,7 +768,8 @@ pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot
         .push(serde_json::json!({
             "prepared": true,
             "definition": {
-                "name": "Ash Veil", "level": 0, "description": "A cloud of ash rises.",
+                "name": "Ash Veil", "level": 0, "school": "illusion", "components": [1, 2],
+                "description": "<p>A cloud of ash rises.</p><p><strong>Drifting ash.</strong> The cloud follows a creature you can see within range. While the cloud lasts, each footprint the creature leaves behind fills with grey ash.</p>",
                 "range": {"rangeValue": 30}, "concentration": true,
                 "activation": {"activationTime": 1, "activationType": 1},
                 "damage": {"diceString": "1d4"}
@@ -632,14 +779,51 @@ pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot
 
 pub(crate) fn read_cantrip(shell: &mut Shell) {
     tab_to_entry(shell, "Ash Veil");
-    let facts = "Printed damage: 1d4 · Range: 30 ft · Concentration · Casting time: 1 action";
-    assert!(!shell.shows_text(facts));
+    assert!(!shell.shows_text("Printed damage: 1d4"));
+    assert!(!shell.shows_text("A cloud of ash rises."));
     shell.press("enter");
+    expect_cantrip(shell);
+}
+
+#[derive(Debug)]
+pub(crate) struct CantripLayout {
+    pub height: gpui::Pixels,
+    pub fireball: bool,
+}
+
+/// The imported cantrip must read the same in Party and in the linked sheet beside a fight.
+fn expect_cantrip(shell: &mut Shell) {
+    let words: Vec<_> = shell.visible_words().collect();
+    for fact in [
+        "Printed damage: 1d4",
+        "Range: 30 feet",
+        "Concentration: Yes",
+        "Casting time: 1 action",
+        "Level: Cantrip",
+        "School: Illusion",
+        "Components: V, S",
+        "A cloud of ash rises.",
+    ] {
+        assert_eq!(
+            words.iter().filter(|s| *s == fact).count(),
+            1,
+            "{fact}: {words:?}"
+        );
+    }
     assert!(
-        shell.shows_text(facts),
-        "all cantrip facts, without Prepared"
+        !words.iter().any(|s| s.contains("Prepared")),
+        "cantrips need no preparation: {words:?}"
     );
-    assert!(shell.shows_text("A cloud of ash rises."));
+}
+
+pub(crate) fn cantrip_layout(shell: &mut Shell) -> CantripLayout {
+    expect_cantrip(shell);
+    let spell = shell.expect_unclipped("Ash Veil");
+    let next = shell.expect_bounds("Magic Missile", "the level one spell after the cantrips");
+    CantripLayout {
+        height: next.top() - spell.top(),
+        fireball: shell.shows_text("Fireball"),
+    }
 }
 
 #[test]
@@ -652,7 +836,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     // A nonempty filter has its own Clear button before the first result.
     shell.expect_unclipped("Clear sheet filter");
     tab_to_entry(&mut shell, "Light");
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    assert!(shell.shows_text("A small object gives light."));
     shell.press("enter");
+    shell.expect_no_target("Link card", "the sheet opens the description in place");
     assert!(
         shell.shows_text("A small object gives light."),
         "Enter opens the filtered spell"
@@ -670,6 +858,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.expect_ring_color(&path, "Light", crate::gui::theme::colors().selected);
     shell.expect_ring_color(&path, "Mage Hand", crate::gui::theme::colors().raised);
     tab_to_entry(&mut shell, "Light");
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_no_target(
+        "Link card",
+        "refocusing an open spell keeps one description",
+    );
     shell.press("space");
     assert_eq!(shell.accessible("Button", "Light")["expanded"], false);
     shell.update_app(|app| {
@@ -782,6 +975,34 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.expect_unclipped(&other);
     check_rail(&mut shell, &other);
     shell.capture("party-disclosures__04-second-dagger__1200x800");
+    shell.click(&first);
+    shell.update_app(|app| {
+        let id = app.party.reader.selected.clone().unwrap();
+        let mut sheet = app.party.sheet(&id).unwrap().clone();
+        for name in ["Aegis", "Gaze"] {
+            sheet.character.attacks.push(serde_json::json!({
+                "name": name, "saveInfo": {"value": 15, "label": "Wisdom"}
+            }));
+        }
+        app.party.take_read(sheet);
+    });
+    shell.click("Filter stat block");
+    shell.type_in("Filter this page", "aegis");
+    shell.expect_no_target("Read Aegis", "the spell itself opens its description");
+    let aegis = shell.target_starting("Aegis · DC 15 Wisdom");
+    tab_to_entry(&mut shell, &aegis);
+    shell.wait(crate::gui::kit::link_card::WAIT + std::time::Duration::from_millis(50));
+    shell.expect_unclipped("Link card");
+    assert!(shell.shows_text("Read spell"));
+    assert!(shell.shows_text("DC 15 Wisdom"));
+    assert!(!shell.shows_text("Rolls damage only."));
+    shell.press("enter");
+    shell.expect_no_target("Link card", "the description is open");
+    assert_eq!(shell.accessible("Button", &aegis)["expanded"], true);
+    assert!(shell.shows_text("No description supplied."));
+    shell.replace_in("Filter this page", "gaze");
+    shell.expect_unclipped("Gaze · DC 15 Wisdom.");
+    assert!(shell.shows_text("Attacks 0"));
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.

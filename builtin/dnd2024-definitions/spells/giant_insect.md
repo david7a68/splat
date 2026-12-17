@@ -27,21 +27,11 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 135 -->
-
-Level 4 Conjuration (Druid)\
-Casting Time: Action\
-Range: 60 feet\
-Components: V, S\
-Duration: Concentration, up to 10 minutes
+## Description
 
 You summon a giant centipede, spider, or wasp (chosen when you cast the spell). It manifests in an unoccupied space you can see within range and uses the Giant Insect stat block. The form you choose determines certain details in its stat block. The creature disappears when it drops to 0 Hit Points or when the spell ends.
 
 The creature is an ally to you and your allies. In combat, the creature shares your Initiative count, but it takes its turn immediately after yours. It obeys your verbal commands (no action required by you). If you don’t issue any, it takes the Dodge action and uses its movement to avoid danger.
-
-<!-- SRD page 136 -->
 
 Using a Higher-Level Spell Slot. Use the spell slot’s level for the spell’s level in the stat block.
 
@@ -73,8 +63,6 @@ Web Bolt (Spider Only). Ranged Attack Roll: Bonus equals your spell attack modif
 ### Bonus Actions
 
 Venomous Spew (Centipede Only). Constitution Saving Throw: Your spell save DC, one creature the insect can see within 10 feet. Failure: The target has the Poisoned condition until the start of the insect’s next turn.
-
-Original layout: [[../../srd-5.2.1/pages/135|page 135]], [[../../srd-5.2.1/pages/136|page 136]].
 
 
 

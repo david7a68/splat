@@ -59,6 +59,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "opens": index.entry(spell.open).map(|e| e.key.clone().unwrap_or_else(|| e.name.clone())),
                                 "facts": spell.facts,
                                 "rolls": spell.chip.as_ref().map(&tile),
+                                "hit_or_miss": spell.hit_or_miss.as_ref().map(&tile),
+                                "casting_facts": spell.display.facts,
                                 "spell_text": spell.text,
                                 "spell_record": index
                                     .entry(spell.open)
@@ -70,8 +72,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 json!({
                     "spellcasting": spellcasting,
-                    "save_dc": caster.dc,
-                    "spell_attack": caster.attack,
+                    "save_dc": caster.rolls.dc,
+                    "spell_attack": caster.rolls.attack,
                     "lines": lines,
                 })
             })

@@ -12,7 +12,7 @@
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors,
+    Density, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, TypeFace, XS, colors,
 };
 use crate::rolls::{ArmedAction, ArmedView};
 use crate::state_context::{Slot, StateContext};
@@ -184,22 +184,43 @@ impl RollNumber {
         self.roller = roller;
         self
     }
-}
 
-impl RenderOnce for RollNumber {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    /// The reader owns the Tab stop and reveal. Capture the actor while its
+    /// entry is being drawn, before another reader can supply a different one.
+    pub(crate) fn in_reader(
+        self,
+        keyboard: &gpui::FocusHandle,
+        focused: bool,
+        ctx: Option<&StateContext>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = super::button::element_name(&self.id);
+        let words = self.words.clone();
+        let (element, hint) = self
+            .roller(ctx.and_then(crate::rolls::roller))
+            .control(keyboard, ctx);
+        let element = element
+            .h(Density::Read.control())
+            .min_w(Density::Read.control())
+            .px(S);
+        let element = super::button::with_hint(element, hint.into(), focused);
+        target(super::named_target(element, gpui::Role::Button, words), id)
+    }
+
+    fn control(
+        self,
+        keyboard: &gpui::FocusHandle,
+        ctx: Option<&StateContext>,
+    ) -> (gpui::Stateful<gpui::Div>, String) {
         let c = colors();
-        let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
         // A Party preview has a fixed place beneath the name. A live Run roll
         // still answers at its control, as do file-backed and plain readers.
         let answer = if self.entry.sheet_id().is_some() && self.roller.is_none() {
             None
         } else {
-            result(cx.try_global::<Host>().map(|host| &host.0), &keyboard)
+            result(ctx, keyboard)
         };
         let control = keyboard.clone();
         let mut hint = crate::rolls::hint(&self.link);
-        let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
         let (link, entry, roller) = (self.link, self.entry, self.roller);
         let shown = div().child(super::markdown::select::label(self.words.clone()));
         #[cfg(test)]
@@ -245,7 +266,6 @@ impl RenderOnce for RollNumber {
             .min_h(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            .role(gpui::Role::Button)
             .ty(self.ty)
             .text_color(c.accent)
             .when(row, |el| el.w_full())
@@ -254,11 +274,9 @@ impl RenderOnce for RollNumber {
                 if row { s.bg(c.hover) } else { s }
             })
             .whitespace_nowrap()
-            .aria_label(SharedString::from(hint.clone()))
             .child(body)
             .relative()
             .children(answer)
-            .with_tooltip(hint)
             .on_click(move |_, window, cx| {
                 let Some(ctx) = cx.try_global::<Host>().map(|host| host.0.clone()) else {
                     return;
@@ -278,6 +296,20 @@ impl RenderOnce for RollNumber {
                 // The next frame's logic routes the ask (`Splat::route_rolls`).
                 window.refresh();
             });
+        (element, hint)
+    }
+}
+
+impl RenderOnce for RollNumber {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
+        let row = matches!(self.layout, Layout::Row { .. });
+        let (element, hint) = self.control(&keyboard, cx.try_global::<Host>().map(|host| &host.0));
+        let element = element
+            .role(gpui::Role::Button)
+            .aria_label(SharedString::from(hint.clone()))
+            .with_tooltip(hint);
         let ring = if keyboard.is_focused(window) && window.last_input_was_keyboard() {
             focus::Ring::Border
         } else {

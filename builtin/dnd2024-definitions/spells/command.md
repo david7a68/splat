@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 116 -->
-
-Level 1 Enchantment (Bard, Cleric, Paladin)\
-Casting Time: Action\
-Range: 60 feet\
-Components: V\
-Duration: Instantaneous
+## Description
 
 You speak a one-word command to a creature you can see within range. The target must succeed on a Wisdom saving throw or follow the command on its next turn. Choose the command from these options:
 
@@ -50,8 +42,6 @@ Grovel. The target has the Prone condition and then ends its turn.
 Halt. On its turn, the target doesn’t move and takes no action or Bonus Action.
 
 Using a Higher-Level Spell Slot. You can affect one additional creature for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/116|page 116]].
 
 
 

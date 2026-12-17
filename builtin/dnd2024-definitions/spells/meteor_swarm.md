@@ -20,28 +20,20 @@ splat_sources:
 | School | Evocation |
 | Classes | Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | 1 mile |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 149 -->
-
-Level 9 Evocation (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: 1 mile\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 Blazing orbs of fire plummet to the ground at four different points you can see within range. Each creature in a 40-foot-radius Sphere centered on each of those points makes a Dexterity saving throw. A creature takes 20d6 Fire damage and 20d6 Bludgeoning damage on a failed save or half as much damage on a successful one. A creature in the area of more than one fiery Sphere is affected only once.
 
 A nonmagical object that isn’t being worn or carried also takes the damage if it’s in the spell’s area, and the object starts burning if it’s flammable.
-
-Original layout: [[../../srd-5.2.1/pages/149|page 149]].
 
 
 
@@ -155,12 +147,3 @@ columns:
 | ` source ` | ` supplied_world_geometry ` |
 | ` unknown_facts ` | ` require_resolution ` |
 | ` infer_unprovided_geometry ` | ` false ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: 1 mile
-> ```
-

@@ -27,19 +27,9 @@ splat_sources:
 | Concentration | Yes |
 
 
-## Source text
-
-<!-- SRD page 162 -->
-
-Level 1 Abjuration (Cleric, Paladin)\
-Casting Time: Bonus Action\
-Range: 60 feet\
-Components: V, S, M (a prayer scroll)\
-Duration: Concentration, up to 10 minutes
+## Description
 
 A shimmering field surrounds a creature of your choice within range, granting it a +2 bonus to AC for the duration.
-
-Original layout: [[../../srd-5.2.1/pages/162|page 162]].
 
 
 

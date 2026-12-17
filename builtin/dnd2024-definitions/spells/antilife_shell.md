@@ -20,28 +20,20 @@ splat_sources:
 | School | Abjuration |
 | Classes | Druid |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S |
 | Duration | Concentration, up to 1 hour |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 109 -->
-
-Level 5 Abjuration (Druid)\
-Casting Time: Action\
-Range: Self\
-Components: V, S\
-Duration: Concentration, up to 1 hour
+## Description
 
 An aura extends from you in a 10-foot Emanation for the duration. The aura prevents creatures other than Constructs and Undead from passing or reaching through it. An affected creature can cast spells or make attacks with Ranged or Reach weapons through the barrier.
 
 If you move so that an affected creature is forced to pass through the barrier, the spell ends.
-
-Original layout: [[../../srd-5.2.1/pages/109|page 109]].
 
 
 
@@ -86,12 +78,3 @@ Original layout: [[../../srd-5.2.1/pages/109|page 109]].
 | Field | Value |
 | --- | --- |
 | ` caster_moves_forcing_affected_creature_through ` | ` true ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: self
-> ```
-

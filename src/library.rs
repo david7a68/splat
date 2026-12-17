@@ -5640,11 +5640,17 @@ mod tests {
         ] {
             let text = content::definitions::source_file(path).unwrap().to_owned();
             let entry = Entry::parse(path, &text).unwrap();
-            let overview = presentation::reading_sections(&entry.body, &entry.name)
-                .into_iter()
-                .find(|section| section.title == "Source text")
-                .unwrap();
-            let readable = presentation::overview_markdown(overview.body);
+            let prose = match entry.spell() {
+                Some(spell) => spell.description,
+                None => {
+                    presentation::reading_sections(&entry.body, &entry.name)
+                        .into_iter()
+                        .find(|section| section.title == "Source text")
+                        .unwrap()
+                        .body
+                }
+            };
+            let readable = presentation::overview_markdown(prose);
             if path.ends_with("command.md") {
                 for option in ["Approach.", "Drop.", "Flee.", "Grovel.", "Halt."] {
                     assert!(readable.contains(&format!("\n\n{option}")), "{readable}");

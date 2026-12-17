@@ -2737,6 +2737,11 @@ impl view::Links for Loaded {
     fn entry(&self, index: usize) -> Option<&Entry> {
         self.notes.get(index)?.entry.as_ref()
     }
+    fn is_builtin(&self, index: usize) -> bool {
+        self.notes
+            .get(index)
+            .is_some_and(|note| note.owner == Owner::Builtin)
+    }
     fn owner(&self, index: usize) -> Option<String> {
         self.notes
             .get(index)
@@ -3411,7 +3416,7 @@ pub fn note_text(name: &str, kind: &str, namespace: Option<&str>) -> String {
             if kind == "creature" {
                 "## Traits\n\n## Actions\n\n"
             } else if kind == "spell" {
-                "Describe the spell.\n"
+                "## Description\n\nDescribe the spell.\n"
             } else {
                 "Describe the item and its use.\n"
             }

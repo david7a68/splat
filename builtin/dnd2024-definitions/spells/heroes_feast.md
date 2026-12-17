@@ -20,28 +20,20 @@ splat_sources:
 | School | Conjuration |
 | Classes | Bard, Cleric, Druid |
 | Casting Time | 10 minutes |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (a gem-encrusted bowl worth 1,000+ GP, which the spell consumes) |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 140 -->
-
-Level 6 Conjuration (Bard, Cleric, Druid)\
-Casting Time: 10 minutes\
-Range: Self\
-Components: V, S, M (a gem-encrusted bowl worth 1,000+ GP, which the spell consumes)\
-Duration: Instantaneous
+## Description
 
 You conjure a feast that appears on a surface in an unoccupied 10-foot Cube next to you. The feast takes 1 hour to consume and disappears at the end of that time, and the beneficial effects don’t set in until this hour is over. Up to twelve creatures can partake of the feast.
 
 A creature that partakes gains several benefits, which last for 24 hours. The creature has Resistance to Poison damage, and it has Immunity to the Frightened and Poisoned conditions. Its Hit Point maximum also increases by 2d10, and it gains the same number of Hit Points.
-
-Original layout: [[../../srd-5.2.1/pages/140|page 140]].
 
 
 
@@ -111,7 +103,5 @@ hit_points_gained: same_as_maximum_increase
 > ```yaml
 > material:
 >   consumed: true
-> range:
->   mode: self
 > ```
 

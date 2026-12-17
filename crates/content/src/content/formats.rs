@@ -1090,7 +1090,7 @@ pub fn write(path: &str, fields: &Mapping, body: &str) -> Result<String, String>
         if kind == "creature" {
             body = super::stat_blocks::fold_printed_stats(&body);
         }
-        body = super::stat_blocks::insert_section(&body, section);
+        body = super::stat_blocks::insert_section(&body, section, kind);
     }
     if character {
         fences.push_str(&fence("splat_payload", &payload)?);

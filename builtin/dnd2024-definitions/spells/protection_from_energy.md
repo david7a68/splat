@@ -20,26 +20,18 @@ splat_sources:
 | School | Abjuration |
 | Classes | Cleric, Druid, Ranger, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Concentration, up to 1 hour |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 157 -->
-
-Level 3 Abjuration (Cleric, Druid, Ranger, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Concentration, up to 1 hour
+## Description
 
 For the duration, the willing creature you touch has Resistance to one damage type of your choice: Acid, Cold, Fire, Lightning, or Thunder.
-
-Original layout: [[../../srd-5.2.1/pages/157|page 157]].
 
 
 
@@ -87,12 +79,3 @@ maximum:
   value: 1
   unit: hour
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

@@ -20,28 +20,20 @@ splat_sources:
 | School | Evocation |
 | Classes | Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 162 -->
-
-Evocation Cantrip (Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 Lightning springs from you to a creature that you try to touch. Make a melee spell attack against the target. On a hit, the target takes 1d8 Lightning damage, and it can’t make Opportunity Attacks until the start of its next turn.
 
 Cantrip Upgrade. The damage increases by 1d8 when you reach levels 5 (2d8), 11 (3d8), and 17 (4d8).
-
-Original layout: [[../../srd-5.2.1/pages/162|page 162]].
 
 
 
@@ -131,12 +123,3 @@ columns:
 | ` row_2 ` | ` 5 ` | ` 2 ` |
 | ` row_3 ` | ` 11 ` | ` 3 ` |
 | ` row_4 ` | ` 17 ` | ` 4 ` |
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

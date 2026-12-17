@@ -20,26 +20,18 @@ splat_sources:
 | School | Transmutation |
 | Classes | Druid, Ranger, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a dried carrot) |
 | Duration | 8 hours |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 122 -->
-
-Level 2 Transmutation (Druid, Ranger, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (a dried carrot)\
-Duration: 8 hours
+## Description
 
 For the duration, a willing creature you touch has Darkvision with a range of 150 feet.
-
-Original layout: [[../../srd-5.2.1/pages/122|page 122]].
 
 
 
@@ -92,7 +84,5 @@ Original layout: [[../../srd-5.2.1/pages/122|page 122]].
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

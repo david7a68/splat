@@ -97,22 +97,22 @@ pub fn read(line: &str) -> Option<ListLine<'_>> {
     let line = line.trim().trim_end_matches('\\').trim_end();
     let (label, spells) = line.split_once(':')?;
     let label = plain_label(label);
-    let items = list_items(spells)
-        .into_iter()
-        .filter_map(|printed| {
-            let (name, note, level) = item_parts(printed);
-            (!name.is_empty()).then_some(Item {
-                name,
-                note,
-                level,
-                printed,
-            })
-        })
-        .collect();
+    let items = list_items(spells).into_iter().filter_map(item).collect();
     Some(ListLine {
         label,
         allowance: allowance(label),
         items,
+    })
+}
+
+/// A spell printed in a list or named directly by an action.
+pub fn item(printed: &str) -> Option<Item<'_>> {
+    let (name, note, level) = item_parts(printed);
+    (!name.is_empty()).then_some(Item {
+        name,
+        note,
+        level,
+        printed,
     })
 }
 

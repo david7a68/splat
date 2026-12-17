@@ -191,6 +191,50 @@ fn library_search_layout() {
     }
 }
 
+/// The spell keeps one set of casting facts when its effects flow into further columns.
+#[test]
+fn library_spell_layout() {
+    use crate::gui::theme::{READER_MEASURE, XL};
+    let views = crate::gui::harness::layout(
+        "library-spell",
+        Seed::Empty,
+        |shell| {
+            library(shell);
+            search(shell, "prestidigitation");
+            open_row(shell, "Prestidigitation · ");
+        },
+        |shell| {
+            let room = shell.read(|root| root.pages.library.reader_scroll.bounds());
+            let facts = shell
+                .visible_words()
+                .filter(|words| words == "School: Transmutation")
+                .count();
+            assert_eq!(facts, 1);
+            assert!(
+                !shell.has_text(|s| s.contains("Transmutation Cantrip")),
+                "the title leaves level and school to the facts"
+            );
+            let end = shell.text_bounds(|s| s.starts_with("Minor Creation."));
+            (room, end)
+        },
+    );
+    assert!(views.minimum.1.is_none(), "the final effect needs a scroll");
+    assert!(views.narrow.0.size.height > views.minimum.0.size.height);
+    assert!(views.desktop.0.size.width > views.compact.0.size.width);
+    for ((room, end), column) in [
+        (views.desktop, 1.0),
+        (views.tall, 1.0),
+        (views.full_4k, 2.0),
+    ] {
+        let end = end.expect("the final effect is in view");
+        assert!(
+            end.left() >= room.left() + (READER_MEASURE + XL) * column - px(1.)
+                && end.right() <= room.right(),
+            "the last effect uses the last column: {end:?} in {room:?}"
+        );
+    }
+}
+
 /// The two forms use the same reader width. Once the fields reach the reading measure,
 /// extra width stays available to the list. A taller pane can show more of the form.
 #[test]
@@ -5781,6 +5825,8 @@ fn package_to_table() {
         inked(&picture, words, shell.size().width),
         "the spell's words are drawn in a colour other than the background's: {words:?}"
     );
+    assert!(shell.shows_text("Range: 60 feet"));
+    assert!(!shell.shows_text("Spell · Level 1 Evocation"));
     shell.capture("package-to-table__07-new-spell-table-reader__1200x800");
     // 08: the encounter is named and started; the new creature's stat block is read beside the
     // run.
@@ -6073,25 +6119,33 @@ fn builtin_reader_text() {
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
 }
 
-/// A spell that a stat block's Spellcasting names outside its lists (the built-in Mage's) is a
-/// link on its "Spell descriptions" line: Tab reaches it, and it comes into the reader's view,
-/// as every control Tab reaches there does.
+/// A spell named only in prose has a link below the lists. Tab brings it into view.
 #[test]
 fn a_spell_description_link_comes_into_view_on_tab() {
     let mut shell = Shell::sized("library-spell-links", Seed::Campaign, 1200.0, 520.0);
+    let path = package_folder(&mut shell).join("Creatures/Ember Cultist.md");
+    let cultist = std::fs::read_to_string(&path).unwrap().replace(
+        "The cultist casts Ashfall, using Wisdom as the spellcasting ability.",
+        "In addition to Ashfall, the cultist casts the following spells:\n\nAt Will: Light, Mage Hand, Prestidigitation",
+    );
+    std::fs::write(path, cultist).unwrap();
     library(&mut shell);
     scope(&mut shell, "Everything");
-    open_found(&mut shell, "Mage");
-    shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
     // The description line's first link (its id ends `spell-link-0`).
     let link_id = || {
         crate::gui::kit::probe::unique_name(|name| {
             name.starts_with("id:") && name.ends_with("spell-link-0")
         })
-        .expect("the Spell descriptions link")
     };
-    let id = link_id();
+    open_found(&mut shell, "Mage");
+    assert!(
+        link_id().is_none(),
+        "the Mage already lists Fireball and does not need the campaign copy"
+    );
+    open_found(&mut shell, "Ember Cultist");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+    let id = link_id().expect("the Spell descriptions link");
     assert!(
         shell
             .bounds(&id)
@@ -6110,6 +6164,10 @@ fn a_spell_description_link_comes_into_view_on_tab() {
                 "{focused} is in view: {place:?} in {column:?}"
             );
             if shell.bounds(&id) == Some(place) {
+                assert_eq!(
+                    focused,
+                    format!("{}Ashfall", crate::gui::kit::markdown::FOCUSED)
+                );
                 return;
             }
         }

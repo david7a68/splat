@@ -11,7 +11,7 @@ use crate::gui::theme::{HAIRLINE_WIDTH, L, RADIUS_CONTROL, S, Type, TypeExt, XL,
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
 use crate::library::view::RunValues;
-use crate::rolls::plain;
+use crate::rolls::{self, plain};
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
     Styled, div, prelude::*, px,
@@ -697,21 +697,7 @@ impl SpellLinks<'_> {
     /// After a Spellcasting paragraph and its lists: the spells they name or the entry gives
     /// that no list showed, as links.
     pub(super) fn rest(&mut self, out: &mut Out<'_>, text: &str) {
-        let mut targets = self.resolved.references.clone();
-        let named = self.resolved.named_in(text).map_or_else(
-            || self.links.spells_named_in(text),
-            <[(usize, String)]>::to_vec,
-        );
-        for named in named {
-            if !targets.contains(&Some(named.clone())) {
-                targets.push(Some(named));
-            }
-        }
-        targets.retain(|target| {
-            target
-                .as_ref()
-                .is_none_or(|(place, _)| !self.shown.contains(place))
-        });
+        let targets = self.resolved.unlisted(text, &self.shown, self.links);
         if targets.is_empty() {
             return;
         }
@@ -745,42 +731,67 @@ impl SpellLinks<'_> {
         }
         let mut tiles = Vec::new();
         let mut chips = Vec::new();
-        for spell in &line.tiles {
-            match &spell.chip {
-                Some(chip) => {
-                    let view = out
-                        .ctx
-                        .as_ref()
-                        .and_then(|ctx| {
-                            plain::roll_tiles(ctx, &[(spell.place, chip.clone())]).pop()
-                        })
-                        .unwrap_or_else(|| {
-                            plain::open_tile(&spell.name, &spell.facts, &spell.text)
-                        });
+        let mut read = kit::wrapping_row().gap_x(S);
+        let mut any = false;
+        let id = out.next_id("spell-tiles");
+        for (at, spell) in line.tiles.iter().enumerate() {
+            let link = out.entry_id(spell.open);
+            // Only combat can ask a target to save. A save with no damage
+            // has nothing to preview in a reference reader.
+            if let (Some(chip), Some(ctx)) = (&spell.chip, &out.ctx)
+                && chip.can_preview()
+            {
+                let effects = std::iter::once((spell.place, chip)).chain(
+                    spell
+                        .hit_or_miss
+                        .iter()
+                        .filter(|save| save.can_preview())
+                        .map(|save| (None, save)),
+                );
+                for (i, (place, effect)) in effects.enumerate() {
+                    let mut view = plain::roll_tiles(ctx, &[(place, effect.clone())])
+                        .pop()
+                        .unwrap();
+                    if i == 0 {
+                        view.rules = plain::Rules::Spell {
+                            display: spell.display.clone(),
+                            numbers: plain::spell_numbers(Some(ctx), spell),
+                        };
+                    } else {
+                        view.name = format!("{} · Hit or miss", spell.name);
+                        view.label =
+                            format!("{} · {}", view.name, rolls::tile_detail(&effect.link));
+                        view.set_spell(spell.display.clone());
+                    }
                     tiles.push((
                         view,
                         Press::Roll {
-                            link: chip.link.clone(),
-                            occurrence: chip.spell_occurrence,
+                            link: effect.link.clone(),
+                            occurrence: effect.spell_occurrence,
                         },
                     ));
-                    chips.push(chip.clone());
+                    chips.push(effect.clone());
                 }
-                None => tiles.push((
-                    plain::open_tile(&spell.name, &spell.facts, &spell.text),
-                    Press::Open({
-                        let link = out.entry_id(spell.open);
-                        let open = out.on_open.clone();
-                        std::rc::Rc::new(move |_, window, cx| {
-                            if let (Some(open), Some(link)) = (&open, &link) {
-                                open(link, window, cx);
-                            }
-                        })
-                    }),
-                )),
+                if link.is_some() {
+                    any = true;
+                    read = read.child(out.link(
+                        format!("{id}-read-{at}"),
+                        format!("Read {}", spell.name),
+                        spell.open,
+                    ));
+                }
+            } else {
+                let open = out.on_open.clone();
+                tiles.push((
+                    plain::open_tile(spell),
+                    Press::Open(std::rc::Rc::new(move |_, window, cx| {
+                        if let (Some(open), Some(link)) = (&open, &link) {
+                            open(link, window, cx);
+                        }
+                    })),
+                ));
             }
         }
-        let id = out.next_id("spell-tiles");
         let keys = (0..tiles.len())
             .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
             .collect();
@@ -792,20 +803,6 @@ impl SpellLinks<'_> {
             &chips,
         );
         out.push(row);
-        // A roll tile's primary action stays one press. Its adjacent link uses
-        // the reader's Tab and reveal path, including spells cast in prose.
-        let mut read = kit::wrapping_row().gap_x(S);
-        let mut any = false;
-        for (at, spell) in line.tiles.iter().enumerate() {
-            if spell.chip.is_some() && out.entry_id(spell.open).is_some() {
-                any = true;
-                read = read.child(out.link(
-                    format!("{id}-read-{at}"),
-                    format!("Read {}", spell.name),
-                    spell.open,
-                ));
-            }
-        }
         if any {
             out.push(item(read));
         }

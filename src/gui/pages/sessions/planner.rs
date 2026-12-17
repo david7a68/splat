@@ -632,8 +632,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         "Session outline",
         root,
         cx.processor(
-            move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
-                let active = row_keys.active(root);
+            move |root: &mut SplatRoot, range: std::ops::Range<usize>, window, cx| {
                 let index = root.app.lookup.index();
                 range
                     .map(|row| {
@@ -669,7 +668,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                             .bind(&row_keys, row, cx.weak_entity())
                             .height(Density::Read.row())
                             .selected(selected)
-                            .object(to, active == Some(row))
+                            .object(to, &root.pages.sessions.planner.outline, Some(row), window)
                             .child(
                                 kit::h_flex()
                                     .pl(indent)

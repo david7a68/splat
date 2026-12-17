@@ -20,28 +20,20 @@ splat_sources:
 | School | Necromancy |
 | Classes | Sorcerer, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 115 -->
-
-Necromancy Cantrip (Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S\
-Duration: Instantaneous
+## Description
 
 Channeling the chill of the grave, make a melee spell attack against a target within reach. On a hit, the target takes 1d10 Necrotic damage, and it can’t regain Hit Points until the end of your next turn.
 
 Cantrip Upgrade. The damage increases by 1d10 when you reach levels 5 (2d10), 11 (3d10), and 17 (4d10).
-
-Original layout: [[../../srd-5.2.1/pages/115|page 115]].
 
 
 
@@ -102,12 +94,3 @@ concentration: false
 maximum:
   kind: instantaneous
 ```
-
-> [!note]- Splat data (edit in Splat)
-> <!-- splat:yaml path=splat_spell_extras -->
-> 
-> ```yaml
-> range:
->   mode: touch
-> ```
-

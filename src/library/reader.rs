@@ -201,66 +201,116 @@ pub fn blank(value: &serde_yaml_ng::Value) -> bool {
     }
 }
 
+/// Search keeps concentration with duration so a search for it finds only spells
+/// that require it. The full display gives it an explicit Yes or No.
 pub fn spell_facts(spell: &serde_yaml_ng::Value) -> Vec<(String, String)> {
-    // Use the table's printed values, including text ranges and
-    // component codes. A reader must not expose the model's internal shapes.
-    let mut spell = spell.clone();
-    if let Some(range) = spell
-        .get("range")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
-    {
-        spell["range_text"] = range.into();
+    casting_rows(splat::content::spell::casting_rows(spell), false)
+}
+
+/// The words and casting facts shared by a spell's reader, hover card and combat panel.
+/// Prepare once per revision, leaving the original spelling intact for roll parsing.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SpellDisplay {
+    /// The description gives the base rules when the creature casts at a different level.
+    pub printed_level: Option<u32>,
+    pub facts: Vec<(String, String)>,
+    pub description: std::sync::Arc<str>,
+}
+
+impl SpellDisplay {
+    pub fn new(spell: &splat::content::spell::Spell<'_>, builtin: bool) -> Self {
+        let description = crate::note_editor::comments::without_comments(spell.description);
+        Self::from_casting(
+            spell.casting,
+            presentation::spell_markdown(&description, builtin).into(),
+        )
     }
-    let fields = serde_yaml_ng::Mapping::from_iter([("splat_spell".into(), spell)]);
-    let body = splat::content::stat_blocks::render(&fields, "spell");
-    let Some(table) = splat::content::layout::Document::new(&body)
-        .section("Spell")
-        .and_then(|section| section.table(&["Field", "Value"]))
-    else {
-        return Vec::new();
-    };
-    // The class list goes last: the facts a DM casts by come first.
-    let mut facts: Vec<(String, String)> = table
-        .rows
-        .into_iter()
-        .filter_map(|row| {
-            let label = &row[0].value;
-            let value = row[1].value.replace("\\|", "|");
-            if !["Casting Time", "Range", "Components", "Duration", "Classes"]
-                .contains(&label.as_str())
-                || value.is_empty()
-            {
-                return None;
+
+    /// A linked sheet supplies its own description, even when the spell is also in the Library.
+    pub fn from_casting(casting: &serde_yaml_ng::Value, description: std::sync::Arc<str>) -> Self {
+        Self {
+            printed_level: None,
+            facts: casting_rows(splat::content::spell::casting_rows(casting), true),
+            description,
+        }
+    }
+}
+
+fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> {
+    let mut facts = Vec::new();
+    let mut classes = None;
+    for (label, value) in rows {
+        if value.trim().is_empty() {
+            continue;
+        }
+        let (label, value) = match label {
+            "Classes" => {
+                classes = Some(value);
+                continue;
             }
-            let value = if label == "Casting Time" {
-                value
-                    .strip_suffix(" (Ritual)")
-                    .map_or_else(|| value.clone(), |value| format!("{value} or Ritual"))
-            } else {
-                value
-            };
-            Some((label.clone(), value))
-        })
-        .collect();
-    if let Some(at) = facts.iter().position(|(label, _)| label == "Classes") {
-        let classes = facts.remove(at);
-        facts.push(classes);
+            "Casting Time" => {
+                let value = value.replace("bonus_action", "bonus action");
+                let value = match value.strip_suffix(" (Ritual)") {
+                    Some("") => "Ritual".into(),
+                    Some(time) => format!("{time} or Ritual"),
+                    None => value,
+                };
+                (if card { "Casting time" } else { label }, value)
+            }
+            "Duration" if card => {
+                let duration = value
+                    .strip_prefix("Concentration, ")
+                    .map(str::to_owned)
+                    .unwrap_or(value);
+                (label, duration)
+            }
+            "Duration" | "Range" | "Components" => (label, value),
+            "Level" | "School" | "Concentration" if card => (label, value),
+            _ => continue,
+        };
+        if !value.trim().is_empty() {
+            facts.push((label.to_owned(), value));
+        }
+    }
+    if let Some(classes) = classes {
+        facts.push(("Classes".into(), classes));
     }
     facts
 }
 
-/// What a spell or an encounter shows under its title: groups of facts, then an encounter's
-/// completion mode.
-pub fn preparation_parts(
-    entry: &Entry,
-    has_source: bool,
-) -> (Vec<Vec<(String, String)>>, Option<String>) {
+/// Library and Lookup index and quote the facts the reader shows. The
+/// description no longer needs to repeat them for a material search to work.
+pub(crate) fn spell_search(entry: &Entry) -> String {
+    let Some(casting) = entry
+        .fields
+        .get("splat_spell")
+        .filter(|_| entry.kind == "spell")
+    else {
+        return String::new();
+    };
+    let mut words = match super::spell_kind(casting) {
+        Some((_, kind)) => kind,
+        None => {
+            // A mistyped level must not hide a readable school, or vice versa.
+            casting_rows(splat::content::spell::casting_rows(casting), true)
+                .into_iter()
+                .filter(|(label, _)| matches!(label.as_str(), "Level" | "School"))
+                .map(|(label, value)| format!("{label}: {value}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    };
+    for (label, value) in spell_facts(casting) {
+        words.push_str(&format!("\n{label}: {value}"));
+    }
+    words.push('\n');
+    crate::note_editor::comments::without_comments(&words).into_owned()
+}
+
+/// Encounter facts and completion mode.
+pub fn preparation_parts(entry: &Entry) -> (Vec<Vec<(String, String)>>, Option<String>) {
     let mut groups = Vec::new();
     let mut completion = None;
-    if !has_source && let Some(spell) = entry.fields.get("splat_spell") {
-        groups.push(spell_facts(spell));
-    }
     if let Some(encounter) = entry.fields.get("splat_encounter") {
         let mut facts = Vec::new();
         if let Some(roster) = encounter.get("roster").and_then(|v| v.as_sequence()) {
@@ -312,6 +362,11 @@ mod tests {
         );
         assert_eq!(facts[0].1, "Action");
         assert_eq!(facts[3].1, "up to 1 minute");
+        for feet in ["0", "null"] {
+            spell["range"] =
+                serde_yaml_ng::from_str(&format!("{{feet: {feet}, origin: Touch}}")).unwrap();
+            assert_eq!(spell_facts(&spell)[1].1, "Touch");
+        }
         spell["concentration"] = true.into();
         spell["ritual"] = true.into();
         let facts = spell_facts(&spell);
@@ -352,7 +407,7 @@ mod tests {
                     | enemies | 3 | [[Wolf]] | | | |\n\
                     | enemies | | [[Bat]] | | | |\n";
         let entry = Entry::parse("Encounters/Bridge.md", text).unwrap();
-        let (groups, _) = preparation_parts(&entry, false);
+        let (groups, _) = preparation_parts(&entry);
         assert_eq!(
             groups[0][0],
             ("Participants".to_owned(), "5".to_owned()),

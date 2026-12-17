@@ -20,28 +20,20 @@ splat_sources:
 | School | Illusion |
 | Classes | Bard, Sorcerer, Warlock, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (an eyelash in gum arabic) |
 | Duration | Concentration, up to 1 hour |
 | Ritual | No |
 | Concentration | Yes |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 143 -->
-
-Level 2 Illusion (Bard, Sorcerer, Warlock, Wizard)\
-Casting Time: Action\
-Range: Touch\
-Components: V, S, M (an eyelash in gum arabic)\
-Duration: Concentration, up to 1 hour
+## Description
 
 A creature you touch has the Invisible condition until the spell ends. The spell ends early immediately after the target makes an attack roll, deals damage, or casts a spell.
 
 Using a Higher-Level Spell Slot. You can target one additional creature for each spell slot level above 2.
-
-Original layout: [[../../srd-5.2.1/pages/143|page 143]].
 
 
 
@@ -109,7 +101,5 @@ maximum:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

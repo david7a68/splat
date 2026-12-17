@@ -54,12 +54,15 @@ pub use reading::Reading;
 mod fields;
 pub use fields::{ConversionHeading, Fields};
 pub mod formats;
+pub mod generated;
 pub mod layout;
 pub mod links;
 pub mod list_formats;
 pub mod loot;
 mod markdown;
 mod model;
+pub mod spell;
+pub mod spell_former;
 pub mod spell_list;
 pub mod spell_rolls;
 pub mod uses;
@@ -490,7 +493,13 @@ impl Entry {
         } else {
             markdown::read(body, &mut fields).map_err(Failed::unknown)?;
         }
-        let flags = formats::read(&text, &mut fields);
+        let mut flags = formats::read(&text, &mut fields);
+        if kind == "spell"
+            && flags.is_empty()
+            && let Some(flag) = spell_former::flag(body)
+        {
+            flags.push(flag);
+        }
         if kind == "creature" && !fields.contains_key("splat_character") {
             stat_blocks::complete_challenge_fields(&mut fields);
         }

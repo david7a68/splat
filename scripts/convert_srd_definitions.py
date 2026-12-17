@@ -39,9 +39,15 @@ def prose(body):
     return clean(body).removeprefix('# ').strip()
 
 
-def spell_fields(body):
-    """Spell header fields come from 5.2.1, including wrapped reaction triggers."""
-    text = clean(body)
+def spell_definition(body):
+    """Read the printed header once and keep the rest of the spell as Markdown."""
+    # Page breaks can occur inside a description, even between rows of a table.
+    source = re.sub(r'^<!-- SRD page \d+ -->\n\n', '', body.strip(), flags=re.M)
+    title, header, rest = source.split('\n\n', 2)
+    description, _, layout = rest.rpartition('\n\nOriginal layout: ')
+    if not description.strip() or not layout or '\n' in layout:
+        raise ValueError('Expected a spell description followed by its original layout')
+    text = clean(header)
     level = re.search(r'\bLevel ([1-9]) ('+'|'.join(SCHOOLS)+r') \(([^)]+)\)', text)
     cantrip = re.search(r'\b('+'|'.join(SCHOOLS)+r') Cantrip \(([^)]+)\)', text)
     if not level and not cantrip:
@@ -50,7 +56,7 @@ def spell_fields(body):
     if not header:
         raise ValueError('Unrecognized spell header')
     casting, distance, components, tail = header.groups()
-    duration = re.match(r'(Instantaneous|Concentration,? up to \d+ (?:round|minute|hour|day)s?|(?:Up to )?\d+ (?:round|minute|hour|day)s?|Until dispelled(?: or triggered)?|Special)\b', tail)
+    duration = re.fullmatch(r'Instantaneous|Concentration,? up to \d+ (?:round|minute|hour|day)s?|(?:Up to )?\d+ (?:round|minute|hour|day)s?|Until dispelled(?: or triggered)?|Special', tail)
     if not duration:
         raise ValueError('Unrecognized spell duration: '+tail[:90])
     result = {'level': int(level[1]) if level else 0,
@@ -66,7 +72,7 @@ def spell_fields(body):
         result['material'] = {'description': material, 'consumed': 'consumes' in material}
         cost = re.search(r'worth (?:at least )?([\d,]+) (GP|SP|CP)', material)
         if cost: result['material']['minimum_value'] = {'value': int(cost[1].replace(',','')), 'unit': cost[2].lower()}
-    return {'splat_spell': result}
+    return {'splat_spell': result}, title + '\n\n' + description
 
 
 def creature_fields(body):
@@ -407,9 +413,10 @@ def generate(lines, require_complete=True):
         keys.add(key);ids.add(ident)
         kind={'creature':'creature','spell':'spell','magic_item':'item','equipment':'item','class':'rule_group','subclass':'rule_group','background':'rule_group','species':'rule_group'}.get(category,'rule')
         errors=[]
+        body=source['body']
         try:
             if kind=='creature':fields=creature_fields(source['body'])
-            elif kind=='spell':fields=spell_fields(source['body'])
+            elif kind=='spell':fields, body=spell_definition(body)
             elif kind=='item':fields=item_fields(name,source['body'])
             elif kind=='rule_group':fields={'splat_rule_group':{'category':category}}
             else:fields={'splat_rule':{'mechanic':key,'parameters':{}}}
@@ -475,7 +482,7 @@ def generate(lines, require_complete=True):
             front['splat_reading'] = reading
         if required:front['splat_requires_mechanics']=required
         path=folder+'/'+s+'.md'
-        body=source['body'].strip().replace('[[../pages/','[[../../srd-5.2.1/pages/')
+        body=body.strip().replace('[[../pages/','[[../../srd-5.2.1/pages/')
         # Print sets a class's table beside its text, so it can fall in another section.
         if source['category']=='class' and f"**{source['name']} Features**" not in body:
             table=next(t for t in sources if t['name']==source['name']+' Progression')

@@ -27,15 +27,7 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 142 -->
-
-Level 9 Abjuration (Warlock, Wizard)\
-Casting Time: 1 minute\
-Range: 30 feet\
-Components: V, S, M (a statuette of the target worth 5,000+ GP)\
-Duration: Until dispelled
+## Description
 
 You create a magical restraint to hold a creature that you can see within range. The target must make a Wisdom saving throw. On a successful save, the target is unaffected, and it is immune to this spell for the next 24 hours. On a failed save, the target is imprisoned. While imprisoned, the target doesn’t need to breathe, eat, or drink, and it doesn’t age. Divination spells can’t locate or perceive the imprisoned target, and the target can’t teleport.
 
@@ -52,8 +44,6 @@ Minimus Containment. The target becomes 1 inch tall and is trapped inside an ind
 Slumber. The target has the Unconscious condition and can’t be awoken.
 
 Ending the Spell. When you cast the spell, specify a trigger that will end it. The trigger can be as simple or as elaborate as you choose, but the GM must agree that it has a high likelihood of happening within the next decade. The trigger must be an observable action, such as someone making a particular offering at the temple of your god, saving your true love, or defeating a specific monster. A Dispel Magic spell can end the spell only if it is cast with a level 9 spell slot, targeting either the prison or the component used to create it.
-
-Original layout: [[../../srd-5.2.1/pages/142|page 142]].
 
 
 

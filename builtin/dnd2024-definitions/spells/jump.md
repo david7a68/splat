@@ -20,28 +20,20 @@ splat_sources:
 | School | Transmutation |
 | Classes | Druid, Ranger, Sorcerer, Wizard |
 | Casting Time | Bonus Action |
-| Range |  |
+| Range | Touch |
 | Components | V, S, M (a grasshopper’s hind leg) |
 | Duration | 1 minute |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 143 -->
-
-Level 1 Transmutation (Druid, Ranger, Sorcerer, Wizard)\
-Casting Time: Bonus Action\
-Range: Touch\
-Component: V, S, M (a grasshopper’s hind leg)\
-Duration: 1 minute
+## Description
 
 You touch a willing creature. Once on each of its turns until the spell ends, that creature can jump up to 30 feet by spending 10 feet of movement.
 
 Using a Higher-Level Spell Slot. You can target one additional creature for each spell slot level above 1.
-
-Original layout: [[../../srd-5.2.1/pages/143|page 143]].
 
 
 
@@ -111,7 +103,5 @@ count:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: touch
 > ```
 

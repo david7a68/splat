@@ -20,26 +20,18 @@ splat_sources:
 | School | Illusion |
 | Classes | Bard, Sorcerer, Wizard |
 | Casting Time | Action |
-| Range |  |
+| Range | Self |
 | Components | V, S, M (a pinch of colorful sand) |
 | Duration | Instantaneous |
 | Ritual | No |
 | Concentration | No |
 
+%% splat shape=range_mode %%
 
-## Source text
 
-<!-- SRD page 116 -->
-
-Level 1 Illusion (Bard, Sorcerer, Wizard)\
-Casting Time: Action\
-Range: Self\
-Components: V, S, M (a pinch of colorful sand)\
-Duration: Instantaneous
+## Description
 
 You launch a dazzling array of flashing, colorful light. Each creature in a 15-foot Cone originating from you must succeed on a Constitution saving throw or have the Blinded condition until the end of your next turn.
-
-Original layout: [[../../srd-5.2.1/pages/116|page 116]].
 
 
 
@@ -124,7 +116,5 @@ until:
 > ```yaml
 > material:
 >   consumed: false
-> range:
->   mode: self
 > ```
 

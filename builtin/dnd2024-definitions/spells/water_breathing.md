@@ -27,19 +27,9 @@ splat_sources:
 | Concentration | No |
 
 
-## Source text
-
-<!-- SRD page 173 -->
-
-Level 3 Transmutation (Druid, Ranger, Sorcerer, Wizard)\
-Casting Time: Action or Ritual\
-Range: 30 feet\
-Components: V, S, M (a short reed)\
-Duration: 24 hours
+## Description
 
 This spell grants up to ten willing creatures of your choice within range the ability to breathe underwater until the spell ends. Affected creatures also retain their normal mode of respiration.
-
-Original layout: [[../../srd-5.2.1/pages/173|page 173]].
 
 
 
