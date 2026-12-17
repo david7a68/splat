@@ -85,7 +85,7 @@ fn painted(shell: &mut Shell) -> String {
 
 /// The tile that holds the keyboard, by its id.
 fn focused_tile(shell: &mut Shell) -> Option<String> {
-    shell.update(|root, window, cx| {
+    shell.read_root_window(|root, window, cx| {
         root.pages
             .screen
             .loaded
@@ -99,8 +99,7 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
 
 /// The identities of tile `tile`'s rows on grid `grid`, in their order.
 fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
-    let (grid, tile) = (grid.to_owned(), tile.to_owned());
-    shell.update(move |root, _, _| {
+    shell.read(|root| {
         root.pages
             .screen
             .loaded
@@ -125,7 +124,7 @@ fn row_press(shell: &mut Shell, grid: &str, tile: &str, at: usize) -> String {
 
 /// The party tile's row that has the keyboard, in the grid shown.
 fn row_with_keyboard(shell: &mut Shell) -> Option<usize> {
-    shell.update(|root, window, cx| {
+    shell.read_root_window(|root, window, cx| {
         root.pages
             .screen
             .loaded
@@ -191,7 +190,7 @@ fn lookup_place(shell: &mut Shell) -> crate::lookup::Place {
 
 /// Whether the side panel is beside the page.
 fn side_panel(shell: &mut Shell) -> bool {
-    shell.update(|root, window, cx| root.side_width(window, cx).is_some())
+    shell.read_root_window(|root, window, cx| root.side_width(window, cx).is_some())
 }
 
 /// While a fight is open a DM screen with the party and the Fight tile (the built-in one has no
@@ -830,7 +829,7 @@ fn two_grids_show_dots_and_a_preview() {
         });
         shell.press("tab");
         assert!(
-            shell.update(|root, window, _| root.pages.screen.dots[1].is_focused(window)),
+            shell.read_root_window(|root, window, _| root.pages.screen.dots[1].is_focused(window)),
             "Tab reaches the next dot"
         );
         shell.expect_bounds("preview Notes", "keyboard focus shows the preview");
@@ -855,7 +854,6 @@ fn two_grids_show_dots_and_a_preview() {
             "Switch grid",
             "the named buttons fit without a second chooser",
         );
-        shell.capture(&format!("screen-grids__05-names__{suffix}"));
         shell.click("Show grid “Table”");
         assert_eq!(
             grid_shown(&mut shell),
@@ -1012,7 +1010,7 @@ fn keys_move_between_tiles_and_grids() {
     let mut shell = playing_screen("screen-keys", SIZES[1], TWO_GRIDS);
     assert_eq!(focused_tile(&mut shell), None);
     let pane = |shell: &mut Shell| {
-        shell.update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+        shell.read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
     };
     // F6 is the app's pane step: the run strip above the grid, each tile in reading order, the
     // page's band, the rail, and round again. Shift+F6 goes back.
@@ -1046,7 +1044,7 @@ fn keys_move_between_tiles_and_grids() {
         assert_eq!(pane(&mut shell), want, "step {step}: {key}");
     }
     assert!(
-        shell.update(|root, window, _| {
+        shell.read_root_window(|root, window, _| {
             root.pages.screen.loaded.as_ref().is_some_and(|loaded| {
                 loaded
                     .tiles
@@ -1289,8 +1287,8 @@ fn a_narrow_room_keeps_the_grid_and_reveals_focus() {
     assert_eq!(party.top(), fight.top());
     assert!(party.right() < fight.left() && party.size.width > fight.size.width);
     let caption = shell.expect_unclipped("tab Party");
-    let party_word =
-        shell.update(|_, window, _| crate::gui::kit::measure::width(window, Type::Label, "PARTY"));
+    let party_word = shell
+        .read_window(|window, _| crate::gui::kit::measure::width(window, Type::Label, "PARTY"));
     assert!(
         caption.size.width >= party_word,
         "the title fits before the source"
@@ -1506,7 +1504,7 @@ fn compact_grid_layout() {
                     caption.contains(&bounds.center()) && words.replace('\u{200a}', "") == "PARTY"
                 })
                 .expect("the Party title is visible");
-            let needed = shell.update(|_, window, _| {
+            let needed = shell.read_window(|window, _| {
                 crate::gui::kit::measure::width(window, Type::Label, &label)
             });
             assert!(
@@ -1781,7 +1779,6 @@ fn tonight(shell: &mut Shell) {
         shell,
         &[RUN, RUN, SHRINE, SHRINE, GROUP_GOBLINS, GROUP_RIVALS],
     );
-    shell.settle();
     for name in [RUN, SHRINE] {
         play_to_the_end(shell, name);
     }
@@ -1835,24 +1832,20 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
 /// The encounter tile's rows as drawn: each row control's accessible name (`Read encounter:
 /// Shrine of Cinders`), top to bottom, in the first encounter tile on screen.
 fn encounter_rows(shell: &mut Shell, id: &str) -> Vec<String> {
-    shell.settle();
     let tile = shell.expect_bounds(in_table(id, "tile Fights and groups"), "an encounter tile");
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0;
     let mut rows: Vec<(Pixels, String)> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for name in crate::gui::kit::probe::names() {
-        // A row control by its accessible name: not the tile, nor a press's element id.
-        if name.starts_with("id:") || name.starts_with("tile ") || !seen.insert(name.clone()) {
-            continue;
+    crate::gui::kit::probe::for_each_target(|name, bounds| {
+        // A row control by its accessible name. Keep each occurrence in this tile.
+        if name.starts_with("id:") || name.starts_with("tile ") {
+            return;
         }
-        for bounds in crate::gui::kit::probe::find_all(&name) {
-            // A row, not a link in it: the chosen row's ring takes a little of its height.
-            let inside = tile.contains(&bounds.center()) && bounds.size.height < tile.size.height;
-            if inside && bounds.size.height >= height * 0.75 {
-                rows.push((bounds.origin.y, name.clone()));
-            }
+        // A row, not a link in it: the chosen row's ring takes a little of its height.
+        let inside = tile.contains(&bounds.center()) && bounds.size.height < tile.size.height;
+        if inside && bounds.size.height >= height * 0.75 {
+            rows.push((bounds.origin.y, name.to_owned()));
         }
-    }
+    });
     rows.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("a place"));
     rows.into_iter().map(|(_, name)| name).collect()
 }
@@ -1904,8 +1897,7 @@ fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::gpu
 
 /// The name link of the encounter tile's row whose line's key starts with `key`
 /// (`fight-<name>-`, `group-<name>-`), by its harness name.
-fn link_of(shell: &mut Shell, key: &str) -> String {
-    shell.settle();
+fn link_of(key: &str) -> String {
     let start = "id:screen-row-link-";
     crate::gui::kit::probe::unique_name(|name| name.starts_with(start) && name.contains(key))
         .unwrap_or_else(|| panic!("the link {start}: {:?}", crate::gui::kit::probe::names()))
@@ -1996,7 +1988,7 @@ fn encounter_actions_layout() {
                 assert!(action.right() <= tile.right() - crate::gui::theme::SCROLL_BAR_WIDTH);
                 assert!(crate::gui::kit::probe::find_all(word).contains(&action));
             }
-            let link = link_of(shell, "continue-");
+            let link = link_of("continue-");
             let name = shell.expect_unclipped(&link);
             if continue_fight.left() < tile.left() + px(super::tiles::NAME_LEAST) {
                 assert!(
@@ -2137,7 +2129,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // The fight that may continue has its encounter's name as a link too: one click reads
         // the encounter in Lookup, here, and continues nothing.
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(GROUP_GOBLINS));
-        let link = link_of(&mut shell, "continue-");
+        let link = link_of("continue-");
         shell.click(&link);
         assert_eq!(
             (
@@ -2164,7 +2156,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         let row = shell.expect_unclipped(&format!("Read encounter: {SHRINE}"));
         // A narrow row puts the button below the detail. Aim just below
         // the name in both layouts, clear of the separate action.
-        let name = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
+        let name = link_of(&format!("fight-{}", SHRINE.to_lowercase()));
         let title = shell.expect_unclipped(&name);
         let detail = gpui::point(
             row.left() + crate::gui::theme::L,
@@ -2184,10 +2176,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         assert!(shell.read_app(|app| app.encounters.run().is_none()));
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(SHRINE));
         // One click on a fight's name reads it in Lookup, here: it starts nothing.
-        let other = link_of(&mut shell, &format!("fight-{}", RUN.to_lowercase()));
+        let other = link_of(&format!("fight-{}", RUN.to_lowercase()));
         shell.click(&other);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(RUN));
-        let link = link_of(&mut shell, &format!("fight-{}", SHRINE.to_lowercase()));
+        let link = link_of(&format!("fight-{}", SHRINE.to_lowercase()));
         shell.click(&link);
         assert_eq!(shell.page(), Page::Screen, "the page stays");
         assert!(
@@ -2682,7 +2674,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         );
         // The link as laid out, not its seen part: the tile's clip hides a name that runs past
         // the tile's edge, and that name pushes the row's act out of the tile.
-        let link = link_of(&mut shell, &format!("fight-{}", LONG.to_lowercase()));
+        let link = link_of(&format!("fight-{}", LONG.to_lowercase()));
         let link = shell.bounds(&link).expect("the long name's link");
         assert!(
             link.right() <= tile.right() && link.size.height < Type::Body.line_px() * 2.0,
@@ -2787,7 +2779,6 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         // tile and in the plan, and acts on neither. The copy that belongs to an encounter is
         // one of the two files the id names, not a file the plan may leave out.
         add_to_plan(&mut shell, &[GROUP_GOBLINS]);
-        shell.settle();
         assert!(
             bare(&encounter_rows(&mut shell, "fights-and-groups"))
                 .contains(&GROUP_GOBLINS.to_owned()),
@@ -2967,9 +2958,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.click_through(&["Session", "Plan", "DM screen"]);
         // Reading the group in Lookup is safe even when a draft prevents editing it.
         add_to_plan(&mut shell, &[GROUP_RIVALS]);
-        shell.settle();
         let group = format!("group-{}", GROUP_RIVALS.to_lowercase());
-        let link = link_of(&mut shell, &group);
+        let link = link_of(&group);
         shell.click(&link);
         assert_eq!(shell.page(), Page::Screen);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(GROUP_RIVALS));
@@ -2996,7 +2986,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             .read_app(|app| app.encounters.plan_group_blocked())
             .expect("an unsaved group blocks another");
         shell.click("DM screen");
-        let link = link_of(&mut shell, &group);
+        let link = link_of(&group);
         shell.click(&link);
         assert_eq!(shell.page(), Page::Screen);
         assert_eq!(shell.lookup_entry_name().as_deref(), Some(GROUP_RIVALS));
@@ -3625,7 +3615,7 @@ fn lookup_tile_spans_and_a_second_one() {
             })
             .expect("the spell row shows its kind");
         let right = detail.left()
-            + shell.update(|_, window, _| {
+            + shell.read_window(|window, _| {
                 crate::gui::kit::measure::width(window, Type::Small, &words)
             });
         assert!(
@@ -3875,7 +3865,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
         shell.press("alt-1 ctrl-f");
         shell.expect_unclipped("Find");
         shell.type_text("forced trip");
-        assert!(shell.update(|_, window, _| crate::gui::kit::find::bar_has_keyboard(window)));
+        assert!(shell.read_window(|window, _| crate::gui::kit::find::bar_has_keyboard(window)));
         shell.press("escape");
         shell.expect_no_target("Find", "Escape returns to the pin");
         loud.extend(
@@ -4613,8 +4603,8 @@ fn entry_tile_tabs_scroll_sideways() {
         "the field fits the tile: {field:?} in {entries:?}"
     );
     let words = shell.expect_unclipped("Search entries to pin words");
-    let query =
-        shell.update(|_, window, _| crate::gui::kit::measure::width(window, Type::Body, "goblin"));
+    let query = shell
+        .read_window(|window, _| crate::gui::kit::measure::width(window, Type::Body, "goblin"));
     assert!(
         words.size.width >= query + crate::gui::kit::field::CARET_WIDTH,
         "the typed query and caret fit between the search and clear icons: {words:?}"
@@ -4642,7 +4632,7 @@ fn entry_tile_tabs_scroll_sideways() {
     );
     let strip = shell.expect_unclipped("tabs pins");
     let rolls = shell.expect_unclipped("tab Rolls");
-    let needed = shell.update(|_, window, _| {
+    let needed = shell.read_window(|window, _| {
         use crate::gui::{kit, theme};
         kit::measure::width(window, Type::Small, "Rolls") + theme::ICON_SLOT + XS + theme::S * 2.
     });
@@ -4696,7 +4686,7 @@ fn entry_tile_search() {
     // With its results showing (a raised layer), F6 and Shift+F6 leave the keyboard in the
     // search, so Escape still goes to the field.
     shell.type_text("gob");
-    let focused = |shell: &mut Shell| shell.update(|_, window, cx| window.focused(cx));
+    let focused = |shell: &mut Shell| shell.read_window(|window, cx| window.focused(cx));
     let in_search = focused(&mut shell);
     assert!(
         in_search.is_some() && painted(&mut shell).contains("Goblin"),
@@ -5385,7 +5375,7 @@ fn a_section_tile_is_a_window_with_two_edges() {
         fs::read_to_string(&path).unwrap().contains("## Later"),
         "Ctrl+S saves the note"
     );
-    let path = shell.capture("screen-section-edges__02-typed-heading__1920x1080");
+    let picture = shell.capture_pixels("screen-section-edges__02-typed-heading__1920x1080");
     // In a tile a heading draws no rule: the tile's title rule is the only rule across it, and
     // a rule of the heading's would end short of it, as the head of a second tile.
     let happened = tile(&mut shell, "What happened");
@@ -5393,7 +5383,6 @@ fn a_section_tile_is_a_window_with_two_edges() {
         .unique_text(|words, bounds| words == "Later" && happened.contains(&bounds.center()))
         .map(|(_, bounds)| bounds)
         .expect("the typed heading is drawn");
-    let picture = image::open(&path).expect("the capture").to_rgba8();
     let hairline = gpui::Rgba::from(crate::gui::theme::colors().hairline);
     let hairline = [hairline.r, hairline.g, hairline.b].map(|at| (at * 255.0).round() as i32);
     let left = f32::from(later.left()) as u32;
@@ -7204,7 +7193,7 @@ fn arrange_results_layout() {
             shell.press("alt-1 down f6");
             assert_eq!(
                 shell
-                    .update(|_, window, _| crate::gui::kit::pane_step::keyboard_pane(window))
+                    .read_window(|window, _| crate::gui::kit::pane_step::keyboard_pane(window))
                     .as_deref(),
                 Some("screen-page"),
                 "F6 reaches the band"
@@ -7761,7 +7750,9 @@ fn arrange_mode_grids_tiles_and_row_height() {
     playing(&mut shell);
     new_session(&mut shell);
     load_session(&mut shell, SESSION_WORDS);
-    let pitch = |shell: &mut Shell| shell.update(|root, window, _| super::row_height(root, window));
+    let pitch = |shell: &mut Shell| {
+        shell.read_root_window(|root, window, _| super::row_height(root, window))
+    };
     let original = pitch(&mut shell);
     shell.click_through(&["Arrange", "Add grid", "Keep Grid 2"]);
     assert_eq!(
@@ -7805,7 +7796,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert!(words.contains("Go to tile N"));
     shell.capture("screen-arrange-band__01c-keys__1920x1080");
     let scroll = shell
-        .update(|_, window, cx| crate::gui::kit::menu::layer_scroll(window, cx))
+        .read_window(crate::gui::kit::menu::layer_scroll)
         .expect("the Keys panel is open");
     while -scroll.offset().y < scroll.max_offset().y {
         let before = scroll.offset().y;
@@ -10374,8 +10365,8 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
     );
     shell.click("Change section…");
     shell.press("up down");
-    let path = shell.capture("screen-section-picker__02-change__960x1080");
-    shell.expect_focus_ring(&path, "Headings");
+    let picture = shell.capture_pixels("screen-section-picker__02-change__960x1080");
+    shell.expect_focus_ring(&picture, "Headings");
     shell.click("Choose another note…");
     shell.expect_bounds("Heading", "the Play picker opens the full form");
     shell.click_through(&["Cancel", "Tab actions for Open threads"]);
@@ -10741,7 +10732,7 @@ fn a_party_tile_row_rests_one_player() {
     );
     shell.press("tab");
     let focused_name = |shell: &mut Shell| {
-        shell.update(|root, window, _| {
+        shell.read_root_window(|root, window, _| {
             root.pages.screen.loaded.as_ref().and_then(|loaded| {
                 loaded.tabs.iter().find_map(|(key, state)| {
                     (key.tile().0 == "wide")
@@ -10764,7 +10755,7 @@ fn a_party_tile_row_rests_one_player() {
     shell.press("shift-f10");
     // Whether a menu is open, and whether it holds the keyboard.
     let menu_focus = |shell: &mut Shell| {
-        shell.update(|_, window, cx| {
+        shell.read_window(|window, cx| {
             (
                 crate::gui::kit::menu::any_open(window, cx),
                 crate::gui::kit::menu::keyboard_inside(window, cx),
@@ -11526,7 +11517,7 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
 }
 
 /// Exercise the same campaign packet as the live stream. No roll has an effect on a fight.
-fn beyond_packet(shell: &mut Shell, id: usize, who: &str, action: &str, face: i64) {
+fn beyond_packet(id: usize, who: &str, action: &str, face: i64) -> String {
     let mut message = serde_json::json!({
         "gameId":"12", "id":id, "eventType":"dice/roll/fulfilled",
         "messageScope":"gameId", "messageTarget":"12",
@@ -11544,11 +11535,22 @@ fn beyond_packet(shell: &mut Shell, id: usize, who: &str, action: &str, face: i6
         roll["diceNotationStr"] = serde_json::json!("2d20kh1+4");
         roll["diceNotation"] = serde_json::json!({"set":[{"dieType":"d20","dice":[{"dieValue":3},{"dieValue":face}]}]});
     }
+    message.to_string()
+}
+
+/// Pass a burst through the usual parser, then draw its result once.
+fn beyond_packets(
+    shell: &mut Shell,
+    ids: impl IntoIterator<Item = usize>,
+    who: &str,
+    action: &str,
+    face: i64,
+) {
     shell.update_and_notify(|root| {
-        root.app
-            .party
-            .reader
-            .simulate_message(&message.to_string(), "12", "7");
+        for id in ids {
+            let packet = beyond_packet(id, who, action, face);
+            root.app.party.reader.simulate_message(&packet, "12", "7");
+        }
     });
 }
 
@@ -11562,7 +11564,7 @@ fn beyond_rolls_during_play() {
                 app.settings
                     .simulate(crate::settings::Account::NotConnected)
             });
-            let size = shell.update(|_, window, _| window.viewport_size());
+            let size = shell.size();
             let size = dims((size.width.into(), size.height.into()));
             shell.click("DM screen");
             new_session(shell);
@@ -11575,7 +11577,7 @@ fn beyond_rolls_during_play() {
             shell.click("DM screen");
             shell.click("tab What happened");
             shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
-            beyond_packet(shell, 10, "Oren", "Arcana", 12);
+            beyond_packets(shell, [10], "Oren", "Arcana", 12);
             shell.expect_unclipped("Show recent D&D Beyond rolls");
             shell.capture(&format!("screen-beyond-rolls__table__{size}"));
             let latest = shell.expect_unclipped("Show recent D&D Beyond rolls");
@@ -11609,7 +11611,7 @@ fn beyond_rolls_during_play() {
                 "a second title row must not displace the section"
             );
             let turn = shell.expect_unclipped("Next turn");
-            beyond_packet(shell, 1, "Sable", "Stealth", 8);
+            beyond_packets(shell, [1], "Sable", "Stealth", 8);
             shell.update_and_notify(|root| {
                 root.app.party.reader.simulate_connection(false);
             });
@@ -11617,8 +11619,8 @@ fn beyond_rolls_during_play() {
             shell.update_and_notify(|root| {
                 root.app.party.reader.simulate_connection(true);
             });
-            beyond_packet(shell, 2, "Kestrel", "Investigation", 9);
-            beyond_packet(shell, 3, "Iselle", "Perception", 15);
+            beyond_packets(shell, [2], "Kestrel", "Investigation", 9);
+            beyond_packets(shell, [3], "Iselle", "Perception", 15);
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 3);
             assert_eq!(before, shell.expect_unclipped("tab Rolls"));
             assert!(
@@ -11667,14 +11669,14 @@ fn beyond_rolls_during_play() {
             );
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
             assert!(shell.shows_text("Perception check"));
-            beyond_packet(shell, 4, "Iselle", "Perception", 6);
+            beyond_packets(shell, [4], "Iselle", "Perception", 6);
             assert_eq!(
                 shell.read_app(|app| app.party.reader.rolls.entries().len()),
                 6
             );
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
             shell.click("Arrange");
-            beyond_packet(shell, 5, "Iselle", "Insight", 7);
+            beyond_packets(shell, [5], "Iselle", "Insight", 7);
             assert!(shell.shows_text("Insight check"));
             assert_eq!(
                 shell.read_app(|app| app.party.reader.rolls.unread()),
@@ -11703,10 +11705,16 @@ fn beyond_rolls_during_play() {
                 bounds.contains(&total.center()) && total.left() < name.left(),
                 "the total leads"
             );
-            for id in 11..=32 {
-                beyond_packet(shell, id, "Oren Thistlewick", "Investigation", 8);
-            }
-            let size = shell.update(|_, window, _| window.viewport_size());
+            beyond_packets(shell, 11..=32, "Oren Thistlewick", "Investigation", 8);
+            assert_eq!(
+                shell.read_app(|app| app.party.reader.rolls.entries().len()),
+                7 + 22
+            );
+            let offset = |shell: &mut Shell| {
+                tab_state(shell, "what-happened", |state| state.body.offset().y)
+            };
+            assert_eq!(offset(shell), px(0.0));
+            let size = shell.size();
             let dims = dims((size.width.into(), size.height.into()));
             shell.capture(&format!("screen-beyond-rolls__busy__{dims}"));
             let visible = shell
@@ -11716,12 +11724,9 @@ fn beyond_rolls_during_play() {
                 .count();
             if size.height == px(640.0) {
                 shell.press("alt-5 pagedown");
-                let offset = |shell: &mut Shell| {
-                    tab_state(shell, "what-happened", |state| state.body.offset().y)
-                };
                 let before = offset(shell);
                 assert!(before < px(0.0));
-                beyond_packet(shell, 33, "Sable", "Stealth", 13);
+                beyond_packets(shell, [33], "Sable", "Stealth", 13);
                 assert_eq!(offset(shell), before);
                 assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 1);
                 shell.press("home");
