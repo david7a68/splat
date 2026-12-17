@@ -27,7 +27,7 @@ Use the campaign switcher at the top of the sidebar to select your campaign.
 
 1. In **Encounters**, select **New encounter**, add creatures to the roster and
    select **Save encounter**.
-2. Select **Start fight**, enter or roll initiative, then select **Begin combat**.
+2. Select **Start fight**, enter or roll initiative, then select **Start round 1**.
 3. Select **Next turn** to advance through the roster.
 
 Open **Session** to write notes and plan fights. Press **Ctrl+K** to look up

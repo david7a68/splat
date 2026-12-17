@@ -13,7 +13,7 @@
 mod captures;
 mod dock;
 mod ended;
-pub(crate) use ended::reward_row;
+pub(crate) use ended::{loot_line, reward_row};
 mod footer;
 mod header;
 mod keys;

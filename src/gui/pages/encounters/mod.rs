@@ -58,6 +58,7 @@ pub struct State {
     detail_owner: Option<gpui::SharedString>,
     selections: [Option<gpui::SharedString>; 3],
     history_recap: Option<list::HistoryRecap>,
+    copied_rewards: Option<crate::gui::kit::Copied<(uuid::Uuid, String)>>,
     loot_source: Option<(
         gpui::ElementId,
         std::rc::Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,

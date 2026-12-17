@@ -506,7 +506,18 @@ pub(super) fn live(
     let add = if add_words { add.key("Ctrl+G") } else { add };
     let next = next_button(letter)
         .blocked(nobody_present.then_some(NOBODY_PRESENT))
-        .on_click(on_run(cx, Run::next_turn));
+        .on_click(
+            cx.listener(|root: &mut SplatRoot, event: &gpui::ClickEvent, _, cx| {
+                if let Some(run) = root.app.encounters.run_mut() {
+                    if event.click_count() > 1 && run.page.started_by_click {
+                        return;
+                    }
+                    run.page.started_by_click = false;
+                    run.next_turn();
+                    cx.notify();
+                }
+            }),
+        );
     let first = kit::h_flex()
         .gap(GAP)
         .min_h(px((scale.hp * 1.6).max(36.0)))

@@ -289,12 +289,12 @@ impl Splat {
             && let Some(words) = warning
         {
             items.push((
-                words.to_owned(),
+                words,
                 CloseWork::page(Page::Run, Protection::Decision).effect(Effect::RunWarning),
             ));
             return (items, None);
         }
-        (items, warning.map(str::to_owned))
+        (items, warning)
     }
 
     fn check_recovery(&self, items: &mut Vec<(String, CloseWork)>) {

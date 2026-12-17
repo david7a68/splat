@@ -104,7 +104,7 @@ join, repair the group before copying it.
    its own from the stat block's dice). Other creatures in the same group keep
    their values. **Roll NPCs** keeps a score. Each choice is
    one step with Undo, and the run keeps it.
-4. Select **Begin combat**. Select **Next turn** to advance. Participants at
+4. Select **Start round 1**. Select **Next turn** to advance. Participants at
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
 
@@ -210,7 +210,7 @@ Dice rolls again, even when Amount still contains a number.
 | Ctrl+T | Toggle Trackers |
 
 In setup, Enter in an initiative field goes to the next participant without a
-total, and after the last one to **Begin combat**. Type a whole number.
+total, and after the last one to **Start round 1**. Type a whole number.
 During combat, select an initiative number to change it. Enter applies the
 change. Escape or a click away cancels it. **Correct** keeps its own unfinished
 entry for each participant.
@@ -219,31 +219,41 @@ entry for each participant.
 
 Open **Add to fight** or press Ctrl+G. Type to search for a creature or enter a name and HP for a
 creature that exists only in this run. You can select a participant, then reopen
-**Add to fight** to finish the entry. For a group, choose **Add** or drag it
+**Add to fight** to finish the entry. A made-up name can have up to 120 characters.
+When you change creatures, the fields keep your edits. Choose **Reset to defaults**
+to clear those edits and keep the selected creature.
+Use **Find a group** to select a group. To make one, type a new name and choose
+**New group**. For an existing group, choose **Add** or drag it
 onto the initiative list. Enter a total to use it for the whole group. Clear
 the field to roll using the campaign's initiative rule. A group that cannot
 join now does not drag; its hover says why, and so does Enter in its total.
 
 A party member who is not in the fight shows under **Party not in the
 fight**. Enter their total, or leave it blank to roll their own initiative,
-and choose **Add**:
-they join with the HP they had after the session's last fight or rest. A
-member who is in the fight as absent has **Mark present**.
+and choose **Add**. They join with the HP they had after the session's last fight or rest.
+For a member marked absent, choose **Mark present** to use their previous total.
+If they have no total, enter one first or leave the field blank to put them last.
 
 A tied arrival offers **Move before**. The current turn stays active.
 Undo removes a group as one step.
 
 ### Leave, pause or end a fight
 
-- Choose **Encounters** to leave the fight open. The strip on other pages
+- Choose **View encounters** to leave the fight open. The strip on other pages
   keeps the current turn in view. Choose **Back to fight** to return.
-- To put the fight aside, choose **Fight options** then **Pause fight**.
-  To resume it, open **Encounters** and choose **Resume** under **In progress**.
+- To put the fight aside, choose **Pause fight**.
+  To resume it, open **Encounters** and choose **Resume fight** under **In progress**.
   If a save is pending or a change is unsent, review the choice in the dialog.
-- Choose **Fight options** then **End fight…** to record the outcome.
+- Choose **End fight…** to record the outcome.
   In the results, select a linked reward to open the item in Lookup.
-  **Close fight** closes the results. Select a fight in **History** to see the final state. Select **Show log and rewards** to see more,
-  or follow **Whole run** from the Session plan.
+  **Close fight** returns to the page where you opened the fight.
+- Select a fight in **History** to see the final state. Choose **Show log and rewards**
+  to review the saved XP and loot, or follow **Whole run** from the Session plan.
+  Use **Copy rewards** to copy them without changing any note.
+- To record the award from the results or History, check the destination and
+  **Include XP**, then select **Add rewards**. If the fight spans game nights,
+  use **Choose session** first. Later rolls leave the note unchanged.
+  With **Undo add rewards** focused, press Space or Ctrl+Z to remove just that award.
 - To keep a played encounter in **Ready to run**, open its **⋯** menu
   in **History** and choose **Keep in Ready…**, then **Save encounter**.
   Each ended run stays in History.

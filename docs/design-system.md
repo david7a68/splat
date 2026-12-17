@@ -295,7 +295,7 @@ Read the part's doc comment and its callers. See
 | Choose and inspect an entry | `Keys::toggle_on_space` gives Space to the box and leaves Enter and click to the row | What to tick and what to open |
 | Align a pinned save row | `FormLayout::groups_width` gives the header and groups the same width | Which form owns the row |
 | Follow a row during refresh | [`Keys::track_active`](../src/gui/kit/key_list.rs) keeps the scroll position | Whether to bring the row into view with `set_active` |
-| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows | Index, revision and exclusions |
+| Search a `ChoiceList` | [`picker::Indexed`](../src/gui/kit/picker.rs) searches the index and reads visible rows. `Picker::initial_search` resumes a search after creating an object | Index, revision and exclusions |
 | Keep a hint clear of a control | [`tooltip::anchored`](../src/gui/kit/tooltip.rs) handles placement and wrapping | When to show the hint |
 | Fill the remaining editor width | [`Pane::note_column`](../src/gui/kit/panes.rs) fills the available space | The pane's padding (`inset`, `padded`, `flush`) |
 
@@ -427,7 +427,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, static_words, chosen)` or `Dropdown::keyed(id, name, rows, chosen).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&key, window, cx\|)` | Use `compact_choices(width, hints)` for a short row with identifying details beside it. Use fixed words as keys only for fixed app choices. For data, supply (key, words) pairs. The selected value, keyboard focus, locks and press follow the key. Give equal package and campaign names distinct folder labels. Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices are not a fixed set (an array or a constant, or one through a method that keeps its size: `map`, `iter`, `collect`) against its file (`dropdown-from-data`): a new one is a reviewed raise with what its list grows with. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. The trigger opens a search over a key list. Use `Hosted::suggestions` for a list that completes part of an existing search field. Its usual frame matches a drop-down. Use `.title()` when the chosen object is the page title. Show one line of `Title` text with a caret after the words, an ellipsis when needed, the full name on hover and a border only on keyboard focus. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's. Escape clears typed words first. From an empty search or the list, it closes and gives the keyboard back to the trigger. Show `clear` first for no choice. In a picker that also offers `create`, typing puts matches first, followed by Clear and `Create “words”`. No match says `No choices match. Try fewer words.`; more matches than fit scroll. When the active object leaves the source, no row is active |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. The trigger opens a search over a key list. Use `initial_search(words)` to reopen with a pending search after a trip to another form. Use `Hosted::suggestions` for a list that completes part of an existing search field. Its usual frame matches a drop-down. Use `.title()` when the chosen object is the page title. Show one line of `Title` text with a caret after the words, an ellipsis when needed, the full name on hover and a border only on keyboard focus. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's. Escape clears typed words first. From an empty search or the list, it closes and gives the keyboard back to the trigger. Show `clear` first for no choice. In a picker that also offers `create`, typing puts matches first, followed by Clear and `Create “words”`. No match says `No choices match. Try fewer words.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, window, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps. `.facts(..)` limits the facts shown. `.search_actions(..)` puts World’s search choices in the same menu. Use `chip` for a search filter and `remove_label` for the equivalent menu action. The chip shortens long values and shows the full text on hover. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, window, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, window, cx)`, `menu::any_open(window, cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, window, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
@@ -4249,17 +4249,18 @@ table. In a run, a standing creature's card has one muted `Loot · …` line, an
 on a table. Each occurrence has its own keyboard target. A result
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
-Final state first, so the whole party's HP is in view, then `L`, then `Loot`, separate counts of lines ready to roll and lines that need a table,
+Final state first, so the whole party's HP is in view, then `L`, then `Loot`, counts of ready lines, their rolls and lines that need a table,
 secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
 For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
 beside the line. Skip that table in `Roll all`.
 Keep the session destination and `Add rewards` together below the actions and above the lists.
-Keep this row for an XP-only fight. Omit it when the fight has no session. One line can call for
+Keep this row for an XP-only fight. For a fight without a session, explain how to assign one in Timeline. One line can call for
 several rolls. Undo counts the actual rolls. Show `No outcome recorded` in Results and History for a blank field. The Log records only the ending round in that case. Keep any typed outcome, including `Undecided`.
 Block Copy when there are no eligible rewards. Keep the clipboard intact.
 `Copy loot` copies what `Add rewards` writes
 (`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and of each standing creature only the
-results of the lines the DM rolled (its items and its rolls not made stay with it). Under the outcome, the ended view shows the XP line that `Add rewards` writes in the session note,
+results of the lines the DM rolled. Mark each included roll. Explain that the creature keeps its other items and unrolled lines.
+Under the outcome, the ended view shows the XP available to add to the session note,
 from the same rewards (`Rewards::xp_words`): a creature whose XP is not known is named, with no award to enter.
 
 Run settings put Roll NPC initiative help directly below its dropdown, before the tie checkbox: `Run setup
@@ -4337,7 +4338,9 @@ including temporary HP. In a smaller space, HP and AC move under the name and PP
 
 A checked `Here` box marks a participant present. Only present participants receive ordinals.
 Show them after the initiative fields once all present rows have totals. Typing keeps the rows
-in place. The ready line names who goes first. When nobody is here, it tells the DM to mark
+in place. The ready line names who goes first. Show tied names in turn order in neutral text.
+Moving either way changes this order without moving the entry fields. A double-click on Start round 1 starts the fight once.
+A fresh press on Next turn and its repeats each advance one turn. When nobody is here, it tells the DM to mark
 someone present. The button and the ready line use one check. Put Undo and Redo beside Add to fight below this line. Let the actions wrap
 as a group when space is short. Setup names its Undo action. Unread-row warnings sit below the setup header, in the notice place.
 Each setup row that came from an unread line marks it first on its detail line, in the warning tone: `⚠ Line 20 not
@@ -4839,7 +4842,8 @@ group: one with no row gets a row under `From group search`. Either way its row 
 For a missing value name the creature once, as in `Fight after: no XP for Ghost of the Mill`.
 A chosen group that comes into the plan moves under `In tonight’s plan`. The rows and the list are
 made once for each read of the groups or change of the plan (`Run::keep_arrival_offer`). With no group at all, one
-muted line and New group, which opens Encounters. Each group's first
+muted line and New group, which opens Encounters. With existing groups, offer New group in the search
+and use the search words as the new group's name. Keep that search until the DM picks a group. Keep the unfinished creature on return. Each group's first
 line has its draggable name, side, count and XP. Members, Initiative and Add follow. For creatures
 and groups, an empty Initiative field shows what happens on Add. `Side` uses the side's initiative,
 `Roll` rolls initiative and `Total` requires a number. Explain the choice on hover.
@@ -4855,7 +4859,10 @@ Add, a drop and Enter in the total go through one step (`add_group_from_panel`),
 the same reason at that group. Above the groups, `Party not in the fight` lists each party member
 (`members::source`) who is not present: one not in the run has Initiative and Add (blank rolls that player's own
 initiative, never a side's total), and joins on the party side with the HP the session carries
-(`Participant::carry_over`), by one step (`Run::member_joins`); one in the run as absent has `Mark present`. The
+(`Participant::carry_over`), by one step (`Run::member_joins`); one in the run as absent has `Mark present`.
+Keep any existing total. Otherwise accept a total or leave it blank to go last. A single Undo restores absence and the old total.
+For a creature, show retained field edits and offer Reset to defaults without changing the source.
+Keep a made-up name over 120 characters in the field and block Add with the limit. The
 fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP. Each arrival step (a group, a creature
 added by hand, a late member, a tie's move) records what it was (`Run::arrival_steps`), and the footer's result
 and its Move read that, never the log's words. A late member's sheet reaches only the Undo steps that hold them.
@@ -4979,9 +4986,11 @@ sync for that spend. If the character becomes read-only after an edit, still war
 values the run cannot keep, such as spell slots.
 When the system writes a fight but cannot confirm its folder, keep the fight on that file, including
 a new fight or a recovery copy. Show the warning alongside any later refusal until the DM dismisses it
-or a write succeeds. Show it before closing the fight or Splat. Let the DM close after reading it
+or a write succeeds. Name the fight before the file and offer Retry save. Show it before closing the fight or Splat. Let the DM close after reading it
 without making another copy.
 
+Pause fight and Close fight return to the page that opened the fight. The strip, the open row
+and a restart keep that destination even after a visit to a different page.
 Pause fight and Close fight act at once only when saved with nothing unsent. Otherwise ask for a
 choice. Keep Pause in the title and actions for a running fight. Back to fight returns to the first
 unfinished field when saving the draft failed. Name the fields and their participants. If a
@@ -6068,7 +6077,7 @@ the `Loot and rewards` section (`sessions::section`; the heading `## Loot and re
 that has none): a list line with the fight's
 Timeline reference, then an XP line and the loot lines: the encounter's, each downed creature's and each standing
 creature's that the DM rolled, a roll's
-results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. XP has no switch: the
+results in its place and a roll not made as `(not rolled)`, as `Copy loot` words them. For an award from the plan, the
 newest rewards block that Splat can read, in this note and then in each earlier note, newest first, says whether
 the new one has an XP line; with no block, or a note that cannot be read before one, it has one, and the result
 says how to stop it: `XP line added. Delete it in the note to leave XP out from now on.` The XP comes from `Scale::weigh`; a creature at 0 HP whose XP is not known is named on the
@@ -6086,7 +6095,9 @@ line, an event-link update), a reload or Overwrite. After that, `Undo rewards` w
 Undo go. An Add whose save failed waits in the draft; the later save that writes it is the Add's own write, so
 its Undo still works. The act reads its new words again before it writes,
 and writes only when they hold the fight's one block under the heading; else it writes nothing and the footer says
-why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A fight whose reference starts a list item anywhere in the note, also in a callout, says
+why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A link alone on the first line of a list item with XP or loot below it counts anywhere in the note,
+including a callout. A bare link without children counts only in Loot and rewards. A story bullet with
+more words after the link leaves Add rewards available. A recorded fight says
 `In notes` (`design::status`, `icons::OK`, `document.saved`) in the action's place, in muted words in the opened
 row, or as the last line of the row's menu. Splat reads the note's Markdown blocks: text in a code fence is never
 a heading and never a block. Scroll the note to the block after adding rewards. A run that cannot be read blocks the act
@@ -6099,7 +6110,11 @@ Only `Add rewards` writes there. Run and History leave the active session, the c
 words in place. Stop if the event, session file or saved fight cannot be
 identified, or the saved rewards differ from those in the open fight.
 
-In Run and History show `In notes` for the existing block, including after a restart. Rolling loot
+In Run and History offer Include XP, checked by default for each fight and destination.
+Show `In notes` for the existing block, including after a restart. Show the XP recorded in the
+note, including an omitted or adjusted award. Report any difference from the fight without changing the note.
+In History show the saved XP and loot, including pending rolls, with Copy rewards and a link to the session.
+With Undo add rewards focused, Ctrl+Z and Space undo the award alone. Rolling loot
 again leaves that block alone. Before Add rewards, say how many loot lines it will mark as not
 rolled. Compare the recorded loot with the current fight. When they differ, say so beside the
 status and offer Open session note. Keep Undo add rewards available while its result lasts.

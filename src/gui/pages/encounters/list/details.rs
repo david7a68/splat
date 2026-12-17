@@ -172,13 +172,59 @@ pub(super) fn pane(
                 body = body.child(read_run(read, row, names, cx));
                 if row.read.is_some() {
                     let run = page.run().filter(|run| run.id() == read.id);
+                    let rewards = page.history_rewards(read.id);
+                    if let Some(rewards) = rewards {
+                        let xp = rewards.xp_words();
+                        let text = std::iter::once(xp.clone())
+                            .chain(rewards.loot.iter().map(|line| format!("- {line}")))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let owner = (read.id, text);
+                        let copied = root
+                            .pages
+                            .encounters
+                            .copied_rewards
+                            .as_ref()
+                            .and_then(kit::Copied::owner)
+                            == Some(&owner);
+                        let copy = kit::Button::quiet("history-copy-rewards", "Copy rewards")
+                            .density(Density::Read)
+                            .icon(icons::COPY)
+                            .copied(copied)
+                            .on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
+                                root.pages.encounters.copied_rewards = Some(kit::Copied::write(
+                                    owner.clone(),
+                                    owner.1.clone(),
+                                    window,
+                                    cx,
+                                ));
+                                cx.notify();
+                            }));
+                        body = body
+                            .child(
+                                kit::wrapping_row()
+                                    .gap(S)
+                                    .child(kit::group_heading("Fight rewards", 0, false))
+                                    .child(copy),
+                            )
+                            .child(kit::body_text(xp))
+                            .children(rewards.loot.iter().enumerate().map(|(at, line)| {
+                                crate::gui::pages::run::loot_line(
+                                    ElementId::Name(format!("history-loot-{at}").into()),
+                                    "•",
+                                    line,
+                                    None,
+                                    cx,
+                                )
+                            }))
+                            .child(kit::gap(S));
+                    }
                     body = body.children(crate::gui::pages::run::reward_row(
                         &mut root.app.sessions,
                         &mut root.app.timeline,
                         read.id,
                         run,
-                        page.history_rewards(read.id)
-                            .map(|rewards| (session.as_str(), rewards)),
+                        rewards.map(|rewards| (session.as_str(), rewards)),
                         cx,
                     ));
                     // Keep the recap and Continue in place. Rewards must be
