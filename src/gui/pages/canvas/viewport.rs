@@ -289,7 +289,7 @@ fn header(
                 && matches!(key.button, gpui::KeyboardButton::Enter)
             {
                 if super::resolved(root, &click).is_some() {
-                    super::edit_card(root, &click);
+                    super::edit_card(root, &click, 0);
                 } else {
                     super::reconnect(root, &click);
                 }
@@ -382,8 +382,10 @@ fn outgoing(
     layout: &geometry::Layout,
     id: &str,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let board = super::board(root)?;
+) -> (Option<AnyElement>, Pixels) {
+    let Some(board) = super::board(root).filter(|_| !super::connect_mode(root)) else {
+        return (None, gpui::Pixels::ZERO);
+    };
     let mut rows = kit::v_flex().w_full();
     let mut count = 0;
     for edge in layout.outgoing(board, id) {
@@ -394,10 +396,17 @@ fn outgoing(
         } else {
             format!("{} · {target}", edge.label)
         };
+        let field = super::Input::Arrow {
+            board: board.name().to_owned(),
+            from: edge.from.clone(),
+            to: edge.to.clone(),
+            edge: Some(edge.id.clone()),
+        };
         let remove = edge.id.clone();
         let to = edge.to.clone();
         let revision = layout.revision;
         let from = id.to_owned();
+        let source = from.clone();
         rows = rows.child(
             kit::h_flex()
                 .w_full()
@@ -418,16 +427,31 @@ fn outgoing(
                         .hint(format!("Show card · {words}"))
                         .on_click(kit::clicked(cx, move |root| {
                             if super::board(root).is_some_and(|b| b.revision() == revision) {
-                                super::go_to(root, &to);
+                                super::jump(root, Some(&source), &to);
                             }
                         })),
                     ),
                 )
                 .child(
                     kit::IconButton::new(
+                        ElementId::Name(format!("canvas-label-{}", edge.id).into()),
+                        icons::EDIT,
+                        format!("Edit label · {words}"),
+                    )
+                    .on_click(kit::clicked(cx, move |root| {
+                        if super::board(root).is_some_and(|b| b.revision() == revision) {
+                            root.pages.canvas.mode = super::Mode::Form {
+                                purpose: super::Purpose::Field(field.clone()),
+                                focus: true,
+                            };
+                        }
+                    })),
+                )
+                .child(
+                    kit::IconButton::new(
                         ElementId::Name(format!("canvas-remove-edge-{}", edge.id).into()),
                         icons::CLOSE,
-                        format!("Remove arrow to {target}"),
+                        format!("Remove arrow · {words}"),
                     )
                     .on_click(kit::clicked(cx, move |root| {
                         if super::board(root).is_some_and(|b| b.revision() == revision) {
@@ -438,17 +462,26 @@ fn outgoing(
                 ),
         );
     }
-    (count > 0).then(|| {
+    let height = kit::IconButton::SIZE * count.min(2) as f32;
+    let links = (count > 0).then(|| {
         div()
             .w_full()
             .flex_none()
-            .h(kit::IconButton::SIZE * count.min(2) as f32)
+            .h(height)
             .child(kit::scroll_column(
                 ElementId::Name(format!("canvas-arrows-{id}").into()),
                 rows,
             ))
             .into_any_element()
-    })
+    });
+    (
+        links,
+        if count > 0 {
+            height + XS
+        } else {
+            gpui::Pixels::ZERO
+        },
+    )
 }
 
 fn render_card(
@@ -540,17 +573,34 @@ fn render_card(
         } else {
             Type::Strong
         };
+        let mut hint = format!("{title} · {kind} · {}", card.file);
+        if let Some(board) = super::board(root) {
+            for edge in layout.outgoing(board, id) {
+                hint.push_str(&format!(
+                    "\n{} → {}",
+                    edge.label,
+                    super::title(root, &edge.to)
+                ));
+            }
+        }
         let mut jump = frame
             .p(if roomy { S } else { XS })
             .cursor_pointer()
             .hover(|style| style.bg(c.hover))
             .child(kit::text::lines(ty, c.text, title.clone(), 3))
-            .with_tooltip(format!("{title} · {kind} · {}", card.file))
+            .with_tooltip(hint.clone())
             .on_click(kit::clicked(cx, move |root| {
                 if super::board(root).is_some_and(|b| b.revision() == revision) {
-                    super::go_to(root, &to);
+                    super::jump(root, None, &to);
                 }
             }));
+        if focus.is_focused(window) {
+            jump = jump.child(kit::tooltip::focus_tip(
+                hint.into(),
+                format!("Links from {title}"),
+                gpui::Anchor::TopLeft,
+            ));
+        }
         if roomy {
             jump = jump.child(kit::secondary_text(kind).truncate());
         }
@@ -565,19 +615,19 @@ fn render_card(
         .px(S)
         .py(XS)
         .child(header(root, card, &title, layout.revision, window, cx));
+    let (arrows, arrow_height) = outgoing(root, layout, id, cx);
     if let Some(at) = resolved {
-        if let Some(kind) = kind {
-            frame = frame.child(kit::secondary_text(kind).truncate().flex_none());
-        }
-        frame = frame.child(super::properties::render(
-            root,
-            id,
-            chosen && !super::connect_mode(root),
-            cx,
-        ));
+        let (fields, properties) = super::properties::render(root, id, kind, chosen, cx);
+        frame = frame.children(fields);
         let width = rect.size.width - (S + theme::FOCUS_WIDTH) * 2.;
-        let height = rect.size.height - Density::Read.control() - S * 2.;
-        let note = super::note::render(root, id, at, (width, height), window, cx);
+        let height = rect.size.height
+            - (XS + theme::FOCUS_WIDTH) * 2.
+            - Density::Read.control()
+            - XS
+            - properties
+            - arrow_height;
+        let mut hits = kit::markdown::CardHits::default();
+        let note = super::note::render(root, id, at, (width, height), &mut hits, window, cx);
         let body = div()
             .w_full()
             .flex_1()
@@ -591,7 +641,10 @@ fn render_card(
             let body = body
                 .id(ElementId::Name(format!("canvas-preview-{id}").into()))
                 .cursor_text()
-                .on_click(kit::clicked(cx, move |root| super::edit_card(root, &edit)));
+                .on_click(cx.listener(move |root, event: &gpui::ClickEvent, _, cx| {
+                    super::edit_card(root, &edit, hits.at(event.position()));
+                    cx.notify();
+                }));
             frame = frame.child(kit::target(body, format!("Edit {title}")));
         }
     } else {
@@ -636,7 +689,7 @@ fn render_card(
                 })),
         );
     } else {
-        frame = frame.children(outgoing(root, layout, id, cx));
+        frame = frame.children(arrows);
     }
     // The new note and its creation result appear together after indexing.
     // Reveal once when the editor opens in the space left above that result.

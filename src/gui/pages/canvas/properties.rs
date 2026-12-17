@@ -3,7 +3,7 @@
 use super::Subject;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::world::{self, reader};
-use crate::gui::theme::{Density, Type, XS, colors};
+use crate::gui::theme::{Density, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
@@ -113,24 +113,38 @@ pub(super) fn result(
 pub(super) fn render(
     root: &mut SplatRoot,
     card: &str,
+    kind: Option<String>,
     active: bool,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (Option<AnyElement>, gpui::Pixels) {
+    let mut type_row = kind.map(|kind| {
+        kit::h_flex()
+            .min_w_0()
+            .gap(XS)
+            .h(Density::Read.control())
+            .flex_none()
+            .child(kit::secondary_text(kind).min_w_0().truncate())
+    });
+    let mut height = if type_row.is_some() {
+        Density::Read.control()
+    } else {
+        gpui::Pixels::ZERO
+    };
+    let mut fields = kit::v_flex().flex_none().min_w_0();
     let (Some((campaign, index)), Some(at)) = (world::world(root), super::resolved(root, card))
     else {
-        return div().into_any_element();
+        return (None, gpui::Pixels::ZERO);
     };
     let item = &index.items[at];
-    if !edit::editable(item, &index) {
-        return div().into_any_element();
-    }
     let id = item.entry.id;
-    let mut fields = kit::v_flex().flex_none().min_w_0();
-    for row in root.app.world_page.reader.value_rows(item, &index) {
+    let values =
+        edit::editable(item, &index).then(|| root.app.world_page.reader.value_rows(item, &index));
+    for row in values.into_iter().flatten() {
         if !matches!(row.key, "in" | "home" | "part_of") {
             continue;
         }
         let change = row.key == "in" && !super::connect_mode(root);
+        let unset = matches!(row.value, ValueShown::NotSet);
         let (words, key) = match row.value {
             ValueShown::Link(at, name) => (name, Some(index.items[at].entry.id)),
             ValueShown::Groups(groups) => (
@@ -191,12 +205,37 @@ pub(super) fn render(
                 .with_tooltip(words)
                 .into_any_element()
         };
+        if unset && let Some(kind) = type_row.take() {
+            type_row = Some(kind.child(div().min_w_0().flex_1().child(value)));
+            continue;
+        }
+        let row_height = if change {
+            Density::Read.control()
+        } else {
+            Type::Small.line_px()
+        };
+        height += row_height;
         fields = fields.child(
             kit::h_flex()
+                .h(row_height)
+                .flex_none()
                 .gap(XS)
                 .child(kit::secondary_text(row.label).w(px(72.)).flex_none())
                 .child(div().min_w_0().flex_1().child(value)),
         );
     }
-    fields.into_any_element()
+    if height == gpui::Pixels::ZERO {
+        (None, height)
+    } else {
+        (
+            Some(
+                kit::v_flex()
+                    .flex_none()
+                    .children(type_row)
+                    .child(fields)
+                    .into_any_element(),
+            ),
+            height + XS,
+        )
+    }
 }

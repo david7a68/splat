@@ -38,7 +38,9 @@ pub(crate) use parse::{heading_type, relative_note};
 pub(crate) use placed::{
     CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
 };
+mod card;
 mod controls;
+pub(crate) use card::{CardHits, card};
 pub(crate) mod found;
 pub(crate) use found::Match;
 pub(crate) mod select;

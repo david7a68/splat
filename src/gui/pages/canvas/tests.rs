@@ -156,9 +156,20 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
             f32::from(size.height)
         ));
     };
+    shell.click("More actions for Low water");
+    capture(shell, "board-menu");
+    shell.press("escape");
     shell.click("Overview");
     let count = kit::probe::whole_targets("Show card ", shell.expect_unclipped("Canvas area"));
     capture(shell, "overview");
+    let source = shell.expect_unclipped("Show card Mara Venn").center();
+    shell.pointer_batch(vec![pointer::hover(source)]);
+    shell.wait(std::time::Duration::from_secs(1));
+    capture(shell, "overview-links");
+    assert!(
+        shell.has_text(|text| text.contains("Goes home?")),
+        "overview shows the link from Mara"
+    );
     assert_eq!(count, cards, "every card fits in Overview at {size:?}");
     shell.click("Show card Mara Venn");
     shell.expect_unclipped("Card Mara Venn");
@@ -185,6 +196,10 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
     shell.press("escape escape");
     shell.click("Add note");
     capture(shell, "add");
+    assert!(
+        !shell.has_target("Draw arrow") && !shell.has_target("Remove from canvas"),
+        "search must not offer commands for the previous selection"
+    );
     shell.insert_text("The winter market");
     shell.expect_unclipped("Create note");
     shell.expect_unclipped("Create by type");
@@ -199,7 +214,7 @@ fn controls(shell: &mut Shell, host: &str, cards: usize) {
     shell.expect_unclipped("Find or enter a type");
     capture(shell, "custom");
     shell.press("escape");
-    shell.expect_unclipped("Find a World note");
+    shell.expect_unclipped("Find or create a note");
     shell.click("Cancel");
 }
 
@@ -365,6 +380,10 @@ fn canvas_preparation() {
             && !shell.has_target("Open Mara Venn in World"),
         "a reused path needs reconnection"
     );
+    shell.click("Reconnect");
+    shell.expect_unclipped("Find a World note");
+    shell.insert_text("A fresh note");
+    shell.expect_no_target("Create note", "Reconnect needs an existing file");
 }
 
 #[test]
@@ -410,6 +429,12 @@ fn canvas_creation() {
     shell.right_click("Card Setting");
     shell.press("end enter");
     shell.expect_no_target("Add arrow", "the destination is no longer on the board");
+    shell.choose_menu("Resume arrow", "Lost here?");
+    assert!(
+        shell.has_text(|text| text.contains("Missing card")),
+        "resume names the missing endpoint"
+    );
+    shell.press("escape");
     shell.click("Undo remove card");
     shell.choose_menu("Resume arrow", "Lost here?");
     shell.press("enter");
@@ -500,7 +525,13 @@ fn world_canvas_navigation() {
     let original = fs::read(dir.join(BOARD)).unwrap();
     shell.click_through(&["World", "Canvases"]);
     let note = fs::read(dir.join(MARA)).unwrap();
+    let body = shell.expect_unclipped("Edit Fallow Reach");
     shell.click("Card Fallow Reach");
+    assert_eq!(
+        shell.expect_unclipped("Edit Fallow Reach").top(),
+        body.top(),
+        "Place must not move the prose"
+    );
     shell.right_click("Edit Mara Venn");
     shell.click("Copy note link");
     assert_eq!(shell.clipboard_text().as_deref(), Some("[[Mara Venn]]"));
@@ -560,7 +591,17 @@ fn world_canvas_navigation() {
     shell.press("ctrl-z");
     shell.press("escape");
     shell.click("Card Fallow Reach");
-    shell.click("Remove arrow to Fallow Reach");
+    shell.click("Edit label · Goes home? · Fallow Reach");
+    shell.replace_in("Arrow label (optional)", "Went home");
+    shell.press("enter");
+    shell.expect_unclipped("Went home · Fallow Reach");
+    shell.click("Undo change to arrow label");
+    assert_eq!(
+        fs::read(dir.join(BOARD)).unwrap(),
+        original,
+        "editing a label preserves both endpoints and has exact Undo"
+    );
+    shell.click("Remove arrow · Goes home? · Fallow Reach");
     assert!(shell.read(|root| super::selected(root) == Some("mara")));
     shell.click("Undo remove arrow");
     shell.click("Cards");
@@ -634,7 +675,7 @@ fn world_canvas_layout() {
                 f32::from(size.width),
                 f32::from(size.height)
             ));
-            shell.expect_unclipped("Find a World note");
+            shell.expect_unclipped("Find or create a note");
             let picker = shell
                 .expect_unclipped("Canvas note picker")
                 .dilate(crate::gui::theme::HAIRLINE_WIDTH);
@@ -676,6 +717,7 @@ fn world_canvas_before_a_session() {
         shell.press("enter");
     }
     shell.click("Add note");
+    assert!(shell.shows_text("Type a name to create your first note."));
     shell.type_text("Lighthouse");
     shell.click("Create note");
     shell.insert_text("The lantern is dark.");
@@ -784,7 +826,20 @@ fn world_canvas_add_note() {
         matches!(board.cards(), [card] if card.file == MARA),
         "adding a note from the reader twice reuses its placement on the chosen canvas"
     );
-    shell.click_through(&["Canvases", "Add note"]);
+    let before = fs::read(dir.join("Canvases/The ferry.canvas")).unwrap();
+    shell.click_through(&["More actions for Mara Venn", "Choose canvas…"]);
+    shell.capture("world-canvas__destination__1200x800");
+    shell.click("New canvas…");
+    shell.type_text("Second crossing");
+    shell.press("enter");
+    assert!(
+        matches!(crate::canvas::Board::open(&dir, "Second crossing").unwrap().cards(), [card] if card.file == MARA)
+            && fs::read(dir.join("Canvases/The ferry.canvas")).unwrap() == before,
+        "the destination alone gains a card"
+    );
+    shell.click_through(&["Outline", "More actions for Mara Venn", "Choose canvas…"]);
+    shell.click("The ferry");
+    shell.click("Add note");
     shell.insert_text("type:npc ");
     let search_only = |shell: &mut Shell| {
         !shell.has_target("Create note")
@@ -810,7 +865,7 @@ fn world_canvas_add_note() {
     shell.click("Create by type");
     assert!(shell.has_text(|line| line.contains("Mara Venn.md already exists")));
     shell.press("escape");
-    shell.click("Find a World note");
+    shell.click("Find or create a note");
     shell.press("enter");
     assert!(
         fs::read(&ferry).unwrap() == before && shell.has_target("Undo add card"),
@@ -850,6 +905,10 @@ fn world_canvas_panning() {
     let original = fs::read(&path).unwrap();
     let before = shell.expect_unclipped("Card Old quay");
     shell.drag(start, start - delta);
+    shell.expect_unclipped("Show selected card · Mara Venn");
+    shell.click_through(&["Add note", "Cancel"]);
+    shell.expect_unclipped("Show selected card · Mara Venn");
+    shell.expect_unclipped("Draw arrow");
     assert_eq!(
         shell.expect_unclipped("Card Old quay").origin,
         before.origin - delta
@@ -894,7 +953,7 @@ fn world_canvas_place_here() {
     shell.click("Cancel");
     let quay = shell.bounds("Card Old quay");
     shell.click_at_count(at, 2);
-    shell.expect_unclipped("Find a World note");
+    shell.expect_unclipped("Find or create a note");
     let preview = shell.bounds("Card Old quay");
     assert!(
         quay.is_some_and(|before| preview == Some(before)),
@@ -973,4 +1032,190 @@ fn world_canvas_overview_jump() {
     shell.expect_unclipped("Card Bridge toll");
     shell.press("enter");
     assert!(shell.has_target("Canvas note text"));
+}
+
+#[test]
+fn canvas_return_after_one_way_jump() {
+    for session in [false, true] {
+        let mut shell = Shell::new(
+            if session {
+                "session-canvas-back"
+            } else {
+                "world-canvas-back"
+            },
+            Seed::Campaign,
+        );
+        if session {
+            new_session_on_page(&mut shell, "Low water");
+        }
+        low_water(&mut shell);
+        let dir = shell.campaign().path;
+        let mut board = crate::canvas::Board::open(&dir, "Low water").unwrap();
+        board.connect("mara", "toll", "Paid?").unwrap();
+        if session {
+            shell.choose_menu("Left panel view", "Canvas");
+        } else {
+            shell.click_through(&["World", "Canvases"]);
+        }
+        shell.click("Paid? · Bridge toll");
+        shell.expect_unclipped("Card Bridge toll");
+        shell.press("alt-left");
+        shell.expect_unclipped("Card Mara Venn");
+        assert!(
+            shell.read(|root| super::selected(root) == Some("mara")),
+            "Back from a one-way link. Session = {session}"
+        );
+        shell.press("alt-right");
+        shell.expect_unclipped("Card Bridge toll");
+    }
+}
+
+#[test]
+fn canvas_click_places_the_caret_on_the_second_line() {
+    use crate::gui::theme::{Type, TypeFace};
+    let mut shell = Shell::new("world-canvas-caret", Seed::Campaign);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    for file in [MARA, "Notes/Fallow Reach.md"] {
+        let before = fs::read_to_string(dir.join(file)).unwrap();
+        let (fields, _) = before.rsplit_once("---").unwrap();
+        outside::write(
+            dir.join(file),
+            format!("{fields}---\n\nFirst line\nSecond line\n"),
+        )
+        .unwrap();
+    }
+    shell.reload_index(None);
+    shell.click_through(&["World", "Canvases"]);
+    for name in ["Mara Venn", "Fallow Reach"] {
+        let body = shell.expect_unclipped(&format!("Edit {name}"));
+        shell.click_at(body.origin + gpui::point(gpui::px(1.), Type::Prose.line_px() * 1.5));
+        shell.insert_text("New ");
+        shell.press("ctrl-s escape");
+        let text = fs::read_to_string(dir.join(format!("Notes/{name}.md"))).unwrap();
+        assert!(
+            text.contains("First line\nNew Second line"),
+            "typed where clicked in {name}: {text}"
+        );
+    }
+}
+
+#[test]
+fn canvas_board_actions_keep_notes_and_drafts() {
+    let mut shell = Shell::new("world-canvas-boards", Seed::Campaign);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    let words = fs::read(dir.join(MARA)).unwrap();
+    let before = fs::read(dir.join(BOARD)).unwrap();
+    shell.click_through(&[
+        "World",
+        "Canvases",
+        "Card Mara Venn",
+        "Draw arrow",
+        "Card Old quay",
+    ]);
+    shell.insert_text("Nearby?");
+    shell.press("escape");
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "High water");
+    shell.press("enter");
+    shell.click_starting("Undo rename");
+    assert_eq!(
+        fs::read(dir.join(BOARD)).unwrap(),
+        before,
+        "Undo brings the original canvas back"
+    );
+    shell.choose_menu("More actions for Low water", "Rename canvas…");
+    shell.replace_in("Canvas name", "High water");
+    shell.press("enter");
+    shell.choose_menu("Resume arrow", "Nearby?");
+    shell.press("enter");
+    let path = dir.join("Canvases/High water.canvas");
+    assert!(
+        crate::canvas::Board::open(&dir, "High water")
+            .unwrap()
+            .edges()
+            .iter()
+            .any(|edge| edge.from == "mara" && edge.to == "quay" && edge.label == "Nearby?"),
+        "a parked arrow follows a rename"
+    );
+    shell.click("Undo add arrow");
+    shell.choose_menu("More actions for High water", "Remove canvas");
+    assert!(
+        !path.exists() && fs::read(dir.join(MARA)).unwrap() == words,
+        "only the canvas goes away"
+    );
+    shell.click_starting("Undo remove");
+    assert_eq!(
+        fs::read(path).unwrap(),
+        before,
+        "Undo restores the canvas bytes"
+    );
+}
+
+#[test]
+fn canvas_undo_creation_refreshes_the_open_board() {
+    let mut shell = Shell::new("world-canvas-undo", Seed::Campaign);
+    shell.click_through(&["World", "Canvases", "New canvas"]);
+    shell.type_text("Low water");
+    shell.press("enter");
+    let dir = shell.campaign().path;
+    let original = fs::read(dir.join(BOARD)).unwrap();
+    shell.click("Add note");
+    shell.insert_text("The jetty");
+    shell.choose_menu("Create by type", "Location");
+    let path = dir.join(
+        &crate::canvas::Board::open(&dir, "Low water")
+            .unwrap()
+            .cards()[0]
+            .file,
+    );
+    shell.click_starting("Undo create");
+    assert!(
+        !path.exists()
+            && fs::read(dir.join(BOARD)).unwrap() == original
+            && !shell.has_target("Reconnect")
+            && !shell.has_target("Undo add card"),
+        "Undo create removes the untouched note and the visible placement together"
+    );
+}
+
+#[test]
+fn canvas_excerpt_reserves_room_for_connections() {
+    let mut shell = Shell::sized("world-canvas-excerpt", Seed::Campaign, 1200., 800.);
+    low_water(&mut shell);
+    let dir = shell.campaign().path;
+    let path = dir.join("Notes/Fallow Reach.md");
+    let mut words = fs::read_to_string(&path).unwrap();
+    words.push_str(&"\n## Crossing\n\nWait for the tide.\n".repeat(10));
+    outside::write(path, words).unwrap();
+    shell.reload_index(None);
+    shell.click_through(&["World", "Canvases"]);
+    let lines = |shell: &mut Shell, view: &str| {
+        let body = shell.expect_unclipped("Edit Fallow Reach");
+        let rows: Vec<_> = shell
+            .texts()
+            .into_iter()
+            .filter(|(words, _)| {
+                words.starts_with("Crossing") || words.starts_with("Wait for the tide.")
+            })
+            .collect();
+        shell.capture(&format!("world-canvas__excerpt-{view}__1200x800"));
+        assert!(
+            rows.iter()
+                .any(|(words, rect)| words.ends_with('…') && rect.bottom() <= body.bottom()),
+            "complete lines end with an ellipsis. {view} {body:?} {rows:?}"
+        );
+        rows.len()
+    };
+    let full = lines(&mut shell, "plain");
+    let mut board = crate::canvas::Board::open(&dir, "Low water").unwrap();
+    board.connect("reach", "mara", "Lives here?").unwrap();
+    board.connect("reach", "vote", "Meets here?").unwrap();
+    shell.choose_menu("More actions for Low water", "Reload canvases");
+    shell.expect_unclipped("Meets here? · The council vote");
+    assert!(
+        lines(&mut shell, "arrows") < full,
+        "two outgoing arrows leave less room for prose"
+    );
 }

@@ -221,6 +221,7 @@ struct Layout {
     positions: HashMap<String, usize>,
     placements: HashMap<String, HashMap<Option<Uuid>, usize>>,
     edges: Vec<Edge>,
+    edge_positions: HashMap<String, usize>,
 }
 
 impl Layout {
@@ -235,6 +236,7 @@ impl Layout {
         let mut positions = HashMap::new();
         let mut placements = HashMap::<_, HashMap<_, _>>::new();
         let mut edges = Vec::new();
+        let mut edge_positions = HashMap::new();
         for items in [&document.nodes, &document.edges] {
             let mut ids = HashSet::new();
             for item in items {
@@ -270,6 +272,7 @@ impl Layout {
             let edge =
                 Edge::deserialize(raw).map_err(|error| format!("Arrow {}. {error}", raw["id"]))?;
             if positions.contains_key(&edge.from) && positions.contains_key(&edge.to) {
+                edge_positions.insert(edge.id.clone(), edges.len());
                 edges.push(edge);
             }
         }
@@ -279,6 +282,7 @@ impl Layout {
             positions,
             placements,
             edges,
+            edge_positions,
         })
     }
 }
@@ -292,6 +296,12 @@ struct Saved {
     act: Arc<FileAct>,
     verb: Verb,
     object: &'static str,
+}
+
+impl Saved {
+    fn added_card(&self) -> bool {
+        self.verb == Verb::Add && self.object == "card"
+    }
 }
 
 impl Kept for Saved {
@@ -327,12 +337,19 @@ impl Board {
         Ok(board)
     }
 
-    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
+    fn valid_name(name: &str) -> Result<&str, String> {
         let name = name.trim();
+        if name.is_empty() {
+            return Err("Type a canvas name.".into());
+        }
         if crate::session_notes::file_safe(name) != name || name.chars().any(char::is_control) {
             return Err("Choose a canvas name that can be a file name.".into());
         }
-        let mut board = Self::empty(root, name)?;
+        Ok(name)
+    }
+
+    pub fn create(root: &Path, name: &str) -> Result<Self, String> {
+        let mut board = Self::empty(root, Self::valid_name(name)?)?;
         board.save(None, Layout::default(), Verb::Create, "canvas")?;
         Ok(board)
     }
@@ -378,7 +395,10 @@ impl Board {
 
     pub fn placement_undo(&self) -> Option<Placement> {
         let saved = self.saved.get(&ThisCanvas)?;
-        Some(Placement(Arc::downgrade(&saved.value().act)))
+        saved
+            .value()
+            .added_card()
+            .then(|| Placement(Arc::downgrade(&saved.value().act)))
     }
 
     pub fn revision(&self) -> Revision {
@@ -398,6 +418,13 @@ impl Board {
 
     pub fn edges(&self) -> &[Edge] {
         &self.layout.edges
+    }
+
+    pub fn edge(&self, id: &str) -> Option<&Edge> {
+        self.layout
+            .edge_positions
+            .get(id)
+            .map(|&i| &self.layout.edges[i])
     }
 
     /// A file card with no ID follows its path. A typed card also has to
@@ -423,8 +450,13 @@ impl Board {
     pub fn result<'f>(&self, frame: &'f PaneFrame) -> Option<KeptLine<'f, ()>> {
         self.saved.get(&ThisCanvas).map(|shown| {
             shown.outcome(frame, |saved| {
-                let done = Done::new(saved.verb, saved.object).undo(());
-                if matches!(saved.verb, Verb::Add) && saved.object == "card" {
+                let done = if saved.object == "canvas" && saved.verb != Verb::Create {
+                    Done::named(saved.verb, &self.name)
+                } else {
+                    Done::new(saved.verb, saved.object)
+                }
+                .undo(());
+                if saved.added_card() {
                     done.more(crate::sentence!("Undo keeps the note.")).into()
                 } else {
                     done.into()
@@ -445,13 +477,74 @@ impl Board {
             }
         };
         self.warning = warning;
-        self.receipt = Receipt::watch(&self.path);
-        let Some(bytes) = &saved.act.files()[0].before else {
+        // Rename creates the destination before retiring the original. Undo
+        // runs in reverse, so there is a copy on disk after either first step.
+        let Some((path, bytes)) = saved
+            .act
+            .files()
+            .iter()
+            .find_map(|change| change.before.as_ref().map(|bytes| (&change.path, bytes)))
+        else {
             return Ok(true);
         };
+        if path != &self.path {
+            self.path.clone_from(path);
+            self.name = self
+                .path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+        self.receipt = Receipt::watch(&self.path);
         self.layout = Revised::new(Layout::read(&self.name, bytes)?);
         self.bytes.clone_from(bytes);
         Ok(false)
+    }
+
+    fn record(&mut self, act: FileAct, verb: Verb, object: &'static str) {
+        self.warning = act.warning().map(str::to_owned);
+        self.receipt = Receipt::watch(&self.path);
+        self.saved.record(Saved {
+            act: Arc::new(act),
+            verb,
+            object,
+        });
+    }
+
+    /// Move the exact bytes, including fields that Splat does not display.
+    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+        let name = Self::valid_name(name)?;
+        if name == self.name {
+            return Ok(());
+        }
+        let to = self.path.with_file_name(format!("{name}.canvas"));
+        let act = FileAct::write(vec![
+            Change {
+                path: to.clone(),
+                before: None,
+                after: Some(self.bytes.clone()),
+            },
+            self.removal(),
+        ])?;
+        self.name = name.to_owned();
+        self.path = to;
+        self.record(act, Verb::Rename, "canvas");
+        Ok(())
+    }
+
+    fn removal(&self) -> Change {
+        Change {
+            path: self.path.clone(),
+            before: Some(self.bytes.clone()),
+            after: None,
+        }
+    }
+
+    pub fn remove(&mut self) -> Result<(), String> {
+        let act = FileAct::write(vec![self.removal()])?;
+        self.record(act, Verb::Remove, "canvas");
+        Ok(())
     }
 
     fn save(
@@ -468,13 +561,7 @@ impl Board {
             after: Some(bytes.clone()),
         }])
         .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))?;
-        self.warning = act.warning().map(str::to_owned);
-        self.receipt = Receipt::watch(&self.path);
-        self.saved.record(Saved {
-            act: Arc::new(act),
-            verb,
-            object,
-        });
+        self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
         Ok(())
@@ -566,8 +653,22 @@ impl Board {
         self.change(document, Verb::Add, "arrow")
     }
 
+    pub fn label(&mut self, id: &str, from: &str, to: &str, label: &str) -> Result<(), String> {
+        let mut document = self.layout.document.clone();
+        let edge = document
+            .edges
+            .iter_mut()
+            .find(|e| e["id"] == id && e["fromNode"] == from && e["toNode"] == to)
+            .ok_or("The arrow is missing. Copy the label to use it again.")?;
+        if edge["label"] != label {
+            edge["label"] = label.into();
+            self.change(document, Verb::Change, "arrow label")?;
+        }
+        Ok(())
+    }
+
     pub fn remove_edge(&mut self, id: &str) -> Result<(), String> {
-        if !self.edges().iter().any(|edge| edge.id == id) {
+        if self.edge(id).is_none() {
             return Err("Choose an arrow on this canvas.".into());
         }
         let mut document = self.layout.document.clone();

@@ -273,6 +273,7 @@ Read the part's doc comment and its callers. See
 | Group a character’s stats | [`text::stat_heading`](../src/gui/kit/text.rs) draws a gold serif heading | Section title and any actions beside it |
 | Show supporting facts | [`fact::secondary_line`](../src/gui/kit/fact.rs) wraps a muted fact like a regular fact | Supply a label and values. Use `secondary_summary` for a compact row of labelled facts |
 | Show HP | [`hp::current_type`](../src/gui/kit/hp.rs) measures and draws lost HP with more weight | Current and maximum HP |
+| Edit a short preview | [`markdown::card`](../src/gui/kit/markdown/card.rs) fits complete lines and maps a press to the Markdown byte | Supply room after the title, properties and actions and open the editor there |
 | Edit a document | [`NoteEditor::fill`](../src/gui/kit/note_editor/mod.rs) and [`TextEditor::fill`](../src/gui/kit/field.rs) use the page surface and show the focus ring while editing | Document, source mode and actions |
 | Preview an object | [`link_card`](../src/gui/kit/link_card.rs) shows the object a link or row opens | Give an object row its key list and row number. Use `None` for the row number until the first arrow key in Lookup |
 | Read a spell | [`spell`](../src/gui/kit/spell.rs) draws the casting facts and the description, including options, tables and upgrades | Supply the casting facts for this creature or sheet. Choose Reference for a sheet, Preview for a card or Combat for an expanded action. The reader owns navigation and Find |
@@ -442,6 +443,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
 | Edge column (`edge`) | `EdgeColumn::new(ColumnId, Side, natural, min..=max).page_keeps(px)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
+| Card preview | `markdown::card(words, width, height, hits, window)` | Use the reader’s source positions for a clickable excerpt. Keep only complete lines, with an ellipsis when more follows. See Crossing in the gallery. |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons. Use `tooltip::anchored(id, words)` to keep the hint clear of its control. Use `anchored_named(id, words, name)` to check its bounds in tests. The caller decides when to show it. |
@@ -2997,7 +2999,10 @@ selection and keep the title with the words below it. Session and World use the 
 **Canvases** takes the space of both World columns. Keep the view tabs and
 file warnings in the header. Put **New canvas** beside the canvas names and
 **Add note** on the canvas. A note and its row both offer **Add to canvas**
-in their menus. Name the destination. If that canvas already has the note,
+in their menus. Name the destination. **Choose canvas…** offers another
+board or a new one. Use the canvas menu to rename, reload or remove a
+board. Keep unfinished labels through a rename. Removing a board leaves
+the World notes in place and offers Undo. If that canvas already has the note,
 reveal its card. If no canvas exists, show the note’s name while asking
 for the new canvas name. Keep the World list’s position, search and open
 note when the DM goes to a canvas.
@@ -3016,6 +3021,9 @@ is off screen, keep search in the upper right until the DM chooses a note.
 Keep the results scrolling inside the card. Put active filters in its
 Filter menu so they leave room for matches.
 
+Use **Find or create a note** for Add. In an empty campaign, invite the DM
+to type a name. Keep commands for a selected card out of search. When
+the selection leaves the screen, name it beside its actions.
 Mark matches already **On canvas**. Choosing one brings its card forward
 and keeps the last Undo. **Reconnect** always acts on the broken card.
 Give search and **Overview** temporary scroll positions so leaving them
@@ -3036,6 +3044,11 @@ board can still use the note. Name that board and ask the DM to remove
 the card first. When World renames a note, update matching file references
 on every canvas. Undo restores each unchanged canvas with its exact bytes.
 
+Show complete lines of prose and an ellipsis when more follows. Offer
+an unset Place beside the note type without moving the prose. A click
+in the preview opens the editor at those words. Enter on a title opens
+the note at the start.
+
 Drag a card’s title to move the whole card and its arrows. Keep the point
 where the DM pressed under the pointer. Save one move on release over the
 canvas. Hide the title hint during the drag and after release until the
@@ -3055,9 +3068,13 @@ Use it only for this search and only for a new placement.
 **Overview** fits the card layout and arrows to
 the available space, down to a quarter scale. Keep the text at a readable
 size. Give the title up to three lines before adding the note type. On
-larger boards, keep panning and **Cards** available. Selecting a card here,
+larger boards, keep panning and **Cards** available. Hover or focus a
+card to read its outgoing labels. Edit a label at its arrow. Name both
+ends and the board for a parked label, even if one end is missing.
+Keep the text available for copying. Selecting a card here,
 choosing it in **Cards** or following an arrow label returns to the title
-at reading size. **Open in World** opens that exact file in the World
+at reading size. Back and Forward retrace these jumps. A click to select a card
+leaves history alone. **Open in World** opens that exact file in the World
 reader. Back returns to the card.
 
 ### Storylines

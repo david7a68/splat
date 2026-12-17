@@ -34,6 +34,7 @@ type Owner = (Uuid, PathBuf);
 #[derive(Default)]
 struct Workspace {
     open: HashMap<String, Tab>,
+    removed: Vec<Tab>,
     current: Option<String>,
     viewport: viewport::State,
     properties: properties::State,
@@ -63,9 +64,24 @@ struct Tab {
 }
 
 impl Tab {
+    fn new(board: Board) -> Self {
+        Self {
+            board,
+            selection: None,
+            parked: Default::default(),
+        }
+    }
+
+    fn keep_selection(&mut self) {
+        self.selection = self
+            .selection
+            .take()
+            .filter(|id| self.board.card(id).is_some());
+    }
+
     fn refresh(&mut self) -> Result<(), String> {
         if self.board.refresh()? {
-            self.selection = self.selection.take().filter(|id| self.board.card(id).is_some());
+            self.keep_selection();
         }
         Ok(())
     }
@@ -82,6 +98,10 @@ enum Mode {
     },
     Overview(Box<viewport::State>),
     Target,
+    Destination {
+        note: Box<Note>,
+        focus: bool,
+    },
     Form {
         purpose: Purpose,
         focus: bool,
@@ -117,11 +137,60 @@ impl Purpose {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum Input {
     Name,
+    Rename(String),
     Arrow {
         board: String,
         from: String,
         to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edge: Option<String>,
     },
+}
+
+impl Input {
+    fn missing(&self, state: &State) -> bool {
+        let Self::Arrow {
+            board,
+            from,
+            to,
+            edge,
+        } = self
+        else {
+            return false;
+        };
+        let Some(tab) = state.active.open.get(board) else {
+            return true;
+        };
+        let board = &tab.board;
+        board.card(from).is_none()
+            || board.card(to).is_none()
+            || edge.as_ref().is_some_and(|id| {
+                board
+                    .edge(id)
+                    .is_none_or(|e| &e.from != from || &e.to != to)
+            })
+    }
+
+    fn words(&self, state: &State) -> String {
+        if let Some(words) = state.pending.get(self) {
+            return words.clone();
+        }
+        match self {
+            Self::Rename(name) => name.clone(),
+            Self::Arrow {
+                board,
+                edge: Some(id),
+                ..
+            } => state
+                .active
+                .open
+                .get(board)
+                .and_then(|tab| tab.board.edge(id))
+                .map(|edge| edge.label.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
 }
 
 impl State {
@@ -143,6 +212,13 @@ impl State {
         }
         let (draft, saved) = drafts.claim::<Vec<(Input, String)>>(&self.editor, Kind::CANVAS);
         for (key, words) in saved.into_iter().flatten() {
+            if let Input::Arrow { board, .. } = &key
+                && !self.active.open.contains_key(board)
+                && let Some((_, folder)) = &self.owner
+                && let Ok(loaded) = Board::open(folder, board)
+            {
+                self.active.open.insert(board.clone(), Tab::new(loaded));
+            }
             Rc::make_mut(&mut self.pending).entry(key).or_insert(words);
         }
         draft.changes(drafts, !self.pending.is_empty(), || {
@@ -199,14 +275,7 @@ impl State {
 
     fn install(&mut self, board: Board) {
         let name = board.name().to_owned();
-        self.active.open.insert(
-            name.clone(),
-            Tab {
-                board,
-                selection: None,
-                parked: Default::default(),
-            },
-        );
+        self.active.open.insert(name.clone(), Tab::new(board));
         self.switch(Some(name));
     }
 
@@ -227,6 +296,11 @@ impl State {
     }
 
     fn index_names(&mut self) {
+        self.active.removed.retain(|tab| {
+            self.names
+                .binary_search_by(|name| name.as_str().cmp(tab.board.name()))
+                .is_err()
+        });
         self.name_choices = Revised::new(ChoiceList::new(
             self.names
                 .iter()
@@ -262,12 +336,58 @@ impl State {
         }
     }
 
+    /// Keep the viewport, selection and unfinished labels with a renamed board, also on Undo.
+    fn renamed(&mut self, old: String) {
+        let Some(tab) = self.active.open.remove(&old) else {
+            return;
+        };
+        let name = tab.board.name().to_owned();
+        self.active.current = Some(name.clone());
+        self.active.open.insert(name.clone(), tab);
+        self.pending = Rc::new(
+            Rc::unwrap_or_clone(std::mem::take(&mut self.pending))
+                .into_iter()
+                .map(|(mut key, words)| {
+                    if let Input::Arrow { board, .. } = &mut key
+                        && *board == old
+                    {
+                        board.clone_from(&name);
+                    }
+                    (key, words)
+                })
+                .collect(),
+        );
+        self.names.retain(|s| *s != old);
+        self.names.push(name);
+        self.names.sort();
+        self.index_names();
+        self.reset();
+    }
+
+    fn remove_board(&mut self) -> Result<(), String> {
+        let Some(tab) = self.tab_mut() else {
+            return Ok(());
+        };
+        tab.board.remove()?;
+        let name = tab.board.name().to_owned();
+        self.switch(None);
+        if let Some(tab) = self.active.open.remove(&name) {
+            self.active.removed.push(tab);
+        }
+        self.reload();
+        Ok(())
+    }
+
     fn submit(&mut self) -> Result<(), String> {
         let Mode::Form { ref purpose, .. } = self.mode else {
             return Ok(());
         };
         let field = purpose.field().clone();
-        let words = self.pending.get(&field).map_or("", String::as_str);
+        if field.missing(self) {
+            return Err("The arrow is missing. Copy its label to use it again.".into());
+        }
+        let words = field.words(self);
+        let words = words.as_str();
         match &field {
             Input::Name => {
                 let Some((_, folder)) = &self.owner else {
@@ -279,13 +399,28 @@ impl State {
                 self.index_names();
                 self.install(board);
             }
-            Input::Arrow { board, from, to } => {
+            Input::Rename(name) => {
+                let Some(tab) = self.tab_mut().filter(|tab| tab.board.name() == name) else {
+                    return Err("Choose the canvas to rename again.".into());
+                };
+                tab.board.rename(words)?;
+                self.renamed(name.clone());
+            }
+            Input::Arrow {
+                board,
+                from,
+                to,
+                edge,
+            } => {
                 let tab = self
                     .active
                     .open
                     .get_mut(board)
                     .ok_or("Open the canvas before adding this arrow.")?;
-                tab.board.connect(from, to, words)?;
+                match edge {
+                    Some(id) => tab.board.label(id, from, to, words)?,
+                    None => tab.board.connect(from, to, words)?,
+                }
                 tab.selection = Some(from.clone());
                 self.reset();
                 self.active.viewport.return_to(from);
@@ -429,6 +564,7 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
             board: tab.board.name().to_owned(),
             from: from.clone(),
             to: id.to_owned(),
+            edge: None,
         };
         state.mode = Mode::Form {
             purpose: Purpose::Field(field),
@@ -457,14 +593,47 @@ fn go_to(root: &mut SplatRoot, id: &str) {
     }
 }
 
-fn edit_card(root: &mut SplatRoot, id: &str) {
+fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
+    if !connect_mode(root)
+        && let Some(from) = from.or_else(|| selected(root)).filter(|&id| id != to)
+        && let Some(board) = board(root)
+        && board.card(from).is_some()
+        && board.card(to).is_some()
+    {
+        let visit = |id: &str| crate::places::CardVisit {
+            board: board.name().to_owned(),
+            id: id.to_owned(),
+            title: title(root, id),
+        };
+        let pair = (visit(from), visit(to));
+        root.places.follow_card(pair.0, pair.1);
+    }
+    go_to(root, to);
+}
+
+pub(crate) fn return_to(root: &mut SplatRoot, visit: crate::places::CardVisit) {
+    let state = &mut root.pages.canvas;
+    if state.active.current.as_ref() != Some(&visit.board) {
+        if state.names.binary_search(&visit.board).is_err() {
+            return;
+        }
+        state.load(visit.board);
+    }
+    if root.app.page == crate::Page::Sessions && !beside_draft(root) {
+        root.app.sessions.gv_choose_panel(Panel::Canvas);
+    }
+    root.pages.canvas.reset();
+    go_to(root, &visit.id);
+}
+
+fn edit_card(root: &mut SplatRoot, id: &str, at: usize) {
     if editing(root, id) {
         return;
     }
     let target = connect_mode(root);
     choose_card(root, id);
     if !target && selected(root) == Some(id) && resolved(root, id).is_some() {
-        root.pages.canvas.mode = Mode::Editing(note::State::Existing);
+        root.pages.canvas.mode = Mode::Editing(note::State::Existing(at));
     }
 }
 
@@ -499,6 +668,7 @@ fn place(root: &mut SplatRoot, source: Source<'_>) -> Option<canvas::Placement> 
 
 /// Both World menus name the destination shown at the time of the press.
 /// A campaign or board switch invalidates the command.
+#[derive(Clone)]
 pub(super) struct Add {
     campaign: Uuid,
     canvas: Option<String>,
@@ -516,6 +686,24 @@ impl Add {
 
     pub(super) fn destination(&self) -> &str {
         self.canvas.as_deref().unwrap_or("New canvas…")
+    }
+
+    pub(super) fn can_choose(&self) -> bool {
+        self.canvas.is_some()
+    }
+
+    pub(super) fn choose(&self, root: &mut SplatRoot) {
+        if root.app.campaigns.active_id() == Some(self.campaign)
+            && root.app.page == crate::Page::World
+        {
+            root.app.world_page.show_canvases();
+            let state = &mut root.pages.canvas;
+            state.reset();
+            state.mode = Mode::Destination {
+                note: Box::new(self.note.clone()),
+                focus: true,
+            };
+        }
     }
 
     pub(super) fn press(&self, root: &mut SplatRoot) {
@@ -687,7 +875,7 @@ pub(super) fn render(
             && !event.keystroke.modifiers.modified()
             && matches!(
                 root.pages.canvas.mode,
-                Mode::Target | Mode::Overview(_) | Mode::Search { .. }
+                Mode::Target | Mode::Overview(_) | Mode::Search { .. } | Mode::Destination { .. }
             )
         {
             cancel(root);

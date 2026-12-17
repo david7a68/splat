@@ -61,6 +61,9 @@ fn navigate(
         return;
     }
     if root.places.go(step, choice, &mut root.app) {
+        if let Some(card) = root.places.card().cloned() {
+            crate::gui::pages::canvas::return_to(root, card);
+        }
         if root.app.page == crate::Page::Party && root.places.on_sheet() {
             crate::gui::pages::party::show_selected(root);
             root.pages.party.members.reset();

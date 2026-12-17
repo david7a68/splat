@@ -428,9 +428,8 @@ const CHANGED: &str = "A file changed during the check. Try again.";
 
 impl Checked {
     /// Only at the commit of an explicit removal or restore. The file being
-    /// written is guarded by exact bytes. Other files can acquire a new link
-    /// or a second ID even after the worker answers. Compare once, without
-    /// sorting or rebuilding the map, and stop at the first difference.
+    /// written is guarded by exact bytes. A note or board can acquire a
+    /// reference even after the worker answers. Check both sets of stamps.
     pub(super) fn unchanged(&mut self, root: &Path) -> Result<(), String> {
         if let Some(boards) = &self.boards
             && *boards != crate::canvas::stamps(root)?
@@ -886,6 +885,13 @@ mod tests {
             assert_eq!(fs::read_to_string(&other).unwrap(), words);
             assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text());
         }
+        fs::write(&other, "Not yet").unwrap();
+        trial.start();
+        let mut board = crate::canvas::Board::create(&trial.campaign.path, "Late").unwrap();
+        board
+            .add(&trial.made.relative, None, 2, 3, 240, 180)
+            .unwrap();
+        trial.refused(CHANGED);
     }
 
     #[cfg(unix)]
