@@ -467,6 +467,11 @@ pub(super) enum MemberUndo {
         name: String,
         whole: bool,
     },
+    Moved {
+        member: MemberDraft,
+        place: super::RowPlace<Uuid>,
+        name: String,
+    },
     /// `Use` on a member this campaign could not find: its creature before and after.
     Replaced(Replaced),
     /// A removed member, at its place.
@@ -478,9 +483,9 @@ pub(super) enum MemberUndo {
 }
 
 impl MemberUndo {
-    pub(super) fn added_id(&self) -> Option<Uuid> {
+    pub(super) fn row_id(&self) -> Option<Uuid> {
         match self {
-            Self::Added { member, .. } => Some(member.id.0),
+            Self::Added { member, .. } | Self::Moved { member, .. } => Some(member.id.0),
             _ => None,
         }
     }
@@ -504,6 +509,7 @@ impl MemberUndo {
                 )
             }
             Self::Added { name, .. } => format!("Added “{name}”{destination}."),
+            Self::Moved { name, .. } => format!("Moved “{name}”."),
             Self::Replaced(result) => result.words.clone(),
             Self::Removed { name, .. } => format!("Removed “{name}”."),
         }
@@ -512,7 +518,8 @@ impl MemberUndo {
     pub(super) fn step(&self, place: Option<String>) -> design::outcome::UndoStep {
         use design::outcome::{UndoStep, Verb};
         match self {
-            Self::Added { name, .. } => super::add_step(name, place),
+            Self::Added { name, .. } => super::row_step(Verb::Add, name, place),
+            Self::Moved { name, .. } => super::row_step(Verb::Move, name, place),
             Self::Replaced(_) => UndoStep::of(Verb::Replace, "member"),
             Self::Removed { .. } => UndoStep::of(Verb::Remove, "member"),
         }
@@ -522,7 +529,9 @@ impl MemberUndo {
     /// holds.
     pub(super) fn holds(&self, draft: &GroupDraft) -> bool {
         match self {
-            Self::Added { member, .. } => draft.added_member(member).is_some(),
+            Self::Added { member, .. } | Self::Moved { member, .. } => {
+                draft.unchanged_member(member).is_some()
+            }
             Self::Replaced(result) => draft.replaced_member(result).is_some(),
             Self::Removed { .. } => true,
         }
@@ -711,7 +720,7 @@ impl GroupDraft {
     pub(super) fn member_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.setup.members.iter().map(|member| member.id.0)
     }
-    fn added_member(&self, member: &MemberDraft) -> Option<usize> {
+    fn unchanged_member(&self, member: &MemberDraft) -> Option<usize> {
         self.setup
             .members
             .iter()
@@ -728,12 +737,17 @@ impl GroupDraft {
         self.touch();
         match undo {
             MemberUndo::Added { member, whole, .. } => {
-                let at = self.added_member(member).ok_or(())?;
+                let at = self.unchanged_member(member).ok_or(())?;
                 if *whole || member.count == 1 {
                     self.setup.members.remove(at);
                 } else {
                     self.setup.members[at].count -= 1;
                 }
+            }
+            MemberUndo::Moved { member, place, .. } => {
+                let at = self.unchanged_member(member).ok_or(())?;
+                let row = self.setup.members.remove(at);
+                place.restore(&mut self.setup.members, row, |row| &row.id.0);
             }
             MemberUndo::Replaced(result) => {
                 if let Some(at) = self.replaced_member(result) {
@@ -2331,6 +2345,7 @@ impl Encounters {
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
+        self.choice_line(messages, frame, root);
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
@@ -2668,7 +2683,7 @@ mod tests {
         });
         draft.touch();
         let owner = super::super::MemberOwner {
-            added: None,
+            row: None,
             root: active.path.clone(),
             draft: draft.results_key(),
         };
@@ -2699,7 +2714,7 @@ mod tests {
         for _ in 0..2 {
             let draft = page.group_draft.as_mut().unwrap();
             let owner = super::super::MemberOwner {
-                added: None,
+                row: None,
                 root: active.path.clone(),
                 draft: draft.results_key(),
             };
@@ -4708,7 +4723,7 @@ mod tests {
         let ctx = StateContext::new();
         let campaigns = crate::campaigns::Campaigns::default();
         let owner = |draft| super::super::MemberOwner {
-            added: None,
+            row: None,
             root: campaign.path.clone(),
             draft,
         };

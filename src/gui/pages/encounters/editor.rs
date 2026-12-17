@@ -26,7 +26,7 @@ use splat_encounters_ui::encounters::model::{
     RosterAct, RosterRow, RosterView, SaveTarget, UnusedCreature, encounter_loot_key,
 };
 
-/// What the search offers besides its results: creatures of unused packages (`Use it`) and the
+/// What the search offers besides its results: creatures of unused packages (`Choose for this campaign`) and the
 /// repairs of copied notes.
 pub(super) type Offers<'a> = (&'a [UnusedCreature], &'a [DuplicateRepair]);
 use std::sync::Arc;
@@ -194,6 +194,18 @@ pub(super) fn render(
                 .flush()
                 .scroll(&roster_scroll)
                 .child(roster_column);
+            let roster_pane = if narrow {
+                roster_pane
+            } else {
+                let cost = kit::target(composition(&roster, true), "Pinned difficulty");
+                let heading = match layout.writing() {
+                    Some(writing) => writing
+                        .columns(section_title("Read-aloud and notes"), cost)
+                        .pr(SCROLL_BAR_WIDTH),
+                    None => cost,
+                };
+                roster_pane.header(heading)
+            };
             let roster_pane =
                 roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
             let side: AnyElement = match (&creature, picker) {
@@ -415,20 +427,17 @@ impl Writing {
                     .border_color(colors().hairline)
                     .pr(L - HAIRLINE_WIDTH),
             )
-            .child(kit::target(
-                list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L),
-                "Roster column",
-            ))
+            .child(list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L))
     }
 }
 
 pub(super) fn notes_field(
-    label: &'static str,
+    label: Option<&'static str>,
     editor: kit::NoteEditor,
     writing: Option<Writing>,
     words: &str,
 ) -> Div {
-    let section = kit::v_flex().child(section_title(label));
+    let section = kit::v_flex().children(label.map(section_title));
     if let Some(writing) = writing {
         // Bound the estimate by the space we can use, even on a long pasted note.
         let minimum = 7 + writing.rows / 10;
@@ -477,14 +486,11 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let mut save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
+    let save = super::common::save_button(root, SaveTarget::Encounter, view.save_primary)
         .blocked(view.save_blocked.clone())
         .on_click(on_page(cx, |page, ctx, active, campaigns| {
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
         }));
-    if let Some(words) = view.save_hint {
-        save = save.hint(words);
-    }
     let start = kit::Button::secondary("encounter-start", view.start_word)
         .icon(icons::RUN)
         .reserve_label(view.start_reserve)
@@ -552,7 +558,9 @@ fn head(
                 c.muted,
             )));
     }
-    layout.header(back, name, row, kit::button::inline_line(actions))
+    layout
+        .header(back, name, row, kit::button::inline_line(actions))
+        .children(view.resume_help.map(kit::help))
 }
 
 pub(super) const PARTY_OPEN: Slot<bool> = Slot::new("encounter_party_open");
@@ -663,7 +671,7 @@ fn roster_column(
             width
         }
     };
-    let mut heading = Some(composition(roster, !matches!(layout, Layout::Tabs(_))));
+    let mut heading = matches!(layout, Layout::Tabs(_)).then(|| composition(roster, false));
     for row in &roster.rows {
         if !row.party() {
             column = column.children(heading.take());
@@ -687,9 +695,9 @@ fn roster_column(
             cx,
         ));
     }
-    if let Some(heading) = heading {
+    if roster.rows.iter().all(RosterRow::party) {
         column = column
-            .child(heading)
+            .children(heading)
             .child(super::common::empty_roster(true).py(S));
     }
     for fault in &roster.faults_after {
@@ -705,7 +713,7 @@ fn roster_column(
     )
     .rows(3);
     let notes = notes_field(
-        "Read-aloud and notes",
+        layout.writing().is_none().then_some("Read-aloud and notes"),
         notes,
         layout.writing(),
         &roster.notes.snapshot.words,
@@ -759,7 +767,7 @@ fn roster_column(
     match layout {
         Layout::Beside(writing) => writing.columns(
             kit::v_flex().child(notes).child(options),
-            column.children(groups).child(loot),
+            kit::target(column.children(groups).child(loot), "Roster column"),
         ),
         _ => column
             .children(groups)
@@ -1115,6 +1123,7 @@ fn roster_row(
         .child(description);
     let mut items = order.menu(
         row.repair.is_none().then_some(row.edit_word),
+        row.creature,
         row.first,
         row.last,
         cx,
@@ -1292,7 +1301,9 @@ fn starting_values(
 ) -> Div {
     let key = key.to_owned();
     let mut values = kit::v_flex().gap(XS);
-    for (field, label, value) in form.values.iter().copied() {
+    for input in &form.values {
+        let (field, label, value) = (input.field, input.label, input.value);
+        let next = if value.is_some() { None } else { input.initial };
         let toggle_key = key.clone();
         let mut pair = kit::h_flex().gap(S).child(
             div().w(px(120.0)).flex_none().child(
@@ -1301,8 +1312,8 @@ fn starting_values(
                     label,
                     value.is_some(),
                 )
+                .blocked((value.is_none() && next.is_none()).then_some("Set Maximum HP first."))
                 .on_click(kit::clicked(cx, move |root| {
-                    let next = if value.is_some() { None } else { Some(0) };
                     root.app
                         .encounters
                         .edit_draft(|draft| draft.value(&toggle_key, field, next));
@@ -1426,13 +1437,16 @@ pub(super) fn add_head(
                 // The words wrap at the column's edge; they never run past it.
                 .child(kit::secondary_text(unused.words.clone()).min_w_0())
                 .child(
-                    kit::Link::new(ElementId::Name(format!("use-it:{at}").into()), "Use it")
-                        .small()
-                        .name(format!("Use it: {}", unused.words))
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.ctx
-                                .set(crate::requests::USE_PACKAGE_ENTRY, (package, entry));
-                        })),
+                    kit::Button::quiet(
+                        ElementId::Name(format!("choose-creature:{at}").into()),
+                        "Choose for this campaign",
+                    )
+                    .density(Density::Read)
+                    .name(format!("Choose for this campaign: {}", unused.name))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.ctx
+                            .set(crate::requests::USE_PACKAGE_ENTRY, (package, entry));
+                    })),
                 ),
         );
     }
@@ -1508,7 +1522,15 @@ pub(super) fn search(
     let sorts = [ResultSort::Name, ResultSort::Cr, ResultSort::Recent];
     let sort = kit::Segmented::new(
         "encounter-result-sort",
-        ["Name", "CR", "Recent"],
+        [
+            if add.search.trim().is_empty() {
+                "Name"
+            } else {
+                "Best match"
+            },
+            "CR",
+            "Recent",
+        ],
         sorts.iter().position(|sort| *sort == add.sort).unwrap_or(0),
     )
     .small()
@@ -1732,14 +1754,14 @@ pub(super) fn add_column_with(
 
 /// The search's results: a virtual list of rows with its scroll bar, or the empty state.
 /// `offered`: the head already says what the search found instead (a copied note's repairs,
-/// or an unused package's creature with `Use it`), so no empty state says nothing matched.
+/// or an unused package's creature with `Choose for this campaign`), so no empty state says nothing matched.
 pub(super) fn results(
     add: &AddView,
     offered: bool,
     (root, columns): (&mut SplatRoot, ResultColumns),
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // A copied note's repairs, or `Use it`, are said instead: the search found it.
+    // A copied note's repairs, or `Choose for this campaign`, are said instead: the search found it.
     if add.results.is_empty() && offered {
         return div().into_any_element();
     }
@@ -2075,15 +2097,23 @@ fn result_row(
 /// A creature's name that opens its entry in Lookup (`creature_name_link`): an object link,
 /// cut with `…`, with the creature's card.
 fn name_link(row: &ResultRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let peek = row.id;
-    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(peek));
-    kit::Link::object(
+    creature_link(
         ElementId::Name(format!("result-read:{}", row.id).into()),
         row.name.clone(),
-        to,
+        row.id,
+        cx,
     )
     .cut()
-    .on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+}
+
+pub(super) fn creature_link(
+    id: ElementId,
+    name: String,
+    peek: uuid::Uuid,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Link {
+    let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(peek));
+    kit::Link::object(id, name, to).on_click(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
         root.app.encounters.peek = Some(peek);
         cx.notify();
     }))

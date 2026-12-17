@@ -1,9 +1,9 @@
 //! Participant sources and the creature filter shared by both builders.
 use super::editor::FILTER;
-use crate::gui::theme::{Density, S, Type, TypeFace, XS, colors};
+use crate::gui::theme::{Density, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::state_context::Slot;
-use gpui::{Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_content::content::creature_filter::Filter;
 use splat_encounters_ui::encounters::model::{GroupMatches, PartyButton, ResultRow};
 use std::sync::Arc;
@@ -55,6 +55,7 @@ pub(super) fn reset(root: &mut SplatRoot) {
 fn select_source(root: &mut SplatRoot, source: Source) {
     root.ctx.set(SOURCE, source);
     root.pages.encounters.group_preview = None;
+    root.pages.encounters.group_list = None;
     root.pages.encounters.results.reset();
 }
 
@@ -125,7 +126,7 @@ pub(super) fn sources(
         8,
         |root: &mut SplatRoot| &mut root.pages.encounters.results,
         move |root, at, _, cx| {
-            enter.choose(root, at);
+            enter.add(root, at);
             cx.notify();
         },
     );
@@ -144,6 +145,7 @@ pub(super) fn sources(
             }
             state.results.reset();
             state.group_preview = None;
+            state.group_list = None;
         },
     )
     .focus_selected(focus);
@@ -182,36 +184,43 @@ pub(super) fn sources(
             (false, false) => crate::design::no_matches!("party members"),
         }));
     } else {
-        if let ChoicesFor::Groups(matches) = &choices
-            && let Some((at, id)) = root.pages.encounters.group_preview
-            && let Some(group) = matches.preview(at).filter(|group| group.id == id)
-        {
-            let details = kit::v_flex()
-                .child(kit::body_text(group.name.clone()))
-                .child(kit::secondary_text(group.member_summary()))
-                .children(
-                    group
-                        .warnings
-                        .iter()
-                        .map(|warning| kit::secondary_text(warning.text.clone())),
-                );
-            panel = panel.child(
-                div()
-                    .h(Type::Small.line_px() * 6.0)
-                    .child(kit::scroll_column("group-preview", details)),
-            );
-        }
-        let list = keys.fill(
-            "participant-results",
-            if groups {
-                "Matching groups"
-            } else {
-                "Matching party members"
-            },
-            root,
-            kit::virtual_list::visible_rows(cx, move |_, at, _, cx| choices.row(at, cx)),
-            cx,
-        );
+        let list = if groups {
+            let state = root
+                .pages
+                .encounters
+                .group_list
+                .get_or_insert_with(|| {
+                    gpui::ListState::new(count, gpui::ListAlignment::Top, px(240.0))
+                })
+                .clone();
+            if state.item_count() != count {
+                state.splice(0..state.item_count(), count);
+            }
+            let entity = cx.entity();
+            keys.measured(
+                "participant-results",
+                "Matching groups",
+                root,
+                &state,
+                move |at, _, app| {
+                    entity.update(app, |root, cx| {
+                        choices
+                            .row(at, root.pages.encounters.group_preview, cx)
+                            .unwrap_or_else(div)
+                            .into_any_element()
+                    })
+                },
+                cx,
+            )
+        } else {
+            keys.fill(
+                "participant-results",
+                "Matching party members",
+                root,
+                kit::virtual_list::visible_rows(cx, move |_, at, _, cx| choices.row(at, None, cx)),
+                cx,
+            )
+        };
         panel = panel.child(div().flex_1().min_h_0().child(list));
     }
     (tabs, Some(panel))
@@ -224,18 +233,23 @@ enum ChoicesFor {
 }
 
 impl ChoicesFor {
-    fn choose(&self, root: &mut SplatRoot, at: usize) {
+    fn add(&self, root: &mut SplatRoot, at: usize) {
         match self {
             Self::Groups(matches) => root.app.encounters.add_saved_group(matches, at),
             Self::Party(rows) => {
                 if let Some(row) = rows.get(at).filter(|row| row.unavailable.is_none()) {
-                    root.app.encounters.set_party_member(row.id, !row.in_roster);
+                    root.app.encounters.set_party_member(row.id, true);
                 }
             }
         }
     }
 
-    fn row(&self, at: usize, cx: &mut Context<SplatRoot>) -> Option<Div> {
+    fn row(
+        &self,
+        at: usize,
+        opened: Option<(usize, uuid::Uuid)>,
+        cx: &mut Context<SplatRoot>,
+    ) -> Option<Div> {
         let (name, detail, blocked, present) = match self {
             Self::Groups(matches) => {
                 let (name, detail, blocked) = matches.row(at)?;
@@ -251,9 +265,23 @@ impl ChoicesFor {
                 )
             }
         };
+        let mut details = None;
         let preview = if let Self::Groups(matches) = self {
             matches.preview(at).map(|group| {
                 let pick = (at, group.id);
+                if opened == Some(pick) {
+                    details = Some(
+                        kit::v_flex()
+                            .gap(XS)
+                            .child(kit::secondary_text(group.member_summary()))
+                            .children(
+                                group
+                                    .warnings
+                                    .iter()
+                                    .map(|warning| kit::secondary_text(warning.text.clone())),
+                            ),
+                    );
+                }
                 let complete = group.warnings.is_empty();
                 let button = kit::Button::quiet(
                     ("participant-preview", at),
@@ -267,8 +295,15 @@ impl ChoicesFor {
                     button.icon(icons::WARN)
                 })
                 .on_click(kit::clicked(cx, move |root| {
-                    let selected = &mut root.pages.encounters.group_preview;
-                    *selected = (*selected != Some(pick)).then_some(pick);
+                    let state = &mut root.pages.encounters;
+                    if let Some(list) = &state.group_list {
+                        for (at, _) in state.group_preview.into_iter().chain([pick]) {
+                            if at < list.item_count() {
+                                list.splice(at..at + 1, 1);
+                            }
+                        }
+                    }
+                    state.group_preview = (state.group_preview != Some(pick)).then_some(pick);
                 }))
             })
         } else {
@@ -290,7 +325,10 @@ impl ChoicesFor {
             None
         };
         let choices = self.clone();
-        let action = if present {
+        let action = if let Self::Party(rows) = self
+            && present
+        {
+            let id = rows[at].id;
             kit::h_flex()
                 .gap(XS)
                 .child(kit::status(&kit::Status::new(
@@ -304,7 +342,9 @@ impl ChoicesFor {
                         icons::REMOVE,
                         format!("Remove {name} from roster"),
                     )
-                    .on_click(kit::clicked(cx, move |root| choices.choose(root, at))),
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.encounters.set_party_member(id, false)
+                    })),
                 )
         } else {
             div().flex_none().child(
@@ -312,10 +352,28 @@ impl ChoicesFor {
                     .name(format!("Add {name}"))
                     .hint(detail.clone())
                     .blocked(blocked.clone())
-                    .on_click(kit::clicked(cx, move |root| choices.choose(root, at))),
+                    .on_click(kit::clicked(cx, move |root| choices.add(root, at))),
             )
         };
-        Some(
+        let info = kit::secondary_text(blocked.unwrap_or(detail));
+        let title = kit::body_text(name).truncate();
+        let controls = kit::h_flex()
+            .gap(XS)
+            .children(preview)
+            .child(action)
+            .children(later);
+        Some(if matches!(self, Self::Groups(_)) {
+            kit::v_flex()
+                .py(XS)
+                .child(
+                    kit::h_flex()
+                        .gap(S)
+                        .child(title.flex_1().min_w_0())
+                        .child(controls),
+                )
+                .child(info)
+                .children(details)
+        } else {
             kit::h_flex()
                 .gap(S)
                 .py(XS)
@@ -323,16 +381,10 @@ impl ChoicesFor {
                     kit::v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(kit::body_text(name).truncate())
-                        .child(kit::text::one_line(
-                            Type::Small,
-                            colors().muted,
-                            blocked.unwrap_or(detail),
-                        )),
+                        .child(title)
+                        .child(info.truncate()),
                 )
-                .children(preview)
-                .child(action)
-                .children(later),
-        )
+                .child(controls)
+        })
     }
 }

@@ -54,6 +54,9 @@ pub(super) fn pane(
             if let Some(words) = row.short_reason.or(row.start_blocked) {
                 body = body.child(reason(words)).child(kit::gap(S));
             }
+            if !row.plans.is_empty() {
+                body = body.child(plan_links(&row.plans, cx));
+            }
             page.ledger_preview(row.note.path())
         }
         Some(Slot::Run(i)) => {
@@ -136,8 +139,14 @@ pub(super) fn pane(
                 past_more(row),
                 cx,
             )));
-            if let Some((_, Some(words))) = row.template.as_ref() {
-                body = body.child(reason(*words));
+            if let Some((path, Some(words))) = row.template.as_ref() {
+                body = body.child(
+                    kit::wrapping_row()
+                        .gap_x(S)
+                        .items_center()
+                        .child(reason(format!("You cannot start another fight. {words}")))
+                        .child(edit(path, cx)),
+                );
             }
             let recap = root
                 .pages
@@ -202,6 +211,51 @@ pub(super) fn pane(
     pane.child(body.child(kit::gap(L)))
 }
 
+/// Keep the same first three sessions as the badge. Build the rest only on request.
+fn plan_links(plans: &Arc<[(u32, uuid::Uuid)]>, cx: &mut Context<SplatRoot>) -> Div {
+    let visit: kit::OnSelect<uuid::Uuid> =
+        Rc::new(cx.listener(|root: &mut SplatRoot, id: &uuid::Uuid, _, cx| {
+            root.app.sessions.open(*id);
+            root.show_page(crate::Page::Sessions, cx);
+        }));
+    let open = move |id: uuid::Uuid| {
+        let visit = visit.clone();
+        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| visit(&id, window, cx)
+    };
+    let mut line = kit::wrapping_row()
+        .items_center()
+        .gap_x(S)
+        .pb(S)
+        .child(reason("Planned in"));
+    for &(number, id) in plans.iter().take(3) {
+        line = line.child(
+            kit::Link::new(
+                ElementId::Name(format!("planned-{id}").into()),
+                format!("Session {number}"),
+            )
+            .small()
+            .on_click(open(id)),
+        );
+    }
+    if plans.len() > 3 {
+        let plans = plans.clone();
+        let button = kit::Button::quiet("show-other-plans", format!("{} more", plans.len() - 3))
+            .density(Density::Read);
+        line = line.child(
+            kit::MenuButton::new("other-plans", button).items_when_open(move || {
+                plans[3..]
+                    .iter()
+                    .map(|&(number, id)| {
+                        kit::MenuItem::keyed(id.to_string(), format!("Session {number}"))
+                            .on_click(open(id))
+                    })
+                    .collect()
+            }),
+        );
+    }
+    line
+}
+
 fn edit(path: &str, cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet("ledger-edit", "Edit encounter")
         .name("Edit selected encounter")
@@ -226,7 +280,7 @@ fn preparation(
 ) -> Div {
     use splat_content::content::loot::{Loot, parts};
     let mut next = 0;
-    let mut reward = |line: &str| {
+    let mut reward = |line: &str, cx: &mut Context<SplatRoot>| {
         next += 1;
         let id = ElementId::Name(format!("ledger-loot-{next}").into());
         match Loot::parse(line) {
@@ -262,11 +316,14 @@ fn preparation(
             .unwrap_or_else(|| "—".into())
     };
     let mut sides = kit::flex_row().flex_wrap().gap_x(L);
+    let mut index = 0;
     for side in preview.roster.chunk_by(|a, b| a.1.side == b.1.side) {
-        let hp_width = if side
-            .iter()
-            .any(|(_, member)| member.hp.as_ref().is_some_and(|hp| hp.contains(['/', '+'])))
-        {
+        let hp_width = if side.iter().any(|(_, member)| {
+            member
+                .hp
+                .as_ref()
+                .is_some_and(|hp| hp.contains(['/', '+']) || hp.ends_with(" max"))
+        }) {
             XXL * 2.5
         } else {
             XXL
@@ -289,12 +346,24 @@ fn preparation(
         );
         for (count, member) in side {
             let name = member.counted_name(*count);
+            index += 1;
+            let label = match member.creature {
+                Some(id) => super::super::editor::creature_link(
+                    ElementId::Name(format!("prepared-creature:{index}").into()),
+                    name,
+                    id,
+                    cx,
+                )
+                .wrap()
+                .into_any_element(),
+                None => kit::text(Type::Body, c.text, name).into_any_element(),
+            };
             body =
                 body.child(
                     kit::h_flex()
                         .gap(XS)
                         .min_h(theme::MIN_TARGET)
-                        .child(kit::text(Type::Body, c.text, name).flex_1().min_w_0())
+                        .child(div().flex_1().min_w_0().child(label))
                         .children(has_cr.then(|| {
                             stat(Type::Body, member.cr.clone().unwrap_or_else(|| "—".into()))
                         }))
@@ -313,7 +382,7 @@ fn preparation(
                         kit::h_flex()
                             .gap(S)
                             .child(reason("Loot"))
-                            .child(reward(&line)),
+                            .child(reward(&line, cx)),
                     );
                 }
             }
@@ -339,7 +408,7 @@ fn preparation(
                 preview
                     .loot
                     .iter()
-                    .map(|item| kit::h_flex().child(reward(item))),
+                    .map(|item| kit::h_flex().child(reward(item, cx))),
             );
     }
     body

@@ -1293,20 +1293,8 @@ impl Splat {
         if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
             && let Some(campaign) = self.campaigns.active_campaign()
         {
-            match self
-                .campaigns
-                .choose_in_campaign(campaign.id, package, Some(entry))
-            {
-                Ok(_) => {
-                    self.library
-                        .refresh_destination(&campaign.path, ctx, &self.campaigns);
-                    self.campaign_content.refresh_destination(&campaign.path);
-                    self.lookup.refresh();
-                }
-                Err(error) => {
-                    self.library.report_error(error);
-                }
-            }
+            self.encounters
+                .choose_entry(ctx, &campaign, &self.campaigns, package, entry);
         }
         if let Some(root) = self
             .campaign_content

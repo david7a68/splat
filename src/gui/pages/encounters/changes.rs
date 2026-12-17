@@ -164,6 +164,13 @@ pub(super) fn form(
         opening,
         cx,
     ));
+    if let Some(fault) = form.name_fault {
+        column = column.child(
+            div()
+                .pl(LABEL_WIDTH + S)
+                .child(kit::Message::new(kit::Tone::Error, fault).small()),
+        );
+    }
     for row in &form.rows {
         column = column.child(change_row(&of, &key, row, cx));
         if row.label == "Maximum HP" {
@@ -249,6 +256,7 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
     }
     hows.push((ChangeHow::Add, "Add"));
     let how_of = of.clone();
+    let effective = row.effective;
     let mut line = kit::wrapping_row().gap(S).child(label(label_words)).child(
         kit::Dropdown::keyed(
             ElementId::Name(format!("changes-how:{label_words}:{key}").into()),
@@ -261,10 +269,29 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
         .on_select(kit::on_edit(cx, move |root, how: &ChangeHow| {
             root.app
                 .encounters
-                .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
+                .edit_changes(&how_of, ChangeEdit::How(label_words, *how, effective));
         })),
     );
-    if row.how != ChangeHow::Same {
+    if row.how == ChangeHow::Set && (row.inherited.is_none() || row.pending.is_some()) {
+        let number_of = of.clone();
+        line = line.child(
+            kit::TextField::new(
+                ElementId::Name(format!("changes-set:{label_words}:{key}").into()),
+                row.pending
+                    .clone()
+                    .unwrap_or_else(|| row.number.to_string()),
+            )
+            .width(NUMBER_WELL)
+            .name(format!("{label_words}: value"))
+            .on_escape(close_on_escape(cx))
+            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                root.app.encounters.edit_changes(
+                    &number_of,
+                    ChangeEdit::SetText(label_words, words.to_owned()),
+                );
+            })),
+        );
+    } else if row.how != ChangeHow::Same {
         let word = if row.how == ChangeHow::Set {
             "value"
         } else {

@@ -58,6 +58,13 @@ pub(super) fn view(
         block = block.child(parts);
     }
     if let Some((_, text)) = &disk.disk {
+        let comparison = kit::DraftComparison::new(
+            ElementId::Name(format!("{id}-comparison").into()),
+            disk.draft.clone(),
+            text.clone(),
+        )
+        .compare_with(DiskView::compare)
+        .source();
         block = block.child(
             kit::QuietSection::new(
                 ElementId::Name(format!("{id}-source").into()),
@@ -66,17 +73,15 @@ pub(super) fn view(
             .child(kit::help(
                 "This includes differences in spacing and formatting.",
             ))
-            .child(
-                div().h(Density::Read.row() * 9.0).child(
-                    kit::DraftComparison::new(
-                        ElementId::Name(format!("{id}-comparison").into()),
-                        disk.draft.clone(),
-                        text.clone(),
-                    )
-                    .compare_with(DiskView::compare)
-                    .source(),
-                ),
-            ),
+            .children_when_open(move |window, _| {
+                // Leave room for the warning, choices, summary and disclosure.
+                let reserve = Density::Read.row() * 9.0;
+                let height = (window.viewport_size().height - reserve).max(reserve);
+                vec![
+                    kit::target(div().h(height).child(comparison), "Encounter comparison")
+                        .into_any_element(),
+                ]
+            }),
         );
     }
     kit::scroll_column(id, block).into_any_element()

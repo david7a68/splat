@@ -3470,7 +3470,7 @@ fn package_delete_entry() {
         "both Cinder Wolf rows say the creature is missing and offer Replace…"
     );
     assert_eq!(
-        difficulty, "XP 200 + 2 not known",
+        difficulty, "XP 200 · 2 creatures have unknown XP",
         "difficulty keeps the known XP and counts both missing wolves"
     );
     // Edit and Replace… end at one x, so every row's ⋯ stands at one x (Encounters' roster).
