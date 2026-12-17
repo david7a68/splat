@@ -1737,12 +1737,14 @@ than a form with many fields.
   is incomplete or invalid. This includes instructions, source and repairs, a participant's DM note,
   a Log line, generated NPCs and deliberate choices such as declined package moves and the order of Quick
   actions. Keep the DM's words within the same deadlines. Save, Add, Create and Apply remain the DM's
-  actions. A search, a dice expression or an initiative correction can stay temporary.
+  actions. A search, a dice expression or an initiative correction can stay temporary. So can a short
+  value that the DM can enter again in a moment (a journey's length).
 - **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
   write. Use quiet status text for progress and success. Keep the last confirmed status during a
   quick write. Show `Saving draft` if a write still runs at the next one-second poll.
-  If a note reaches disk but the system cannot confirm the folder change, show a warning and
-  offer a retry. Keep the warning beside any later save error until a write or reload succeeds.
+  If a note reaches disk but the system cannot confirm the folder change, a warning and a retry are
+  allowed but not needed: it takes a disk fault. Timeline shows none. Keep a warning beside any later
+  save error until a write or reload succeeds.
   `Draft saved locally` in the rail means a copy is safe on this computer. Name Session or World
   when that note editor owns the only draft. For a single settings draft, put that confirmation
   in its link’s hint. Otherwise open a list from the receipt. Name the object and the editor,

@@ -7,7 +7,7 @@ has the original audit.
 | Work | What Splat saves | What the DM still decides |
 | --- | --- | --- |
 | Session notes, campaign templates, World text in either reader or a tile, event notes in Plan and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
-| Session details, new session, template name, scene, journey length | Unfinished values, including invalid text, with their session or event | Save details, create, add or finish the length. |
+| Session details, new session, template name, scene | Unfinished values, including invalid text, with their session or event | Save details, create or add. |
 | World and Lookup | Free text fields save on the same schedule as note text, except for Status during play. Local drafts keep pending fields, repairs, Log lines, Storyline outcomes, answers and generated NPCs. Each kind of new note keeps its own fields. | During play, save Status to record the change and its Log line together. Confirm relationship and visibility choices. Save or edit each restored field. Reopen the same kind of note under New. Type `/gen` in the same note to resume its NPC at the current cursor. |
 | Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
@@ -17,7 +17,7 @@ has the original audit.
 | Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome and each participant’s DM note | Add, save or take the rest. Recovery sends no actions to a sheet. |
 | DM screen and Trackers | Pending tile settings, grid names and choices in a Due notice | Reopen the same settings to finish. Save the settings or act on the notice. |
 
-Search terms, dice expressions, targets and live corrections can reset. Once the DM submits an action,
+Search terms, dice expressions, targets, live corrections and a journey's length before Enter can reset. Once the DM submits an action,
 its own file and sync rules apply. Splat still asks about unconfirmed sync, running jobs and file
 problems that need a decision.
 
