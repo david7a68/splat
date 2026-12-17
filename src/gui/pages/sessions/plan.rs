@@ -1070,8 +1070,12 @@ fn row_menu(
     for item in items {
         menu = menu.item(item);
     }
-    // A short, scrolling plan may have only one row. Its actions can use the
-    // draft below that row, including the right draft in a pair of editors.
+    row_menu_room(menu)
+}
+
+// A short, scrolling plan may have only one row. Its actions can use the
+// draft below that row, including the right draft in a pair of editors.
+fn row_menu_room(menu: kit::MenuButton) -> AnyElement {
     div()
         .relative()
         .child(kit::layer::body_height_start_inset(
@@ -1962,7 +1966,7 @@ fn scene_row(
                     kit::MenuItem::new(name).on_click(on(cx, command(SceneCommand::Log(at)))),
                 );
             }
-            menu.into_any_element()
+            row_menu_room(menu)
         });
     }
     let task = row.task;
