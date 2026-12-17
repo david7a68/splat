@@ -2,7 +2,7 @@
 
 ## Build an encounter
 
-Select a row in **Encounters** to see its roster, notes and loot. **Resume**
+Select a row in **Encounters** to see its roster, notes and loot. **Resume fight**
 opens a saved fight at its current turn. **Edit encounter** opens the prepared encounter.
 
 1. Select **New encounter…** and enter a name.
@@ -84,7 +84,7 @@ join, repair the group before copying it.
 ### Set initiative and begin combat
 
 1. Pause or close any other open fight. In **Encounters**, select a fight
-   and choose **Start fight** or **Resume**. **Start fight** copies the roster and its values into the run.
+   and choose **Start fight** or **Resume fight**. **Start fight** copies the roster and its values into the run.
    Saving the encounter later updates its open run’s **Prep** text. Combat
    values stay as they were.
 2. In setup, select a name to inspect a sheet or stat block. **Log** and **Prep**
@@ -247,7 +247,7 @@ Undo removes a group as one step.
 - Choose **End fight…** to record the outcome.
   In the results, select a linked reward to open the item in Lookup.
   **Close fight** returns to the page where you opened the fight.
-- Select a fight in **History** to see the final state. Choose **Show log and rewards**
+- Select a fight in **History** to see the final state. Choose **Log and rewards**
   to review the saved XP and loot, or follow **Whole run** from the Session plan.
   Use **Copy rewards** to copy them without changing any note.
 - To record the award from the results or History, check the destination and
