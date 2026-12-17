@@ -7,13 +7,13 @@
 //! problems are worked out when the ledger or the definitions change, never per frame. The GPUI
 //! reader draws them (`gui::pages::trackers::history`).
 use super::{
-    NoticeRef, Rules, State, Today, Trackers, Unrecorded, label, ledger, orphaned, place_name,
-    result_words, with_dependents,
+    ChangeLookup, NoticeRef, Rules, State, Today, Trackers, Unrecorded, label, ledger, orphaned,
+    place_name, result_words, with_dependents,
 };
 use crate::design::outcome::{FaultMessage, Messages, Said, Sentence, UndoStep, Verb};
 use crate::design::{self};
 use ledger::{Entry, Ledger, Op, Placed};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// One row of a member's history: the entry as the file held it, its words, and the value it
@@ -26,7 +26,7 @@ pub struct Row {
     pub value: Option<i64>,
 }
 
-/// The last `Delete`: the entries it took, each with the entry it followed, for its one Undo.
+/// One deletion and the original position of each entry, for Undo.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Removed {
     /// The house rule note whose reader the DM acted in.
@@ -39,10 +39,9 @@ pub struct Removed {
     owner: HistoryOwner,
 }
 
-/// The owner of the last Remove of a tracker history: the campaign. One Undo of a Remove stands
-/// at a time, in whichever note's reader it was made; a campaign switch hides it.
+/// A deletion is owned by its campaign and the first entry of the removed press.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryOwner(std::path::PathBuf);
+pub struct HistoryOwner(std::path::PathBuf, String);
 
 crate::design::results::result_scope!(HistoryOwner, 0: std::path::Path);
 
@@ -58,17 +57,39 @@ impl crate::design::results::Kept for Removed {
     }
 }
 
-/// The member an entry belongs to: the tracker it changed, the tracker whose change raised its
-/// notice, or the day mark of its day notice.
-fn member(ledger: &Ledger, entry: &Entry) -> Option<String> {
-    match &entry.notice {
-        None => entry.tracker.clone(),
-        Some(NoticeRef::Value { change, .. }) => ledger
-            .changes
-            .iter()
-            .find(|raised| raised.id == *change)
-            .and_then(|raised| raised.tracker.clone()),
-        Some(NoticeRef::Day { mark, .. }) => Some(mark.clone()),
+/// All history labels and the preview of related changes use one lookup
+/// per entry instead of walking back through the ledger for each notice.
+pub(super) struct Changes<'a>(HashMap<&'a str, &'a Entry>);
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    pub static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn visit() {
+    #[cfg(feature = "test-support")]
+    VISITS.set(VISITS.get() + 1);
+}
+
+impl<'a> Changes<'a> {
+    pub(super) fn new(ledger: &'a Ledger) -> Self {
+        Self(
+            ledger
+                .changes
+                .iter()
+                .map(|entry| {
+                    visit();
+                    (entry.id.as_str(), entry)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl ChangeLookup for Changes<'_> {
+    fn change(&self, id: &str) -> Option<&Entry> {
+        visit();
+        self.0.get(id).copied()
     }
 }
 
@@ -76,36 +97,44 @@ fn member(ledger: &Ledger, entry: &Entry) -> Option<String> {
 /// ends of its notices; a day mark's rolls and ends.
 pub fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<String, Vec<Row>> {
     let mut rows: HashMap<String, Vec<Row>> = HashMap::new();
+    let changes = Changes::new(ledger);
+    let notes: HashMap<_, _> = rules
+        .trackers
+        .iter()
+        .filter(|t| t.def.is_ok())
+        .map(|t| (&t.key, t.note))
+        .chain(
+            rules
+                .day_marks
+                .iter()
+                .filter(|m| m.def.is_ok())
+                .map(|m| (&m.key, m.note)),
+        )
+        .collect();
     for entry in &ledger.changes {
-        let Some(key) = member(ledger, entry) else {
-            continue;
+        visit();
+        let key = match &entry.notice {
+            None => entry.tracker.as_ref(),
+            Some(NoticeRef::Value { change, .. }) => changes
+                .change(change)
+                .and_then(|raised| raised.tracker.as_ref()),
+            Some(NoticeRef::Day { mark, .. }) => Some(mark),
         };
-        let Some(note) = rules
-            .trackers
-            .iter()
-            .find(|tracker| tracker.key == key && tracker.def.is_ok())
-            .map(|tracker| tracker.note)
-            .or_else(|| {
-                rules
-                    .day_marks
-                    .iter()
-                    .find(|mark| mark.key == key && mark.def.is_ok())
-                    .map(|mark| mark.note)
-            })
-        else {
+        let Some(key) = key else { continue };
+        let Some(&note) = notes.get(key) else {
             continue;
         };
         let one = std::slice::from_ref(entry);
         let words = if entry.notice.is_some() {
-            result_words(rules, ledger, state, one).to_string()
+            result_words(rules, &changes, state, one).to_string()
         } else {
             let place = entry
                 .instance
                 .as_ref()
                 .map_or(String::new(), |name| format!("{name} "));
-            format!("{}: {place}{}", label(rules, ledger, one), amount(entry))
+            format!("{}: {place}{}", label(rules, &changes, one), amount(entry))
         };
-        rows.entry(key).or_default().push(Row {
+        rows.entry(key.clone()).or_default().push(Row {
             note,
             entry: entry.clone(),
             words,
@@ -127,7 +156,7 @@ fn amount(entry: &Entry) -> String {
 /// What a `Delete` names for one press: its label with each line it changed and by how much
 /// (`Take seal: Keyring +1`, the tracker's name for a tracker without lines), so the result says
 /// which of two rows with one label went. A notice's press is its label (`Bell done`).
-fn removed_words(rules: &Rules, ledger: &Ledger, press: &[Entry]) -> String {
+fn removed_words(rules: &Rules, ledger: &impl ChangeLookup, press: &[Entry]) -> String {
     let name = label(rules, ledger, press);
     let changes: Vec<String> = press
         .iter()
@@ -270,9 +299,12 @@ pub fn in_play(rules: &Rules, note: Uuid) -> bool {
 }
 
 /// What one Delete will take. The command checks these exact entries again on disk.
+#[derive(PartialEq)]
 pub struct Deletion {
     owner: HistoryOwner,
     note: Uuid,
+    played: Option<Uuid>,
+    review_subject: Option<String>,
     pub label: String,
     pub detail: String,
     drawn: Entry,
@@ -283,7 +315,7 @@ pub struct Deletion {
 impl Trackers {
     /// Ledger tests can exercise grouped removals independently of the session menu.
     pub fn test_deletion(&self, note: Uuid, drawn: &Entry) -> Deletion {
-        self.preview(self.history_owner().unwrap(), note, drawn)
+        self.preview(note, drawn).unwrap()
     }
 
     pub fn remove(&mut self, note: Uuid, drawn: &Entry) {
@@ -303,39 +335,66 @@ impl Trackers {
         if self.played_entry(&row.entry) {
             return None;
         }
-        Some(self.preview(self.history_owner()?, row.note, &row.entry))
+        self.preview(row.note, &row.entry)
     }
 
-    fn preview(&self, owner: HistoryOwner, note: Uuid, drawn: &Entry) -> Deletion {
+    fn preview(&self, note: Uuid, drawn: &Entry) -> Option<Deletion> {
         let entries = with_dependents(&self.ledger, drawn);
         let press: Vec<_> = entries
             .iter()
             .filter(|entry| entry.same_press(drawn))
             .cloned()
             .collect();
-        let detail = removed_words(&self.rules, &self.ledger, &press);
+        let subject = removed_words(&self.rules, &self.ledger, &press);
         let related = entries.len() - press.len();
-        let detail = if related == 0 {
-            detail
+        let (detail, review_subject) = if related == 0 {
+            (subject, None)
         } else {
-            format!(
-                "{detail} and {}",
-                design::count(related, "related entry", "related entries")
-            )
+            let count = design::count(related, "related entry", "related entries");
+            (format!("{subject} and {count}"), Some(subject))
         };
         let label = if entries.len() == 1 {
             "Delete tracker change".to_owned()
         } else {
             format!("Delete {} tracker changes", entries.len())
         };
-        Deletion {
-            owner,
+        Some(Deletion {
+            owner: HistoryOwner(
+                self.campaign.as_ref()?.path.clone(),
+                press.first()?.id.clone(),
+            ),
+            played: self.played,
+            review_subject,
             note,
             label,
             detail,
             entries,
             drawn: drawn.clone(),
-        }
+        })
+    }
+}
+
+impl Deletion {
+    pub fn has_related(&self) -> bool {
+        self.review_subject.is_some()
+    }
+}
+
+impl Trackers {
+    pub fn deletion_review(
+        &self,
+        shown: &Deletion,
+        number: impl FnMut(Uuid) -> Option<u32>,
+    ) -> Sentence {
+        let subject = shown.review_subject.as_ref().unwrap_or(&shown.detail);
+        self.related_changes(
+            crate::sentence!("Deleting “{}” also removes these changes.", subject),
+            shown
+                .entries
+                .iter()
+                .filter(|entry| !entry.same_press(&shown.drawn)),
+            number,
+        )
     }
 }
 
@@ -362,29 +421,43 @@ fn removal(
     if let Some(name) = orphaned(rules, today, ledger, &next) {
         return Err(Refused::DependsOn(name));
     }
-    let placed = target
+    let changes = Changes::new(ledger);
+    let mut by_press = HashMap::<_, Vec<Entry>>::new();
+    let mut order = Vec::new();
+    let press_key = |entry: &Entry| {
+        (
+            entry.press.is_some(),
+            entry.press.as_ref().unwrap_or(&entry.id).clone(),
+        )
+    };
+    let first = press_key(found);
+    order.push(first.clone());
+    for entry in &target {
+        let key = press_key(entry);
+        if key != first && !by_press.contains_key(&key) {
+            order.push(key.clone());
+        }
+        by_press.entry(key).or_default().push(entry.clone());
+    }
+    let taken: HashSet<_> = target.iter().map(|entry| &entry.id).collect();
+    let placed = ledger
+        .changes
         .iter()
-        .map(|entry| {
-            let at = ledger.changes.iter().position(|e| e.id == entry.id);
-            let after = at
-                .and_then(|at| at.checked_sub(1))
-                .map(|before| ledger.changes[before].clone());
-            (after, entry.clone())
+        .enumerate()
+        .filter(|(_, entry)| taken.contains(&entry.id))
+        .map(|(at, entry)| {
+            (
+                at.checked_sub(1).map(|i| ledger.changes[i].clone()),
+                entry.clone(),
+            )
         })
         .collect();
-    // The clicked entry's act, then each act that leaves with it.
-    let mut names: Vec<String> = Vec::new();
-    for entry in std::iter::once(found).chain(&target) {
-        let press: Vec<Entry> = target
-            .iter()
-            .filter(|other| other.same_press(entry))
-            .cloned()
-            .collect();
-        let name = removed_words(rules, ledger, &press);
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
+    let mut seen = HashSet::new();
+    let mut names: Vec<_> = order
+        .iter()
+        .map(|key| removed_words(rules, &changes, &by_press[key]))
+        .filter(|name| seen.insert(name.clone()))
+        .collect();
     let mut words = crate::sentence!("Deleted “{}”.", names[0]);
     if names.len() > 1 {
         words = words.then(crate::sentence!("With it: {}.", names[1..].join("; ")));
@@ -407,36 +480,28 @@ fn ended_notices(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -
         super::replay(rules, ledger, today),
         super::replay(rules, next, today),
     );
+    let mut days = HashSet::new();
+    let mut values = HashSet::new();
+    for notice in &after.due {
+        match &notice.id {
+            NoticeRef::Day { mark, .. } => days.extend(notice.days.iter().map(|day| (mark, *day))),
+            NoticeRef::Value { at, .. } => {
+                values.insert((&notice.key, &notice.instance, *at));
+            }
+        }
+    }
     let mut ended = Vec::new();
     for notice in &before.due {
         match &notice.id {
             NoticeRef::Day { mark, .. } => {
-                let open: Vec<u64> = after
-                    .due
-                    .iter()
-                    .filter(
-                        |still| matches!(&still.id, NoticeRef::Day { mark: m, .. } if m == mark),
-                    )
-                    .flat_map(|still| still.days.iter().copied())
-                    .collect();
-                for day in notice.days.iter().filter(|day| !open.contains(day)) {
-                    let one = super::Notice {
-                        id: NoticeRef::Day {
-                            mark: mark.clone(),
-                            day: *day,
-                        },
-                        ..notice.clone()
-                    };
-                    ended.push(one.name(rules));
+                for day in &notice.days {
+                    if !days.contains(&(mark, *day)) {
+                        ended.push(super::day_name(rules, mark, *day));
+                    }
                 }
             }
             NoticeRef::Value { at, .. } => {
-                let stays = after.due.iter().any(|still| {
-                    matches!(&still.id, NoticeRef::Value { at: mark, .. } if mark == at)
-                        && still.key == notice.key
-                        && still.instance == notice.instance
-                });
-                if !stays {
+                if !values.contains(&(&notice.key, &notice.instance, *at)) {
                     ended.push(notice.name(rules));
                 }
             }
@@ -449,7 +514,13 @@ impl Trackers {
     /// The menu can outlive a session or campaign switch. A change in the played session
     /// belongs to Undo in Trackers, even when a menu used to allow Delete.
     pub fn remove_shown(&mut self, shown: &Deletion) {
-        if self.history_owner().as_ref() != Some(&shown.owner) || self.played_entry(&shown.drawn) {
+        if self
+            .campaign
+            .as_ref()
+            .is_none_or(|campaign| campaign.path != shown.owner.0)
+            || self.played_entry(&shown.drawn)
+            || (shown.has_related() && self.played != shown.played)
+        {
             return;
         }
         self.remove_entries(shown);
@@ -477,14 +548,13 @@ impl Trackers {
         });
         match done {
             Ok(()) => {
-                if let (Some((placed, words, name)), Some(owner)) = (made, self.history_owner()) {
-                    // A new Remove replaces the last one and its Undo; the store issues its order.
+                if let Some((placed, words, name)) = made {
                     self.removed.record(Removed {
                         note,
                         placed,
                         words,
                         name,
-                        owner,
+                        owner: shown.owner.clone(),
                     });
                 }
             }
@@ -504,6 +574,12 @@ impl Trackers {
         let Some(removed) = self
             .removed
             .get_by(&ticket)
+            .filter(|shown| {
+                self.campaign.as_ref().is_some_and(|campaign| {
+                    campaign.path == shown.value().owner.0
+                        && in_play(&self.rules, shown.value().note)
+                })
+            })
             .map(|shown| shown.value().clone())
         else {
             return;
@@ -539,30 +615,25 @@ impl Trackers {
         }
     }
 
-    /// The campaign: the owner of the last Remove.
-    fn history_owner(&self) -> Option<HistoryOwner> {
-        self.campaign
-            .as_ref()
-            .map(|campaign| HistoryOwner(campaign.path.clone()))
-    }
-
-    /// The last Remove, when it was made in the reader of `note` in this campaign and that
-    /// note is in play: the one selection the footer draws its kept line from, so a note out
-    /// of play shows no Undo delete (PR 676 review, P1).
-    pub(crate) fn removed_in(
+    pub(super) fn removed_positions(
         &self,
         note: Uuid,
-    ) -> Option<crate::design::results::Shown<'_, Removed>> {
-        if !in_play(&self.rules, note) {
-            return None;
-        }
-        self.removed
-            .get(&self.history_owner()?)
-            .filter(|shown| shown.value().note == note)
+    ) -> std::sync::Arc<Vec<crate::design::results::Position>> {
+        let Some(campaign) = &self.campaign else {
+            return Default::default();
+        };
+        self.removed_rows.get(
+            self.removed.revision(),
+            (campaign.path.clone(), note),
+            || {
+                self.removed
+                    .positions(campaign.path.as_path())
+                    .filter_map(|(at, shown)| (shown.value().note == note).then_some(at))
+                    .collect()
+            },
+        )
     }
-}
 
-impl Trackers {
     /// A member's history, by its key: its rows in the ledger's order (none while it has none).
     pub fn history_rows(&self, key: &str) -> &[Row] {
         self.history.get(key).map_or(&[][..], Vec::as_slice)
@@ -581,55 +652,34 @@ fn entry_thing(label: &str) -> crate::design::results::Thing {
     crate::design::results::Thing::new(crate::design::results::Kind::Entry, super::named(label))
 }
 
-/// One footer message of a note's history, as `footer_lines` selects it: its words, and its kind.
+fn history_fault(trackers: &Trackers, note: Uuid) -> Option<&Unrecorded> {
+    let (owner, reason) = trackers.history_reason.as_ref()?;
+    (*owner == note).then_some(reason)
+}
+
+#[cfg(feature = "test-support")]
 pub struct FooterLine {
     pub words: String,
-    kind: LineKind,
 }
 
-enum LineKind {
-    /// Why the last `Delete` or its Undo wrote nothing: the act, its cause and the next step.
-    Refused(crate::design::results::Refusal),
-    /// The save of the history failed, in `view::not_saved`'s words.
-    NotSaved(crate::design::outcome::Sentence),
-    /// The last `Delete`: a kept line of its store (`footer`).
-    Removed,
-}
-
-/// The footer messages of the history of `note`, in the footer's order: why the last `Delete`
-/// or its Undo wrote nothing, and the last `Delete` with `Undo delete`. A note turned off shows
-/// nothing. The one selection: `footer` draws exactly these, and the checks read them.
+#[cfg(feature = "test-support")]
 pub fn footer_lines(trackers: &Trackers, note: Uuid) -> Vec<FooterLine> {
-    let mut lines = Vec::new();
     if !in_play(&trackers.rules, note) {
-        return lines;
+        return Vec::new();
     }
-    if let Some((_, reason)) = trackers
-        .history_reason
-        .as_ref()
-        .filter(|(owner, _)| *owner == note)
-    {
-        lines.push(match reason {
-            Unrecorded::Refused(refusal) => FooterLine {
-                words: refusal.words().to_string(),
-                kind: LineKind::Refused(refusal.clone()),
-            },
-            Unrecorded::NotSaved(error) => {
-                let words = super::view::not_saved(error);
-                FooterLine {
-                    words: words.to_string(),
-                    kind: LineKind::NotSaved(words),
-                }
-            }
-        });
-    }
-    if let Some(removed) = trackers.removed_in(note) {
-        lines.push(FooterLine {
-            words: removed.value().words.clone(),
-            kind: LineKind::Removed,
-        });
-    }
-    lines
+    let fault = history_fault(trackers, note).map(|reason| match reason {
+        Unrecorded::Refused(refusal) => refusal.words().to_string(),
+        Unrecorded::NotSaved(error) => super::view::not_saved(error).to_string(),
+    });
+    let positions = trackers.removed_positions(note);
+    let removed = positions
+        .iter()
+        .filter_map(|&at| trackers.removed.at_position(at));
+    fault
+        .into_iter()
+        .chain(removed.map(|shown| shown.value().words.clone()))
+        .map(|words| FooterLine { words })
+        .collect()
 }
 
 /// The reader's footer messages of the history of `note` (`footer_lines`), typed. The last
@@ -643,19 +693,25 @@ pub fn footer<'f, A: Clone + 'static>(
     said: fn(&str) -> Sentence,
     undo: A,
 ) {
-    for line in footer_lines(trackers, note) {
-        match line.kind {
-            LineKind::Refused(refusal) => {
-                messages.outcome(FaultMessage::new(&super::TrackerFault::Refused(refusal)));
+    if !in_play(&trackers.rules, note) {
+        return;
+    }
+    if let Some(reason) = history_fault(trackers, note) {
+        match reason {
+            Unrecorded::Refused(refusal) => {
+                messages.outcome(FaultMessage::new(&super::TrackerFault::Refused(
+                    refusal.clone(),
+                )));
             }
-            LineKind::NotSaved(words) => {
-                messages.outcome(FaultMessage::new(&NotSaved(words)));
+            Unrecorded::NotSaved(error) => {
+                messages.outcome(FaultMessage::new(&NotSaved(super::view::not_saved(error))));
             }
-            // Drawn from its store below, with its ticket.
-            LineKind::Removed => {}
         }
     }
-    if let Some(shown) = trackers.removed_in(note) {
+    for shown in trackers
+        .removed
+        .visible(frame, &trackers.removed_positions(note))
+    {
         let line = shown.outcome(frame, |removed| {
             Said::new(said(&removed.words))
                 .undo(UndoStep::of(Verb::Delete, removed.name.clone()).pressed_as(undo.clone()))

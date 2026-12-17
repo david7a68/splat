@@ -1366,6 +1366,7 @@ impl Render for SplatRoot {
         places::observe(self);
         let rail = rail::render(self, window, cx);
         let dialogs = [
+            pages::trackers::history::dialog(self, window, cx),
             pages::screen::placement::dialog(self, window, cx),
             pages::sessions::recording_preview(self, window, cx),
             links::saved_name(self, window, cx),

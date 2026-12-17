@@ -189,6 +189,9 @@ impl Encounters {
     pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
         match &self.snapshot {
             None => Some("Wait for the campaign’s settings to be read."),
+            Some(_) if self.has_run() && !self.draft_dirty() => {
+                Some("Close the open run first. Making a note also puts its rule in play.")
+            }
             Some(_) if self.change_waits().is_some() => self.change_waits(),
             Some(_) if !self.settings.rules.is_empty() => {
                 Some("Save or discard the changes in Rules and runs first.")

@@ -47,7 +47,7 @@ impl Trackers {
     /// Whether the history footer of `note` draws the last Remove's kept line, with its Undo
     /// (`history::footer` draws exactly this selection).
     pub fn test_removed_drawn(&self, note: Uuid) -> bool {
-        self.removed_in(note).is_some()
+        history::in_play(&self.rules, note) && !self.removed_positions(note).is_empty()
     }
 
     /// The ticket of the last Remove's line, as its Undo's press carries it.

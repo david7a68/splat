@@ -274,6 +274,23 @@ impl SearchEdit {
     }
 }
 
+/// A physical roll has the same field in encounter checks and due notices.
+pub fn roll(id: impl Into<ElementId>, typed: String, label: &str) -> TextField {
+    TextField::new(id, typed)
+        .placeholder("Enter a roll")
+        .name(format!("Enter a roll for {label}"))
+        .width(crate::gui::theme::XXL * 3.0)
+}
+
+/// A filled field must never invite the DM to generate a different result.
+pub fn roll_label(typed: &str, automatic: &str) -> String {
+    if typed.trim().is_empty() {
+        automatic.to_owned()
+    } else {
+        "Use roll".to_owned()
+    }
+}
+
 impl TextField {
     /// A stepper in a minimum-height row. Keep the well's normal text inset.
     pub(super) fn compact(mut self, compact: bool) -> Self {

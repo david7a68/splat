@@ -9,7 +9,7 @@ use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::trackers::history::Row;
+use crate::trackers::history::{Deletion, Row};
 use crate::trackers::history::{REMOVE_PLAYED, in_play, start_words};
 use gpui::{
     AnyElement, Bounds, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -225,11 +225,31 @@ pub(crate) fn render(
                         None => {
                             kit::MenuItem::new("Delete tracker change").blocked(Some(REMOVE_PLAYED))
                         }
-                        Some(preview) => kit::MenuItem::new(preview.label.clone())
-                            .detail(preview.detail.clone())
-                            .on_click(kit::clicked(cx, move |root| {
-                                root.app.trackers.remove_shown(&preview)
-                            })),
+                        Some(preview) => {
+                            let label = if preview.has_related() {
+                                format!("{}…", preview.label)
+                            } else {
+                                preview.label.clone()
+                            };
+                            kit::MenuItem::new(label)
+                                .detail(preview.detail.clone())
+                                .on_click(kit::clicked(cx, move |root| {
+                                    let trackers = &mut root.app.trackers;
+                                    if preview.has_related() {
+                                        let sessions = &mut root.app.sessions;
+                                        let words = trackers.deletion_review(&preview, |id| {
+                                            sessions.gv_note_of(id).map(|note| note.number)
+                                        });
+                                        root.pages.trackers.deleting = Some(Review {
+                                            revision: trackers.revision(),
+                                            deletion: preview.clone(),
+                                            words: words.to_string().into(),
+                                        });
+                                    } else {
+                                        trackers.remove_shown(&preview)
+                                    }
+                                }))
+                        }
                     };
                     menu = menu.item(item.removal());
                 }
@@ -244,6 +264,49 @@ pub(crate) fn render(
         ));
     }
     Some(column.into_any_element())
+}
+
+pub(super) struct Review {
+    revision: super::Revision,
+    deletion: Arc<Deletion>,
+    words: gpui::SharedString,
+}
+
+pub(crate) fn dialog(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let pending = &mut root.pages.trackers.deleting;
+    let review = pending.as_ref()?;
+    if review.revision != root.app.trackers.revision() {
+        *pending = None;
+        return None;
+    }
+    let cancel = |root: &mut SplatRoot| root.pages.trackers.deleting = None;
+    let deletion = review.deletion.clone();
+    Some(
+        kit::Dialog::new("tracker-delete", format!("{}?", deletion.label))
+            .child(kit::body_text(review.words.clone()))
+            .action(
+                kit::Button::secondary("tracker-cancel-delete", "Cancel")
+                    .on_click(kit::clicked(cx, cancel)),
+            )
+            .action(
+                kit::Button::destructive("tracker-confirm-delete", "Delete together").on_click(
+                    kit::clicked(cx, move |root| {
+                        if let Some(review) = root.pages.trackers.deleting.take()
+                            && review.deletion == deletion
+                            && review.revision == root.app.trackers.revision()
+                        {
+                            root.app.trackers.remove_shown(&deletion);
+                        }
+                    }),
+                ),
+            )
+            .on_escape(super::act(cx, cancel))
+            .present(window, cx),
+    )
 }
 
 /// The list of `count` rows, each one line of one control's height: the whole list takes its

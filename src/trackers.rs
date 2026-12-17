@@ -163,7 +163,12 @@ fn rolled(text: &str) -> String {
 
 /// The result line's words for one act, from the entries alone, so they read the same after a
 /// restart.
-pub fn result_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[Entry]) -> Sentence {
+pub fn result_words(
+    rules: &Rules,
+    ledger: &impl ChangeLookup,
+    state: &State,
+    entries: &[Entry],
+) -> Sentence {
     let mut words = act_words(rules, ledger, state, entries);
     // Every way a notice leaves the Due list by a fall says so once: a press, a linked change,
     // or a ticked change of `Done`.
@@ -186,7 +191,12 @@ pub fn result_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[En
     clippy::disallowed_methods,
     reason = "a roll table’s row is the DM’s own words"
 )]
-fn act_words(rules: &Rules, ledger: &Ledger, state: &State, entries: &[Entry]) -> Sentence {
+fn act_words(
+    rules: &Rules,
+    ledger: &impl ChangeLookup,
+    state: &State,
+    entries: &[Entry],
+) -> Sentence {
     let label = label(rules, ledger, entries);
     let mut done = None;
     // An act on a notice says what happened in a sentence; `Undo: <label>` keeps the label.
@@ -355,21 +365,26 @@ impl crate::design::results::Kept for SetKept {
     }
 }
 
-/// Does the ledger still hold a typed value's entries as written, with no later entry on its
-/// line? Then its Undo takes back only that value.
-fn set_holds(ledger: &Ledger, line: &SetLine, entries: &[Entry]) -> bool {
-    let Some(at) = entries
-        .first()
-        .and_then(|first| ledger.changes.iter().position(|entry| entry.id == first.id))
-    else {
-        return false;
-    };
-    entries.iter().all(|entry| ledger.changes.contains(entry))
-        && !ledger.changes[at..].iter().any(|entry| {
-            entry.tracker.as_deref() == Some(line.tracker.as_str())
-                && entry.instance == line.instance
-                && !entries.iter().any(|kept| kept.id == entry.id)
+/// A direct set writes exactly one entry. Its line keeps it only while it
+/// is the latest change there and still matches the entry as written.
+type Latest<'a> = HashMap<(&'a str, Option<&'a str>), &'a Entry>;
+
+fn latest(ledger: &Ledger) -> Latest<'_> {
+    ledger
+        .changes
+        .iter()
+        .filter_map(|entry| {
+            Some((
+                (entry.tracker.as_deref()?, entry.instance.as_deref()),
+                entry,
+            ))
         })
+        .collect()
+}
+
+fn set_holds(latest: &Latest<'_>, line: &SetLine, entries: &[Entry]) -> bool {
+    let key = (line.tracker.as_str(), line.instance.as_deref());
+    matches!(entries, [set] if latest.get(&key).copied() == Some(set))
 }
 
 /// A fault of the trackers' files or of a write, by kind. The kind decides its severity in one
@@ -577,9 +592,6 @@ pub struct Added {
     pub ticket: crate::design::results::Ticket,
     /// Why its last Undo was refused, as the Timeline's result holds it.
     pub refused: Option<crate::design::results::Refusal>,
-    /// The events’ acts as last read (`Book::acts_revision`): an unchanged
-    /// frame reads nothing.
-    pub seen: Option<crate::design::memo::Revision>,
 }
 
 /// The trackers of the active campaign: the definitions in play, the ledger as read, and the
@@ -620,7 +632,10 @@ pub struct Trackers {
     /// disk ends it, and a tile's answer ends when the DM screen's tiles are hidden
     /// (`Trackers::tiles_hidden`).
     reason: Option<(view::AskedIn, Unrecorded)>,
-    pub added: Option<Added>,
+    /// Timeline owns the Undo. Keep its ticket with each ledger entry.
+    pub additions: HashMap<(PathBuf, String), Added>,
+    /// Read the Timeline's indexed event results once per change, including a save retry.
+    pub additions_seen: Option<(crate::design::memo::Revision, u64, bool)>,
     /// The session being played, for the stamp and for Undo.
     pub played: Option<Uuid>,
     /// `Add to Timeline` for this entry, with this title: the shell has the Timeline.
@@ -632,7 +647,7 @@ pub struct Trackers {
     today: Today,
     clock_seen: Option<(u64, bool, Option<String>)>,
     /// `Undo add` of this event.
-    pub wants_undo_add: Option<String>,
+    pub wants_undo_add: Option<(String, String)>,
     pub(crate) view: view::ViewState,
     /// Counts each `settle`; its revision moves on with it, so the view measures its columns
     /// and fits its names again only when a value or a definition changed.
@@ -649,6 +664,7 @@ pub struct Trackers {
     problems: Vec<(Option<Uuid>, String)>,
     /// The last `Remove` in a tracker's history, for its one Undo, by its entries' IDs.
     removed: crate::design::Results<history::HistoryOwner, history::Removed>,
+    removed_rows: crate::design::results::FooterIndex<(PathBuf, Uuid)>,
     /// Why the last `Remove` or its Undo wrote nothing, for the reader of that note.
     history_reason: Option<(Uuid, Unrecorded)>,
 }
@@ -684,6 +700,9 @@ impl Trackers {
                 // The kept acts are scoped by campaign: another campaign does not see them, and
                 // switching back finds each with its order.
                 results: std::mem::take(&mut self.results),
+                set_results: std::mem::take(&mut self.set_results),
+                removed: std::mem::take(&mut self.removed),
+                additions: std::mem::take(&mut self.additions),
                 ..Self::default()
             };
         }
@@ -792,6 +811,22 @@ impl Trackers {
         }
     }
 
+    pub fn campaign_root(&self) -> Option<PathBuf> {
+        Some(self.campaign.as_ref()?.path.clone())
+    }
+
+    pub fn addition_key(&self, entry: &str) -> Option<(PathBuf, String)> {
+        Some((self.campaign_root()?, entry.to_owned()))
+    }
+
+    pub fn added(&self) -> Option<&Added> {
+        self.added_for(&self.newest.first()?.id)
+    }
+
+    pub fn added_for(&self, entry: &str) -> Option<&Added> {
+        self.additions.get(&self.addition_key(entry)?)
+    }
+
     /// The newest act of the session being played, with the entries one Undo takes back.
     pub fn newest(&self) -> &[Entry] {
         &self.newest
@@ -870,17 +905,15 @@ impl Trackers {
     /// A typed value's result ends when the ledger as read no longer holds it as written, or
     /// holds a later entry on its line. Before the first read nothing ends.
     fn end_moved_sets(&mut self) {
-        let (Some(campaign), Some(_)) = (&self.campaign, &self.baseline) else {
+        let (Some(campaign), Some(_), None) = (&self.campaign, &self.baseline, &self.unreadable)
+        else {
             return;
         };
-        let ended: Vec<SetLine> = self
-            .set_results
-            .newest_first(campaign.path.as_path())
-            .filter(|shown| !set_holds(&self.ledger, &shown.value().0, &shown.value().1))
-            .map(|shown| shown.value().0.clone())
-            .collect();
-        for line in ended {
-            self.set_results.owner_changed(&line);
+        if !self.set_results.is_empty() {
+            let latest = latest(&self.ledger);
+            self.set_results.end_unreachable(|SetKept(line, entries)| {
+                line.root != campaign.path || set_holds(&latest, line, entries)
+            });
         }
     }
 
@@ -915,7 +948,7 @@ impl Trackers {
             act: named(&label(&self.rules, &self.ledger, &expected)),
         };
         self.commit_played(from, failed, |rules, ledger, _| {
-            if !set_holds(ledger, &line, &expected) {
+            if !set_holds(&latest(ledger), &line, &expected) {
                 return Err(Refused::LedgerChanged);
             }
             let op = Op::Remove(expected.to_vec());
@@ -1138,7 +1171,14 @@ impl Trackers {
 
     /// A notice's `Roll <table>`: for the next name when the table names its rolls.
     pub fn roll_notice(&mut self, drawn: &Notice, table: &str, from: &view::Asker) {
-        self.act(Act::Roll { drawn, table }, from);
+        self.act(
+            Act::Roll {
+                drawn,
+                table,
+                typed: None,
+            },
+            from,
+        );
     }
 
     /// `Done`: the ticked proposed changes and the notice's end, as one act.

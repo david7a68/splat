@@ -206,39 +206,64 @@ impl Ledger {
     /// The list after `op`, or why it cannot be applied to this list.
     pub fn apply(&self, op: &Op) -> Result<Self, super::Refused> {
         use super::{Part, Refused};
+        use std::collections::{HashMap, HashSet};
         let mut next = self.clone();
         match op {
             Op::Append(entries) => {
-                for entry in entries {
-                    if !next.changes.iter().any(|old| old.id == entry.id) {
-                        next.changes.push(entry.clone());
-                    }
-                }
+                let mut seen: HashSet<_> = self.changes.iter().map(|old| &old.id).collect();
+                next.changes.extend(
+                    entries
+                        .iter()
+                        .filter(|entry| seen.insert(&entry.id))
+                        .cloned(),
+                );
             }
             Op::Remove(entries) => {
+                let mut held: HashMap<_, _> =
+                    self.changes.iter().map(|old| (&old.id, old)).collect();
                 for entry in entries {
-                    // Gone already: an earlier try or an edit took it out.
-                    if let Some(at) = next.position_as_read(entry, Part::Entry)? {
-                        next.changes.remove(at);
+                    if held.remove(&entry.id).is_some_and(|old| old != entry) {
+                        return Err(Refused::Changed(Part::Entry));
                     }
                 }
+                next.changes.retain(|entry| held.contains_key(&entry.id));
             }
             Op::Restore(placed) => {
+                // Splice in ledger order. Each entry may follow one restored just
+                // before it, or the same predecessor as another restored entry.
+                let mut held: HashMap<_, _> =
+                    self.changes.iter().map(|old| (&old.id, old)).collect();
+                let mut links = HashMap::new();
+                let mut previous = None;
+                for old in &self.changes {
+                    links.insert(previous, old);
+                    previous = Some(&old.id);
+                }
                 for (after, entry) in placed {
-                    // Back already: an earlier try put it there.
-                    if next.position_as_read(entry, Part::Entry)?.is_some() {
+                    if let Some(&old) = held.get(&entry.id) {
+                        if old != entry {
+                            return Err(Refused::Changed(Part::Entry));
+                        }
                         continue;
                     }
-                    // The place is named by the whole entry before it, as it was read.
-                    let at = match after {
-                        None => 0,
-                        Some(after) => {
-                            next.position_as_read(after, Part::EntryBefore)?
-                                .ok_or(Refused::Gone(Part::EntryBefore))?
-                                + 1
+                    if let Some(after) = after {
+                        let old = held
+                            .get(&after.id)
+                            .ok_or(Refused::Gone(Part::EntryBefore))?;
+                        if *old != after {
+                            return Err(Refused::Changed(Part::EntryBefore));
                         }
-                    };
-                    next.changes.insert(at, entry.clone());
+                    }
+                    held.insert(&entry.id, entry);
+                    if let Some(following) = links.insert(after.as_ref().map(|e| &e.id), entry) {
+                        links.insert(Some(&entry.id), following);
+                    }
+                }
+                next.changes.clear();
+                let mut previous = None;
+                while let Some(&entry) = links.get(&previous) {
+                    next.changes.push(entry.clone());
+                    previous = Some(&entry.id);
                 }
             }
         }

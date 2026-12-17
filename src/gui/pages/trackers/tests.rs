@@ -140,7 +140,7 @@ fn reveal_in_view(shell: &mut Shell, name: &str) {
     });
 }
 
-fn value(shell: &mut Shell, key: &str, instance: Option<&str>) -> i64 {
+pub(crate) fn value(shell: &mut Shell, key: &str, instance: Option<&str>) -> i64 {
     shell.read_app(|app| app.trackers.state.value(&app.trackers.rules, key, instance))
 }
 
@@ -206,6 +206,25 @@ fn no_note_in_play_routes_to_the_rules() {
         "Trackers opened the campaign picker"
     );
     let mut shell = Shell::new("trackers-empty", Seed::Campaign);
+    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    shell.screen_reader();
+    shell.press("ctrl-t");
+    let reason = "Close the open run first. Making a note also puts its rule in play.";
+    assert_eq!(
+        shell.accessible("Button", MAKE_HOUSE_RULE)["description"],
+        reason,
+        "Trackers explains the rule switch"
+    );
+    shell.press("ctrl-t");
+    shell.update(|root, _, cx| root.show_page(crate::Page::Campaign, cx));
+    shell.update_app(|app| app.set_campaign_tab(crate::CampaignTab::RunSettings));
+    assert_eq!(
+        shell.accessible("Button", MAKE_HOUSE_RULE)["description"],
+        reason,
+        "Rules and runs explains the rule switch"
+    );
+    shell.update(|root, _, cx| root.show_page(crate::Page::Run, cx));
+    shell.click_through(&["End fight…", "id:run-end-confirm", "Close fight"]);
     crate::gui::pages::encounters::tests::ready(&mut shell);
     // The rail's Trackers shows it, and hides it again, as Ctrl+T does.
     shell.click("id:nav-trackers");
@@ -552,6 +571,44 @@ fn quick_actions_notices_and_amounts() {
     assert_eq!(value(&mut shell, "race_clock", None), race);
     assert_eq!(shell.due_count(), 0);
 
+    // A broken file just before Enter must keep the right field through Try again.
+    let path = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    for (command, typed) in [("Fight minute…", "17"), ("Set value: Crowd Favor", "37")] {
+        let saved = fs::read(&path).unwrap();
+        press_in_view(&mut shell, command);
+        shell.type_text(typed);
+        fs::write(&path, "unreadable ledger").unwrap();
+        shell.press("enter");
+        fs::write(&path, &saved).unwrap();
+        shell.click("Try again");
+        assert_eq!(
+            shell
+                .read_app(|app| app.trackers.test_typed().map(str::to_owned))
+                .as_deref(),
+            Some(typed),
+            "retry keeps {command}"
+        );
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            saved,
+            "retry only reads {command}"
+        );
+        if typed == "17" {
+            shell.press("enter");
+            assert_eq!(
+                value(&mut shell, "race_clock", None),
+                race + 17,
+                "Enter records the amount once"
+            );
+            shell.click("Undo: Fight minute");
+        } else {
+            shell.press("escape");
+            assert!(
+                !shell.read_app(|app| app.trackers.asking_open()),
+                "Escape cancels the retained value"
+            );
+        }
+    }
     // The DM types a value (#1103): a press on the value opens its field with the value in it,
     // selected; Enter sets the number typed, and its Undo puts the old value back. Another
     // tracker keeps its value.
@@ -571,6 +628,14 @@ fn quick_actions_notices_and_amounts() {
     // B, an act on another tracker: the typed value keeps its own Undo, by its line.
     press_in_view(&mut shell, "Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), race + 10);
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        crate::trackers::poll(&mut app.trackers, None, None, None, &app.timeline);
+    });
+    shell.expect_bounds(
+        "1 older result",
+        "the older value survives a campaign switch",
+    );
     shell.click("1 older result");
     assert!(
         shell.bounds("Undo: Crowd Favor change").is_some()
@@ -593,6 +658,29 @@ fn quick_actions_notices_and_amounts() {
     assert!(shell.bounds("Undo: Crowd Favor change").is_none());
     shell.click("Undo: Enter room");
     assert_eq!(value(&mut shell, "race_clock", None), race);
+
+    // An older direct set must also undo its Timeline addition first.
+    press_in_view(&mut shell, "Set value: Crowd Favor");
+    shell.type_text("7");
+    shell.press("enter");
+    let before = shell.read_app(|app| app.timeline.events().len());
+    shell.click("Add to Timeline");
+    press_in_view(&mut shell, "Enter room");
+    if shell.has_target("1 older result") {
+        shell.click("1 older result");
+    }
+    shell.expect_unclipped("Show event");
+    shell.click(crate::gui::harness::Query::under(
+        "lookup-panel",
+        "Undo add Crowd Favor change",
+    ));
+    assert_eq!(
+        shell.read_app(|app| app.timeline.events().len()),
+        before,
+        "an older value undoes its own event first"
+    );
+    shell.click("Undo: Crowd Favor change");
+    shell.click("Undo: Enter room");
 
     // The race reaches 40, the second bell rolls each rival and the wandering table, and two seals
     // are taken: three notices are due.
@@ -1183,6 +1271,180 @@ fn tracker_panel_layout() {
     assert!(sizes.minimum.height < sizes.narrow.height);
     assert!(sizes.compact.height < sizes.desktop.height);
     assert!(sizes.desktop.height < sizes.full_4k.height);
+}
+
+#[test]
+fn history_work_follows_the_number_of_changes() {
+    use crate::trackers::{
+        history::VISITS,
+        ledger::{Entry, NoticeRef},
+    };
+    let mut shell = Shell::new("tracker-visits", Seed::Campaign);
+    race_in_play(&mut shell);
+    for panel in ["closed", "open"] {
+        if panel == "open" {
+            shell.press("ctrl-t");
+        }
+        let counts = [512, 1024].map(|n| {
+            shell.update_app(|app| {
+                let trackers = &mut app.trackers;
+                trackers.ledger.changes = (0..n)
+                    .flat_map(|i| {
+                        let id = format!("raise-{i}");
+                        [
+                            Entry {
+                                id: id.clone(),
+                                tracker: Some("race_clock".into()),
+                                set: Some(20),
+                                ..Entry::default()
+                            },
+                            Entry {
+                                id: format!("done-{i}"),
+                                notice: Some(NoticeRef::Value { change: id, at: 20 }),
+                                done: true,
+                                ..Entry::default()
+                            },
+                            Entry {
+                                id: format!("reset-{i}"),
+                                tracker: Some("race_clock".into()),
+                                set: Some(0),
+                                ..Entry::default()
+                            },
+                        ]
+                    })
+                    .collect();
+                VISITS.set(0);
+                trackers.test_settle();
+                VISITS.get()
+            })
+        });
+        eprintln!("Tracker history {panel} visits {counts:?}");
+        assert_eq!(
+            counts,
+            [4608, 9216],
+            "indexed history visits with panel {panel}"
+        );
+    }
+}
+
+/// A Bell raised before play gets a physical roll in the active session.
+#[test]
+fn a_physical_roll_and_its_history_review() {
+    use crate::trackers::ledger::{self, Entry, NoticeRef, Op};
+    let sizes = crate::gui::harness::layout(
+        "tracker-roll",
+        Seed::Campaign,
+        |shell| {
+            race_in_play(shell);
+            the_race_session(shell);
+            let path = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+            let bell = |id: &str| Entry {
+                id: id.into(),
+                tracker: Some("race_clock".into()),
+                add: Some(20),
+                why: Some("Advance".into()),
+                ..Entry::default()
+            };
+            ledger::commit(&path, |_| {
+                Ok(Op::Append(vec![
+                    bell("c-10000001"),
+                    Entry {
+                        id: "c-10000002".into(),
+                        notice: Some(NoticeRef::Value {
+                            change: "c-10000001".into(),
+                            at: 20,
+                        }),
+                        done: true,
+                        ..Entry::default()
+                    },
+                    bell("c-10000003"),
+                ]))
+            })
+            .unwrap();
+            shell.update_and_notify(|root| root.app.trackers.read_disk());
+            shell.press("ctrl-t");
+            shell.click("Find a tracker");
+            shell.type_text("floods");
+            shell.expect_unclipped("Roll Rival Track");
+            let field = "Enter a roll for Rival Track";
+            shell.click(field);
+            shell.type_text("7");
+            shell.press("enter");
+            assert!(
+                shell.shows_text("Enter a whole number from 1 to 6."),
+                "reject an impossible d6"
+            );
+            shell.replace_in(field, "6");
+            shell.press("enter");
+            assert!(
+                shell.shows_text("Next Keyring · 1 of 3 rolled"),
+                "advance just one rival"
+            );
+            shell.click("Undo: Rival Track roll");
+            assert!(
+                shell.shows_text("Next Old Guard · 0 of 3 rolled"),
+                "Undo reopens the first rival"
+            );
+            shell.replace_in(field, "6");
+            shell.click("Use roll");
+            shell.click("Find a tracker");
+            shell.press("ctrl-a");
+            shell.type_text("wounds");
+            shell.expect_unclipped("Roll Rival Track");
+            shell.press("escape");
+            shell.expect_unclipped(field);
+        },
+        |shell| {
+            let size = shell.size();
+            let suffix = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            let panel = shell.read(|root| root.pages.trackers.scroll.bounds().size);
+            press_in_view(shell, "History of Elapsed race time");
+            let menu = "id:tracker-history-c-10000003-more";
+            shell.click(menu);
+            let delete = "Delete 2 tracker changes…";
+            shell.expect_unclipped(delete);
+            shell.capture(&format!("tracker-roll__menu__{suffix}"));
+            shell.click(delete);
+            assert!(shell.has_text(|s| s.contains("Session 1 · Rolled 6 on Rival Track for Old Guard: Takes a seal and wounds a rival")), "review names the session, table, actor and result");
+            shell.expect_unclipped("Delete together");
+            shell.capture(&format!("tracker-roll__review__{suffix}"));
+            shell.click("Cancel");
+            assert_eq!(
+                shell.read_app(|app| app.trackers.ledger.changes.len()),
+                4,
+                "cancel keeps both entries"
+            );
+            shell.click(menu);
+            shell.click(delete);
+            shell.click("Delete together");
+            assert_eq!(
+                shell.read_app(|app| app.trackers.ledger.changes.len()),
+                2,
+                "delete the press and roll together"
+            );
+            shell.click("Undo delete Advance: Elapsed race time +20");
+            assert_eq!(
+                shell.read_app(|app| app
+                    .trackers
+                    .history_rows("race_clock")
+                    .last()
+                    .unwrap()
+                    .words
+                    .clone()),
+                "Rolled 6 on Rival Track for Old Guard: Takes a seal and wounds a rival.",
+                "Undo delete restores the physical roll"
+            );
+            panel
+        },
+    );
+    assert!(
+        sizes.compact.height < sizes.desktop.height,
+        "show more of the race at desktop height"
+    );
+    assert!(
+        sizes.desktop.height < sizes.full_4k.height,
+        "show more of the race on a tall screen"
+    );
 }
 
 /// A roll made after play belongs to the Bell, but not to the earlier press.

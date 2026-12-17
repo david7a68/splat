@@ -1210,6 +1210,28 @@ fn a_linked_change_names_a_line_its_tracker_has() {
         panic!("the press records");
     };
     assert_eq!(entries[0].instance.as_deref(), Some("Old Guard"));
+    let hint = Some("Rivals (Old Guard) +1");
+    let lines = view::line_words(&rules, &State::default(), "teams", teams);
+    assert_eq!(
+        lines[0].actions[1].2.as_deref(),
+        hint,
+        "the panel names the recipient"
+    );
+    let mut panel = Trackers::with_ids(crate::hermetic::new_uuid);
+    panel.rules = rules.clone();
+    assert_eq!(
+        panel.quick_actions()[1].effects.as_deref(),
+        hint,
+        "the tile and chooser name the recipient"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.tracker.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("rivals")],
+        "only the recipient changes"
+    );
     // A day mark has no line of its own, so its change names its tracker, and `for:` names
     // a line that tracker has.
     let day_mark = |yaml: &str| {
@@ -1441,6 +1463,12 @@ fn undo_and_remove_of_a_change_that_raised_a_notice_take_the_notice_and_its_entr
     assert_eq!(preview.label, "Delete 3 tracker changes");
     assert!(preview.detail.ends_with("and 2 related entries"));
     let kept = t.ledger.clone();
+    t.played = Some(Uuid::from_u128(3));
+    t.test_settle();
+    t.remove_shown(&preview);
+    assert_eq!(t.ledger, kept, "a session change cancels the group review");
+    t.played = Some(TONIGHT);
+    t.test_settle();
     t.remove(note, &second);
     assert_eq!(t.test_history_reason(), None);
     assert_eq!(
@@ -1888,6 +1916,16 @@ fn each_write_path_of_the_ledger_holds() {
     for entry in rest {
         race.trackers.remove(note, &entry);
     }
+    // Start a fresh app session for the stale predecessor case. Unrelated
+    // seal deletions now keep their own Undo through subsequent deletions.
+    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+    poll(
+        &mut race.trackers,
+        Some(race.index.clone()),
+        Some(&race.campaign),
+        Some(TONIGHT),
+        &race.timeline,
+    );
     // An Undo whose place changed on disk: the entry before the removed one was edited in
     // Obsidian. It puts nothing back, says so, and ends.
     let t = &mut race.trackers;
@@ -2030,8 +2068,7 @@ fn each_write_path_of_the_ledger_holds() {
     app.add_tracker_act_to_timeline();
     let words = app
         .trackers
-        .added
-        .as_ref()
+        .added()
         .and_then(|added| added.not_saved.clone());
     assert!(
         words
@@ -2042,10 +2079,7 @@ fn each_write_path_of_the_ledger_holds() {
     app.timeline.save();
     app.add_tracker_act_to_timeline();
     assert_eq!(
-        app.trackers
-            .added
-            .as_ref()
-            .map(|added| added.not_saved.clone()),
+        app.trackers.added().map(|added| added.not_saved.clone()),
         Some(None)
     );
     // #1093: `Undo add` is the Timeline's own result, held by its ticket. It has no timer:
@@ -2062,8 +2096,7 @@ fn each_write_path_of_the_ledger_holds() {
     );
     let entry = app
         .trackers
-        .added
-        .as_ref()
+        .added()
         .map(|added| added.entry.clone())
         .expect("the Undo add stands");
     // An outside change of that event in the Timeline's file ends it on both pages.
@@ -2073,7 +2106,7 @@ fn each_write_path_of_the_ledger_holds() {
     app.timeline.reload();
     app.add_tracker_act_to_timeline();
     assert!(
-        app.trackers.added.is_none(),
+        app.trackers.added().is_none(),
         "an outside change of its event ends the Undo"
     );
     // The act added again. An Undo pressed while the file holds other words for the event is
@@ -2084,7 +2117,7 @@ fn each_write_path_of_the_ledger_holds() {
     app.timeline.save();
     let saved = fs::read_to_string(&timeline).unwrap();
     fs::write(&timeline, saved.replace("Crowd cheers", "Crowd hushes")).unwrap();
-    let event = app.trackers.added.as_ref().unwrap().event.clone();
+    let event = app.trackers.added().unwrap().event.clone();
     // The DM's press on Trackers' own line: its footer ticket, then the act.
     fn press_undo_add(trackers: &mut Trackers) {
         let line = trackers.test_newest_ticket().expect("the act's line");
@@ -2094,7 +2127,7 @@ fn each_write_path_of_the_ledger_holds() {
     }
     press_undo_add(&mut app.trackers);
     app.add_tracker_act_to_timeline();
-    let added = app.trackers.added.as_ref().expect("a refused Undo stays");
+    let added = app.trackers.added().expect("a refused Undo stays");
     assert!(
         added.refused.is_some(),
         "a refused Undo add keeps its reason on Trackers"
@@ -2104,7 +2137,7 @@ fn each_write_path_of_the_ledger_holds() {
     press_undo_add(&mut app.trackers);
     app.add_tracker_act_to_timeline();
     assert!(
-        app.trackers.added.is_none() && app.timeline.event_mut(&event).is_none(),
+        app.trackers.added().is_none() && app.timeline.event_mut(&event).is_none(),
         "the Undo pressed again removes the event"
     );
     race.trackers = std::mem::take(&mut app.trackers);
@@ -2486,8 +2519,8 @@ fn no_note_in_play_reads_no_ledger_and_shows_nothing() {
 }
 
 /// M-S0.4 (M0567, M0569): the last Remove is a kept result of its store, and its Undo's press
-/// reaches only the Remove its line showed. Remove A, then Remove B, which replaces A's Undo:
-/// a press with A's old ticket puts nothing back; B's own Undo puts B back, and A stays out.
+/// reaches only the Remove its line showed. Deleting A again issues a new
+/// ticket. Deleting B leaves that ticket usable while the old one stays stale.
 #[test]
 fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
     let mut race = race();
@@ -2515,6 +2548,8 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         a_ticket.is_some(),
         "A's Remove is kept with its line's ticket"
     );
+    t.test_undo_remove();
+    t.remove_shown(&menu);
     t.remove(note, &b);
     let kept = t.ledger.clone();
     t.undo_remove(a_ticket);
@@ -2528,7 +2563,48 @@ fn a_remove_undo_reaches_only_the_remove_its_line_showed() {
         t.ledger.changes.contains(&b) && !t.ledger.changes.contains(&a),
         "B's own Undo puts B back, and A stays out"
     );
+    t.test_undo_remove();
     assert_eq!(t.test_removed(), None);
+
+    let other = Uuid::new_v4();
+    fs::write(
+        race.campaign.path.join("Other.md"),
+        crate::encounter_settings::house_rule_note_text(other, "Other"),
+    )
+    .unwrap();
+    let catalogue = crate::content_workspace::Catalogue::load(&[], Some(&race.campaign)).unwrap();
+    let mut options = Options::load(&race.campaign, &catalogue).unwrap();
+    options.rules.in_play.push(other);
+    let document = CampaignDocument::load(&race.campaign).unwrap();
+    options.save(&race.campaign, &document.text).unwrap();
+    let index = Arc::new(ContentIndex::load(&[], Some(&race.campaign)).unwrap());
+    poll(
+        t,
+        Some(index),
+        Some(&race.campaign),
+        a.session,
+        &race.timeline,
+    );
+    t.press("renown", None, "Good deed", None);
+    let deed = t.newest()[0].clone();
+    t.played = Some(TONIGHT);
+    t.test_settle();
+    t.remove(note, &a);
+    let undo_a = t.test_removed_ticket();
+    t.remove(other, &deed);
+    assert!(
+        t.test_removed_drawn(note),
+        "the first note keeps Undo delete"
+    );
+    t.undo_remove(undo_a);
+    assert_eq!(
+        t.ledger.changes,
+        [a.clone(), b],
+        "Undo A keeps the other note’s deletion"
+    );
+    // Return to the original single Favor change for the footer cases.
+    t.remove(note, &a);
+
     // The newest act's footer line goes by its ticket too, in every view that shows it (Trackers,
     // a DM screen tile): A's line, pressed after B is the newest act, does nothing; B's own line
     // undoes B.

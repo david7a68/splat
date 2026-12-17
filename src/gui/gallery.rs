@@ -89,6 +89,7 @@ pub(crate) struct Gallery {
     sample_versions: splat_content_ui::note_editor::history::Versions,
     pub name: String,
     pub notes: String,
+    roll: String,
     pub remember: bool,
     pub sync: bool,
     pub tab: usize,
@@ -1008,6 +1009,33 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
     // presses the newest Undo of the pane that has the keyboard (`kit::undo_key`).
     let ash_pane = undo_pane(gallery, "Ash", px(320.0), "Undo remove Ash", cx);
     let rook_pane = undo_pane(gallery, "Rook", px(420.0), "Undo remove Rook", cx);
+    let submit = |root: &mut V| {
+        let gallery = root.gallery_mut();
+        gallery.receipt = Some(if gallery.roll.trim().is_empty() {
+            "Roll"
+        } else {
+            "Use roll"
+        });
+        gallery.roll.clear();
+    };
+    let entity = cx.weak_entity();
+    let roll = row()
+        .child(
+            kit::Button::quiet("g-roll", kit::field::roll_label(&gallery.roll, "Roll"))
+                .on_click(kit::clicked(cx, submit)),
+        )
+        .child(
+            kit::field::roll("g-roll-field", gallery.roll.clone(), "encounters")
+                .on_change(kit::on_edit(cx, |root, words: &str| {
+                    root.gallery_mut().roll = words.to_owned()
+                }))
+                .on_enter(move |_, cx| {
+                    let _ = entity.update(cx, |root, cx| {
+                        submit(root);
+                        cx.notify();
+                    });
+                }),
+        );
     let mut page = v_flex()
         .gap(L)
         .child(fields)
@@ -1023,7 +1051,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                         .gap(L)
                         .child(markdown)
                         .child(rook_pane)
-                        .child(preview),
+                        .child(preview)
+                        .child(roll),
                 ),
         )
         .child(kit::empty_state(

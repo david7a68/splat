@@ -1035,7 +1035,15 @@ impl Splat {
     /// `Add to Timeline` after a tracker act: a second act, a Major event with the act's label
     /// and its line in the session being played, with the Timeline's own `Undo add`.
     fn add_tracker_act_to_timeline(&mut self) {
-        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take() {
+        if let Some((entry, title, notes)) = self.trackers.wants_timeline.take()
+            && let Some(key) = self.trackers.addition_key(&entry)
+            && self
+                .trackers
+                .newest()
+                .first()
+                .is_some_and(|first| first.id == entry)
+            && !self.trackers.additions.contains_key(&key)
+        {
             let event = self
                 .timeline
                 .add(timeline::Kind::Event, self.trackers.played);
@@ -1044,39 +1052,58 @@ impl Splat {
                 added.notes = notes;
             }
             // One Undo, owned by the event: the Timeline keeps it, and Trackers holds its ticket.
-            self.trackers.added =
-                self.timeline
-                    .record_added(&event)
-                    .map(|ticket| trackers::Added {
+            if let Some(ticket) = self.timeline.record_added(&event) {
+                self.trackers.additions.insert(
+                    key,
+                    trackers::Added {
                         entry,
                         event,
                         title,
                         not_saved: None,
                         ticket,
                         refused: None,
-                        seen: None,
-                    });
+                    },
+                );
+            }
         }
-        if let Some(event) = self.trackers.wants_undo_add.take()
-            && let Some(added) = &self.trackers.added
+        if let Some((entry, event)) = self.trackers.wants_undo_add.take()
+            && let Some(added) = self.trackers.added_for(&entry)
             && added.event == event
         {
             self.timeline.undo_added(&added.ticket);
         }
-        // Read the Timeline's result again only when its events' acts changed.
-        let revision = self.timeline.acts_revision();
-        if let Some(added) = &mut self.trackers.added
-            && added.seen != Some(revision)
-        {
-            added.seen = Some(revision);
-            match self.timeline.added_by(&added.ticket) {
-                Some(refused) => added.refused = refused,
-                None => self.trackers.added = None,
+        if self.trackers.additions.is_empty() {
+            return;
+        }
+        let version = (
+            self.timeline.acts_revision(),
+            self.timeline.changes(),
+            self.timeline.not_saved(),
+        );
+        if self.trackers.additions_seen == Some(version) {
+            return;
+        }
+        self.trackers.additions_seen = Some(version);
+        // Older direct sets can still show their own addition. The Timeline's
+        // index visits each event once even when several lines have an Undo add.
+        let Some(campaign) = self.trackers.campaign_root() else {
+            return;
+        };
+        self.trackers.additions.retain(|(root, _), added| {
+            if *root != campaign {
+                return true;
             }
-        }
-        if let Some(added) = &mut self.trackers.added {
+            let Some(shown) = self
+                .timeline
+                .event_act(&added.event)
+                .filter(|act| act.value().is_added())
+            else {
+                return false;
+            };
+            added.refused = shown.refusal().cloned();
             added.not_saved = self.timeline.event_not_saved(&added.event);
-        }
+            true
+        });
     }
 
     /// One panel beside the page at a time.

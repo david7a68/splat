@@ -8765,6 +8765,17 @@ fn tracker_result_layout() {
                         && event.notes == "Elapsed race time changed to 20. Bell is due."
                 })
             }));
+            if shell.size().width == px(1200.) {
+                shell.press("ctrl-t");
+                shell.click("id:screen-quick-table-5:quick-view-0");
+                shell.click("Add to Timeline");
+                let undo_b = undo_named(shell, "Undo add");
+                shell.click(&undo_b);
+                shell.click("Undo: Enter room");
+                shell.expect_unclipped("Show event");
+                shell.press("ctrl-t");
+                assert_eq!(events(shell), before + 1, "only A’s event remains");
+            }
             shell.expect_unclipped("Show event");
             shell.expect_unclipped("Show notice");
             assert!(shell.has_text(|words| {
@@ -8817,7 +8828,7 @@ fn tracker_result_layout() {
                 &format!("screen-tracker-result__review__{suffix}"),
             );
             shell.click("Add to Timeline");
-            let event = shell.read_app(|app| app.trackers.added.as_ref().unwrap().event.clone());
+            let event = shell.read_app(|app| app.trackers.added().unwrap().event.clone());
             shell.click("Show event");
             assert_eq!(shell.page(), Page::Timeline);
             assert_eq!(
@@ -9297,6 +9308,30 @@ fn trackers_in_the_lookup_tile() {
         expect_focus(&mut shell, "Roll Rival Track");
         assert!(in_tile(&mut shell, "lookup", "Roll Rival Track"));
         shell.capture(&format!("screen-trackers__08-notices-in-lookup__{suffix}"));
+        if window == SIZES[1] {
+            // Carry the player's d6 past an unrelated time change and the rail.
+            shell.type_in("Enter a roll for Rival Track", "6");
+            crate::gui::pages::trackers::tests::press_in_view(&mut shell, "Enter room");
+            shell.click("id:nav-trackers");
+            shell.click("First due notice");
+            shell.click("Undo: Enter room");
+            shell.click("Use roll");
+            assert!(
+                shell.has_text(|words| words.starts_with("Convicts: 6 · Takes a seal")),
+                "the physical roll stays with the third rival"
+            );
+            use crate::gui::pages::trackers::tests::value;
+            assert_eq!(
+                value(&mut shell, "race_clock", None),
+                20,
+                "Undo restores the time"
+            );
+            assert_eq!(
+                value(&mut shell, "seals", Some("Party")),
+                1,
+                "the Party keeps its seal"
+            );
+        }
         crate::gui::pages::trackers::tests::press_in_view(&mut shell, "History of Seals");
         expect_focus(&mut shell, "Seals history");
         assert!(in_tile(&mut shell, "lookup", "Seals history 1"));

@@ -99,6 +99,7 @@ pub enum Act<'a> {
     Roll {
         drawn: &'a Notice,
         table: &'a str,
+        typed: Option<i64>,
     },
     Done {
         drawn: &'a Notice,
@@ -170,7 +171,11 @@ impl Act<'_> {
                     change_entry(record, &mut HashMap::new(), key, instance, &change, None)?;
                 vec![entry]
             }
-            Act::Roll { drawn, table } => {
+            Act::Roll {
+                drawn,
+                table,
+                typed,
+            } => {
                 let open = open_as_drawn(state, drawn)?;
                 let mark = mark_of(rules, open).ok_or(Refused::Changed(Part::Mark))?;
                 let names = mark
@@ -185,7 +190,17 @@ impl Act<'_> {
                 } else {
                     Some(names.get(rolled).ok_or(Refused::EveryNameRolled)?.clone())
                 };
-                let (_, value, row) = roll_table(rules, table, new_id)?;
+                if typed.is_some()
+                    && rolled
+                        != drawn
+                            .rolls
+                            .iter()
+                            .filter(|roll| roll.table == table)
+                            .count()
+                {
+                    return Err(Refused::Changed(Part::Notice));
+                }
+                let (_, value, row) = roll_table(rules, table, typed, new_id)?;
                 vec![Entry {
                     notice: Some(open.id.clone()),
                     roll: Some(Roll::Table(TableRoll {
@@ -266,10 +281,16 @@ fn faces_text(dice: &str, faces: &[i64]) -> String {
     format!("{dice}: [{}]", faces.join(", "))
 }
 
+pub fn roll_range(rules: &Rules, key: &str) -> Option<(i64, i64)> {
+    let table = rules.tables.as_ref()?.table(key)?;
+    Dice::parse(&table.dice).ok().map(|dice| dice.range())
+}
+
 /// A roll on a marked table: its dice as rolled, the total, and the row's words.
 fn roll_table(
     rules: &Rules,
     key: &str,
+    typed: Option<i64>,
     new_id: fn() -> Uuid,
 ) -> Result<(String, i64, String), Refused> {
     let table = rules
@@ -280,8 +301,21 @@ fn roll_table(
     if table.fault().is_some() {
         return Err(Refused::TableCannotRoll(key.to_owned()));
     }
-    let (total, faces) =
-        roll_dice(&table.dice, new_id).ok_or_else(|| Refused::TableCannotRoll(key.to_owned()))?;
+    let (total, faces) = match typed {
+        Some(total) => {
+            let (low, high) =
+                roll_range(rules, key).ok_or_else(|| Refused::TableCannotRoll(key.to_owned()))?;
+            if !(low..=high).contains(&total) {
+                return Err(Refused::NoRow {
+                    table: key.to_owned(),
+                    total,
+                });
+            }
+            (total, Vec::new())
+        }
+        None => roll_dice(&table.dice, new_id)
+            .ok_or_else(|| Refused::TableCannotRoll(key.to_owned()))?,
+    };
     let row = table
         .rows
         .iter()
@@ -438,7 +472,7 @@ fn press_entries(
     };
     let mut entries = context.changes(changes, key, instance, action.label, asked)?;
     if let Some(table) = &quick.table {
-        let (dice, _, row) = roll_table(rules, table, new_id)?;
+        let (dice, _, row) = roll_table(rules, table, None, new_id)?;
         entries[0].roll = Some(Roll::Dice(dice));
         entries[0].row = Some(row);
     }
