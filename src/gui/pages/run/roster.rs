@@ -2066,13 +2066,14 @@ fn row_menu(
     let p = &run.state().participants[index];
     let shown = run.shown_row(index);
     let key = p.key.as_str();
+    let name = p.shown_name();
     // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
     let choice = |at: String,
                   heading: &str,
                   words: String,
                   choice: RowAction,
                   cx: &mut Context<SplatRoot>| {
-        let spoken = choice.spoken(&p.shown_name(), heading, &words);
+        let spoken = choice.spoken(&name, heading, &words);
         let act = on_run(cx, move |run| choice.press(run));
         let item = kit::MenuItem::keyed(at, words);
         let item = if let Some(name) = spoken {
@@ -2098,6 +2099,12 @@ fn row_menu(
             }
         }
         RowMenu::Sections(sections) => {
+            // The counter heading already names the participant.
+            let conditions = kit::MenuItem::new("Conditions");
+            let conditions = match sections.last().and_then(|(_, items)| items.first()) {
+                Some((_, action)) if action.is_counter() => conditions.rule_before(),
+                _ => conditions.heading_before(name.clone()),
+            };
             for (heading, items) in sections {
                 for (at, (words, row_choice)) in items.into_iter().enumerate() {
                     let item = choice(
@@ -2125,16 +2132,11 @@ fn row_menu(
                 })
             };
             menu = menu
-                .item(
-                    kit::MenuItem::new("Conditions")
-                        .heading_before(p.shown_name())
-                        .key("C")
-                        .on_click(on_run(cx, move |run| {
-                            if let Some(index) = shown.resolve(run) {
-                                run.conditions_for(index);
-                            }
-                        })),
-                )
+                .item(conditions.key("C").on_click(on_run(cx, move |run| {
+                    if let Some(index) = shown.resolve(run) {
+                        run.conditions_for(index);
+                    }
+                })))
                 .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal, cx)))
                 .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag, cx)))
                 .item(

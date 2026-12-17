@@ -329,9 +329,16 @@ impl RowAction {
         }
     }
 
+    pub fn is_counter(&self) -> bool {
+        matches!(
+            self.choice,
+            RowChoice::Spend(_) | RowChoice::Recharge(_) | RowChoice::Refill(_)
+        )
+    }
+
     pub fn spoken(&self, name: &str, heading: &str, words: &str) -> Option<String> {
         let subject = match self.choice {
-            RowChoice::Spend(_) | RowChoice::Recharge(_) | RowChoice::Refill(_) => name,
+            _ if self.is_counter() => name,
             RowChoice::Save(_) | RowChoice::ConcSave(_) | RowChoice::Hit(_) => heading,
             _ => return None,
         };
