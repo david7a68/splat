@@ -12790,7 +12790,7 @@ mod tests {
         }));
         // Review of PR 666 (P1): with an edit that waits for its save over a Timeline.md that
         // changed on disk, the refusal says so, and the app's next working-out (the new run
-        // changed its key) keeps it until the save settles the file.
+        // changed its key) keeps it until the DM settles the file.
         let reason = |editor: &Encounters| {
             editor
                 .run()
@@ -12816,12 +12816,15 @@ mod tests {
             Some(crate::encounter_run::Run::UNSETTLED),
             "the refresh keeps the refusal while the edit waits over the changed file"
         );
+        // The save asks too. The DM's choice (here the file's version) settles it.
         timeline.save();
+        assert!(timeline.conflict(), "a save merges nothing");
+        timeline.reload_keeping_undo();
         editor.follow_continue_rule(&timeline);
         assert_eq!(
             reason(&editor),
             None,
-            "the save settles it, and the answer ends"
+            "the DM's choice settles it, and the answer ends"
         );
         // Review of PR 733 (P2): with the content index the app gives the run, the answer says
         // the encounter was deleted while no encounter has its id. A change to another

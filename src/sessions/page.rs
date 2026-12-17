@@ -10447,8 +10447,9 @@ mod tests {
         assert_eq!(page.open_run.as_ref().unwrap().1, new);
         assert_eq!(fs::read_to_string(&file).unwrap(), changed);
 
-        // A retry after the sync is resolved puts back only the fight's memberships.
+        // A retry after the DM settles the sync puts back only the fight's memberships.
         fs::write(&file, saved).unwrap();
+        book.overwrite(book.conflict_comparison().unwrap().ask_to_overwrite());
         let retry = press(&page, &book);
         let _ = page.kept_press(retry, &mut book);
         assert!(page.moves.is_empty());

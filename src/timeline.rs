@@ -1435,7 +1435,8 @@ impl Book {
         self.act_view(ticket)?;
         // The read must not end the act before its answer is on it, so the acts stand aside.
         let mut acts = std::mem::take(&mut self.results.acts);
-        let read = self.read_if_changed();
+        // An Undo needs the file as it is: one that went or does not parse refuses it too.
+        let read = self.read_if_changed() && self.unreadable().is_none();
         self.story.spell(&self.events, &self.session_links);
         let file = self.file();
         let shape = self.shape();
@@ -2059,10 +2060,14 @@ impl Book {
     }
 
     /// An act that needs the newest events checks the bytes, even if the stamp is unchanged.
-    /// False: the events may lack what the file holds, so the act must not go on.
+    /// False: the file changed under an edit, or could not be read under one, so the events
+    /// may lack what it holds. A file that reads but does not parse is read: `unreadable` says
+    /// why, as the act's own answer.
     pub fn read_if_changed(&mut self) -> bool {
         self.check_copies(SystemTime::now());
-        self.follow(None)
+        self.follow(None);
+        let missed = matches!(self.read, FileRead::Unchecked(_) | FileRead::Gone(_));
+        !self.conflict() && !(missed && self.unsaved())
     }
 
     /// Does the file still hold what Splat last read or wrote? Another file's Undo asks this

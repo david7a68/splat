@@ -4996,12 +4996,12 @@ mod tests {
             .unwrap();
         assert_eq!(mark, second, "the first line is taken by the renamed fight");
         let run = begin(&mut b, session, &within);
+        // The file changed under the note, so Splat asks before it confirms the road.
         assert_eq!(
             sessions.confirm_road(&mut b, session, run, &bridge(), &mark),
-            None
+            Some(checks::OffRoad::Changed)
         );
-        assert!(b.error.is_none(), "{:?}", b.error);
-        assert_eq!(fight_start(&b, run), Some(1440), "Day 2, 00:00");
+        assert!(b.conflict());
     }
 
     /// Review round 2, finding 4: a change that lands after Begin's read meets the production

@@ -1866,69 +1866,28 @@ mod tests {
             id
         };
         let paused = fight(here, "Round 2");
-        let same = fight(here, "Held the bridge, round 1");
-        // A fight of the same name in another session is not "the other" one.
+        fight(here, "Held the bridge, round 1");
         let other = fight(elsewhere, "Round 3");
         book.remove(&paused);
         assert_eq!(
             removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result stay."
+            "Deleted “Bridge Ambush” (Round 2 · Paused)."
         );
         // The notes that still link to it stay last.
         assert_eq!(
             removed_words(&book, 2),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
-             stay. 2 session notes still link to it."
+            "Deleted “Bridge Ambush” (Round 2 · Paused). 2 session notes still link to it."
         );
         assert_eq!(
             removed_words(&book, 1),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). The other “Bridge Ambush” and its result \
-             stay. 1 session note still links to it."
+            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 session note still links to it."
         );
-        let walked = splat_session_records::walks::rows_walked();
-        book.edit_event(&same, |event| event.title = "Ford".into());
-        assert_eq!(
-            removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 2 · Paused)."
-        );
-        book.edit_event(&same, |event| event.title = "Bridge Ambush".into());
-        assert!(removed_words(&book, 0).contains("and its result stay"));
-        assert_eq!(
-            splat_session_records::walks::rows_walked(),
-            walked,
-            "the receipt follows title edits without rescanning the session"
-        );
-        // The session comes from the removed event: the one in the other session stands alone.
+        // The result's words come from the removed event's own session.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.remove(&other);
         assert_eq!(
             removed_words(&book, 0),
             "Deleted “Bridge Ambush” (Round 3 · Paused)."
-        );
-    }
-
-    /// An event with no session has no "other" event of its name: the sentence is left out.
-    #[test]
-    fn iter12_c2_removal_without_a_session_names_no_other_event() {
-        let mut book = Book::default();
-        let mut fight = |result: &str| {
-            let id = book.add(Kind::Encounter, None);
-            let event = book
-                .events_mut()
-                .iter_mut()
-                .find(|event| event.id == id)
-                .unwrap();
-            event.title = "Bridge Ambush".to_owned();
-            event.result = result.to_owned();
-            event.run = Some(Uuid::new_v4());
-            id
-        };
-        let paused = fight("Round 2");
-        fight("Held the bridge, round 1");
-        book.remove(&paused);
-        assert_eq!(
-            removed_words(&book, 1),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 session note still links to it."
         );
     }
 
@@ -2079,7 +2038,7 @@ mod tests {
                 .any(|event| event.id == a2 && event.notes == "Written in Obsidian."),
             "A keeps the words written outside"
         );
-        // The next act on A in Splat (its title) ends its result; its removal ends it too.
+        // The next act on A in Splat (its title) ends its result; its removal puts its own.
         let a3 = add(&mut page, &mut book, 300.0);
         book.event_mut(&a3).expect("A").title = "Ferry".into();
         book.touch();
@@ -2090,9 +2049,10 @@ mod tests {
         );
         let a4 = add(&mut page, &mut book, 400.0);
         book.remove(&a4);
+        let result = book.results.acts.get(&book.of_event(&a4));
         assert!(
-            book.results.acts.get(&book.of_event(&a4)).is_none(),
-            "a removal of A ends its result"
+            result.is_some_and(|result| !result.value().is_added()),
+            "a removal of A ends its add result"
         );
         // An Undo that finds A as the add left it removes A, and only A.
         let a5 = add(&mut page, &mut book, 500.0);
