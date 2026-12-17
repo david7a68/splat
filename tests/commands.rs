@@ -126,7 +126,10 @@ fn malformed_run_is_reported() {
     assert_eq!(flags.len(), 2, "{output}");
     for words in [old, new] {
         let line = flags.iter().find(|line| line.contains(words));
-        assert!(line.is_some(), "{words} in {output}");
-        assert_eq!(line.unwrap().matches("19").count(), 1, "{output}");
+        assert_eq!(
+            line.map(|line| line.matches("19").count()),
+            Some(1),
+            "{words} in {output}"
+        );
     }
 }

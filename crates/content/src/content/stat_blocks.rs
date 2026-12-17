@@ -124,6 +124,11 @@ fn read(table: &Table, names: &[&str], flags: &mut Vec<Flag>) -> Option<String> 
         .read_any(names, 1, flags, |v| Ok(v.replace("\\|", "|")))
         .filter(|v| !v.is_empty())
 }
+fn printed_row<'a>(table: &'a Table, name: &str) -> Option<&'a [layout::Cell]> {
+    let alias = aliases().find_map(|(label, alias)| (label == name).then_some(alias));
+    table.row_any(&[name, alias.unwrap_or(name)])
+}
+
 fn checked<T>(
     raw: Option<String>,
     name: &str,
@@ -135,13 +140,7 @@ fn checked<T>(
     match parse(&raw) {
         Ok(v) => Some(v),
         Err(message) => {
-            let line = table
-                .row(name)
-                .or_else(|| {
-                    let (_, alias) = aliases().find(|(label, _)| *label == name)?;
-                    table.row(alias)
-                })
-                .map_or(table.header[0].line, |r| r[0].line);
+            let line = printed_row(table, name).map_or(table.header[0].line, |r| r[0].line);
             let fix = match (name, message.as_str()) {
                 // Hit Points often holds a note after the number, so the hint shows that shape.
                 ("Hit Points", "needs a number first") => {
@@ -597,22 +596,23 @@ fn speed(raw: &str) -> Result<(i64, &str), String> {
 }
 
 /// Standard CR rewards. Explicit printed values still take precedence.
-fn challenge_defaults(raw: &str) -> Option<(u64, i64)> {
+fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
     const XP: &[u64] = &[
         10, 200, 450, 700, 1100, 1800, 2300, 2900, 3900, 5000, 5900, 7200, 8400, 10000, 11500,
         13000, 15000, 18000, 20000, 22000, 25000, 33000, 41000, 50000, 62000, 75000, 90000, 105000,
         120000, 135000, 155000,
     ];
     let cr = raw.split_whitespace().next()?;
-    match cr {
-        "1/8" => Some((25, 2)),
-        "1/4" => Some((50, 2)),
-        "1/2" => Some((100, 2)),
+    let (xp, pb) = match cr {
+        "1/8" => (25, 2),
+        "1/4" => (50, 2),
+        "1/2" => (100, 2),
         _ => {
             let cr = cr.parse::<usize>().ok()?;
-            Some((*XP.get(cr)?, 2 + cr.saturating_sub(1) as i64 / 4))
+            (*XP.get(cr)?, 2 + cr.saturating_sub(1) as i64 / 4)
         }
-    }
+    };
+    Some((cr, xp, pb))
 }
 
 fn printed_xp(raw: &str) -> Option<u64> {
@@ -649,13 +649,13 @@ fn printed_pb(raw: &str) -> Option<i64> {
 }
 
 pub fn challenge_xp(raw: &str) -> Option<u64> {
-    printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(xp, _)| xp))
+    printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(_, xp, _)| xp))
 }
 
 /// `raw` with its XP and proficiency bonus added where it gives a challenge rating without them
 /// (`2` → `2 (XP 450; PB +2)`): the form a saved note keeps.
 pub fn complete_challenge(raw: &str) -> String {
-    let Some((xp, pb)) = challenge_defaults(raw) else {
+    let Some((_, xp, pb)) = challenge_defaults(raw) else {
         return raw.into();
     };
     let mut missing = Vec::new();
@@ -729,6 +729,37 @@ pub(crate) fn complete_challenge_fields(fields: &mut Mapping) {
     }
 }
 
+/// A formula is a JSON object, whether it came from a YAML cell or a model edit.
+/// Preserve integers and reject keys or numbers that JSON would silently change.
+fn formula(value: &Value) -> Option<serde_json::Value> {
+    use serde_json::Value as Json;
+    fn operand(value: &Value) -> Option<Json> {
+        match value {
+            Value::Mapping(_) => formula(value),
+            Value::Sequence(items) => items
+                .iter()
+                .map(operand)
+                .collect::<Option<_>>()
+                .map(Json::Array),
+            Value::Tagged(_) => None,
+            Value::Number(n) if !n.is_finite() => None,
+            scalar => serde_json::to_value(scalar).ok(),
+        }
+    }
+
+    let Value::Mapping(fields) = value else {
+        return None;
+    };
+    fields
+        .iter()
+        .map(|(key, value)| {
+            let Value::String(key) = key else { return None };
+            Some((key.clone(), operand(value)?))
+        })
+        .collect::<Option<_>>()
+        .map(Json::Object)
+}
+
 fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let shapes = metadata(source, "creature", "shape");
     let mut creature = Mapping::new();
@@ -749,17 +780,19 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
     for &(names, key, prose) in NUMBER_ROWS {
         let raw = read(table, names, flags);
         if let Some(expression) = raw.as_deref().and_then(|raw| raw.strip_prefix("= ")) {
-            match serde_yaml_ng::from_str::<Value>(expression) {
-                Ok(expression) if expression.is_mapping() => {
-                    stats.insert(
-                        key.into(),
-                        Value::Mapping([("derive".into(), expression)].into_iter().collect()),
-                    );
-                }
-                _ => flags.push(Flag::new(
-                    table.row(names[0]).map_or(1, |row| row[0].line),
-                    format!("{} formula not read", names[0]),
-                )),
+            // Let the YAML reader reject duplicate keys before building the formula.
+            let parsed = serde_yaml_ng::from_str(expression)
+                .ok()
+                .and_then(|value| formula(&value));
+            if let Some(expression) = checked(raw, names[0], table, flags, |_| {
+                parsed
+                    .and_then(|object| serde_yaml_ng::to_value(object).ok())
+                    .ok_or_else(|| "a formula with unique text keys and finite numbers".into())
+            }) {
+                stats.insert(
+                    key.into(),
+                    Value::Mapping([("derive".into(), expression)].into_iter().collect()),
+                );
             }
             continue;
         }
@@ -812,13 +845,8 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
         } else {
             n
         };
-        stat(&mut stats, speed_key, n);
-        stats
-            .get_mut(speed_key)
-            .unwrap()
-            .as_mapping_mut()
-            .unwrap()
-            .insert("unit".into(), "ft".into());
+        let speed = Mapping::from_iter([("value".into(), n.into()), ("unit".into(), "ft".into())]);
+        stats.insert(speed_key.into(), speed.into());
         Ok(
             if shapes
                 .iter()
@@ -846,14 +874,10 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
             .ok_or_else(|| "needs a challenge rating first".into())
     }) {
         if !raw.to_lowercase().contains("lair")
-            && let Some((xp, pb)) = challenge_defaults(&raw)
+            && let Some((cr, xp, pb)) = challenge_defaults(&raw)
+            && let Some(row) = table.row_any(CHALLENGE_NAMES)
         {
-            let cr = raw.split_whitespace().next().unwrap();
-            let line = CHALLENGE_NAMES
-                .iter()
-                .find_map(|name| table.row(name))
-                .unwrap()[0]
-                .line;
+            let line = row[0].line;
             if let Some(printed) = printed_xp(&raw)
                 && printed != xp
                 && !metadata(source, "creature", "reward").contains(&"printed")
@@ -1287,7 +1311,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
     rows
 }
 
-pub fn render(fields: &Mapping, kind: &str) -> String {
+pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
     let mut rows: Vec<(&str, String)> = Vec::new();
     match kind {
         "creature" => {
@@ -1332,27 +1356,30 @@ pub fn render(fields: &Mapping, kind: &str) -> String {
                 }
             }
             for (names, key, prose) in vitals() {
-                let value = numeric(fields, key).map_or_else(
-                    || {
-                        val(fields, "splat_stats", key)
-                            .and_then(|s| s.get("derive"))
-                            .map(|expression| {
-                                format!("= {}", serde_json::to_string(expression).expect("formula"))
-                            })
-                            .unwrap_or_else(|| string(fields, "splat_creature", prose))
-                    },
-                    |n| {
-                        let printed = string(fields, "splat_creature", prose);
-                        if !printed.is_empty() {
-                            printed
-                        } else if key == "initiative" {
-                            n.checked_add(10)
-                                .map_or_else(|| signed(n), |passive| format!("{n:+} ({passive})"))
-                        } else {
-                            n.to_string()
-                        }
-                    },
-                );
+                let value = if let Some(n) = numeric(fields, key) {
+                    let printed = string(fields, "splat_creature", prose);
+                    if !printed.is_empty() {
+                        printed
+                    } else if key == "initiative" {
+                        n.checked_add(10)
+                            .map_or_else(|| signed(n), |passive| format!("{n:+} ({passive})"))
+                    } else {
+                        n.to_string()
+                    }
+                } else if let Some(expression) =
+                    val(fields, "splat_stats", key).and_then(|s| s.get("derive"))
+                {
+                    // A model edit can supply a formula without going through the table reader.
+                    let formula = formula(expression).ok_or_else(|| {
+                        format!(
+                            "Cannot write the {} formula. Use text keys and finite numbers.",
+                            names[0]
+                        )
+                    })?;
+                    format!("= {formula}")
+                } else {
+                    string(fields, "splat_creature", prose)
+                };
                 rows.push((names[0], value));
             }
             rows.push((
@@ -1416,7 +1443,7 @@ pub fn render(fields: &Mapping, kind: &str) -> String {
         }
     }
     out.push('\n');
-    out
+    Ok(out)
 }
 
 // Presence hints preserve optional fields of the model, without storing a
@@ -1491,7 +1518,7 @@ pub(super) fn section_and_extras(
     fields: &Mapping,
     kind: &str,
 ) -> Result<(String, Vec<(String, Value)>), String> {
-    let mut rendered = render(fields, kind);
+    let mut rendered = render(fields, kind)?;
     let mut shapes = Vec::new();
     if literal_type(fields) {
         shapes.push("type_literal");
@@ -1748,23 +1775,19 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             let after = numeric(&expected, key);
             if before != after
                 && let Some(n) = after
+                && let Some(Value::String(raw)) = expected
+                    .get_mut("splat_creature")
+                    .and_then(|v| v.get_mut(prose))
+                && !raw.is_empty()
             {
-                let raw = string(&expected, "splat_creature", prose);
-                if !raw.is_empty() {
-                    let tail = raw.find(char::is_whitespace).map_or("", |at| &raw[at..]);
-                    expected
-                        .get_mut("splat_creature")
-                        .unwrap()
-                        .as_mapping_mut()
-                        .unwrap()
-                        .insert(prose.into(), format!("{n}{tail}").into());
-                }
+                let end = raw.find(char::is_whitespace).unwrap_or(raw.len());
+                raw.replace_range(..end, &n.to_string());
             }
         }
     }
-    let rendered = render(&expected, kind);
+    let (rendered, new_extras) = section_and_extras(&expected, kind)?;
     let desired = stat_table(&rendered, kind, headers(kind)).ok_or("Missing stat table")?;
-    let old_rendered = render(&entry.fields, kind);
+    let (old_rendered, old_extras) = section_and_extras(&entry.fields, kind)?;
     let old = stat_table(&old_rendered, kind, headers(kind)).ok_or("Missing stat table")?;
     let mut after = text.to_owned();
     for row in &desired.rows {
@@ -1825,8 +1848,6 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
             }
         }
     }
-    let (_, old_extras) = section_and_extras(&entry.fields, kind)?;
-    let (_, new_extras) = section_and_extras(&expected, kind)?;
     for root in roots(kind) {
         let key = format!("{root}_extras");
         let empty = Value::Mapping(Mapping::new());
@@ -1848,15 +1869,11 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
     if kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
             if numeric(&entry.fields, key) != numeric(&expected, key)
-                && val(&expected, "splat_creature", prose).is_none()
+                && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
+                && !creature.contains_key(prose)
                 && let Some(value) = val(&checked.fields, "splat_creature", prose)
             {
-                expected
-                    .get_mut("splat_creature")
-                    .unwrap()
-                    .as_mapping_mut()
-                    .unwrap()
-                    .insert(prose.into(), value.clone());
+                creature.insert(prose.into(), value.clone());
             }
         }
     }
@@ -1874,32 +1891,27 @@ fn set_cell(
     value: &str,
 ) -> Result<String, String> {
     let table = stat_table(text, kind, head);
-    if let Some(table) = &table {
-        let alias = aliases()
-            .find(|(label, _)| *label == name)
-            .map(|(_, alias)| alias);
-        if let Some(row) = table.row_any(&[name, alias.unwrap_or(name)]) {
-            let mut value = value.to_owned();
-            if kind == "creature"
-                && name == "Initiative"
-                && let Some(old) = row.get(column)
-                && old.value.contains('(')
-                && !value.contains('(')
-                && let Ok(n) = number(&value, true)
-                && let Some(passive) = n.checked_add(10)
-            {
-                value = format!("{value} ({passive})");
-            }
-            return layout::replace_cell_at_level(
-                text,
-                section(kind),
-                head,
-                &row[0].value,
-                column,
-                &value,
-                Some(pulldown_cmark::HeadingLevel::H2),
-            );
+    if let Some(row) = table.as_ref().and_then(|table| printed_row(table, name)) {
+        let mut value = value.to_owned();
+        if kind == "creature"
+            && name == "Initiative"
+            && let Some(old) = row.get(column)
+            && old.value.contains('(')
+            && !value.contains('(')
+            && let Ok(n) = number(&value, true)
+            && let Some(passive) = n.checked_add(10)
+        {
+            value = format!("{value} ({passive})");
         }
+        return layout::replace_cell_at_level(
+            text,
+            section(kind),
+            head,
+            &row[0].value,
+            column,
+            &value,
+            Some(pulldown_cmark::HeadingLevel::H2),
+        );
     }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut cells = vec![String::new(); head.len()];

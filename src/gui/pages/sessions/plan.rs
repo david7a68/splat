@@ -282,28 +282,21 @@ pub(super) fn render(
             cx.notify();
         }
     }
-    let Some(mut view) = with_plan(root, |sessions, _, book, plan| {
+    let Some(view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan(book, plan, index.as_deref())
     }) else {
         return div();
     };
     // Each moving row's menu button keyboard, by the row: kept from frame to frame, so a row
     // that moved keeps it at its new place; the row a move or its Undo moved takes it now.
-    let orders = std::mem::take(&mut view.orders);
     let state = &mut root.pages.sessions.plan;
     let mut kept = std::mem::take(&mut state.row_focus);
-    let focus: Vec<Option<gpui::FocusHandle>> = orders
-        .iter()
-        .map(|order| {
-            let row = order.as_ref()?.row.clone();
-            let handle = kept
-                .remove(&row)
-                .or_else(|| state.row_focus.get(&row).cloned())
-                .unwrap_or_else(|| cx.focus_handle());
-            state.row_focus.insert(row, handle.clone());
-            Some(handle)
-        })
-        .collect();
+    for order in view.rows.iter().filter_map(|(_, order)| order.as_ref()) {
+        state
+            .row_focus
+            .entry(order.row.clone())
+            .or_insert_with(|| kept.remove(&order.row).unwrap_or_else(|| cx.focus_handle()));
+    }
     if let Some(row) = root.app.sessions.gv_take_plan_row_focus()
         && let Some(handle) = root.pages.sessions.plan.row_focus.get(&row)
     {
@@ -381,7 +374,6 @@ pub(super) fn render(
     let same_rows = view.rows.len() == last.rows.len() && view.reveal_open.is_none();
     let body = body(
         view,
-        (orders, focus),
         Strip {
             menus,
             rest_blocked,
@@ -465,7 +457,6 @@ struct Measures<'a> {
 
 fn body(
     view: PlanView,
-    (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
     mut strip: Strip,
     root: &mut SplatRoot,
     measures: Measures<'_>,
@@ -506,10 +497,10 @@ fn body(
     let target = view.reveal.as_ref().and_then(|target| {
         view.rows
             .iter()
-            .position(|row| matches!(row, PlanRow::Event(event) if event.id == *target))
+            .position(|(row, _)| matches!(row, PlanRow::Event(event) if event.id == *target))
             .map(|at| (at + 1).min(count - 1))
     });
-    for (at, row) in view.rows.into_iter().enumerate() {
+    for (at, (row, order)) in view.rows.into_iter().enumerate() {
         let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
             PlanRow::Event(event) => (
@@ -518,12 +509,13 @@ fn body(
             ),
             _ => (RowKind::Other, false),
         };
-        let order = orders.get(at).and_then(Option::as_ref);
+        let order = order.as_ref();
         let moves = RowMoves {
             read: view.read,
             up: order.and_then(RowOrder::up),
             down: order.and_then(RowOrder::down),
-            focus: focus.get(at).cloned().flatten(),
+            focus: order
+                .and_then(|order| root.pages.sessions.plan.row_focus.get(&order.row).cloned()),
         };
         let element = match row {
             PlanRow::Event(mut row) => {

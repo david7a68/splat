@@ -34,7 +34,7 @@ use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::NoteFile;
 use crate::screen::{Section, TabKey, Target, Tile, TileKey};
-use crate::sessions::{HeadingKey, Headings};
+use crate::sessions::{HeadingKey, Headings, SharedHeadings};
 use crate::world::texts::{Place, TextState};
 use gpui::{Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
@@ -56,7 +56,7 @@ pub(crate) enum NoteDraft {
 
 impl NoteDraft {
     /// The draft's words now, with their headings (read once per change of the words).
-    fn words(self, root: &SplatRoot) -> Option<(Snapshot, Arc<Headings>)> {
+    fn words(self, root: &SplatRoot) -> Option<(Snapshot, SharedHeadings)> {
         match self {
             Self::Session(session) => (root.app.sessions.gv_selected() == Some(session))
                 .then(|| root.app.sessions.gv_note_headings())
@@ -288,7 +288,7 @@ enum Source {
     Draft {
         draft: NoteDraft,
         snapshot: Snapshot,
-        headings: Arc<Headings>,
+        headings: SharedHeadings,
         /// The note's name, for a tile on a note by its path.
         name: Option<String>,
         failed: Option<String>,
@@ -327,7 +327,7 @@ impl ReadWords {
         }
     }
 
-    fn headings(&self) -> Arc<Headings> {
+    fn headings(&self) -> Arc<Headings<'_>> {
         match self {
             Self::Live(snapshot) => snapshot.headings(),
             Self::Indexed { .. } => Arc::new(crate::sessions::headings(self.body())),
@@ -544,11 +544,10 @@ const REPEATED: &str = "This heading occurs more than once. Rename it or choose 
 
 /// Recheck the same name even for tiles that were saved before the note changed.
 fn unique_section(
-    words: &str,
-    headings: &Headings,
+    headings: &Headings<'_>,
     heading: &str,
 ) -> Result<Option<crate::sessions::Section>, &'static str> {
-    let mut matches = headings.sections(words, heading);
+    let mut matches = headings.sections(heading);
     let first = matches.next();
     if matches.next().is_some() {
         return Err(REPEATED);
@@ -556,8 +555,9 @@ fn unique_section(
     Ok(first)
 }
 
-fn resolve(words: &str, headings: &Headings, heading: &str) -> Resolved {
-    let found = match unique_section(words, headings, heading) {
+fn resolve(headings: &Headings<'_>, heading: &str) -> Resolved {
+    let words = headings.body();
+    let found = match unique_section(headings, heading) {
         Err(_) => return Resolved::Repeated,
         Ok(None) => {
             return Resolved::Missing {
@@ -592,7 +592,7 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
     };
     let added = format!("{words}{before}## {}\n", heading.trim());
     let caret = added.len();
-    unique_section(&added, &crate::sessions::headings(&added), heading)
+    unique_section(&crate::sessions::headings(&added), heading)
         .ok()?
         .filter(|found| found.words.start == caret)
         .map(|_| (added, caret))
@@ -602,7 +602,7 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
 /// it has no such heading. The editor reads it again at each change of the words.
 fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
     splat_content_ui::note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
-        unique_section(words, &crate::sessions::headings(words), &heading)
+        unique_section(&crate::sessions::headings(words), &heading)
             .ok()
             .flatten()
             .map_or(words.len()..words.len(), |section| {
@@ -676,7 +676,7 @@ fn draft_found(
     root: &mut SplatRoot,
     key: &TabKey,
     heading: &str,
-    (draft, snapshot, headings): (NoteDraft, &Snapshot, &Headings),
+    (draft, snapshot, headings): (NoteDraft, &Snapshot, &Headings<'_>),
     cx: &mut gpui::App,
 ) -> Resolved {
     let of = Of {
@@ -684,13 +684,7 @@ fn draft_found(
         revision: Revision::Draft(snapshot.revision),
         heading: heading.to_owned(),
     };
-    resolved(
-        root,
-        key,
-        of,
-        || resolve(&snapshot.words, headings, heading),
-        cx,
-    )
+    resolved(root, key, of, || resolve(headings, heading), cx)
 }
 
 /// What the tile's body shows now: one state, moved only by [`body_state`].
@@ -863,7 +857,7 @@ fn read_state(
         root,
         key,
         of,
-        || resolve(words.body(), &words.headings(), &section.heading),
+        || resolve(&words.headings(), &section.heading),
         cx,
     );
     read_only(found, Some(name.clone()), |range| {
@@ -1844,7 +1838,7 @@ pub(in crate::gui::pages::screen) struct Choices {
 }
 
 impl Choices {
-    fn of(headings: &Headings) -> Self {
+    fn of(headings: &Headings<'_>) -> Self {
         let mut choices = Self::default();
         for heading in headings.iter() {
             choices

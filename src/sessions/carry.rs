@@ -28,14 +28,15 @@ const PLAN: &str = "Plan for tonight";
 
 /// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
 /// else the first.
-pub(super) fn threads_heading(body: &str, found: &Headings) -> &'static str {
+pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
+    let body = found.body();
     let headings = crate::sessions::THREAD_HEADINGS;
     let comments = Commented::of(body);
     headings
         .into_iter()
         .find(|heading| {
             found
-                .section(body, heading)
+                .section(heading)
                 .is_some_and(|section| !comments.holds(section.heading.start))
         })
         .unwrap_or(headings[0])
@@ -87,15 +88,15 @@ fn carried(text: &str) -> Carried {
 /// line ending of its last line. A line in a code block is never a unit of its own. Line
 /// endings read as `\n`, so a block from a `\r\n` note is the same block.
 fn units<'a>(
-    body: &'a str,
-    found: &'a Headings,
+    found: &'a Headings<'_>,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
     // A line inside a comment is hidden in the formatted note. No section carries it
     // or counts it as held, just as the plan skips it (`plan_entries_in`).
+    let body = found.body();
     let comments = Commented::of(body);
     found
-        .blocks(body, range)
+        .blocks(range)
         .filter(move |block| !comments.holds(block.lines.start))
         .flat_map(move |block| {
             let lines: Vec<Unit<'a>> = match block.kind {
@@ -140,14 +141,11 @@ impl Unit<'_> {
 
 /// The units under the heading `heading` (`units`, `Headings::section`).
 fn section_units<'a>(
-    body: &'a str,
-    found: &'a Headings,
+    found: &'a Headings<'_>,
     heading: &str,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
-    let words = found
-        .section(body, heading)
-        .map_or(0..0, |section| section.words);
-    units(body, found, words)
+    let words = found.section(heading).map_or(0..0, |section| section.words);
+    units(found, words)
 }
 
 /// Whether a part's words hold a code block that they do not close (`Kind::Code`): copied, it
@@ -155,7 +153,7 @@ fn section_units<'a>(
 fn holds_open_code(words: &str) -> bool {
     let found = headings(words);
     found
-        .blocks(words, 0..words.len())
+        .blocks(0..words.len())
         .any(|block| block.kind == Kind::Code { closed: false })
 }
 
@@ -205,10 +203,10 @@ impl Source {
             name,
             link: note.link(),
             processed: processed_recap(folder, note.id),
-            written: written_prose(body, &found).is_some(),
-            plan: to_come(body, &found, &plan.targets, played),
+            written: written_prose(&found).is_some(),
+            plan: to_come(&found, &plan.targets, played),
             // A code block is one thread, copied whole; a ticked line stays behind.
-            threads: section_units(body, &found, threads_heading(body, &found))
+            threads: section_units(&found, threads_heading(&found))
                 .filter(|unit| match unit {
                     Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
                     Unit::Code(_) => true,
@@ -241,13 +239,12 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
 /// plan's lines and links are the one list every plan reader takes (`plan_entries_in`), and a
 /// play takes the plan's links by the plan's one rule (`plan::take_played`).
 fn to_come(
-    body: &str,
-    found: &Headings,
+    found: &Headings<'_>,
     targets: &super::plan::Targets,
     mut played: BTreeMap<Uuid, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    for entry in crate::sessions::plan_entries_in(body, found) {
+    for entry in crate::sessions::plan_entries_in(found) {
         let (line, task) = match &entry.line {
             crate::sessions::PlanLine::Task(task) => (task.line.as_str(), Some(task.done)),
             // A line that is no task is carried only for its links.
@@ -363,7 +360,7 @@ impl Offer {
         // What this note holds, by the same units (`units`): a line in a code block is not a
         // line of the note, and a code block compares whole.
         let found = headings(body);
-        let held: Vec<Unit<'_>> = units(body, &found, 0..body.len()).collect();
+        let held: Vec<Unit<'_>> = units(&found, 0..body.len()).collect();
         let has: Vec<&str> = held.iter().map(|unit| bare(unit.text())).collect();
         let fresh = |part, lines: &[String]| -> Vec<String> {
             if done(part) {
@@ -517,11 +514,11 @@ type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
 /// byte of the note before and after the inserted words stays as it was.
 pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     let found = headings(body);
-    let (at, before, after) = match found.section(body, heading).map(|section| section.words) {
+    let (at, before, after) = match found.section(heading).map(|section| section.words) {
         Some(std::ops::Range { start, end }) => {
             // The section's last block that holds words.
             let last = found
-                .blocks(body, start..end)
+                .blocks(start..end)
                 .filter(|block| match block.kind {
                     Kind::Words(line) => !line.trim().is_empty(),
                     Kind::Heading | Kind::Code { .. } => true,
@@ -644,7 +641,7 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         placed_after(&mut placed, PLAN, put);
     }
     if !offer.threads.is_empty() {
-        let threads = threads_heading(&body, &headings(&body));
+        let threads = threads_heading(&headings(&body));
         let put = add_below(&mut body, threads, &offer.threads.join("\n"));
         placed_after(&mut placed, threads, put);
     }
@@ -1256,8 +1253,8 @@ impl Sessions {
             .and_then(|id| self.note_places().get(&id).copied());
         let open = selected.and_then(|at| self.notes.get(at));
         let draft = &self.draft.as_ref()?.body;
-        let body = draft.as_str();
         let found = draft.headings();
+        let body = found.body();
         let comments = Commented::of(body);
         let mut items = Vec::new();
         let start = open.map_or(0, |note| {
@@ -1269,19 +1266,18 @@ impl Sessions {
                 content: PreviewContent::Header,
             });
         }
-        let compact =
-            super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), beside)
-                .filter(|(range, _)| range.start >= start);
+        let compact = super::compact_plan(&found, &plan.targets, &model.scene_lines(), beside)
+            .filter(|(range, _)| range.start >= start);
         // Keep every prompt in place during prep. In play, still leave a place
         // to write if the only words are in the plan beside the note.
-        let written = |range| super::has_written_text(body, &found, range);
+        let written = |range| super::has_written_text(&found, range);
         let collapse = key.playing
             && match &compact {
                 None => written(start..body.len()),
                 Some((range, _)) => written(start..range.start) || written(range.end..body.len()),
             };
         if collapse {
-            for range in crate::sessions::empty_sections(body, &found) {
+            for range in crate::sessions::empty_sections(&found) {
                 if range.start >= start {
                     items.push(NotePreview {
                         range,
@@ -1307,7 +1303,7 @@ impl Sessions {
         if let Some(index) = index
             && body.contains("![[")
         {
-            for block in found.blocks(body, start..body.len()) {
+            for block in found.blocks(start..body.len()) {
                 let Kind::Words(line) = block.kind else {
                     continue;
                 };
@@ -1812,7 +1808,6 @@ mod tests {
         let paths = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]]\n- [[Groups/Ash Pack.md|wolves]]\n";
         assert_eq!(
             to_come(
-                paths,
                 &headings(paths),
                 &super::super::plan::targets(&fights, &[group]),
                 BTreeMap::new()
@@ -1896,7 +1891,7 @@ mod tests {
         let (written, _) = carry(&shore_text, &from_lake).expect("the fenced thread carries");
         let found = headings(body_of(&written));
         assert_eq!(
-            section_units(body_of(&written), &found, "Open threads").collect::<Vec<_>>(),
+            section_units(&found, "Open threads").collect::<Vec<_>>(),
             [Unit::Code(example.into())],
             "the carried block's bytes are the source block's"
         );
@@ -1993,7 +1988,7 @@ mod tests {
         assert!(!added.plan.is_empty());
         let listed = crate::sessions::plan_lines(body_of(&written));
         let found = headings(body_of(&written));
-        let units_now: Vec<Unit<'_>> = section_units(body_of(&written), &found, PLAN).collect();
+        let units_now: Vec<Unit<'_>> = section_units(&found, PLAN).collect();
         let texts: Vec<&str> = units_now.iter().map(Unit::text).collect();
         for line in &added.plan {
             let names = crate::sessions::each_linked_name(line);
@@ -2159,7 +2154,7 @@ mod tests {
             let found = headings(body_of(&text));
             let heading = crate::sessions::THREAD_HEADINGS
                 .into_iter()
-                .find(|heading| found.section(body_of(&text), heading).is_some())
+                .find(|heading| found.section(heading).is_some())
                 .unwrap_or_else(|| panic!("{name} has no heading that Carry over reads"));
             let mark = format!("## {heading}\n");
             // The Standard session's secrets stay where the DM wrote them.

@@ -161,7 +161,7 @@ pub(super) fn render(
             // The first words go under the first blank prompt in the campaign’s
             // template. Opening the card alone writes no blank lines.
             if matches!(state, State::New) && !view.words.is_empty() {
-                let next = sessions::empty_sections(&view.words, &view.snapshot.headings())
+                let next = sessions::empty_sections(&view.snapshot.headings())
                     .first()
                     .map_or(view.words.len(), |prompt| prompt.end);
                 handle.open_line(sessions::fresh_line_at(&view.words, next), window, cx);

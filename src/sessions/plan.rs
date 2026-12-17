@@ -239,7 +239,7 @@ fn group_link(
     targets: &Targets,
     group: &Resolved<Target>,
 ) -> Option<crate::sessions::PlanLink> {
-    crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
+    crate::sessions::plan_links_in(&crate::sessions::headings(body))
         .into_iter()
         .find(|link| targets.resolve(&link.name) == *group)
 }
@@ -260,7 +260,7 @@ fn unlink_group(body: &mut String, name: &str) {
 /// words when there is none.
 #[cfg(test)]
 fn unlink_planned_fight(body: &str, name: &str, occurrence: usize) -> String {
-    crate::sessions::plan_links_in(body, &crate::sessions::headings(body))
+    crate::sessions::plan_links_in(&crate::sessions::headings(body))
         .into_iter()
         .filter(|link| same_name(&link.name, name))
         .nth(occurrence)
@@ -511,7 +511,6 @@ impl PlanModel {
         index: Option<&ContentIndex>,
     ) -> Self {
         Self::build_in(
-            body,
             &crate::sessions::headings(body),
             &targets(fights, groups),
             index,
@@ -520,12 +519,11 @@ impl PlanModel {
 
     /// The same, with the headings of `body` read before (`crate::sessions::headings`).
     pub(super) fn build_in(
-        body: &str,
-        headings: &crate::sessions::Headings,
+        headings: &crate::sessions::Headings<'_>,
         targets: &Targets,
         index: Option<&ContentIndex>,
     ) -> Self {
-        let lines = crate::sessions::plan_entries_in(body, headings)
+        let lines = crate::sessions::plan_entries_in(headings)
             .into_iter()
             .map(|entry| {
                 if !entry.is_fight_line(targets)
@@ -690,19 +688,13 @@ impl ProjectionCache {
         let builds = &mut self.builds;
         Arc::clone(self.kept.get_or(revision, || {
             *builds += 1;
-            // The draft's headings, read once for its words (`NoteBody::headings`); a played
-            // note's, read here, once per read.
-            let headings = note.words.map_or_else(
-                || Arc::new(crate::sessions::headings(note.text)),
-                |words| words.headings(),
-            );
             // The Timeline events the words link, read once for them: the draft's
             // (`NoteBody::mentions`), or the played note's, with its read (`PlayedRead::Note`).
             let mentions = note.words.map_or(note.mentions, |words| words.mentions());
             Arc::new(PlanProjection::build(
                 revision,
                 model,
-                (note.as_str(), &headings, mentions),
+                (&note.headings(), mentions),
                 book,
                 note.session,
                 plan,
@@ -739,8 +731,12 @@ pub(super) struct NoteWords<'a> {
 }
 
 impl NoteWords<'_> {
-    pub(super) fn as_str(&self) -> &str {
-        self.words.map_or(self.text, |words| words.as_str())
+    /// Reuse the draft's parse or borrow the played note's text.
+    fn headings(&self) -> Arc<crate::sessions::Headings<'_>> {
+        match self.words {
+            Some(words) => words.headings(),
+            None => Arc::new(crate::sessions::headings(self.text)),
+        }
     }
 }
 
@@ -1003,18 +999,7 @@ impl PlanModelCache {
         self.reached += 1;
         if self.key != Some(key) || self.model.is_none() {
             self.builds += 1;
-            let mut model = match note.words {
-                // The draft's headings, read once for its words (`NoteBody::headings`).
-                Some(words) => {
-                    PlanModel::build_in(words.as_str(), &words.headings(), &plan.targets, index)
-                }
-                None => PlanModel::build_in(
-                    note.text,
-                    &crate::sessions::headings(note.text),
-                    &plan.targets,
-                    index,
-                ),
-            };
+            let mut model = PlanModel::build_in(&note.headings(), &plan.targets, index);
             model.place_not_found(&mut self.seen);
             model.mark_logged(index, note.path);
             self.model = Some(Arc::new(model));
@@ -1085,11 +1070,12 @@ impl PlanProjection {
     fn build(
         revision: design::memo::Revision,
         model: Arc<PlanModel>,
-        (body, headings, mentions): (&str, &crate::sessions::Headings, &[String]),
+        (headings, mentions): (&crate::sessions::Headings<'_>, &[String]),
         book: &Book,
         session: Option<Uuid>,
         plan: &Plan<'_>,
     ) -> Self {
+        let body = headings.body();
         let targets = &plan.targets;
         let mut played = played_in(book.events(), session, targets, plan.saved_runs, false);
         let starts = timeline::clock(book.events());
@@ -1139,7 +1125,7 @@ impl PlanProjection {
         // A link in prose still shows the group. Only its first matching
         // plan link can supply an item, in agreement with group_link.
         let mut group_lines = std::collections::HashMap::new();
-        for link in crate::sessions::plan_links_in(body, headings) {
+        for link in crate::sessions::plan_links_in(headings) {
             if let Resolved::One(Target::Group(at)) = targets.resolve(&link.name) {
                 group_lines.entry(at).or_insert(link);
             }
@@ -1147,7 +1133,7 @@ impl PlanProjection {
         // The note's links outside code blocks (`linked_names_in`): a fenced example plans
         // no group.
         let mut seen = std::collections::HashSet::new();
-        let planned_groups: Vec<_> = crate::sessions::linked_names_in(body, headings)
+        let planned_groups: Vec<_> = crate::sessions::linked_names_in(headings)
             .into_iter()
             .filter(|name| !targets.has_fight(name))
             .filter_map(|name| {
@@ -1583,7 +1569,7 @@ fn plan_links(
     runs: &SavedRuns,
 ) -> Vec<(crate::sessions::PlanLink, Target, bool)> {
     let mut played = played_in(events, session, targets, runs, false);
-    crate::sessions::plan_entries_in(body, &crate::sessions::headings(body))
+    crate::sessions::plan_entries_in(&crate::sessions::headings(body))
         .into_iter()
         .filter(|entry| entry.is_fight_line(targets))
         .flat_map(|entry| entry.fights(targets))
@@ -1671,7 +1657,7 @@ impl JourneyPlan {
                 .filter(|(_, _, waiting)| *waiting)
                 .map(|(_, target, _)| target)
                 .collect();
-        for name in crate::sessions::linked_names_in(body, &crate::sessions::headings(body)) {
+        for name in crate::sessions::linked_names_in(&crate::sessions::headings(body)) {
             if let Resolved::One(group @ Target::Group(_)) = targets.resolve(&name) {
                 coming.insert(group);
             }
@@ -5003,7 +4989,7 @@ mod tests {
         let scene = view
             .rows
             .iter()
-            .find_map(|row| match row {
+            .find_map(|(row, _)| match row {
                 PlanRow::Scene(scene) => Some(view.read.at(scene.line)),
                 _ => None,
             })
@@ -5526,8 +5512,7 @@ mod tests {
             let draft = Draft::open(&note.path, note.id).unwrap();
             let original = fs::read(&note.path).unwrap();
             let words = draft.body.as_str();
-            let link =
-                crate::sessions::plan_links_in(words, &crate::sessions::headings(words)).remove(0);
+            let link = crate::sessions::plan_links_in(&crate::sessions::headings(words)).remove(0);
             let mut sessions = Sessions {
                 selected: Some(note.id),
                 notes: crate::design::memo::Revised::new(vec![note.clone()]),
@@ -5921,7 +5906,7 @@ mod tests {
         let rows = PlanProjection::build(
             plan.fights_revision,
             Arc::new(PlanModel::build(&paths, &twins, &[], None)),
-            (&paths, &crate::sessions::headings(&paths), &[]),
+            (&crate::sessions::headings(&paths), &[]),
             &Book::default(),
             Some(session),
             &plan,
@@ -7015,7 +7000,7 @@ mod tests {
                 page.gv_plan(book, plan, None)
                     .rows
                     .into_iter()
-                    .find_map(|row| match row {
+                    .find_map(|(row, _)| match row {
                         PlanRow::Event(event) if event.label == "Bridge Ambush" => event.saved,
                         _ => None,
                     })
@@ -7068,7 +7053,7 @@ mod tests {
                 page.gv_plan(&mut book, plan, None)
                     .rows
                     .into_iter()
-                    .filter_map(|row| match row {
+                    .filter_map(|(row, _)| match row {
                         PlanRow::Event(event) => Some((event.id, event.facts, event.summary)),
                         _ => None,
                     })
@@ -7161,7 +7146,7 @@ mod tests {
         let walked = crate::saved_runs::rows_walked() - before;
         let shown: Vec<_> = rows
             .iter()
-            .filter_map(|row| match row {
+            .filter_map(|(row, _)| match row {
                 PlanRow::Fight(row) => Some(row),
                 _ => None,
             })

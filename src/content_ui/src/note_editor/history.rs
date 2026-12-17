@@ -313,16 +313,16 @@ pub struct Snapshot {
     /// its local copy so independent views can hide different sections.
     pub folds: super::folds::FoldOwner,
     /// The headings of these words, read once when a feature or a view asks (`headings`).
-    headings: Arc<std::sync::OnceLock<Arc<crate::note_draft::headings::Headings>>>,
+    headings: Arc<std::sync::OnceLock<crate::note_draft::headings::SharedHeadings>>,
 }
 
 impl Snapshot {
     /// The headings of these words (`note_draft::headings::headings`): read once for this
     /// revision, the first time a feature or a view asks, and shared by every holder of it.
-    pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
+    pub fn headings(&self) -> crate::note_draft::headings::SharedHeadings {
         Arc::clone(
             self.headings
-                .get_or_init(|| Arc::new(crate::note_draft::headings::headings(&self.words))),
+                .get_or_init(|| crate::note_draft::headings::shared(&self.words)),
         )
     }
 

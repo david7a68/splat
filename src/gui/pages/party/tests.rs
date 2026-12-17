@@ -3061,18 +3061,14 @@ fn sheet_numbers_roll() {
     );
     shell.click_at(score.center());
     let strength = RollLink::d20(D20::Check, check, "Strength");
-    let rolled = shell.read(|root| {
-        crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
-    });
-    assert!(rolled.is_some(), "the press made a preview roll for {name}");
-    assert!(
-        shell.has_target("Sheet roll"),
-        "checks answer under the sheet name"
-    );
+    let rolled = shell
+        .read(|root| {
+            crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
+        })
+        .expect("pressing the score previews Strength");
     let answer = shell.expect_unclipped("Sheet roll");
     assert!(answer.bottom() <= shell.expect_unclipped("party-sheet-body").top());
-    let total = &rolled.as_ref().unwrap()[0];
-    assert!(shell.shows_text(total));
+    assert!(shell.shows_text(&rolled[0]));
     shell.expect_unclipped("id:rail-preview");
     shell.expect_no_target("Roll result", "the rail leaves other modifiers clear");
     shell.capture("party-rolls__02-check__1200x800");
