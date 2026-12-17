@@ -14,7 +14,6 @@ pub mod key {
     pub const CAMPAIGN_ADD: &str = "campaign-add";
     pub const CAMPAIGN_DETAILS: &str = "campaign-details/";
     pub const ENCOUNTERS: &str = "encounters";
-    pub const JOURNEY_LENGTHS: &str = "journey-lengths";
     pub const LIBRARY_COPY: &str = "library-copy";
     pub const LIBRARY_FORMS: &str = "library-forms";
     pub const LIBRARY_SOURCE: &str = "library-source/";
@@ -71,7 +70,6 @@ impl Kind {
     pub const CAMPAIGN_IMPORT: Self = Self(Cow::Borrowed("campaign-import"));
     pub const ENCOUNTER_CHOICES: Self = Self(Cow::Borrowed("encounter-choices"));
     pub const ENCOUNTER_LOOT_ROLLS: Self = Self(Cow::Borrowed("encounter-loot-rolls"));
-    pub const JOURNEY_LENGTHS: Self = Self(Cow::Borrowed(key::JOURNEY_LENGTHS));
     pub const LIBRARY_COPY: Self = Self(Cow::Borrowed(key::LIBRARY_COPY));
     pub const LIBRARY_FORMS: Self = Self(Cow::Borrowed(key::LIBRARY_FORMS));
     pub const LOOT: Self = Self(Cow::Borrowed("loot"));

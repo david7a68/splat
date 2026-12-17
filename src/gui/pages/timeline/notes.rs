@@ -70,7 +70,7 @@ pub(crate) fn check_host(
                 .to_owned(),
         ));
     }
-    if !current || !book.check_event_on_disk(id).map_err(UnmakeError::Retry)? {
+    if !current || !book.file_unchanged().map_err(UnmakeError::Retry)? {
         return Err(UnmakeError::Ended("Splat could not verify this event in Timeline.md. The file stays. Check the event before removing it.".to_owned()));
     }
     Ok(())

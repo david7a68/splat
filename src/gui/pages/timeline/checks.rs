@@ -102,7 +102,7 @@ pub(crate) fn result_message(
     let locked = undo.lock.reason().map(str::to_owned);
     let press = cx.listener(move |root, _: &(), _, cx| {
         if let Some(ticket) = line.press_undo().and_then(|press| press.ticket) {
-            root.app.timeline.undo_checks(ticket);
+            root.app.timeline.undo(&ticket);
             cx.notify();
         }
     });

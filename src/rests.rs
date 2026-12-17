@@ -811,7 +811,7 @@ impl crate::Splat {
                     .done
                     .get_by(&ticket)
                     .and_then(|shown| shown.value().event.as_ref())
-                    .and_then(|added| self.timeline.undo_added(&added.ticket))
+                    .and_then(|added| self.timeline.undo(&added.ticket))
                     .is_some();
                 // The event went: the result keeps what the sheets answered, and those to come.
                 if gone {

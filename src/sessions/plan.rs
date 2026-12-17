@@ -331,7 +331,7 @@ fn removal_replaced_by(book: &Book, deleted_run: Option<Uuid>) -> Option<u64> {
     let run = deleted_run?;
     book.removals()
         .find(|gone| gone.event().run == Some(run))
-        .map(timeline::Removal::action)
+        .and_then(|gone| Some(gone.removal()?.action))
 }
 
 /// A scene of the plan: a task line that links no fight and no group.
@@ -1039,8 +1039,6 @@ pub(super) struct PlanProjection {
     /// the words: `NoteBody::mentions`).
     pub(super) linked: std::collections::HashSet<String>,
     pub(super) days: Vec<u64>,
-    /// Each planned fight's name, and whether its saved run ended.
-    pub(super) planned_results: Vec<(String, bool)>,
     /// The played fight of this session that may continue, by its place in `Book::events`:
     /// the one the rule of Continue fight lets go on (`timeline::can_continue`, which
     /// `encounter_run::continue_blocked` words: the fight played last).
@@ -1162,22 +1160,6 @@ impl PlanProjection {
                 .map(|(index, group)| (group.at, PlanItem::Group(index))),
         );
         items.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
-        let planned_results = planned
-            .iter()
-            .filter_map(|planned| match planned.found.one() {
-                Some(&Target::Fight(at)) => Some(at),
-                Some(Target::Group(_)) | None => None,
-            })
-            .map(|at| {
-                let fight = &plan.fights[at];
-                (
-                    fight.name.clone(),
-                    planned_saved_run(fight).is_some_and(|saved| {
-                        saved.standing == crate::encounter_run::Standing::Ended
-                    }),
-                )
-            })
-            .collect();
         // The rule of Continue fight, once per change: the fight played last, while it is of
         // this session.
         let last = book
@@ -1210,7 +1192,6 @@ impl PlanProjection {
             model,
             planned,
             planned_groups,
-            planned_results,
         }
     }
 }
@@ -3811,22 +3792,12 @@ impl Sessions {
                         self.undo_deleted_run(ticket);
                     }
                 }
-                FooterAct::UndoAdd => {
+                FooterAct::UndoAdd | FooterAct::UndoRemove | FooterAct::UndoRuling => {
                     if let Some(ticket) = press.ticket {
-                        book.undo_added(&ticket);
+                        book.undo(&ticket);
                     }
                 }
                 FooterAct::OpenMention(id) => self.open(id),
-                FooterAct::UndoRemove => {
-                    if let Some(ticket) = press.ticket {
-                        book.undo_remove(ticket);
-                    }
-                }
-                FooterAct::UndoRuling => {
-                    if let Some(ticket) = press.ticket {
-                        book.undo_restores(ticket);
-                    }
-                }
                 FooterAct::Rewards(act) => rewards = Some((act, press.ticket)),
                 FooterAct::UndoPlanLine => {
                     if let Some(ticket) = press.ticket {
@@ -3992,7 +3963,6 @@ impl Sessions {
         frame: &'f PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
-        planned_results: &[(String, bool)],
     ) -> Messages<'f, super::SessionAct> {
         let session = self.selected;
         let here = self.group_session == session;
@@ -4039,7 +4009,7 @@ impl Sessions {
         file_messages(frame, &mut messages, book, |act| {
             pressed(FooterAct::File(act))
         });
-        self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
+        self.plan_messages(frame, &mut messages, book, session, plan);
         if let Some(fault) = &self.scenes.fault {
             messages.outcome(FaultMessage::new(&fault.what));
         }
@@ -4297,7 +4267,8 @@ impl Sessions {
     fn removal_superseded(&self, book: &Book) -> bool {
         book.removals()
             .next()
-            .is_some_and(|gone| self.deleted_run.replaces(gone.action()))
+            .and_then(|gone| gone.removal())
+            .is_some_and(|gone| self.deleted_run.replaces(gone.action))
     }
 
     fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
@@ -4318,7 +4289,6 @@ impl Sessions {
         book: &Book,
         session: Option<Uuid>,
         plan: &Plan<'_>,
-        planned: &[(String, bool)],
     ) {
         self.deleted_run.visible(frame, |shown| {
             messages
@@ -4354,7 +4324,7 @@ impl Sessions {
             messages.kept(line);
         }
         let replaced = self.deleted_run.revision();
-        let deleted = &book.results.removal;
+        let deleted = &book.results.acts;
         let rows = self.plan_removals.get(
             deleted.revision(),
             (book.file().0, session, replaced),
@@ -4363,7 +4333,10 @@ impl Sessions {
                     .positions(&book.file().0)
                     .filter(|(_, shown)| {
                         shown.value().event().is_in(session)
-                            && !self.deleted_run.replaces(shown.value().action())
+                            && shown
+                                .value()
+                                .removal()
+                                .is_some_and(|gone| !self.deleted_run.replaces(gone.action))
                     })
                     .map(|(position, _)| position)
                     .collect()
@@ -4372,10 +4345,7 @@ impl Sessions {
         for shown in deleted.visible(frame, &rows) {
             messages.kept(timeline::page::removal_line(
                 frame,
-                book,
                 shown,
-                session,
-                planned,
                 pressed(FooterAct::UndoRemove),
                 |id| pressed(FooterAct::OpenMention(id)),
             ));
@@ -4727,7 +4697,7 @@ mod tests {
             "a stale press cannot open the other occurrence"
         );
         let undo = page
-            .gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
+            .gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
             .into_iter()
             .find(|line| line.words == "Removed “Bridge Ambush” from the plan.")
             .and_then(|line| line.press_undo())
@@ -4779,7 +4749,7 @@ mod tests {
             "a stale press cannot take back a group's removal"
         );
         assert!(
-            page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
+            page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
                 .iter()
                 .any(|line| {
                     line.undo
@@ -6732,7 +6702,7 @@ mod tests {
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
             page.settle_timed(&ctx);
             with_bare_plan(runs, runs.revision(), None, |plan| {
-                page.gv_plan_footer(&PaneFrame::new(), book, plan, None)
+                page.gv_plan_footer(&PaneFrame::new(), book, plan)
             })
         };
         let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
@@ -7170,7 +7140,7 @@ mod tests {
             page.do_rewards_act((RewardsAct::Add(offer), None), book, &plan);
         };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            page.gv_plan_footer(&PaneFrame::new(), book, &plan, None)
+            page.gv_plan_footer(&PaneFrame::new(), book, &plan)
                 .iter()
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
@@ -7531,7 +7501,7 @@ mod tests {
                 );
                 assert!(
                     !page
-                        .gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None)
+                        .gv_plan_footer(&PaneFrame::new(), &mut book, &plan)
                         .iter()
                         .any(|line| line.words.contains(NOT_SAVED))
                 );
@@ -7578,7 +7548,7 @@ mod tests {
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         assert_eq!(read(), updated, "a refused Undo changes no byte");
-        let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
+        let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
         let refused =
             "Rewards for “Bridge” not taken back. The note changed after they were added.";
         assert!(
@@ -7627,7 +7597,7 @@ mod tests {
             if typed {
                 add_rewards(&mut page, &mut book, &b, shrine.id);
             }
-            let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
+            let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
             let undo_of = |words: &str| {
                 footer
                     .iter()
@@ -7665,7 +7635,7 @@ mod tests {
             page.gv_plan_press(undo, &mut book, &plan);
             if let Some(undo_b) = undo_b {
                 page.gv_plan_press(undo_b, &mut book, &plan);
-                let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
+                let footer = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
                 assert!(
                     footer
                         .iter()
@@ -7730,7 +7700,7 @@ mod tests {
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);
-        let lines = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan, None);
+        let lines = page.gv_plan_footer(&PaneFrame::new(), &mut book, &plan);
         let undo_of = |words: &str| {
             lines
                 .iter()

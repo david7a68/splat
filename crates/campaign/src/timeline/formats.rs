@@ -1,266 +1,258 @@
-//! Timeline version 2. A run patches its Result line; DM edits patch owned lines.
+//! Timeline version 2. `Story` holds the file as pieces: each event keeps the lines the DM
+//! wrote, and an edit writes only the lines of the fields it changed.
 use super::*;
-use crate::content::{
-    layout::{Flag, replace_value},
-    list_formats::machine,
+use crate::{
+    content::{
+        layout::{Cell, Flag, content_lines},
+        list_formats::machine,
+    },
+    pieces::{Item, Piece, Pieces},
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ops::Range;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+};
 
-#[derive(Clone)]
-struct Line {
-    range: Range<usize>,
-    text: String,
-    number: usize,
+const NEW_FILE: &str =
+    "---\ntimeline_version: 2\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n";
+
+/// What a line of an event holds, in the order Splat writes them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Field {
+    Place,
+    Duration,
+    Notes,
+    Result,
+    Restores,
+    Session,
+    Checks,
+    /// A label this reader does not know, kept with its value.
+    Other,
+    /// `%% splat … %%`: the values that only Splat reads.
+    Machine,
 }
+
+impl Field {
+    const ALL: [Self; 9] = [
+        Self::Place,
+        Self::Duration,
+        Self::Notes,
+        Self::Result,
+        Self::Restores,
+        Self::Session,
+        Self::Checks,
+        Self::Other,
+        Self::Machine,
+    ];
+
+    fn of(label: &str) -> Self {
+        match label.to_lowercase().as_str() {
+            "place" => Self::Place,
+            "duration" => Self::Duration,
+            "notes" => Self::Notes,
+            "result" => Self::Result,
+            "restores" => Self::Restores,
+            "session" => Self::Session,
+            "checks table" => Self::Checks,
+            label if Check::read(label, String::new()).is_some() => Self::Checks,
+            _ => Self::Other,
+        }
+    }
+
+    /// The words of a field that can go on over the next lines.
+    fn words(self, event: &mut Event) -> Option<&mut String> {
+        Some(match self {
+            Self::Place => &mut event.place,
+            Self::Duration => &mut event.duration,
+            Self::Notes => &mut event.notes,
+            Self::Result => &mut event.result,
+            _ => return None,
+        })
+    }
+
+    /// The field's lines in the file. `bad`: the session IDs that were not read.
+    fn lines(self, event: &Event, bad: &[String], sessions: &BTreeMap<Uuid, String>) -> String {
+        let words = |label, value: &str| match value {
+            "" => String::new(),
+            value => format!("  - {label}: {}\n", value.replace('\n', "\n    ")),
+        };
+        match self {
+            Self::Place => words("Place", &event.place),
+            Self::Duration => words("Duration", &event.duration),
+            Self::Notes => words("Notes", &event.notes),
+            Self::Result if event.result.is_empty() => String::new(),
+            Self::Result => {
+                let mut terms = Vec::new();
+                if event.played_order > 0 {
+                    terms.push(format!("order={}", event.played_order));
+                }
+                terms.extend(continued_in(event, bad));
+                if let Some(run) = event.run {
+                    if event.continued_in.is_empty() && bad.is_empty() {
+                        terms.push("continued_in=none".into());
+                    }
+                    terms.push(format!("run={run}"));
+                }
+                let line = format!("  - Result: {} {}", clean(&event.result), comment(&terms));
+                line.trim_end().to_owned() + "\n"
+            }
+            Self::Restores => (if event.restores {
+                "  - Restores: yes\n"
+            } else {
+                ""
+            })
+            .into(),
+            Self::Session => event
+                .session
+                .and_then(|id| sessions.get(&id))
+                .map(|name| format!("  - Session: [[{}]]\n", clean(name)))
+                .unwrap_or_default(),
+            Self::Checks => checks_lines(event),
+            Self::Other => event.extra.iter().filter_map(other_line).collect(),
+            Self::Machine => {
+                let mut terms = Vec::new();
+                if event.kind == Kind::Day {
+                    terms.push(format!("id={}", event.id));
+                }
+                for (key, id) in [("session", event.session), ("run", event.run)] {
+                    terms.extend(id.map(|id| format!("{key}={id}")));
+                }
+                terms.extend(continued_in(event, bad));
+                for (key, order) in [("order", event.played_order), ("hp_order", event.hp_order)] {
+                    if order > 0 {
+                        terms.push(format!("{key}={order}"));
+                    }
+                }
+                if let Some(within) = &event.within {
+                    terms.push(format!("journey={} at={}", within.journey, within.at));
+                }
+                if !event.marker.is_empty() {
+                    terms.push(format!("marker={}", URL_SAFE_NO_PAD.encode(&event.marker)));
+                }
+                let indent = if event.kind == Kind::Day { "" } else { "  " };
+                match comment(&terms) {
+                    empty if empty.is_empty() => empty,
+                    comment => format!("{indent}{comment}\n"),
+                }
+            }
+        }
+    }
+}
+
+fn comment(terms: &[String]) -> String {
+    if terms.is_empty() {
+        return String::new();
+    }
+    format!("%% splat {} %%", terms.join(" "))
+}
+
+/// The list as the file holds it, with the IDs that were not read: the DM can still fix them.
+fn continued_in(event: &Event, bad: &[String]) -> Option<String> {
+    let ids = event.continued_in.iter().map(Uuid::to_string);
+    let ids: Vec<_> = ids.chain(bad.iter().cloned()).collect();
+    (!ids.is_empty()).then(|| format!("continued_in={}", ids.join(",")))
+}
+
+fn other_line((key, value): (&serde_yaml_ng::Value, &serde_yaml_ng::Value)) -> Option<String> {
+    let yaml = serde_yaml_ng::to_string(value).unwrap_or_default();
+    let value = match yaml.trim_end() {
+        yaml if yaml.contains('\n') => serde_json::to_string(value).unwrap_or_default(),
+        yaml => yaml.to_owned(),
+    };
+    Some(format!("  - {}: {value}\n", key.as_str()?))
+}
+
+/// A journey's table line and its check lines. Each check's words go in quotes.
+fn checks_lines(event: &Event) -> String {
+    let mut out = String::new();
+    if let Some(key) = &event.checks_table {
+        // A key that YAML would read as something else (`null`, `~`, `1`) goes in quotes.
+        let key = clean(key);
+        let key = if key.is_empty() || scalar(&key) == key {
+            key
+        } else {
+            serde_json::to_string(&key).unwrap_or_default()
+        };
+        out.push_str(format!("  - Checks table: {key}").trim_end());
+        out.push('\n');
+    }
+    for check in &event.checks {
+        let words = serde_json::to_string(&clean(&check.words)).unwrap_or_default();
+        out.push_str(&format!("  - {}: {words}\n", clean(&check.label)));
+    }
+    out
+}
+
+fn clean(text: &str) -> String {
+    text.replace(['\r', '\n'], " ")
+}
+
+/// An event's first line in the file. It takes the stored fields only, so it cannot write the
+/// shown label.
+fn head(event: Stored<'_>) -> String {
+    let (kind, title) = (event.kind.word(), clean(event.title));
+    match title.trim() {
+        _ if event.kind == Kind::Day => format!("## {}\n", clean(&event.name(0))),
+        "" => format!("- {kind} ^{}\n", event.id),
+        title => format!("- {kind}: **{title}** ^{}\n", event.id),
+    }
+}
+
+/// One event's lines in a text.
 struct Row {
     event: Event,
-    head: Line,
-    lines: Vec<Line>,
+    head: Cell,
+    lines: Vec<(Cell, Field)>,
+    /// The end of its lines, with the DM's own lines straight after them.
+    end: usize,
     missing_id: bool,
-    bad_sessions: Option<usize>,
+    /// The session IDs that were not read, and their line.
+    bad: (usize, Vec<String>),
 }
 
 impl Row {
     fn range(&self) -> Range<usize> {
-        self.head.range.start..self.lines.last().unwrap_or(&self.head).range.end
+        self.head.range.start..self.end
     }
 
-    /// The unowned lines left in place when this row's fields are removed.
-    fn gaps(&self, text: &str) -> String {
-        let mut end = self.head.range.end;
-        let mut gaps = String::new();
-        for line in &self.lines {
-            gaps.push_str(&text[end..line.range.start]);
-            end = line.range.end;
+    fn own(&mut self, line: Cell, field: Field) {
+        self.end = line.range.end;
+        self.lines.push((line, field));
+    }
+
+    fn owned(&self, field: Field) -> impl Iterator<Item = &Cell> {
+        self.lines
+            .iter()
+            .filter(move |(_, of)| *of == field)
+            .map(|(line, _)| line)
+    }
+
+    /// The row's own words, with the id it got when the file gives none. A day's number is its
+    /// place in the story, so its digits stand for any number.
+    fn words(&self, text: &str) -> String {
+        let mut words = text[self.range()].to_owned();
+        let end = self.head.value.len();
+        if self.missing_id && self.event.kind == Kind::Day {
+            words.insert_str(end, &format!("\n%% splat id={} %%", self.event.id));
+        } else if self.missing_id {
+            words.insert_str(end, &format!(" ^{}", self.event.id));
         }
-        gaps
-    }
-
-    // A journey fight or an addition being undone owns its inserted line break.
-    // Leave a single break between blocks when another event now follows.
-    fn leading_break(&self, text: &str, newline: &str, undo_add: bool) -> usize {
-        let range = self.range();
-        let before = &text[..range.start];
-        if (undo_add || self.event.within.is_some())
-            && (before.ends_with(&newline.repeat(2))
-                || (range.end == text.len() && before.ends_with(newline)))
-        {
-            newline.len()
-        } else {
-            0
+        if let Some((_, digits)) = written_day(&self.head.value) {
+            let padded = words[digits.clone()].starts_with('0');
+            let width = if padded { digits.len() } else { 1 };
+            words.replace_range(digits, &"0".repeat(width));
         }
-    }
-}
-
-/// Each gap starts after a visible event. Deleting adjacent events joins their gaps
-/// without removing the blank lines and prose. Count only bytes that stay on disk
-/// so every deleted row keeps its own position in that text.
-struct Gap {
-    after: Option<String>,
-    range: Range<usize>,
-    offset: usize,
-    leading: bool,
-}
-
-fn gaps(text: &str, rows: &[Row], newline: &str) -> Vec<Gap> {
-    let mut gaps = Vec::with_capacity(rows.len() + 1);
-    let mut start = crate::note::split_note(text)
-        .map_or(0, |(head, _)| head.len())
-        .min(rows.first().map_or(text.len(), |row| row.head.range.start));
-    let mut offset = 0;
-    let mut after = None;
-    for row in rows {
-        let leading = row.leading_break(text, newline, false);
-        let end = row.head.range.start.saturating_sub(leading).max(start);
-        gaps.push(Gap {
-            after,
-            range: start..end,
-            offset,
-            leading: leading > 0,
-        });
-        offset += end - start + row.gaps(text).len();
-        start = row.range().end;
-        after = Some(row.event.id.clone());
-    }
-    gaps.push(Gap {
-        after,
-        range: start..text.len(),
-        offset,
-        leading: false,
-    });
-    gaps
-}
-
-/// A block as written, including the DM's spelling and field order. Only a parsed block
-/// can become an Undo source. Surrounding blanks, comments and prose stay in the file.
-#[derive(Clone, Debug)]
-pub struct OriginalRow {
-    words: String,
-    // A removal leaves this gap after the preceding event, including any prose.
-    gap: String,
-    after: Option<String>,
-    offset: usize,
-    leading: bool,
-}
-
-// A change in the preceding gap is not an edit of this event.
-impl PartialEq for OriginalRow {
-    fn eq(&self, other: &Self) -> bool {
-        self.words == other.words
+        words
     }
 }
 
-impl Eq for OriginalRow {}
-
-impl OriginalRow {
-    fn capture(text: &str, row: &Row, gap: Gap) -> Self {
-        Self {
-            words: text[row.range()].to_owned(),
-            after: gap.after,
-            offset: gap.offset + gap.range.len(),
-            gap: text[gap.range].to_owned(),
-            leading: gap.leading,
-        }
-    }
-
-    fn insertion(&self, text: &str, gap: &Gap) -> usize {
-        let start = gap.range.start;
-        // A former neighbour disappeared or came back. The surviving part of
-        // the original gap must still agree, and the cut must end a whole line.
-        if self.after != gap.after
-            && let Some(n) = self.offset.checked_sub(gap.offset)
-            && let Some(prefix) = text[gap.range.clone()].get(..n)
-            && (prefix.is_empty() || prefix.ends_with('\n'))
-            && (prefix.ends_with(&self.gap) || self.gap.ends_with(prefix))
-        {
-            return start + n;
-        }
-        if text[start..].starts_with(&self.gap) {
-            start + self.gap.len()
-        } else if gap.after.is_none() {
-            // The opening prose changed. Leave it in place.
-            text.len()
-        } else {
-            start
-        }
-    }
-
-    fn put_back(
-        &self,
-        id: &str,
-        existing: Option<&Row>,
-        text: &str,
-        gap: &Gap,
-        newline: &str,
-    ) -> Result<(Range<usize>, String), String> {
-        let source = rows(&self.words)
-            .0
-            .into_iter()
-            .next()
-            .ok_or("Cannot read the original event.")?;
-        let mut words = self.words[source.head.range.clone()].to_owned();
-        // A generated id depends on the old line number. Give the restored
-        // heading that id explicitly without regenerating any of its fields.
-        if source.missing_id {
-            let end = source.head.text.len();
-            if source.event.kind == Kind::Day {
-                words.insert_str(end, &format!("{newline}%% splat id={id} %%"));
-            } else {
-                words.insert_str(end, &format!(" ^{id}"));
-            }
-        } else if source.event.id != id {
-            return Err("The original event has a different ID.".into());
-        }
-
-        let (mut range, kept) = if let Some(row) = existing {
-            if let Some(line) = row.bad_sessions {
-                return Err(session_fault(line).message);
-            }
-            (row.range(), row.gaps(text))
-        } else {
-            let at = self.insertion(text, gap);
-            if self.leading || (at != 0 && !text[..at].ends_with('\n')) {
-                words.insert_str(0, newline);
-            }
-            (at..at, String::new())
-        };
-        // Removing the last fields can leave their gaps just outside the
-        // shortened row. Reuse those lines once, including handwritten comments.
-        let mut inside = kept.as_str();
-        let mut previous = source.head.range.end;
-        for line in &source.lines {
-            let gap = &self.words[previous..line.range.start];
-            if let Some(rest) = inside.strip_prefix(gap) {
-                inside = rest;
-                words.push_str(gap);
-            } else if inside.is_empty() && text[range.end..].starts_with(gap) {
-                range.end += gap.len();
-                words.push_str(gap);
-            }
-            // A gap changed outside the row belongs to the current file.
-            words.push_str(&self.words[line.range.clone()]);
-            previous = line.range.end;
-        }
-        if !inside.is_empty() {
-            return Err("The comments in this event changed during Undo.".into());
-        }
-        if range.end < text.len() && !words.ends_with('\n') {
-            words.push_str(newline);
-        }
-        Ok((range, words))
+impl Item for Event {
+    fn id(&self) -> &str {
+        &self.id
     }
 }
 
-/// Only one inverse can be waiting for a given event in a write.
-pub enum RestoreRow {
-    Original(OriginalRow),
-    UndoAdd,
-}
-
-fn captured(text: &str) -> impl Iterator<Item = (String, OriginalRow)> + '_ {
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let source = rows(text).0;
-    let gaps = gaps(text, &source, newline);
-    source.into_iter().zip(gaps).map(move |(row, gap)| {
-        let original = OriginalRow::capture(text, &row, gap);
-        (row.event.id, original)
-    })
-}
-
-pub fn original_row(text: &str, id: &str) -> Option<OriginalRow> {
-    captured(text).find_map(|(key, row)| (key == id).then_some(row))
-}
-
-/// Capture several results of one save in a single pass.
-pub fn original_rows(text: &str) -> HashMap<String, OriginalRow> {
-    captured(text).collect()
-}
-
-fn lines(text: &str) -> Vec<Line> {
-    crate::content::layout::content_lines(text)
-        .into_iter()
-        .map(|line| Line {
-            range: line.range,
-            text: line.value,
-            number: line.line,
-        })
-        .collect()
-}
-fn stable_id(line: &Line) -> String {
-    use sha2::{Digest, Sha256};
-    format!(
-        "t-{:x}",
-        Sha256::digest(format!("{}:{}", line.number, line.text).as_bytes())
-    )[..12]
-        .into()
-}
-fn event(kind: Kind, id: String, title: String) -> Event {
-    Event {
-        title,
-        ..Event::new(id, kind, None)
-    }
-}
 fn kind(raw: &str) -> Option<Kind> {
     match raw.trim().to_lowercase().as_str() {
         "fight" | "encounter" => Some(Kind::Encounter),
@@ -271,240 +263,14 @@ fn kind(raw: &str) -> Option<Kind> {
         _ => None,
     }
 }
-fn session_fault(line: usize) -> Flag {
-    Flag::new(line, "Fix continued_in in Timeline.md. Use session IDs separated by commas without spaces, or none.".into())
+
+/// The id of an event that the file gives none.
+fn stable_id(line: &Cell) -> String {
+    use sha2::{Digest, Sha256};
+    let line = format!("{}:{}", line.line, line.value);
+    format!("t-{:x}", Sha256::digest(line.as_bytes()))[..12].into()
 }
 
-fn meta(event: &mut Event, line: &Line, bad_sessions: &mut Option<usize>) {
-    let text = &line.text;
-    for (key, target) in [("session", &mut event.session), ("run", &mut event.run)] {
-        if let Some(id) = machine(text, key).and_then(|raw| Uuid::parse_str(&raw).ok()) {
-            *target = Some(id);
-        }
-    }
-    // A single UUID is already a list of one. Result is read last and replaces the
-    // entire list, including when it clears a stale comment after a move.
-    if let Some(raw) = machine(text, "continued_in") {
-        event.continued_in.clear();
-        if raw != "none" {
-            for id in raw.split(',') {
-                if let Ok(id) = Uuid::parse_str(id) {
-                    event.continued_in.insert(id);
-                } else {
-                    *bad_sessions = Some(line.number);
-                }
-            }
-        }
-    }
-    if let Some(order) = machine(text, "order").and_then(|raw| raw.parse().ok()) {
-        event.played_order = order;
-    }
-    if let Some(order) = machine(text, "hp_order").and_then(|raw| raw.parse().ok()) {
-        event.hp_order = order;
-    }
-    if let (Some(journey), Some(at)) = (
-        machine(text, "journey"),
-        machine(text, "at").and_then(|raw| raw.parse().ok()),
-    ) {
-        event.within = Some(Within { journey, at });
-    }
-    if let Some(encoded) = machine(text, "data") {
-        use base64::Engine;
-        if let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded)
-            && let Ok(extra) = serde_yaml_ng::from_slice::<serde_yaml_ng::Mapping>(&bytes)
-        {
-            for (key, value) in extra {
-                event.extra.entry(key).or_insert(value);
-            }
-        }
-    }
-    if let Some(encoded) = machine(text, "marker") {
-        use base64::Engine;
-        if let Ok(bytes) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded)
-            && let Ok(marker) = String::from_utf8(bytes)
-        {
-            event.marker = marker;
-        }
-    }
-}
-/// A value under a label this reader does not know, as YAML. An older Splat reads every travel
-/// check line this way, so a check's words are written in quotes: one string, also with `: `.
-fn unknown_value(value: &str) -> serde_yaml_ng::Value {
-    serde_yaml_ng::from_str(value).unwrap_or_else(|_| value.into())
-}
-/// A travel check's words or table key, quoted or plain, as the older reader keeps them.
-fn scalar(value: &str) -> String {
-    match unknown_value(value) {
-        serde_yaml_ng::Value::String(words) => words,
-        serde_yaml_ng::Value::Null => String::new(),
-        _ => value.to_owned(),
-    }
-}
-/// The label of a line that holds a journey's checks: its table, or one rolled check.
-fn is_check_label(label: &str) -> bool {
-    label.eq_ignore_ascii_case("Checks table") || Check::read(label, String::new()).is_some()
-}
-
-/// A labelled field, without any trailing machine values.
-fn field(raw: &str) -> Option<(&str, &str, usize)> {
-    let (label, value) = raw.trim_start().strip_prefix("- ")?.split_once(':')?;
-    let start = raw.len() - value.trim_start().len();
-    let value = value.trim();
-    let words = value
-        .split_once("%% splat ")
-        .map_or(value, |(words, _)| words);
-    Some((label, words.trim_end(), start))
-}
-
-fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
-    let mut rows: Vec<Row> = Vec::new();
-    let mut flags = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut active = false;
-    let mut child: Option<String> = None;
-    for line in lines(text) {
-        let raw = &line.text;
-        let parsed = if written_day(raw).is_some() {
-            let title = raw.split_once(':').map_or("", |(_, title)| title.trim());
-            Some((Kind::Day, title.to_owned(), None))
-        } else if let Some(item) = raw.strip_prefix("- ") {
-            let (item, id) = item
-                .rsplit_once(" ^")
-                .map_or((item, None), |(item, id)| (item, Some(id.to_owned())));
-            let (label, title) = item.split_once(':').unwrap_or((item, ""));
-            if let Some(kind) = kind(label) {
-                Some((kind, title.trim().trim_matches('*').to_owned(), id))
-            } else {
-                flags.push(Flag::new(line.number, "Timeline item not read. Start it with Fight, Travel, Short rest, Long rest or Major event.".into()));
-                None
-            }
-        } else {
-            None
-        };
-        if let Some((kind, title, id)) = parsed {
-            let missing_id = id.is_none();
-            let id = id.unwrap_or_else(|| stable_id(&line));
-            rows.push(Row {
-                event: event(kind, id, title),
-                head: line.clone(),
-                lines: Vec::new(),
-                missing_id,
-                bad_sessions: None,
-            });
-            active = true;
-            child = None;
-            continue;
-        }
-        if raw.starts_with('#') || (!raw.is_empty() && !raw.starts_with([' ', '\t', '%'])) {
-            active = false;
-        }
-        if !active {
-            continue;
-        }
-        let Some(row) = rows.last_mut() else {
-            continue;
-        };
-        if raw.trim_start().starts_with("%% splat ") {
-            if row.event.kind == Kind::Day
-                && let Some(id) = machine(raw, "id")
-            {
-                row.event.id = id;
-                row.missing_id = false;
-            }
-            meta(&mut row.event, &line, &mut row.bad_sessions);
-            row.lines.push(line);
-            continue;
-        }
-        if let Some((label, value, _)) = field(raw) {
-            let target = match label.to_lowercase().as_str() {
-                "place" => Some(&mut row.event.place),
-                "duration" => Some(&mut row.event.duration),
-                "result" => Some(&mut row.event.result),
-                "notes" => Some(&mut row.event.notes),
-                _ => None,
-            };
-            if let Some(target) = target {
-                *target = value.into();
-                child = Some(label.to_lowercase());
-            } else if label.eq_ignore_ascii_case("Restores") {
-                match value.to_lowercase().as_str() {
-                    "yes" => row.event.restores = true,
-                    "no" => row.event.restores = false,
-                    _ => flags.push(Flag::new(line.number, "Restores: use yes or no".into())),
-                }
-                child = None;
-            } else if label.eq_ignore_ascii_case("Session")
-                || label.eq_ignore_ascii_case("Continued in")
-            {
-                child = None;
-            } else if label.eq_ignore_ascii_case("Checks table") {
-                row.event.checks_table = Some(scalar(value));
-                child = None;
-            } else if let Some(check) = Check::read(label, scalar(value)) {
-                row.event.checks.push(check);
-                child = None;
-            } else {
-                row.event.extra.insert(label.into(), unknown_value(value));
-                child = None;
-            }
-            meta(&mut row.event, &line, &mut row.bad_sessions);
-            row.lines.push(line);
-            continue;
-        }
-        if raw.starts_with("    ")
-            && let Some(label) = &child
-        {
-            let target = match label.as_str() {
-                "place" => &mut row.event.place,
-                "duration" => &mut row.event.duration,
-                "result" => &mut row.event.result,
-                _ => &mut row.event.notes,
-            };
-            target.push('\n');
-            target.push_str(raw.trim());
-            row.lines.push(line);
-        }
-    }
-    for row in &mut rows {
-        if let Some(line) = row
-            .lines
-            .iter()
-            .find(|l| l.text.trim_start().to_lowercase().starts_with("- result:"))
-        {
-            meta(&mut row.event, line, &mut row.bad_sessions);
-        }
-        // The run determines the kind, including in notes saved before the
-        // editor locked it. Keep the DM’s original heading on disk.
-        if row.event.run.is_some() && row.event.kind != Kind::Encounter {
-            flags.push(Flag::new(
-                row.head.number,
-                "This event links to a fight. Record a rest separately.".into(),
-            ));
-            row.event.kind = Kind::Encounter;
-        }
-        if let Some(line) = row.bad_sessions {
-            flags.push(session_fault(line));
-        }
-    }
-    let events: Vec<_> = rows.iter().map(|row| row.event.clone()).collect();
-    for (row, expected) in rows.iter().zip(day_numbers(&events)) {
-        if row.event.kind == Kind::Day {
-            let typed = written_day(&row.head.text).map(|(n, _)| n);
-            if let Some(typed) = typed.filter(|typed| *typed != expected) {
-                flags.push(Flag::new(row.head.number, format!("“Day {typed}” is day {expected} in order. Splat renumbers it when it saves.")));
-            }
-        }
-    }
-    rows.retain(|row| {
-        if !seen.insert(row.event.id.clone()) {
-            flags.push(Flag::new(row.head.number, "Duplicate timeline id".into()));
-            false
-        } else {
-            true
-        }
-    });
-    (rows, flags)
-}
 /// The day number a `## Day N: …` heading was written with.
 fn written_day(head: &str) -> Option<(u64, Range<usize>)> {
     let number = head.strip_prefix("## Day ")?.split(':').next()?.trim();
@@ -512,35 +278,177 @@ fn written_day(head: &str) -> Option<(u64, Range<usize>)> {
     Some((number.parse().ok()?, start..start + number.len()))
 }
 
-/// Each day whose heading has a flag, with the day number its heading was written with, so the
-/// row can say `Written as Day 5`. A day heading is flagged only when that number is out of order.
-pub fn flagged_days(text: &str) -> Vec<(String, u64)> {
-    let (rows, flags) = rows(text);
-    let flagged: HashSet<_> = flags.iter().map(|flag| flag.line).collect();
-    rows.into_iter()
-        .filter(|row| row.event.kind == Kind::Day && flagged.contains(&row.head.number))
-        .filter_map(|row| Some((row.event.id, written_day(&row.head.text)?.0)))
-        .collect()
-}
-pub fn parse(text: &str) -> (Vec<Event>, Vec<Flag>) {
-    let (rows, flags) = rows(text);
-    (rows.into_iter().map(|r| r.event).collect(), flags)
-}
-pub fn parse_with_sessions(
-    text: &str,
-    sessions: &BTreeMap<Uuid, String>,
-) -> (Vec<Event>, Vec<Flag>) {
-    let (mut rows, mut flags) = rows(text);
-    resolve_links(rows.iter_mut(), sessions, &mut flags);
-    (rows.into_iter().map(|r| r.event).collect(), flags)
+/// The values in a line's comment. `bad`: the session IDs that were not read.
+fn meta(event: &mut Event, line: &Cell, bad: &mut (usize, Vec<String>)) {
+    let text = &line.value;
+    let number = |key| machine(text, key).and_then(|raw| raw.parse().ok());
+    let decoded = |key| {
+        let bytes = URL_SAFE_NO_PAD.decode(machine(text, key)?).ok()?;
+        String::from_utf8(bytes).ok()
+    };
+    for (key, target) in [("session", &mut event.session), ("run", &mut event.run)] {
+        let id = machine(text, key).and_then(|raw| Uuid::parse_str(&raw).ok());
+        *target = id.or(*target);
+    }
+    if let Some(raw) = machine(text, "continued_in") {
+        event.continued_in.clear();
+        *bad = (line.line, Vec::new());
+        for id in raw.split(',').filter(|_| raw != "none") {
+            match Uuid::parse_str(id) {
+                Ok(id) => drop(event.continued_in.insert(id)),
+                Err(_) => bad.1.push(id.to_owned()),
+            }
+        }
+    }
+    event.played_order = number("order").unwrap_or(event.played_order);
+    event.hp_order = number("hp_order").unwrap_or(event.hp_order);
+    event.marker = decoded("marker").unwrap_or(std::mem::take(&mut event.marker));
+    if let (Some(journey), Some(at)) = (machine(text, "journey"), number("at")) {
+        event.within = Some(Within { journey, at });
+    }
 }
 
-fn resolve_links<'a>(
-    rows: impl Iterator<Item = &'a mut Row>,
-    sessions: &BTreeMap<Uuid, String>,
-    flags: &mut Vec<Flag>,
-) {
-    // A repeated name resolves to no session.
+/// A value under a label this reader does not know, as YAML.
+fn unknown_value(value: &str) -> serde_yaml_ng::Value {
+    serde_yaml_ng::from_str(value).unwrap_or_else(|_| value.into())
+}
+
+/// A travel check's words or table key, quoted or plain.
+fn scalar(value: &str) -> String {
+    match unknown_value(value) {
+        serde_yaml_ng::Value::String(words) => words,
+        serde_yaml_ng::Value::Null => String::new(),
+        _ => value.to_owned(),
+    }
+}
+
+/// A labelled field, without any trailing machine values, and where its value starts.
+fn labelled(raw: &str) -> Option<(&str, &str, usize)> {
+    let (label, value) = raw.trim_start().strip_prefix("- ")?.split_once(':')?;
+    let start = raw.len() - value.trim_start().len();
+    let words = value.split("%% splat ").next().unwrap_or(value);
+    Some((label, words.trim(), start))
+}
+
+/// Read each event's lines. A second event with the same id is the DM's text, not an event.
+fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut flags = Vec::new();
+    // While lines belong to the last event: the indent of its fields, and the last field.
+    let mut active = false;
+    let (mut indent, mut child) = (None, None);
+    for line in content_lines(text) {
+        let raw = line.value.as_str();
+        let mut parsed = None;
+        if written_day(raw).is_some() {
+            let title = raw.split_once(':').map_or("", |(_, title)| title.trim());
+            parsed = Some((Kind::Day, title.to_owned(), None));
+        } else if let Some(item) = raw.strip_prefix("- ") {
+            let (item, id) = match item.rsplit_once(" ^") {
+                Some((item, id)) => (item, Some(id.to_owned())),
+                None => (item, None),
+            };
+            let (label, title) = item.split_once(':').unwrap_or((item, ""));
+            parsed = kind(label).map(|kind| (kind, title.trim().trim_matches('*').to_owned(), id));
+            if parsed.is_none() {
+                flags.push(Flag::new(line.line, "Timeline item not read. Start it with Fight, Travel, Short rest, Long rest or Major event.".into()));
+            }
+        }
+        if let Some((kind, title, id)) = parsed {
+            rows.push(Row {
+                missing_id: id.is_none(),
+                event: Event {
+                    title,
+                    ..Event::new(id.unwrap_or_else(|| stable_id(&line)), kind, None)
+                },
+                end: line.range.end,
+                head: line,
+                lines: Vec::new(),
+                bad: Default::default(),
+            });
+            active = true;
+            (indent, child) = (None, None);
+            continue;
+        }
+        active &= raw.is_empty() || raw.starts_with([' ', '\t', '%']);
+        let Some(row) = rows.last_mut().filter(|_| active) else {
+            continue;
+        };
+        let event = &mut row.event;
+        let depth = raw.len() - raw.trim_start().len();
+        let field = if raw.trim_start().starts_with("%% splat ") {
+            if event.kind == Kind::Day
+                && let Some(id) = machine(raw, "id")
+            {
+                event.id = id;
+                row.missing_id = false;
+            }
+            Field::Machine
+        } else if let Some((label, value, _)) = labelled(raw)
+            && depth <= *indent.get_or_insert(depth)
+        {
+            let field = Field::of(label);
+            if let Some(words) = field.words(event) {
+                *words = value.into();
+            } else if field == Field::Restores {
+                match value.to_lowercase().as_str() {
+                    "yes" => event.restores = true,
+                    "no" => event.restores = false,
+                    _ => flags.push(Flag::new(line.line, "Restores: use yes or no".into())),
+                }
+            } else if field == Field::Checks {
+                match Check::read(label, scalar(value)) {
+                    Some(check) => event.checks.push(check),
+                    None => event.checks_table = Some(scalar(value)),
+                }
+            } else if field == Field::Other {
+                event.extra.insert(label.into(), unknown_value(value));
+            }
+            child = Some(field).filter(|field| field.words(event).is_some());
+            field
+        } else if raw.starts_with("    ")
+            && let Some(field) = child
+            && let Some(words) = field.words(event)
+        {
+            words.push('\n');
+            words.push_str(raw.trim());
+            row.own(line, field);
+            continue;
+        } else {
+            if line.range.start == row.end && !raw.trim().is_empty() {
+                row.end = line.range.end;
+            }
+            continue;
+        };
+        meta(event, &line, &mut row.bad);
+        row.own(line, field);
+    }
+    let mut seen = HashSet::new();
+    rows.retain_mut(|row| {
+        // A run's result line is read last, over an older comment below it.
+        for (line, _) in row.lines.iter().filter(|(_, of)| *of == Field::Result) {
+            meta(&mut row.event, line, &mut row.bad);
+        }
+        // The run determines the kind. Keep the DM’s original heading on disk.
+        if row.event.run.is_some() && row.event.kind != Kind::Encounter {
+            let words = "This event links to a fight. Record a rest separately.";
+            flags.push(Flag::new(row.head.line, words.into()));
+            row.event.kind = Kind::Encounter;
+        }
+        if !row.bad.1.is_empty() {
+            flags.push(Flag::new(row.bad.0, "Fix continued_in in Timeline.md. Use session IDs separated by commas without spaces, or none.".into()));
+        }
+        let first = seen.insert(row.event.id.clone());
+        if !first {
+            flags.push(Flag::new(row.head.line, "Duplicate timeline id".into()));
+        }
+        first
+    });
+    (rows, flags)
+}
+
+/// A session link that the DM edited names the event's session, when its name is one session's.
+fn resolve_links(rows: &mut [Row], sessions: &BTreeMap<Uuid, String>, flags: &mut Vec<Flag>) {
     let mut names = HashMap::new();
     for (&id, name) in sessions {
         names
@@ -549,639 +457,457 @@ fn resolve_links<'a>(
             .or_insert(Some(id));
     }
     for row in rows {
-        for line in &row.lines {
-            let Some((label, value)) = line
-                .text
-                .trim_start()
-                .strip_prefix("- ")
-                .and_then(|s| s.split_once(':'))
-            else {
-                continue;
-            };
-            if !label.eq_ignore_ascii_case("Session") {
-                continue;
-            }
-            let raw = value.trim().trim_start_matches("[[").trim_end_matches("]]");
+        // A saved id of a session with no note (deleted, or not synced yet) stays: a new
+        // note that took the old name is another session, and gets none of its events.
+        let saved = row.event.session;
+        let gone = saved.is_some_and(|saved| !sessions.contains_key(&saved));
+        let mut session = saved;
+        for line in row.owned(Field::Session) {
+            let value = labelled(&line.value).map_or("", |(_, value, _)| value);
+            let raw = value.trim_start_matches("[[").trim_end_matches("]]");
             let target = raw.split('|').next().unwrap_or(raw).trim_end_matches(".md");
-            // A saved id of a session with no note (deleted, or not synced yet) stays: a new
-            // note that took the old name is another session, and gets none of its events.
-            let saved_gone = row
-                .event
-                .session
-                .is_some_and(|saved| !sessions.contains_key(&saved));
-            if !saved_gone && let Some(&Some(id)) = names.get(&target.to_ascii_lowercase()) {
-                row.event.session = Some(id);
-            } else {
-                flags.push(Flag::new(
-                    line.number,
+            match names.get(&target.to_ascii_lowercase()) {
+                Some(&Some(id)) if !gone => session = Some(id),
+                _ => flags.push(Flag::new(
+                    line.line,
                     "Session link not found. The saved session id is used.".into(),
-                ));
+                )),
             }
         }
+        row.event.session = session;
     }
 }
-fn clean(text: &str) -> String {
-    text.replace(['\r', '\n'], " ")
+
+/// What a read of the file found.
+pub struct Read {
+    pub story: Story,
+    pub events: Vec<Event>,
+    pub flags: Vec<Flag>,
+    /// Each day whose heading has another number than its place gives, with that number.
+    pub days: HashMap<String, u64>,
 }
-fn continuations(event: &Event, terms: &mut Vec<String>) {
-    if !event.continued_in.is_empty() {
-        let ids = event
-            .continued_in
-            .iter()
-            .map(Uuid::to_string)
-            .collect::<Vec<_>>();
-        terms.push(format!("continued_in={}", ids.join(",")));
+
+/// Read the file's text. Line ends become `\n`, and the last line gets one. `sessions`: the
+/// session notes' names, when the links to them must be found.
+pub fn read(text: &str, sessions: Option<&BTreeMap<Uuid, String>>) -> Read {
+    let mut text = text.replace("\r\n", "\n");
+    if !text.ends_with('\n') {
+        text.push('\n');
     }
-}
-fn machine_line(event: &Event) -> String {
-    use base64::Engine;
-    let mut terms = Vec::new();
-    if event.kind == Kind::Day {
-        terms.push(format!("id={}", event.id));
+    let (mut rows, mut flags) = rows(&text);
+    if let Some(sessions) = sessions {
+        resolve_links(&mut rows, sessions, &mut flags);
     }
-    for (key, id) in [("session", event.session), ("run", event.run)] {
-        if let Some(id) = id {
-            terms.push(format!("{key}={id}"));
+    let events: Vec<_> = rows.iter().map(|row| row.event.clone()).collect();
+    let mut days = HashMap::new();
+    for (row, day) in rows.iter().zip(day_numbers(&events)) {
+        if let Some((typed, _)) = written_day(&row.head.value).filter(|(typed, _)| *typed != day) {
+            days.insert(row.event.id.clone(), typed);
+            flags.push(Flag::new(
+                row.head.line,
+                format!("“Day {typed}” is day {day} in order. Splat renumbers it when it saves."),
+            ));
         }
     }
-    continuations(event, &mut terms);
-    if event.played_order > 0 {
-        terms.push(format!("order={}", event.played_order));
+    flags.sort_by_key(|flag| flag.line);
+    let mut starts = rows.iter().map(|row| row.range().start);
+    let mut pieces = Pieces::new(&text[..starts.next().unwrap_or(text.len())]);
+    let starts: Vec<_> = starts.chain([text.len()]).collect();
+    for (row, next) in rows.iter().zip(starts) {
+        let piece = Piece {
+            item: row.event.clone(),
+            words: row.words(&text).into(),
+        };
+        pieces.push(piece, &text[row.range().end..next]);
     }
-    if event.hp_order > 0 {
-        terms.push(format!("hp_order={}", event.hp_order));
-    }
-    if let Some(within) = &event.within {
-        terms.push(format!("journey={} at={}", within.journey, within.at));
-    }
-    if !event.marker.is_empty() {
-        terms.push(format!(
-            "marker={}",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(event.marker.as_bytes())
-        ));
-    }
-    if terms.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "{}%% splat {} %%\n",
-            if event.kind == Kind::Day { "" } else { "  " },
-            terms.join(" ")
-        )
+    Read {
+        story: Story {
+            pieces,
+            unsaved: HashSet::new(),
+        },
+        events,
+        flags,
+        days,
     }
 }
-/// An event's first line in the file. It takes the stored fields only, so it cannot write the
-/// shown label.
-fn head(event: Stored<'_>, day: u64) -> String {
-    if event.kind == Kind::Day {
-        format!("## {}\n", clean(&event.name(day)))
-    } else {
-        format!(
-            "- {}{} ^{}\n",
-            event.kind.word(),
-            if event.title.is_empty() {
-                String::new()
-            } else {
-                format!(": **{}**", clean(event.title))
+
+pub fn parse(text: &str) -> (Vec<Event>, Vec<Flag>) {
+    let read = read(text, None);
+    (read.events, read.flags)
+}
+
+/// The Timeline's events as pieces of its text. `spell` makes it say what a list of events says,
+/// so nothing else writes the file's words.
+#[derive(Clone, Debug)]
+pub struct Story {
+    pieces: Pieces<Event>,
+    /// The events with words or a place that the file does not have yet.
+    unsaved: HashSet<String>,
+}
+
+impl Default for Story {
+    fn default() -> Self {
+        Self {
+            pieces: Pieces::new(NEW_FILE),
+            unsaved: HashSet::new(),
+        }
+    }
+}
+
+impl Story {
+    /// Make the text say `events`, in their order. An event that did not change keeps its piece.
+    pub fn spell(&mut self, events: &[Event], sessions: &BTreeMap<Uuid, String>) {
+        let wanted: HashSet<&str> = events.iter().map(|event| event.id.as_str()).collect();
+        for at in (0..self.pieces.items().len()).rev() {
+            if !wanted.contains(self.pieces.items()[at].item.id()) {
+                self.pieces.hide(at);
+            }
+        }
+        for (at, event) in events.iter().enumerate() {
+            let rest = &self.pieces.items()[at..];
+            match rest.iter().position(|piece| piece.item.id == event.id) {
+                Some(0) => {}
+                Some(later) => self.place(at + later, at),
+                None => {
+                    // An event with only its kind and title, so `edit` writes its fields.
+                    let mut item = Event::new(event.id.clone(), event.kind, None);
+                    item.title.clone_from(&event.title);
+                    let machine = Field::Machine.lines(&item, &[], sessions);
+                    let words = head(Stored::of(&item)) + &machine;
+                    let words = words.into();
+                    self.unsaved.insert(event.id.clone());
+                    self.pieces.insert(at, Piece { item, words });
+                }
+            }
+            self.edit(at, event, sessions);
+        }
+    }
+
+    /// Write the lines of the fields that changed. The DM's other lines stay.
+    pub fn edit(&mut self, at: usize, event: &Event, sessions: &BTreeMap<Uuid, String>) {
+        let old = &self.pieces.items()[at];
+        if old.item == *event {
+            return;
+        }
+        self.unsaved.insert(event.id.clone());
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut played = false;
+        for row in rows(&old.words).0.iter().take(1) {
+            if (row.event.kind, &row.event.title) != (event.kind, &event.title) {
+                edits.push((row.head.range.clone(), head(Stored::of(event))));
+            }
+            for field in Field::ALL {
+                let lines = field.lines(event, &row.bad.1, sessions);
+                // The DM's link can name another session than the saved id does.
+                let before = match field {
+                    Field::Session => &old.item,
+                    _ => &row.event,
+                };
+                // An old comment below the result would show once the result's own is gone.
+                if lines == field.lines(before, &row.bad.1, sessions)
+                    && !(field == Field::Machine && played)
+                {
+                    continue;
+                }
+                played |= field == Field::Result;
+                let mut owned = row.owned(field).map(|line| line.range.clone());
+                if let Some(first) = owned.next() {
+                    edits.push((first, lines));
+                    edits.extend(owned.map(|range| (range, String::new())));
+                } else {
+                    let later = row.lines.iter().find(|(_, of)| *of > field);
+                    let at = later.map_or(old.words.len(), |(line, _)| line.range.start);
+                    edits.push((at..at, lines));
+                }
+            }
+        }
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        let mut words = String::with_capacity(old.words.len());
+        let mut copied = 0;
+        for (range, lines) in edits {
+            words.push_str(&old.words[copied..range.start]);
+            words.push_str(&lines);
+            copied = range.end;
+        }
+        words.push_str(&old.words[copied..]);
+        self.pieces.set(
+            at,
+            Piece {
+                item: event.clone(),
+                words: words.into(),
             },
-            event.id
-        )
+        );
+    }
+
+    /// Move one event. The words between the events stay where they are.
+    pub fn place(&mut self, from: usize, to: usize) {
+        let id = self.pieces.items()[from].item.id.clone();
+        self.unsaved.insert(id);
+        self.pieces.place(from, to);
+    }
+
+    /// The file's text. `days`: each event's day, which its heading says.
+    pub fn text(&self, days: &[u64]) -> String {
+        self.pieces.text(|text, at, piece| {
+            let head = piece.words.lines().next().unwrap_or_default();
+            let mut rest = &*piece.words;
+            if let Some((_, digits)) = written_day(head) {
+                let width = digits.len();
+                text.push_str(&rest[..digits.start]);
+                text.push_str(&format!("{:0width$}", days[at]));
+                rest = &rest[digits.end..];
+            }
+            text.push_str(rest);
+        })
+    }
+
+    /// An event with the words that spell it: what an Undo keeps.
+    pub fn piece(&self, at: usize) -> Option<&Piece<Event>> {
+        self.pieces.items().get(at)
+    }
+
+    /// Undo an edit.
+    pub fn put_back(&mut self, at: usize, piece: Piece<Event>) {
+        self.unsaved.insert(piece.item.id.clone());
+        self.pieces.set(at, piece);
+    }
+
+    /// Put an event's piece in at `at`, with a blank line: the Undo of a removal whose place in
+    /// the text went with a re-read.
+    pub fn insert(&mut self, at: usize, piece: Piece<Event>) {
+        self.unsaved.insert(piece.item.id.clone());
+        self.pieces.insert(at, piece);
+    }
+
+    /// Undo an add: the event goes, with the blank line that came with it.
+    pub fn take_back(&mut self, at: usize) {
+        self.pieces.take_back(at);
+    }
+
+    /// Undo a removal: the event's place, when the story still has its words.
+    pub fn show(&mut self, id: &str) -> Option<usize> {
+        self.unsaved.insert(id.to_owned());
+        self.pieces.show(id)
+    }
+
+    /// The file was read again in place of `old`.
+    pub fn keep_hidden(&mut self, old: Self) {
+        self.pieces.keep_hidden(old.pieces);
+    }
+
+    pub fn unsaved(&self, id: &str) -> bool {
+        self.unsaved.contains(id)
+    }
+
+    pub fn saved(&mut self) {
+        self.unsaved.clear();
+    }
+
+    /// A draft came back over the file's `saved` story: mark what they do not share.
+    pub fn compare(&mut self, saved: &Self) {
+        let saved: HashMap<_, _> = saved
+            .pieces
+            .items()
+            .iter()
+            .map(|piece| (&piece.item.id, &piece.words))
+            .collect();
+        self.unsaved = self
+            .pieces
+            .items()
+            .iter()
+            .filter(|piece| saved.get(&piece.item.id) != Some(&&piece.words))
+            .map(|piece| piece.item.id.clone())
+            .collect();
     }
 }
-fn result(event: &Event) -> String {
-    let mut terms = Vec::new();
-    if event.played_order > 0 {
-        terms.push(format!("order={}", event.played_order));
-    }
-    continuations(event, &mut terms);
-    if event.continued_in.is_empty() && event.run.is_some() {
-        terms.push("continued_in=none".into());
-    }
-    if let Some(id) = event.run {
-        terms.push(format!("run={id}"));
-    }
-    let suffix = if terms.is_empty() {
-        String::new()
-    } else {
-        format!(" %% splat {} %%", terms.join(" "))
-    };
-    format!("  - Result: {}{suffix}\n", clean(&event.result))
+
+/// A new file with these events.
+pub fn render(events: &[Event], sessions: &BTreeMap<Uuid, String>) -> String {
+    let mut story = Story::default();
+    story.spell(events, sessions);
+    story.text(&day_numbers(events))
 }
-/// Change only the words of rolled checks. In particular, Session links belong to the
-/// session reader and a World file rename must leave them alone. Read back the result
-/// before giving the caller any bytes to write.
-pub fn map_check_words(
-    text: &str,
-    mut change: impl FnMut(&str) -> String,
-) -> Result<Option<String>, String> {
-    if !is_v2(text) {
-        return Err("Splat cannot read the Timeline version.".into());
+
+/// An event as the file gives it back: without the spaces around each line.
+fn as_read(event: &Event) -> Event {
+    let mut event = event.clone();
+    event.title = clean(&event.title).trim().to_owned();
+    event.result = clean(&event.result);
+    for field in Field::ALL {
+        if let Some(words) = field.words(&mut event) {
+            let lines: Vec<_> = words.split('\n').map(str::trim).collect();
+            *words = lines.join("\n");
+        }
     }
-    let (mut rows, flags) = rows(text);
+    event
+}
+
+/// The text must give back the events it was written from. The first that it does not. A
+/// session is not compared: its link follows the name of its note.
+pub fn not_read_back<'a>(events: &'a [Event], read: &[Event]) -> Option<&'a Event> {
+    let read: HashMap<_, _> = read.iter().map(|event| (&event.id, event)).collect();
+    events.iter().find(|event| {
+        read.get(&event.id).is_none_or(|read| {
+            let same = |read: Event| Event {
+                session: event.session,
+                ..read
+            };
+            *read != *event && same(as_read(read)) != as_read(event)
+        })
+    })
+}
+
+/// Change only the words of rolled checks, for a World file that was renamed. Session links
+/// belong to the session reader. `None`: nothing changes.
+pub fn map_check_words(text: &str, change: impl Fn(&str) -> String) -> Option<String> {
     let mut after = String::new();
     let mut copied = 0;
-    for row in &mut rows {
-        let lines = row.lines.iter().filter_map(|line| {
-            let (label, value, at) = field(&line.text)?;
-            Check::read(label, String::new())?;
+    for row in rows(text).0 {
+        for line in row.owned(Field::Checks) {
+            let Some((label, value, at)) = labelled(&line.value) else {
+                continue;
+            };
+            let (old, new) = (scalar(value), change(&scalar(value)));
+            if old == new || Check::read(label, String::new()).is_none() {
+                continue;
+            }
             let start = line.range.start + at;
-            Some(start..start + value.len())
-        });
-        for (check, range) in row.event.checks.iter_mut().zip(lines) {
-            let words = change(&check.words);
-            if words == check.words {
-                continue;
-            }
-            after.push_str(&text[copied..range.start]);
-            // Keep a hand-written check's quoting and escapes when they still read.
-            let written = change(&text[range.clone()]);
-            if scalar(&written) == words {
-                after.push_str(&written);
-            } else {
-                after.push_str(&serde_json::to_string(&words).map_err(|e| e.to_string())?);
-            }
-            copied = range.end;
-            check.words = words;
+            after.push_str(&text[copied..start]);
+            after.push_str(&serde_json::to_string(&new).unwrap_or_default());
+            copied = start + value.len();
         }
     }
-    if copied == 0 {
-        return Ok(None);
-    }
-    after.push_str(&text[copied..]);
-    let expected = rows.into_iter().map(|row| row.event).collect();
-    if parse(&after) != (expected, flags) {
-        return Err("The changed check would change other Timeline words.".into());
-    }
-    Ok(Some(after))
-}
-
-/// A journey's table line and its check lines. Each check's words go in quotes.
-fn checks_text(event: &Event) -> String {
-    let mut out = String::new();
-    if let Some(key) = &event.checks_table {
-        // A key that YAML would read as something else (`null`, `~`, `1`) goes in quotes.
-        let key = clean(key);
-        let key = if key.is_empty() || scalar(&key) == key {
-            key
-        } else {
-            serde_json::to_string(&key).unwrap_or_default()
-        };
-        let gap = if key.is_empty() { "" } else { " " };
-        out.push_str(&format!("  - Checks table:{gap}{key}\n"));
-    }
-    for check in &event.checks {
-        let words = serde_json::to_string(&clean(&check.words)).unwrap_or_default();
-        out.push_str(&format!("  - {}: {words}\n", clean(&check.label)));
-    }
-    out
-}
-fn event_text(event: &Event, day: u64, sessions: &BTreeMap<Uuid, String>) -> String {
-    let mut out = head(Stored::of(event), day);
-    for (label, value) in [
-        ("Place", &event.place),
-        ("Duration", &event.duration),
-        ("Notes", &event.notes),
-    ] {
-        if !value.is_empty() {
-            out.push_str(&format!("  - {label}: {}\n", value.replace('\n', "\n    ")));
-        }
-    }
-    if !event.result.is_empty() {
-        out.push_str(&result(event));
-    }
-    if event.restores {
-        out.push_str("  - Restores: yes\n");
-    }
-    if let Some(name) = event.session.and_then(|id| sessions.get(&id)) {
-        out.push_str(&format!("  - Session: [[{}]]\n", clean(name)));
-    }
-    out.push_str(&checks_text(event));
-    for (key, value) in &event.extra {
-        if let Some(key) = key.as_str() {
-            let yaml = serde_yaml_ng::to_string(value).unwrap_or_default();
-            let value = if yaml.trim_end().contains('\n') {
-                serde_json::to_string(value).unwrap_or_default()
-            } else {
-                yaml.trim_end().to_owned()
-            };
-            out.push_str(&format!("  - {key}: {value}\n"));
-        }
-    }
-    out.push_str(&machine_line(event));
-    out
-}
-pub fn render(events: &[Event], sessions: &BTreeMap<Uuid, String>) -> String {
-    let mut out="---\ntimeline_version: 2\n---\n\n# Timeline\n\nEdit this list in Obsidian or in Splat.\n\n".to_owned();
-    for (event, day) in events.iter().zip(day_numbers(events)) {
-        out.push_str(&event_text(event, day, sessions));
-        out.push('\n');
-    }
-    out
-}
-pub fn is_v2(text: &str) -> bool {
-    crate::note::split_note(text)
-        .and_then(|(front, _)| {
-            serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(
-                front
-                    .trim_start_matches('\u{feff}')
-                    .trim()
-                    .trim_start_matches("---")
-                    .trim_end_matches("---"),
-            )
-            .ok()
-        })
-        .and_then(|m| {
-            m.get("timeline_version")
-                .and_then(serde_yaml_ng::Value::as_u64)
-        })
-        .is_some_and(|n| n == 2)
-}
-
-/// Apply the non-overlapping edits in file order. Each byte that stays is copied
-/// once, even when every block moves or every day needs a new number.
-fn edited(text: &str, edits: Vec<(Range<usize>, String)>) -> Result<String, String> {
-    let mut after = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (range, words) in edits {
-        after.push_str(
-            text.get(copied..range.start)
-                .ok_or("Two Timeline changes overlap.")?,
-        );
-        after.push_str(&words);
-        copied = range.end;
-    }
-    after.push_str(&text[copied..]);
-    Ok(after)
-}
-
-pub fn patch(
-    text: &str,
-    events: &[Event],
-    sessions: &BTreeMap<Uuid, String>,
-    run_only: bool,
-) -> Result<String, String> {
-    patch_with_rows(text, events, sessions, run_only, &HashMap::new())
-}
-
-/// Put back the checked source blocks before patching fields. A pending edit
-/// before removal or a new edit after Undo must start from the DM's spelling.
-fn restored_source(
-    text: &str,
-    events: &[Event],
-    undo: &HashMap<String, RestoreRow>,
-    newline: &str,
-) -> Result<String, String> {
-    let (old, _) = rows(text);
-    let gaps = gaps(text, &old, newline);
-    let current: HashMap<_, _> = old
-        .iter()
-        .enumerate()
-        .map(|(at, row)| (&row.event.id, at))
-        .collect();
-    let mut edits = Vec::new();
-    let mut gap = &gaps[0];
-    for event in events {
-        let existing = current.get(&event.id).map(|&at| {
-            gap = &gaps[at + 1];
-            &old[at]
-        });
-        if let Some(RestoreRow::Original(original)) = undo.get(&event.id) {
-            edits.push(original.put_back(&event.id, existing, text, gap, newline)?);
-        }
-    }
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
-    edited(text, edits)
-}
-
-pub fn patch_with_rows(
-    text: &str,
-    events: &[Event],
-    sessions: &BTreeMap<Uuid, String>,
-    run_only: bool,
-    undo: &HashMap<String, RestoreRow>,
-) -> Result<String, String> {
-    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let restored;
-    let text = if undo.is_empty() {
-        text
-    } else {
-        restored = restored_source(text, events, undo, newline)?;
-        &restored
-    };
-    let (mut old, _) = rows(text);
-    // A hand-edited link can name a different session than the stored id. Compare
-    // both: choosing the stored session again must still change the visible link.
-    let stored_sessions: Vec<_> = old.iter().map(|row| row.event.session).collect();
-    resolve_links(old.iter_mut(), sessions, &mut Vec::new());
-    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    let days = day_numbers(events);
-    let by_id: HashMap<_, _> = events
-        .iter()
-        .zip(&days)
-        .map(|(event, &day)| (event.id.as_str(), (day, event)))
-        .collect();
-    for (row, stored_session) in old.iter().zip(stored_sessions) {
-        // Never replace a mistyped list with just the IDs we could read.
-        let saved = by_id.get(row.event.id.as_str());
-        if let Some(line) = row.bad_sessions {
-            if saved.is_some_and(|(_, event)| **event == row.event) {
-                continue;
-            }
-            return Err(session_fault(line).message);
-        }
-        let Some(&(day, event)) = saved else {
-            edits.push((row.head.range.clone(), String::new()));
-            for line in &row.lines {
-                edits.push((line.range.clone(), String::new()));
-            }
-            // Undo Add takes back the line break inserted with the block. An
-            // ordinary removal leaves the DM's blank lines in place.
-            let start = row.head.range.start;
-            let leading = row.leading_break(
-                text,
-                newline,
-                matches!(undo.get(&row.event.id), Some(RestoreRow::UndoAdd)),
-            );
-            if leading > 0 {
-                edits.push((start - leading..start, String::new()));
-            }
-            continue;
-        };
-        // Undo keeps even a stale stored id when the visible link still names
-        // the wanted session. A later edit can change the session as usual.
-        let restoring = matches!(undo.get(&event.id), Some(RestoreRow::Original(_)));
-        let run_only = run_only && !restoring;
-        let update_id =
-            stored_session != event.session && (!restoring || row.event.session != event.session);
-        if *event == row.event && !row.missing_id && (!update_id || run_only) {
-            continue;
-        }
-        let only_result = {
-            let mut e = row.event.clone();
-            e.result = event.result.clone();
-            e.played_order = event.played_order;
-            e.continued_in.clone_from(&event.continued_in);
-            e.run = event.run;
-            e == *event
-        };
-        if (run_only || (only_result && !update_id)) && !row.missing_id {
-            let value = result(event).replace('\n', newline);
-            if let Some(line) = row
-                .lines
-                .iter()
-                .find(|l| l.text.trim_start().to_lowercase().starts_with("- result:"))
-            {
-                edits.push((line.range.clone(), value));
-            } else {
-                edits.push((row.head.range.end..row.head.range.end, value));
-            }
-            continue;
-        }
-        let rewrite_head =
-            row.event.kind != event.kind || row.event.title != event.title || row.missing_id;
-        if rewrite_head {
-            edits.push((
-                row.head.range.clone(),
-                head(Stored::of(event), day).replace('\n', newline),
-            ));
-        }
-        let mut addition = String::new();
-        for (label, value, previous) in [
-            ("Place", &event.place, &row.event.place),
-            ("Duration", &event.duration, &row.event.duration),
-            ("Notes", &event.notes, &row.event.notes),
-            ("Result", &event.result, &row.event.result),
-        ] {
-            if value == previous
-                && !(label == "Result"
-                    && (row.event.run != event.run
-                        || row.event.continued_in != event.continued_in
-                        || row.event.played_order != event.played_order))
-            {
-                continue;
-            }
-            let owned: Vec<_> = row
-                .lines
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| {
-                    l.text
-                        .trim_start()
-                        .to_lowercase()
-                        .starts_with(&format!("- {}:", label.to_lowercase()))
-                })
-                .collect();
-            let replacement = format!(
-                "  - {label}: {}{newline}",
-                value.replace('\n', &format!("{newline}    "))
-            );
-            if let Some((at, line)) = owned.first() {
-                let mut end = line.range.end;
-                for continuation in row
-                    .lines
-                    .iter()
-                    .skip(at + 1)
-                    .take_while(|l| l.text.starts_with("    "))
-                {
-                    end = continuation.range.end;
-                }
-                edits.push((line.range.start..end, replacement));
-            } else {
-                addition.push_str(&replacement);
-            }
-        }
-        if row.event.restores != event.restores {
-            let replacement = format!(
-                "  - Restores: {}{newline}",
-                if event.restores { "yes" } else { "no" }
-            );
-            if let Some(line) = row.lines.iter().find(|l| {
-                l.text
-                    .trim_start()
-                    .to_lowercase()
-                    .starts_with("- restores:")
-            }) {
-                edits.push((line.range.clone(), replacement));
-            } else {
-                addition.push_str(&replacement);
-            }
-        }
-        // The metadata writer decides which fields matter. In particular a Day owns
-        // its id here, while a list item carries its id on the heading instead.
-        let metadata = machine_line(event);
-        if update_id || row.missing_id || machine_line(&row.event) != metadata {
-            let replacement = metadata.replace('\n', newline);
-            if let Some(line) = row
-                .lines
-                .iter()
-                .find(|l| l.text.trim_start().starts_with("%% splat "))
-            {
-                edits.push((line.range.clone(), replacement));
-            } else {
-                addition.push_str(&replacement);
-            }
-        }
-        if row.event.session != event.session {
-            let replacement = event
-                .session
-                .and_then(|id| sessions.get(&id))
-                .map(|name| format!("  - Session: [[{}]]{newline}", clean(name)))
-                .unwrap_or_default();
-            if let Some(line) = row
-                .lines
-                .iter()
-                .find(|l| l.text.trim_start().to_lowercase().starts_with("- session:"))
-            {
-                edits.push((line.range.clone(), replacement));
-            } else {
-                addition.push_str(&replacement);
-            }
-        }
-        if !addition.is_empty() {
-            if !rewrite_head && !text[..row.head.range.end].ends_with('\n') {
-                addition.insert_str(0, newline);
-            }
-            edits.push((row.head.range.end..row.head.range.end, addition));
-        }
-        if row.event.checks_table != event.checks_table || row.event.checks != event.checks {
-            // The checks' lines are the event's, as its other fields are: they go in one place.
-            let owned: Vec<&Line> = row
-                .lines
-                .iter()
-                .filter(|l| {
-                    l.text
-                        .trim_start()
-                        .strip_prefix("- ")
-                        .and_then(|item| item.split_once(':'))
-                        .is_some_and(|(label, _)| is_check_label(label))
-                })
-                .collect();
-            let replacement = checks_text(event).replace('\n', newline);
-            if let Some((first, rest)) = owned.split_first() {
-                edits.push((first.range.clone(), replacement));
-                for line in rest {
-                    edits.push((line.range.clone(), String::new()));
-                }
-            } else {
-                let at = row
-                    .lines
-                    .iter()
-                    .find(|l| l.text.trim_start().starts_with("%% splat "))
-                    .map(|l| l.range.start)
-                    .or_else(|| row.lines.last().map(|l| l.range.end))
-                    .unwrap_or(row.head.range.end);
-                // The file's last line can end with no line break.
-                let lead = if text[..at].ends_with('\n') {
-                    ""
-                } else {
-                    newline
-                };
-                edits.push((at..at, format!("{lead}{replacement}")));
-            }
-        }
-    }
-    // An addition follows the nearest preceding block that was on disk.
-    let ends: HashMap<_, _> = old
-        .iter()
-        .map(|row| (row.event.id.as_str(), row.range().end))
-        .collect();
-    let mut at = None;
-    for (event, &day) in events.iter().zip(&days) {
-        if let Some(&end) = ends.get(event.id.as_str()) {
-            at = Some(end);
-            continue;
-        }
-        let at = at.unwrap_or(text.len());
-        edits.push((
-            at..at,
-            format!(
-                "{newline}{}",
-                event_text(event, day, sessions).replace('\n', newline)
-            ),
-        ));
-    }
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut after = edited(text, edits)?;
-    let (current, _) = rows(&after);
-    if current.len() == events.len()
-        && current
-            .iter()
-            .all(|r| by_id.contains_key(r.event.id.as_str()))
-        && current
-            .iter()
-            .map(|r| &r.event.id)
-            .ne(events.iter().map(|e| &e.id))
-    {
-        // Line endings belong to the slots. Even a file without a final
-        // newline must keep two adjacent items on separate lines after a move.
-        let contents = |row: &Row| {
-            let last = row.lines.last().unwrap_or(&row.head);
-            row.head.range.start..last.range.start + last.text.len()
-        };
-        let chunks: HashMap<_, _> = current
-            .iter()
-            .map(|row| (&row.event.id, &after[contents(row)]))
-            .collect();
-        let edits = current
-            .iter()
-            .zip(events)
-            .map(|(row, event)| (contents(row), chunks[&event.id].to_owned()))
-            .collect();
-        after = edited(&after, edits)?;
-    }
-    // Renumber only the digits. The DM's spacing and title survive the move and Undo.
-    let (current, _) = rows(&after);
-    let mut headings = Vec::new();
-    for (row, day) in current.iter().zip(days) {
-        if let Some((typed, digits)) = written_day(&row.head.text)
-            && typed != day
-        {
-            let start = row.head.range.start;
-            let width = if row.head.text[digits.clone()].starts_with('0') {
-                digits.len()
-            } else {
-                0
-            };
-            headings.push((
-                start + digits.start..start + digits.end,
-                format!("{day:0width$}"),
-            ));
-        }
-    }
-    if !headings.is_empty() {
-        after = edited(&after, headings)?;
-    }
-    let parse_model = |raw: &str| -> Result<serde_yaml_ng::Value, String> {
-        let mut model = serde_yaml_ng::Mapping::new();
-        model.insert(
-            "timeline".into(),
-            serde_yaml_ng::to_value(parse_with_sessions(raw, sessions).0)
-                .map_err(|e| e.to_string())?,
-        );
-        Ok(model.into())
-    };
-    let after = replace_value(
-        text,
-        0..text.len(),
-        &after,
-        &["timeline"],
-        serde_yaml_ng::to_value(events).map_err(|e| e.to_string())?,
-        parse_model,
-    )?;
-    Ok(after)
+    (copied > 0).then(|| after + &text[copied..])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn restore_rows(text: &str) -> HashMap<String, RestoreRow> {
-        captured(text)
-            .map(|(id, row)| (id, RestoreRow::Original(row)))
-            .collect()
+
+    fn none() -> BTreeMap<Uuid, String> {
+        BTreeMap::new()
+    }
+
+    /// The file after the DM changed its events with `change`.
+    fn edited(
+        text: &str,
+        sessions: &BTreeMap<Uuid, String>,
+        change: impl FnOnce(&mut Vec<Event>),
+    ) -> String {
+        let mut read = read(text, Some(sessions));
+        change(&mut read.events);
+        read.story.spell(&read.events, sessions);
+        let after = read.story.text(&day_numbers(&read.events));
+        assert_eq!(
+            not_read_back(&read.events, &super::read(&after, Some(sessions)).events),
+            None,
+            "{after}"
+        );
+        after
+    }
+
+    fn event(kind: Kind, id: &str, title: &str) -> Event {
+        Event {
+            title: title.into(),
+            ..Event::new(id.into(), kind, None)
+        }
+    }
+
+    /// Every order of changes and Undos: each state reads back as its events, and when all is
+    /// undone, or the file is read again in between, the DM's words are as they were.
+    #[test]
+    fn undo_of_any_item_in_any_order_gives_back_the_dms_words() {
+        let text = "---\n# Keep this comment\ntimeline_version: 2\n---\n\nThe road so far.\n\n\
+            ## Day 01:   Begins\n  %% My words %%\n%% splat id=t-day %%\n\n\
+            - Encounter: **Bridge** ^t-fight\n  - Result: Round 1 %% splat order=1 %%\n\n  - weather: rain\n\n\
+            A paragraph from the DM.\n- Long rest ^t-rest\n- Travel: Road ^t-road\n  %% Keep this. %%\n  - Notes: Watch.\n    And listen.\n\n\
+            ## Day 2\n%% splat id=t-two %%\n\n- Event: **Gate** ^t-gate\n\nAfter the gate.\n";
+        let sessions = none();
+        for seed in 1..400_u64 {
+            let mut random = seed;
+            let mut pick = |n: usize| {
+                random = random
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                (random >> 33) as usize % n
+            };
+            let Read {
+                mut story,
+                mut events,
+                ..
+            } = read(text, None);
+            // Each item's last change: its piece before, or none for a removal or an add.
+            let mut undo: HashMap<String, (char, Option<Piece<Event>>)> = HashMap::new();
+            for step in 0..14 {
+                let act = if step < 7 { pick(4) } else { 4 };
+                let at = pick(events.len().max(1));
+                match act {
+                    0 | 1 if at < events.len() => {
+                        let before = story.piece(at).cloned();
+                        if undo.contains_key(&events[at].id) {
+                            continue;
+                        }
+                        let kind = if act == 0 {
+                            events[at].notes = format!("Changed {step}.\n- Twice: yes");
+                            'e'
+                        } else {
+                            events[at].kind = [Kind::Day, Kind::Travel][pick(2)];
+                            events[at].title.push_str(" again");
+                            'e'
+                        };
+                        undo.insert(events[at].id.clone(), (kind, before));
+                    }
+                    2 if at < events.len() && !undo.contains_key(&events[at].id) => {
+                        undo.insert(events.remove(at).id, ('r', None));
+                    }
+                    3 => {
+                        let id = format!("t-new{step}");
+                        events.insert(at, event(Kind::Event, &id, "New"));
+                        undo.insert(id, ('a', None));
+                    }
+                    _ => {
+                        let mut waiting: Vec<_> = undo.keys().cloned().collect();
+                        waiting.sort();
+                        if waiting.is_empty() {
+                            continue;
+                        }
+                        let id = waiting.swap_remove(pick(waiting.len()));
+                        let at = events.iter().position(|event| event.id == id);
+                        match (undo.remove(&id).unwrap(), at) {
+                            (('e', Some(before)), Some(at)) => {
+                                events[at] = before.item.clone();
+                                story.put_back(at, before);
+                            }
+                            (('a', _), Some(at)) => {
+                                story.take_back(at);
+                                events.remove(at);
+                            }
+                            (('r', _), None) => {
+                                let at = story.show(&id).unwrap();
+                                events.insert(at, story.piece(at).unwrap().item.clone());
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+                story.spell(&events, &sessions);
+                let now = story.text(&day_numbers(&events));
+                let again = read(&now, None);
+                assert_eq!(not_read_back(&events, &again.events), None, "{seed}: {now}");
+                assert_eq!(again.events.len(), events.len(), "{seed}: {now}");
+                if pick(3) == 0 {
+                    let old = std::mem::replace(&mut story, again.story);
+                    story.keep_hidden(old);
+                }
+            }
+            if undo.is_empty() {
+                assert_eq!(story.text(&day_numbers(&events)), text, "{seed}");
+            }
+        }
     }
 
     #[test]
-    fn i20_x24_app_and_file_kind_words_read_in_any_case_with_or_without_colons() {
+    fn kind_words_read_in_any_case_and_an_item_without_an_id_gets_one() {
         for (label, kind) in [
             ("Fight", Kind::Encounter),
             ("Encounter", Kind::Encounter),
@@ -1192,516 +918,179 @@ mod tests {
             ("Long rest", Kind::LongRest),
         ] {
             for label in [label.to_owned(), label.to_uppercase(), label.to_lowercase()] {
-                for suffix in [": **At the bridge** ^t-one", " ^t-one", ""] {
-                    let text = format!("---\ntimeline_version: 2\n---\n\n- {label}{suffix}\n");
+                for item in [format!("{label}: **At the bridge**"), label.clone()] {
+                    let text = format!("- {item} ^t-one\n");
                     let (events, flags) = parse(&text);
-                    assert!(flags.is_empty(), "{text}: {flags:?}");
-                    assert_eq!(events.len(), 1, "{text}");
-                    assert_eq!(events[0].kind, kind);
-                    let after = patch(&text, &events, &BTreeMap::new(), false).unwrap();
-                    // A heading with its id is the file's words, and stays; one without is
-                    // written again with its id, in Splat's words.
-                    let heading = if suffix.contains('^') {
-                        format!("- {label}{suffix}")
-                    } else {
-                        format!("- {}", kind.word())
-                    };
-                    assert!(after.contains(&heading), "{after}");
-                    assert_eq!(parse(&after).0, events);
+                    assert_eq!((events[0].kind, flags.len()), (kind, 0), "{text}");
+                    assert_eq!(edited(&text, &none(), |_| ()), text);
+                    let text = format!("- {item}\r\n");
+                    let id = parse(&text).0.remove(0).id;
+                    assert_eq!(edited(&text, &none(), |_| ()), format!("- {item} ^{id}\n"));
                 }
             }
         }
-        for item in ["Dance: Around the fire", "Dance"] {
-            let (_, flags) = parse(&format!("- {item}\n"));
-            assert_eq!(flags.len(), 1);
-            assert_eq!(
-                flags[0].message,
-                "Line 1: Timeline item not read. Start it with Fight, Travel, Short rest, Long rest or Major event."
-            );
-        }
-        let text = render(
-            &[
-                event(Kind::Encounter, "t-fight".into(), "Bridge".into()),
-                event(Kind::Event, "t-event".into(), "Dawn".into()),
-                event(Kind::LongRest, "t-rest".into(), String::new()),
-            ],
-            &BTreeMap::new(),
+        let text = "- Travel: **Road** ^t-road\n  - Loot: 30 gp\n- Dance: Not read\n- Event: **Duplicate** ^t-road\n\nKeep this prose.\n";
+        let (events, flags) = parse(text);
+        assert_eq!((events.len(), flags.len()), (1, 2));
+        assert_eq!(
+            flags[0].message,
+            "Line 3: Timeline item not read. Start it with Fight, Travel, Short rest, Long rest or Major event."
         );
-        assert!(text.contains("- Fight: **Bridge** ^t-fight"));
-        assert!(text.contains("- Major event: **Dawn** ^t-event"));
-        assert!(text.contains("- Long rest ^t-rest"));
+        assert_eq!(edited(text, &none(), |_| ()), text);
 
-        let mut fight = event(Kind::LongRest, "t-linked".into(), "Ford".into());
+        // A run says the kind. The DM's heading stays.
+        let mut fight = event(Kind::LongRest, "t-linked", "Ford");
         fight.run = Some(Uuid::new_v4());
         fight.restores = true;
-        let mixed = render(&[fight], &BTreeMap::new());
+        let mixed = render(&[fight], &none());
         let (linked, flags) = parse(&mixed);
-        assert_eq!(
-            (
-                linked[0].kind,
-                flags.len(),
-                patch(&mixed, &linked, &BTreeMap::new(), false).unwrap()
-            ),
-            (Kind::Encounter, 1, mixed)
-        );
-
-        // The ID moves between the block and a Day's comment in both directions.
-        // Undo must also give back the DM's choice of the word Encounter.
-        let sessions = BTreeMap::new();
-        let text = text.replace("- Fight:", "- Encounter:");
-        let before = parse(&text).0;
-        let mut changed = before.clone();
-        changed[0].kind = Kind::Day;
-        let day = patch(&text, &changed, &sessions, false).unwrap();
-        assert_eq!(parse(&day).0, changed);
-        assert!(day.contains("## Day 1: Bridge\n%% splat id=t-fight %%"));
-        let item = patch(&day, &before, &sessions, false).unwrap();
-        assert_eq!(parse(&item).0, before);
-        assert!(!item.contains("id=t-fight"));
-        let undo = restore_rows(&text);
-        let mut wanted = before.clone();
-        wanted[1].title = "Dusk".into();
-        assert_eq!(
-            patch_with_rows(&day, &wanted, &sessions, false, &undo).unwrap(),
-            text.replace("Dawn", "Dusk"),
-            "an unrelated title change stays while Undo restores the exact heading"
-        );
-        for gap in ["\n", "  %% My words %%\n"] {
-            let text = format!("## Day 1: Road\n{gap}%% splat id=t-road %%\n\n");
-            let before = parse(&text).0;
-            let mut changed = before.clone();
-            changed[0].kind = Kind::Travel;
-            let item = patch(&text, &changed, &sessions, false).unwrap();
-            let undo = restore_rows(&text);
-            assert_eq!(
-                patch_with_rows(&item, &before, &sessions, false, &undo).unwrap(),
-                text
-            );
-            let synced = item.replace("My words", "New words");
-            let restored = patch_with_rows(&synced, &before, &sessions, false, &undo).unwrap();
-            assert_eq!(
-                restored.replace("%% splat id=t-road %%\n", ""),
-                synced.replace("- Travel: **Road** ^t-road", "## Day 1: Road")
-            );
-        }
+        assert_eq!((linked[0].kind, flags.len()), (Kind::Encounter, 1));
+        assert_eq!(edited(&mixed, &none(), |_| ()), mixed);
     }
 
     #[test]
-    fn i20_x23_every_write_renumbers_days_after_add_remove_move_and_outside_edits() {
-        let sessions = BTreeMap::new();
-        let days: Vec<_> = ["Start", "Bridge", "Storm"]
-            .iter()
-            .enumerate()
-            .map(|(i, title)| event(Kind::Day, format!("t-{i}"), (*title).into()))
-            .collect();
-        let text = render(&days, &sessions);
-        let spaced = text.replace("Day 3: Storm", "Day 3:   Storm");
-        let mut moved = days.clone();
-        moved.rotate_right(1);
-        let after = patch(&spaced, &moved, &sessions, false).unwrap();
-        assert_eq!(patch(&after, &days, &sessions, false).unwrap(), spaced);
-        for end in ["", "\n", "\n\n", "\n\nWords after the last day.\n"] {
-            let before = format!("{}{end}", render(&days[..2], &sessions).trim_end());
-            let added = patch(&before, &days, &sessions, false).unwrap();
-            let undo_adds = HashMap::from([(days[2].id.clone(), RestoreRow::UndoAdd)]);
-            assert_eq!(
-                patch_with_rows(&added, &days[..2], &sessions, false, &undo_adds).unwrap(),
-                before,
-                "Undo Add takes back only the inserted separator"
-            );
-        }
-        for (events, headings) in [
-            (
-                vec![days[0].clone(), days[2].clone()],
-                vec!["## Day 1: Start", "## Day 2: Storm"],
-            ),
-            (
-                vec![days[2].clone(), days[0].clone(), days[1].clone()],
-                vec!["## Day 1: Storm", "## Day 2: Start", "## Day 3: Bridge"],
-            ),
-            (
-                vec![
-                    event(Kind::Day, "t-new".into(), "New".into()),
-                    days[0].clone(),
-                    days[1].clone(),
-                    days[2].clone(),
-                ],
-                vec![
-                    "## Day 1: New",
-                    "## Day 2: Start",
-                    "## Day 3: Bridge",
-                    "## Day 4: Storm",
-                ],
-            ),
-        ] {
-            let after = patch(&text, &events, &sessions, false).unwrap();
-            assert_eq!(
-                after
-                    .lines()
-                    .filter(|line| line.starts_with("## Day "))
-                    .collect::<Vec<_>>(),
-                headings
-            );
-            assert!(parse(&after).1.is_empty());
-        }
+    fn every_write_renumbers_the_days() {
+        let days = ["Start", "Bridge", "Storm"].map(|title| event(Kind::Day, title, title));
+        let text = render(&days, &none());
+        let headings = |text: &str| -> Vec<String> {
+            let lines = text.lines().filter(|line| line.starts_with("## Day "));
+            lines.map(str::to_owned).collect()
+        };
+        let removed = edited(&text, &none(), |events| drop(events.remove(1)));
+        assert_eq!(headings(&removed), ["## Day 1: Start", "## Day 2: Storm"]);
+        let moved = edited(&text, &none(), |events| events.rotate_right(1));
+        assert_eq!(
+            headings(&moved),
+            ["## Day 1: Storm", "## Day 2: Start", "## Day 3: Bridge"]
+        );
         let outside = text.replace("## Day 1:", "## Day 5:");
-        let (events, flags) = parse(&outside);
+        let read = read(&outside, None);
+        assert_eq!(read.days, HashMap::from([("Start".into(), 5)]));
         assert_eq!(
-            flags[0].cause(),
-            Some("“Day 5” is day 1 in order. Splat renumbers it when it saves.")
+            read.flags[0].message,
+            "Line 9: “Day 5” is day 1 in order. Splat renumbers it when it saves."
         );
-        let after = patch(&outside, &events, &sessions, true).unwrap();
-        assert!(after.contains("## Day 1: Start"));
-        assert!(parse(&after).1.is_empty());
-        // Review of PR 322: a day the plan titled `Day` keeps that title through an unrelated
-        // edit, a save and a reload. The screen says `Day 1`; the file keeps `## Day 1: Day`.
-        let mut plan_day = days.clone();
-        plan_day[0].title = "Day".into();
-        let text = render(&plan_day, &sessions);
+        assert_eq!(edited(&outside, &none(), |_| ()), text);
+        // A day titled `Day` keeps its title. The screen says `Day 1`.
+        let text = render(&[event(Kind::Day, "t-day", "Day")], &none());
         assert!(text.contains("## Day 1: Day\n"), "{text}");
-        let (mut events, flags) = parse(&text);
-        assert!(flags.is_empty());
-        assert_eq!(events[0].label(1), "Day 1");
-        events[2].title = "Storm at dusk".into();
-        let after = patch(&text, &events, &sessions, false).unwrap();
-        assert!(after.contains("## Day 1: Day\n"), "{after}");
-        let (reloaded, flags) = parse(&after);
-        assert!(flags.is_empty());
-        assert_eq!(reloaded[0].title, "Day");
-        assert_eq!(reloaded[2].title, "Storm at dusk");
-        // The link to that day keeps its stored words too.
-        assert!(crate::timeline::reference(&reloaded[0], 1).ends_with("|Day 1: Day]]"));
+        let day = &parse(&text).0[0];
+        assert_eq!(
+            (day.title.as_str(), day.label(1).as_str()),
+            ("Day", "Day 1")
+        );
+        assert!(crate::timeline::reference(day, 1).ends_with("|Day 1: Day]]"));
     }
 
     #[test]
-    fn fmt_f3_session_link_wins_and_invalid_link_uses_fallback() {
-        let first = Uuid::new_v4();
-        let second = Uuid::new_v4();
+    fn a_session_link_wins_over_the_saved_id_when_it_names_one_session() {
+        let [first, second, gone] = [1, 2, 3].map(Uuid::from_u128);
         let sessions = BTreeMap::from([(first, "Session 1".into()), (second, "Session 2".into())]);
         let text = format!(
-            "---\ntimeline_version: 2\n---\n\n- Travel: **Road** ^t-road\n  - Session: [[Session 2]]\n  %% splat session={first} %%\n\nDM prose.\n"
+            "- Travel: **Road** ^t-road\n  - Session: [[Session 2]]\n  %% splat session={first} %%\n\nDM prose.\n"
         );
-        let (events, flags) = parse_with_sessions(&text, &sessions);
-        assert!(flags.is_empty());
-        assert_eq!(events[0].session, Some(second));
-        let edited = patch(&text, &events, &sessions, false).unwrap();
-        assert!(edited.contains(&format!("session={second}")));
-        assert!(edited.contains("DM prose."));
-        let undo = restore_rows(&text);
+        let found = |text: &str| {
+            let read = read(text, Some(&sessions));
+            (read.events[0].session, read.flags.len())
+        };
+        assert_eq!(found(&text), (Some(second), 0));
         for session in [Some(first), None] {
-            // Even choosing the saved id changes the visible session, because
-            // the DM changed the link outside Splat.
-            let mut changed = events.clone();
-            changed[0].set_own_session(session);
-            let after = patch(&text, &changed, &sessions, false).unwrap();
-            assert_eq!(parse_with_sessions(&after, &sessions).0, changed);
-            assert_eq!(
-                patch_with_rows(&after, &events, &sessions, false, &undo).unwrap(),
-                text
-            );
+            let after = edited(&text, &sessions, |events| events[0].session = session);
+            assert_eq!(found(&after), (session, 0), "{after}");
+            assert!(after.ends_with("\nDM prose.\n"));
         }
-        let bare = "- Travel: **Road** ^t-road";
-        let assigned = patch(bare, &events, &sessions, false).unwrap();
-        assert_eq!(parse_with_sessions(&assigned, &sessions).0, events);
         assert_eq!(
-            patch_with_rows(
-                &assigned,
-                &parse(bare).0,
-                &sessions,
-                false,
-                &restore_rows(bare),
-            )
-            .unwrap(),
-            bare
+            found(&text.replace("Session 2]]", "Missing]]")),
+            (Some(first), 1)
         );
-        let (events, flags) =
-            parse_with_sessions(&text.replace("Session 2]]", "Missing]]"), &sessions);
-        assert_eq!(events[0].session, Some(first));
-        assert_eq!(flags.len(), 1);
-        // The saved session has no note now (deleted), and a new note took its name: the
-        // event keeps the saved id, and the new session gets none of the old one's events.
-        let gone = Uuid::new_v4();
-        let (events, flags) = parse_with_sessions(
-            &text.replace(&first.to_string(), &gone.to_string()),
-            &sessions,
-        );
-        assert_eq!(
-            events[0].session,
-            Some(gone),
-            "a link does not pass a deleted session's event to a new note with its name"
-        );
-        assert_eq!(flags.len(), 1);
-    }
-    #[test]
-    fn i19_x14_custom_fields_are_visible_and_deleting_one_keeps_it_deleted() {
-        let mut road = event(Kind::Travel, "t-road".into(), String::new());
-        road.extra.insert("weather".into(), "rain".into());
-        road.extra.insert(
-            "loot".into(),
-            serde_yaml_ng::from_str("{gold: 20}").unwrap(),
-        );
-        let text = render(std::slice::from_ref(&road), &BTreeMap::new());
-        assert!(text.contains("  - weather: rain\n"));
-        assert!(!text.contains("data="));
-        assert_eq!(parse(&text).0, vec![road]);
-        let edited = text
-            .lines()
-            .filter(|line| !line.starts_with("  - loot:"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!parse(&edited).0[0].extra.contains_key("loot"));
+        // The saved session has no note now, and a new note took its name.
+        let text = text.replace(&first.to_string(), &gone.to_string());
+        assert_eq!(found(&text), (Some(gone), 1));
     }
 
     #[test]
-    fn t11_9_a_check_line_is_one_quoted_string_and_an_older_reader_keeps_it() {
-        let mut road = event(Kind::Travel, "t-road".into(), "Road".into());
-        road.duration = "2 days".into();
-        road.checks_table = Some("road".into());
-        road.checks = vec![
-            Check::new(0, "12 · Nothing stirs.".into()),
-            Check::new(24, "17 · A toll gang: they want \"5 gp\" each.".into()),
-        ];
-        let text = render(std::slice::from_ref(&road), &BTreeMap::new());
-        assert!(
-            text.contains("  - Checks table: road\n  - Check at 0h: \"12 · Nothing stirs.\"\n"),
-            "{text}"
+    fn an_edit_changes_only_its_own_lines() {
+        let [second, third, stale] = [2, 3, 4].map(Uuid::from_u128);
+        let text = format!(
+            "- Encounter: **Bridge** ^t-fight\n  - Result: Round 1 %% splat order=1 continued_in={second},oops %%\n  - weather: rain\n\n  - Session: [[Old]]\n  %% splat continued_in={stale} %%\n\nProse.\n"
         );
-        assert_eq!(parse(&text).0, vec![road.clone()]);
-        // The reader of the format before travel checks keeps each line it does not know as a
-        // YAML value under its label, and writes it back. Each check is one string, also when
-        // its words hold `: `; a table that is not chosen yet comes back as no key.
-        let mut blank = road.clone();
-        blank.checks_table = Some(String::new());
-        // Keys that YAML reads as a null or a number keep their identity.
-        let keys = ["null", "~", "12"].map(|key| {
-            let mut event = road.clone();
-            event.checks_table = Some(key.into());
-            event
+        let (events, flags) = parse(&text);
+        assert_eq!(flags.len(), 1, "the ID that was not read is named");
+        assert!(events[0].is_in(Some(second)) && !events[0].is_in(Some(stale)));
+        let after = edited(&text, &none(), |events| {
+            events[0].record_play(Some(third), 3);
+            events[0].result = "Round 2".into();
         });
-        for event in [road, blank].into_iter().chain(keys) {
-            let text = render(std::slice::from_ref(&event), &BTreeMap::new());
-            let mut older = event.clone();
-            older.checks_table = None;
-            older.checks.clear();
-            for line in text.lines().filter_map(|line| line.strip_prefix("  - ")) {
-                let (label, value) = line.split_once(':').unwrap();
-                if is_check_label(label) {
-                    older
-                        .extra
-                        .insert(label.into(), unknown_value(value.trim()));
-                }
-            }
-            for check in &event.checks {
-                assert_eq!(
-                    older.extra.get(check.label.as_str()),
-                    Some(&serde_yaml_ng::Value::String(check.words.clone())),
-                    "{text}"
-                );
-            }
-            let written = render(std::slice::from_ref(&older), &BTreeMap::new());
-            assert_eq!(parse(&written).0, vec![event], "{written}");
-        }
-    }
-
-    #[test]
-    fn t11_9_checks_patch_their_own_lines_and_keep_the_dms() {
-        let text = "---\ntimeline_version: 2\n---\n\n- Travel: **Road** ^t-road\n  - Duration: 2 days\n  - weather: rain\n  %% splat order=3 %%\n\nDM prose.\n";
-        let mut events = parse(text).0;
-        events[0].checks_table = Some(String::new());
-        let chosen = patch(text, &events, &BTreeMap::new(), false).unwrap();
-        assert_eq!(
-            chosen,
-            text.replace("  %% splat", "  - Checks table:\n  %% splat")
-        );
-        events[0].checks_table = Some("road".into());
-        events[0].checks = vec![
-            Check::new(0, "3 · Rain.".into()),
-            Check::new(24, "16 · [[Wolf Pack]] pick up the trail.".into()),
-        ];
-        let rolled = patch(&chosen, &events, &BTreeMap::new(), false).unwrap();
-        assert_eq!(parse(&rolled).0, events);
-        // An edit in Obsidian: plain words, which Splat shows as they are. Clear takes out only
-        // the line with that label.
-        let edited = rolled.replace(
-            "\"16 · [[Wolf Pack]] pick up the trail.\"",
-            "16 · Two wolves, driven off.",
-        );
-        let mut events = parse(&edited).0;
-        assert_eq!(events[0].checks[1].words, "16 · Two wolves, driven off.");
-        events[0]
-            .checks
-            .retain(|check| check.label != "Check at 24h");
-        let cleared = patch(&edited, &events, &BTreeMap::new(), false).unwrap();
-        assert_eq!(
-            cleared,
-            text.replace(
-                "  %% splat",
-                "  - Checks table: road\n  - Check at 0h: \"3 · Rain.\"\n  %% splat"
-            )
-        );
-        // A last line with no line break still gets the checks on lines of their own.
-        let bare = "- Travel: **Road** ^t-road\n  - Duration: 2 days";
-        let mut events = parse(bare).0;
-        events[0].checks_table = Some("road".into());
-        let after = patch(bare, &events, &BTreeMap::new(), false).unwrap();
-        assert_eq!(after, format!("{bare}\n  - Checks table: road\n"));
-    }
-
-    #[test]
-    fn i19_x15_day_number_out_of_order_is_flagged_on_its_line() {
-        let text = "---\ntimeline_version: 2\n---\n\n## Day 1: Start\n%% splat id=t-one %%\n\n## Day 5: Storm\n%% splat id=t-two %%\n";
-        let (events, flags) = parse(text);
-        assert_eq!(events.len(), 2);
-        assert!(flags.iter().any(|flag| flag.line == 8
-            && flag.message
-                == "Line 8: “Day 5” is day 2 in order. Splat renumbers it when it saves."));
-        // Round 13 FD6: the row names the number the heading was written with.
-        assert_eq!(flagged_days(text), vec![("t-two".to_owned(), 5)]);
-        assert!(flagged_days(&text.replace("Day 5", "Day 2")).is_empty());
-    }
-
-    #[test]
-    fn a_result_edit_keeps_comments_properties_and_prose() {
-        for compact in [
-            "- Event: **A** ^a\n- Event: **B** ^b",
-            "---\r\ntimeline_version: 2\r\n---\r\n\r\n- Event: **A** ^a\n- Event: **B** ^b",
-        ] {
-            let before = parse(compact).0;
-            let mut moved = before.clone();
-            moved.reverse();
-            let after = patch(compact, &moved, &BTreeMap::new(), false).unwrap();
-            assert_eq!(
-                patch(&after, &before, &BTreeMap::new(), false).unwrap(),
-                compact
-            );
-        }
-        let new = "---\n# Keep this comment\ntags: [road]\ntimeline_version: 2\n---\n\n# Timeline\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  - weather: rain\n\nA paragraph from the DM.\n";
-        for separator in ["", "\n", "\nOn the old road.\n\n"] {
-            let text = new
-                .replace("\n\n- Encounter:", &format!("\n{separator}- Encounter:"))
-                .replace("Day 1: Begins", "Day 1:   Begins")
-                .replace("  - weather:", "\n  - weather:");
-            let sessions = BTreeMap::new();
-            let mut events = parse(&text).0;
-            for at in 0..events.len() {
-                let removed = events.remove(at);
-                let undo = HashMap::from([(
-                    removed.id.clone(),
-                    RestoreRow::Original(original_row(&text, &removed.id).unwrap()),
-                )]);
-                let after = patch(&text, &events, &sessions, false).unwrap();
-                assert!(!after.contains(&removed.id));
-                events.insert(at, removed);
-                assert_eq!(
-                    patch_with_rows(&after, &events, &sessions, false, &undo).unwrap(),
-                    text,
-                    "Undo remove restores only the lines removed"
-                );
-                let mut pending = events.clone();
-                pending[at].notes = "The bridge is out.".into();
-                let restored = patch_with_rows(&after, &pending, &sessions, false, &undo).unwrap();
-                assert!(restored.contains("- Encounter: **Bridge**"));
-                assert_eq!(restored, patch(&text, &pending, &sessions, false).unwrap());
-            }
-        }
-        // Several missing blocks use different parts of the same gap. Leave
-        // comments inside those blocks and later edits to other prose in place.
-        let text = "- Travel ^a\n\nBefore the rest.\n\n- Long rest ^b\n  %% Keep this. %%\n  - Notes: Watch.\n\nAt the ford.\n\n- Travel ^c\n\n- Event: **Gate** ^d\n\nAfter the gate.\n";
-        let all = parse(text).0;
-        let kept = [all[0].clone(), all[3].clone()];
-        let sessions = BTreeMap::new();
-        let deleted = patch(text, &kept, &sessions, false).unwrap();
-        let mut undo = restore_rows(text);
-        undo.retain(|id, _| id == "b" || id == "c");
-        let outside = deleted.replace("After the gate.", "After the gate, go north.");
-        assert_eq!(
-            patch_with_rows(&outside, &all, &sessions, false, &undo).unwrap(),
-            text.replace("After the gate.", "After the gate, go north."),
-            "Undo shares a gap without moving the DM's prose"
-        );
-
-        let mut events = parse(new).0;
-        events[1].result = "Party won".into();
-        let edited = patch(new, &events, &BTreeMap::new(), true).unwrap();
-        // The heading keeps the DM's kind word: the edit is of the result alone.
-        assert_eq!(edited, new.replace("Round 1", "Party won"));
-
-        // A run updates only Result. Its list replaces even an older comment below it.
-        let second = Uuid::from_u128(2);
-        let third = Uuid::from_u128(3);
-        let stale = Uuid::from_u128(4);
-        let old = new.replace("Round 1", &format!(
-            "Round 1 %% splat order=1 continued_in={second} %%\n  %% splat continued_in={stale} %%"
-        ));
-        let mut events = parse(&old).0;
-        assert!(events[1].is_in(Some(second)));
-        assert!(!events[1].is_in(Some(stale)));
-        events[1].record_play(Some(third), 2);
-        let after = patch(&old, &events, &BTreeMap::new(), true).unwrap();
+        let line = format!("order=3 continued_in={second},{third},oops");
+        assert!(after.contains(&format!("  - Result: Round 2 %% splat {line} %%\n  - weather: rain\n\n  - Session: [[Old]]\n")), "{after}");
+        assert!(after.contains("oops order=3 %%\n\nProse.\n"), "{after}");
+        assert!(!after.contains(&stale.to_string()));
+        // An empty field has no line, and a field goes back in Splat's order.
+        let text = "- Travel ^a\n  - Duration: 2 days\n  - Restores: maybe\n";
+        let after = edited(text, &none(), |events| {
+            events[0].duration.clear();
+            events[0].place = "The ford".into();
+            events[0].restores = true;
+        });
         assert_eq!(
             after,
-            old.replace(&second.to_string(), &format!("{second},{third}"))
-        );
-        assert_eq!(parse(&after).0, events);
-        let cleared = after.replace(&format!("{second},{third}"), "none");
-        let fight = &parse(&cleared).0[1];
-        assert!(
-            ![second, third, stale]
-                .into_iter()
-                .any(|id| fight.is_in(Some(id)))
-        );
-
-        // A typo does not hide the other sessions or bring back a stale one.
-        let broken = after.replace(
-            &format!("{second},{third}"),
-            &format!("{second},oops,{third}"),
-        );
-        // A hand-edited session link wins over the saved ID, even on the damaged row.
-        let first = Uuid::from_u128(1);
-        let sessions = BTreeMap::from([(stale, "Old".into()), (first, "New".into())]);
-        let broken = broken.replace(
-            "  - weather:",
-            &format!("  - Session: [[New]]\n  %% splat session={stale} %%\n  - weather:"),
-        );
-        let (mut events, flags) = parse_with_sessions(&broken, &sessions);
-        assert_eq!(flags.len(), 1);
-        assert_eq!(events[1].own_session(), Some(first));
-        assert!(events[1].is_in(Some(second)) && events[1].is_in(Some(third)));
-        assert!(!events[1].is_in(Some(stale)));
-        events[0].title = "Dawn".into();
-        assert_eq!(
-            patch(&broken, &events, &sessions, false).unwrap(),
-            broken.replace("Begins", "Dawn")
-        );
-        events[1].result = "Round 2".into();
-        assert_eq!(
-            patch(&broken, &events, &sessions, true).unwrap_err(),
-            flags[0].message
+            "- Travel ^a\n  - Place: The ford\n  - Restores: yes\n"
         );
     }
+
     #[test]
-    fn fmt_f3_timeline_bad_items_duplicates_and_missing_ids_survive() {
-        let text = "---\ntimeline_version: 2\n---\n\n# Timeline\n\n- Travel: **Road** ^t-road\n  - Loot: 30 gp\n- Dance: Not read\n- Event: **Duplicate** ^t-road\n- Event: **New**\n\nKeep this prose.\n";
-        let (events, flags) = parse(text);
-        assert_eq!(events.len(), 2);
-        assert_eq!(flags.len(), 2);
-        let edited = patch(text, &events, &BTreeMap::new(), false).unwrap();
+    fn checks_go_on_their_own_lines_in_quotes() {
+        let text = "- Travel: **Road** ^t-road\n  - Duration: 2 days\n  - weather: rain\n  %% splat order=3 %%\n\nDM prose.\n";
+        let rolled = |key: &str| {
+            edited(text, &none(), |events| {
+                events[0].checks_table = Some(key.into());
+                events[0].checks = vec![
+                    Check::new(0, "3 · Rain.".into()),
+                    Check::new(24, "17 · A toll gang: they want \"5 gp\" each.".into()),
+                ];
+            })
+        };
         assert_eq!(
-            edited,
+            rolled("road"),
             text.replace(
-                "- Event: **New**",
-                &format!("- Major event: **New** ^{}", events[1].id)
+                "  - weather",
+                "  - Checks table: road\n  - Check at 0h: \"3 · Rain.\"\n  - Check at 24h: \"17 · A toll gang: they want \\\"5 gp\\\" each.\"\n  - weather"
             )
         );
-        let text = "- Encounter: **Bridge**\n  - Restores: maybe\n";
-        let sessions = BTreeMap::new();
-        let events = parse(text).0;
-        let removed = patch(text, &[], &sessions, false).unwrap();
-        let restored =
-            patch_with_rows(&removed, &events, &sessions, false, &restore_rows(text)).unwrap();
+        // No table yet, and keys that YAML reads as a null or a number.
+        for key in ["", "null", "~", "12"] {
+            assert_eq!(parse(&rolled(key)).0[0].checks_table.as_deref(), Some(key));
+        }
+        // The DM's own plain words, and a rename of a World file inside them.
+        let plain = rolled("road").replace("\"3 · Rain.\"", "3 · [[Wolf]] howls: twice.");
+        let renamed = map_check_words(&plain, |words| words.replace("[[Wolf]]", "[[Lynx]]"));
+        let renamed = renamed.unwrap();
         assert_eq!(
-            restored,
-            text.replace("Bridge**", &format!("Bridge** ^{}", events[0].id))
+            renamed,
+            plain.replace(
+                "3 · [[Wolf]] howls: twice.",
+                "\"3 · [[Lynx]] howls: twice.\""
+            )
+        );
+        assert_eq!(map_check_words(&renamed, str::to_owned), None);
+    }
+
+    /// Words that would read as something else block the save, and are named.
+    #[test]
+    fn words_the_file_cannot_hold_are_found_before_the_write() {
+        let mut road = event(Kind::Travel, "t-road", "Road ");
+        road.extra.insert("weather".into(), "rain".into());
+        road.notes = "One \n- Place: not a field\n  two".into();
+        let read = |event: &Event| parse(&render(std::slice::from_ref(event), &none())).0;
+        assert_eq!(
+            not_read_back(std::slice::from_ref(&road), &read(&road)),
+            None
+        );
+        assert_eq!(read(&road)[0].notes, "One\n- Place: not a field\ntwo");
+        road.title = "*Road*".into();
+        assert_eq!(
+            not_read_back(std::slice::from_ref(&road), &read(&road)),
+            Some(&road)
         );
     }
 }

@@ -55,8 +55,7 @@ impl Receipt {
                     | key::SLASH_NPCS
                     | key::WORLD_THREADS
                     | key::WORLD_TEXT
-                    | key::SCREEN_SETTINGS
-                    | key::JOURNEY_LENGTHS),
+                    | key::SCREEN_SETTINGS),
                 ) if drafts.multiple_owners(kind) => Self::Several,
                 Some(key::SESSION_NOTE) => Self::Session,
                 Some(splat_content::recovery::key::WORLD_TEXT) => Self::World,

@@ -2406,7 +2406,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         let book = &mut root.app.timeline;
         book.place_with_undo(&ids[57], &crate::timeline::Place::After(ids[40].clone()))
             .expect("a move");
-        let moved = book.story_order().to_vec();
+        let moved: Vec<_> = book.events().iter().map(|event| event.id.clone()).collect();
         book.place_with_undo(&ids[12], &crate::timeline::Place::Start)
             .expect("a move");
         cx.notify();

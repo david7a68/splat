@@ -5482,7 +5482,12 @@ fn plan_order(shell: &mut Shell) {
     shell.update_and_notify(|root| root.app.sessions.check_disk_now());
     // Events A, X, B, with X of the other session: A down goes after B, and its Undo gives
     // back the whole story order.
-    let story = |shell: &mut Shell| shell.read_app(|app| app.timeline.story_order().to_vec());
+    let story = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let events = app.timeline.events().iter();
+            events.map(|event| event.id.clone()).collect::<Vec<_>>()
+        })
+    };
     let before = story(shell);
     shell.click_through(&["More actions for Rest at the inn", "Move down"]);
     let mut expected = before.clone();

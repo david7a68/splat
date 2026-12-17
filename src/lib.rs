@@ -1069,7 +1069,7 @@ impl Splat {
             && let Some(added) = self.trackers.added_for(&entry)
             && added.event == event
         {
-            self.timeline.undo_added(&added.ticket);
+            self.timeline.undo(&added.ticket);
         }
         if self.trackers.additions.is_empty() {
             return;

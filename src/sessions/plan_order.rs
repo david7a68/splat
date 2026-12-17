@@ -336,9 +336,9 @@ impl Sessions {
             return;
         };
         if let Some(shown) = book.results.acts.get_by(&ticket) {
-            if shown.value().is_placed()
+            if shown.value().placed_up().is_some()
                 && shown.value().event().is_in(Some(session))
-                && let Some(id) = book.undo_placed(ticket)
+                && let Some(id) = book.undo(&ticket)
             {
                 self.plan_row_focus = Some(RowId::Event(id));
             }

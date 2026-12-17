@@ -129,34 +129,6 @@ impl Splat {
                 }),
             ));
         }
-        for id in self.timeline.length.journeys() {
-            let at = self.timeline.position(id);
-            let label = at.map_or_else(
-                || format!("Timeline · How long · Missing journey {id}"),
-                |at| format!("Timeline · How long · {}", self.timeline.events()[at].title),
-            );
-            let id = id.to_owned();
-            let title = label.clone();
-            rows.push((
-                if at.is_none() {
-                    format!("Review {label}")
-                } else {
-                    label
-                },
-                CloseWork::local("Timeline", key::JOURNEY_LENGTHS, id.clone(), move |root| {
-                    let app = &mut root.app;
-                    if app.campaigns.active_id() != Some(campaign) {
-                        return;
-                    }
-                    if at.is_none() {
-                        root.review_length(&id, title.clone());
-                    } else if app.timeline.position(&id).is_some() {
-                        app.page = Page::Timeline;
-                        app.timeline_page.reveal(&id, &app.timeline);
-                    }
-                }),
-            ));
-        }
         if open(key::TRACKER_CHOICES) {
             rows.push((
                 "Trackers · Changes left unchecked".into(),
@@ -337,42 +309,6 @@ impl Splat {
             ));
         }
         rows
-    }
-}
-
-impl SplatRoot {
-    fn review_length(&mut self, id: &str, label: String) {
-        if self.app.timeline.position(id).is_some() {
-            return;
-        }
-        let Some(draft) = self.app.timeline.length.draft(id).cloned() else {
-            return;
-        };
-        let id = id.to_owned();
-        self.review_draft(
-            format!("length:{id}"),
-            label,
-            "Restore this journey to edit its length.".into(),
-            draft.0.clone(),
-            move |root| {
-                let book = &mut root.app.timeline;
-                if book.position(&id).is_some() || !book.length.discard(&id, &draft) {
-                    return None;
-                }
-                let owner = id.clone();
-                let target = id.clone();
-                let draft = draft.clone();
-                Some(super::DiscardedDraft::new(
-                    move |root| !root.app.timeline.length.pending(&owner),
-                    move |root| {
-                        root.app
-                            .timeline
-                            .length
-                            .restore(target.clone(), draft.clone())
-                    },
-                ))
-            },
-        );
     }
 }
 

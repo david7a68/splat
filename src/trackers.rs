@@ -29,7 +29,6 @@ const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 pub struct Clock<'a> {
     pub changes: u64,
     pub conflict: bool,
-    pub moved_under_edit: Option<&'a str>,
     pub unreadable: Option<&'a str>,
     pub events: &'a [timeline::Event],
 }
@@ -122,7 +121,6 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
 pub fn today(book: &Clock<'_>) -> Today {
     let why = book
         .unreadable
-        .or(book.moved_under_edit)
         .or_else(|| book.conflict.then_some(timeline::CHANGED_UNDER_DRAFT));
     match why {
         Some(why) => Today::NotRead(why.to_owned()),
@@ -645,7 +643,7 @@ pub struct Trackers {
     /// The campaign's day count, as the Timeline held it when its count of changes was
     /// `clock_seen`. The shell reads it again at each act, so an act uses the day at the click.
     today: Today,
-    clock_seen: Option<(u64, bool, Option<String>)>,
+    clock_seen: Option<(u64, bool)>,
     /// `Undo add` of this event.
     pub wants_undo_add: Option<(String, String)>,
     pub(crate) view: view::ViewState,
@@ -733,11 +731,7 @@ impl Trackers {
     /// Follow the campaign's day count. The Timeline's count of changes says when it can have
     /// moved, so the day is worked out again only then, never in each frame.
     pub fn follow_clock(&mut self, timeline: Clock<'_>) {
-        let seen = (
-            timeline.changes,
-            timeline.conflict,
-            timeline.moved_under_edit.map(str::to_owned),
-        );
+        let seen = (timeline.changes, timeline.conflict);
         if self.clock_seen.as_ref() == Some(&seen) {
             return;
         }

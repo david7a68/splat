@@ -3354,9 +3354,10 @@ impl MovedLinks<'_> {
             }
             let source = indexed_path(&campaign.path, &file);
             let from = crate::lookup::NoteFile::new(note_id(&source), &source);
+            timeline::check_version(&before)?;
             let after = timeline::formats::map_check_words(&before, |words| {
                 rename_links_with(words, |name| self.link(name, Some(&from))).0
-            })?;
+            });
             Ok(after.map(|after| (before, after)))
         });
         edits.include(root, path, edit);

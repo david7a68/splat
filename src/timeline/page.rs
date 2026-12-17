@@ -82,14 +82,7 @@ impl BookView {
         splat_session_records::walks::walked(book.events().len());
         let shape = book.shape();
         Self {
-            flagged: std::sync::Arc::new(
-                book.baseline()
-                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                    .map(super::formats::flagged_days)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect(),
-            ),
+            flagged: std::sync::Arc::new(book.days_written.clone()),
             days: std::sync::Arc::new(shape.days().to_vec()),
             road: super::road_days(book.events()),
             now: shape.now(),
@@ -708,16 +701,9 @@ pub fn ruling_line<'f, A: 'static>(
     }));
 }
 
-/// Timeline's removal notice: the plan's words, for the removed event's own session, then how
-/// many notes still link to it.
-fn timeline_removal_words(
-    book: &Book,
-    removal: &super::Removal,
-    mentions: usize,
-    session: Option<Uuid>,
-    planned: &[(String, bool)],
-) -> String {
-    let mut words = super::removed_event_words(book, session, removal, planned);
+/// The removal notice: which event went, then how many notes still link to it.
+fn timeline_removal_words(removal: &super::EventAct, mentions: usize) -> String {
+    let mut words = super::removed_event_words(removal);
     if mentions > 0 {
         words.push_str(&format!(
             " {} still {} to it.",
@@ -731,27 +717,19 @@ fn timeline_removal_words(
 /// The plan and Timeline show the same deleted event and the same affected notes.
 pub fn removal_line<'f, A: 'static>(
     frame: &'f PaneFrame,
-    book: &Book,
-    shown: design::results::Shown<'_, super::Removal>,
-    session: Option<Uuid>,
-    planned: &[(String, bool)],
+    shown: design::results::Shown<'_, super::EventAct>,
     undo: A,
     open: impl Fn(Uuid) -> A,
 ) -> design::outcome::KeptLine<'f, A> {
     shown.outcome(frame, |gone| {
         let undo = UndoStep::of(Verb::Delete, gone.label()).pressed_as(undo);
-        let words = as_sentence(&timeline_removal_words(
-            book,
-            gone,
-            gone.mentions.len(),
-            session,
-            planned,
-        ));
-        if gone.mentions.is_empty() {
+        let mentions = gone.removal().map_or(&[][..], |removal| &removal.mentions);
+        let words = as_sentence(&timeline_removal_words(gone, mentions.len()));
+        if mentions.is_empty() {
             return Said::new(words).undo(undo).into();
         }
         let mut fault = FaultMessage::new(&FileFault::Linked(words));
-        for (id, note) in &gone.mentions {
+        for (id, note) in mentions {
             fault = fault.choice(Choice::named(crate::choice!("Open {}", note), open(*id)));
         }
         KeptOutcome::Fault(fault, undo)
@@ -1379,22 +1357,17 @@ impl TimelinePage {
                     notes.accept_event_link_offer(offer);
                 }
             }
-            ListAct::UndoChoice => {
+            ListAct::UndoChoice | ListAct::UndoRuling => {
                 if let Some(ticket) = press.ticket {
-                    book.undo_choice(ticket);
-                }
-            }
-            ListAct::UndoRuling => {
-                if let Some(ticket) = press.ticket {
-                    book.undo_restores(ticket);
+                    book.undo(&ticket);
                 }
             }
             ListAct::OpenMention(target) => self.open_session = Some(target),
             ListAct::UndoRemove => {
                 if let Some(ticket) = press.ticket
-                    && let Some(shown) = book.results.removal.get_by(&ticket)
-                    && let reopen = shown.value().reopen
-                    && let Some(id) = book.undo_remove(ticket)
+                    && let Some(shown) = book.results.acts.get_by(&ticket)
+                    && let reopen = shown.value().removal().is_some_and(|gone| gone.reopen)
+                    && let Some(id) = book.undo(&ticket)
                     && reopen
                 {
                     self.scroll_to = book.position(&id);
@@ -1403,7 +1376,7 @@ impl TimelinePage {
             }
             ListAct::UndoAdd => {
                 if let Some(ticket) = press.ticket
-                    && let Some(id) = book.undo_added(&ticket)
+                    && let Some(id) = book.undo(&ticket)
                     && self.selected.as_deref() == Some(id.as_str())
                 {
                     self.select(None);
@@ -1411,7 +1384,7 @@ impl TimelinePage {
             }
             ListAct::UndoPlace => {
                 if let Some(ticket) = press.ticket
-                    && let Some(id) = book.undo_placed(ticket)
+                    && let Some(id) = book.undo(&ticket)
                 {
                     self.scroll_to = book.position(&id);
                 }
@@ -1469,17 +1442,17 @@ impl TimelinePage {
             }
         }
         file_messages(frame, &mut messages, book, ListAct::File);
-        let rows = self
-            .removals
-            .positions(&book.results.removal, book.file().0);
-        for shown in book.results.removal.visible(frame, &rows) {
-            let session = shown.value().event().own_session();
+        let acts = &book.results.acts;
+        let rows = self.removals.get(acts.revision(), book.file().0, || {
+            acts.positions(&book.file().0)
+                .filter(|(_, shown)| shown.value().removal().is_some())
+                .map(|(position, _)| position)
+                .collect()
+        });
+        for shown in acts.visible(frame, &rows) {
             messages.kept(removal_line(
                 frame,
-                book,
                 shown,
-                session,
-                &[],
                 ListAct::UndoRemove,
                 ListAct::OpenMention,
             ));
@@ -1551,11 +1524,6 @@ impl TimelinePage {
             && let Ok(Some(line)) = book.results.acts.present(frame, projection, owner, inputs)
         {
             messages.kept(line);
-        }
-        if book.merged_outside {
-            messages.outcome(Notice::new(crate::sentence!(
-                "Timeline.md also changed outside Splat. Both changes are kept."
-            )));
         }
         messages
     }
@@ -1878,7 +1846,7 @@ mod tests {
 
     fn removed_words(book: &Book, mentions: usize) -> String {
         let gone = book.removals().next().unwrap();
-        timeline_removal_words(book, gone, mentions, gone.event().own_session(), &[])
+        timeline_removal_words(gone, mentions)
     }
 
     #[test]

@@ -9738,7 +9738,7 @@ fn the_due_tile_is_the_trackers_due_list() {
             !root.app.trackers.rules.day_marks.is_empty()
         });
         shell.update_and_notify(|root| {
-            root.app.timeline.moved_under_edit = Some("Timeline.md changed.".to_owned());
+            root.app.timeline.edited_over_disk();
             root.app
                 .trackers
                 .follow_clock(crate::trackers::clock(&root.app.timeline));
@@ -9759,8 +9759,8 @@ fn the_due_tile_is_the_trackers_due_list() {
         );
         assert!(words_in(&mut shell, "due").contains("Day notices paused"));
         shell.update_and_notify(|root| {
-            root.app.timeline.moved_under_edit = None;
             let timeline = &mut root.app.timeline;
+            timeline.reload();
             timeline.add(crate::timeline::Kind::Day, None);
             let road = timeline.add(crate::timeline::Kind::Travel, None);
             timeline.event_mut(&road).unwrap().duration = "5 days".into();

@@ -2339,7 +2339,7 @@ impl Creature {
 }
 
 fn continue_rule(timeline: &crate::timeline::Book, id: Uuid) -> Option<&'static str> {
-    if timeline.unsaved() && timeline.moved_under_edit.is_some() {
+    if timeline.conflict() {
         return Some(crate::encounter_run::Run::UNSETTLED);
     }
     crate::encounter_run::continue_blocked(timeline.events(), timeline.unreadable().is_none(), id)
@@ -5529,7 +5529,7 @@ impl Encounters {
             .and_then(|read| self.runs_now().at(&read.path)?.id);
         // An edit that waits for its save over a file that changed on disk: the rule cannot say
         // which fight was played last, as `Run::unend` finds (review of PR 666).
-        let unsettled = timeline.unsaved() && timeline.moved_under_edit.is_some();
+        let unsettled = timeline.conflict();
         let key = (timeline.changes(), ended, read, unsettled);
         if self.continue_key == Some(key) {
             // A restored or deleted encounter changes no key: the answer checks it each frame.
