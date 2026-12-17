@@ -125,7 +125,7 @@ pub(super) fn render(
     let second = if run
         .page
         .effect_open()
-        .is_some_and(|key| key == run.state().participants[run.page.selected()].key)
+        .is_some_and(|key| key == run.state().participants[run.key_row()].key)
     {
         effect_line(run, cx).into_any_element()
     } else {
@@ -287,17 +287,19 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                 .min_w_0()
                 .flex_1()
                 .child(kit::target(
-                    div()
-                        .id("run-dice-result")
-                        .min_w_0()
-                        .flex_1()
-                        .ty(Type::Small)
-                        .text_color(c.muted)
-                        .truncate()
-                        .when(run.recharge_result().is_none(), |words| {
-                            words.child(line.clone())
-                        })
-                        .with_tooltip(line),
+                    kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        if run.recharge_result().is_some() {
+                            "Recharge d6".to_owned()
+                        } else {
+                            line.clone()
+                        },
+                    )
+                    .id("run-dice-result")
+                    .min_w_0()
+                    .flex_1()
+                    .with_tooltip(line),
                     name,
                 ))
                 .child(kit::text(Type::Strong, c.text, format!("= {total}")))
@@ -343,7 +345,7 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
 fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let index = run.page.selected();
     let p = &run.state().participants[index];
-    let keys = !run.page.lookup_open();
+    let keys = !run.page.lookup_open() && run.key_row() == index;
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
@@ -352,9 +354,9 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
             button.hint("Conditions for this participant (C)")
         })
         .when(keys && width >= px(404.0), |button| button.key("C"))
-        .selected(run.page.panel() == Panel::Conditions)
+        .selected(run.page.panel() == Panel::Conditions && run.key_row() == index)
         .on_click(on_run(cx, |run| {
-            if run.page.panel() == Panel::Conditions {
+            if run.page.panel() == Panel::Conditions && run.key_row() == run.page.selected() {
                 run.page.show(Panel::Reference)
             } else {
                 run.open_conditions_tab()
@@ -362,11 +364,7 @@ fn selected_line(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) ->
         }));
     let concentration = p.concentrates();
     let action = if concentration { "Clear" } else { "Mark" };
-    let shortcut = if keys && run.key_row() == index {
-        " (Shift+C)"
-    } else {
-        ""
-    };
+    let shortcut = if keys { " (Shift+C)" } else { "" };
     let label = if concentration {
         "Concentrating"
     } else {
@@ -422,7 +420,7 @@ fn toggle(
 /// Line two as one field while the DM adds an effect to the selected row (`dock::effect_line`):
 /// Enter adds the words, Escape clears them; either puts the keyboard back in Amount.
 fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let index = run.page.selected();
+    let index = run.key_row();
     let p = &run.state().participants[index];
     let key = p.key.clone();
     let words = run
@@ -440,6 +438,9 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .get(&key)
         .and_then(|field| field.error.clone());
     kit::v_flex()
+        .when(index != run.page.selected(), |column| {
+            column.child(kit::secondary_text(format!("Effect on {}", p.shown_name())))
+        })
         .key_context("RunField")
         .min_h(Density::Read.control())
         .on_key_down(super::keys::listener(

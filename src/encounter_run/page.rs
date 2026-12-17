@@ -269,25 +269,9 @@ impl RunPage {
             self.halved.remove(&row);
         }
     }
-    /// A manual target can join or leave independently of a save.
-    pub(super) fn toggle_target(&mut self, index: usize) {
-        if index == self.selected {
-            if let Some(next) = self.also.pop_first() {
-                self.selected = next;
-            }
-            self.halved.remove(&index);
-        } else if !self.also.remove(&index) {
-            self.also.insert(index);
-        } else {
-            self.halved.remove(&index);
-        }
-        // A lone manual target has no half to choose.
-        if self.also.is_empty() {
-            self.halved.clear();
-        }
-    }
-    /// A save keeps its last target, including a half earned on the roll.
-    pub(super) fn remove_save_target(&mut self, row: usize) -> bool {
+    /// Manual and rolled shares belong to the row. Removing another target
+    /// never changes them, even when only one target remains.
+    pub(super) fn remove_target(&mut self, row: usize) -> bool {
         if self.selected == row {
             let Some(next) = self.also.pop_first() else {
                 return false;
@@ -530,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn page_moves_distinguish_a_save_from_manual_targets() {
+    fn page_moves_keep_each_surviving_target_and_share() {
         let mut page = RunPage::new(&Phase::Setup);
         page.point_keyboard(Some("hero".into()));
         page.select_row(3);
@@ -558,7 +542,7 @@ mod tests {
             let mut half = also.clone();
             half.insert(3);
             page.restore_targets(3, also, half);
-            let removed = page.remove_save_target(remove);
+            let removed = page.remove_target(remove);
             assert_eq!(
                 (removed, targets(&page)),
                 (changed, (selected, [].into(), [selected].into())),
@@ -566,20 +550,19 @@ mod tests {
             );
         }
         page.restore_targets(3, [1, 2].into(), [1, 2, 3].into());
-        page.toggle_target(3);
+        page.remove_target(3);
         assert_eq!(
             (page.selected(), page.also().clone()),
             (1, [2].into()),
             "a toggle promotes the smallest extra target"
         );
-        page.toggle_target(2);
+        page.remove_target(2);
         assert_eq!(
             targets(&page),
-            (1, [].into(), [].into()),
+            (1, [].into(), [1].into()),
             "manual lone target"
         );
-        page.toggle_target(2);
-        page.mark_half(1, true);
+        page.add_target(2);
         page.mark_half(1, false);
         assert_eq!(
             targets(&page),

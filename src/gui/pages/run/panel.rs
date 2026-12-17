@@ -132,10 +132,10 @@ pub(super) fn render(
     let c = colors();
     let live = run.state().phase == Phase::Running;
     let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
-    let index = if panel == Panel::Reference {
-        run.panel_row()
-    } else {
-        run.page.selected()
+    let index = match panel {
+        Panel::Reference => run.panel_row(),
+        Panel::Conditions => run.key_row(),
+        _ => run.page.selected(),
     };
     let Some(p) = run.state().participants.get(index) else {
         return div().into_any_element();
@@ -265,7 +265,7 @@ pub(super) fn render(
         Panel::Reference => body.child(reference(root, run, index, cx)),
         Panel::Conditions => {
             if run.page.wants_row(&p.key, RowFocus::Conditions)
-                && let Some(handle) = &root.pages.run.conditions_focus
+                && let Some(handle) = root.pages.run.conditions_focus.first()
             {
                 window.focus(handle, cx);
             }
@@ -273,7 +273,7 @@ pub(super) fn render(
                 run,
                 index,
                 inner - theme::SCROLL_BAR_WIDTH,
-                root.pages.run.conditions_focus.as_ref(),
+                &root.pages.run.conditions_focus,
                 cx,
             ))
         }
@@ -1137,7 +1137,7 @@ fn conditions(
     run: &Run,
     index: usize,
     width: Pixels,
-    first_focus: Option<&gpui::FocusHandle>,
+    focus: &[gpui::FocusHandle],
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1148,41 +1148,89 @@ fn conditions(
     } else {
         width
     };
+    let columns = if choice_width == width { 1 } else { 2 };
     let mut grid = kit::flex_row()
+        .on_key_down(super::keys::listener(cx, move |root, event, window, cx| {
+            let key = &event.keystroke;
+            if key.modifiers.modified() {
+                return;
+            }
+            let handles = &root.pages.run.conditions_focus;
+            let Some(at) = handles.iter().position(|handle| handle.is_focused(window)) else {
+                return;
+            };
+            let next = match key.key.as_str() {
+                "up" => at.checked_sub(columns).unwrap_or(at),
+                "down" => at + columns,
+                "left" => at.saturating_sub(1),
+                "right" => at + 1,
+                letter if letter.len() == 1 => {
+                    let names = splat_party::combat_sync::CONDITIONS;
+                    let Some(next) = (1..=names.len())
+                        .map(|step| (at + step) % names.len())
+                        .find(|&row| {
+                            names[row]
+                                .1
+                                .get(..1)
+                                .is_some_and(|first| first.eq_ignore_ascii_case(letter))
+                        })
+                    else {
+                        return;
+                    };
+                    next
+                }
+                _ => return,
+            };
+            if let Some(handle) = handles.get(next) {
+                window.focus(handle, cx);
+            }
+            cx.stop_propagation();
+        }))
         .flex_wrap()
         .gap(theme::XS)
         .max_w(theme::FORM_WIDTH);
-    for (at, (_, name)) in splat_party::combat_sync::CONDITIONS.iter().enumerate() {
-        let label = view::condition_label(p, name);
-        let selected = label.is_some();
-        let shown = label.unwrap_or_else(|| (*name).to_owned());
-        let command = view::condition_press(p, index, name);
-        grid = grid.child(
-            div().w(choice_width).flex_none().child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("run-condition-{name}").into()),
-                    shown,
-                )
-                .icon(if selected { icons::OK } else { icons::ADD })
-                .name(*name)
-                .density(Density::Read)
-                .selected(selected)
-                .when_some(first_focus.filter(|_| at == 0), |button, handle| {
-                    button.focus_handle(handle)
-                })
-                .on_click(on_command(cx, command)),
-            ),
-        );
-    }
-    let mut column = kit::v_flex().gap(theme::XS);
-    let counts = true;
-    let custom = view::other_effects(p, counts, |key| {
+    let name_of = |key: &str| {
         run.state()
             .participants
             .iter()
             .find(|other| other.key == key)
-            .map(crate::encounter_run::Participant::shown_name)
-    });
+            .map(Participant::shown_name)
+    };
+    for (at, (_, name)) in splat_party::combat_sync::CONDITIONS.iter().enumerate() {
+        let (condition, command) = view::condition_toggle(p, index, name);
+        let selected = condition.is_some();
+        let counted = condition.filter(|condition| condition.count().is_some());
+        let shown = counted.map_or_else(|| (*name).to_owned(), |condition| condition.words());
+        let clock = counted.and_then(|condition| condition.clock_words(name_of));
+        grid = grid.child(
+            kit::v_flex()
+                .w(choice_width)
+                .flex_none()
+                .items_start()
+                .child(
+                    kit::Button::quiet(
+                        ElementId::Name(format!("run-condition-{name}").into()),
+                        shown,
+                    )
+                    .icon(if selected { icons::OK } else { icons::ADD })
+                    .name(*name)
+                    .density(Density::Read)
+                    .selected(selected)
+                    .focus_handle(&focus[at])
+                    .on_click(on_command(cx, command)),
+                )
+                .children(clock.map(kit::secondary_text)),
+        );
+    }
+    let mut column = kit::v_flex().gap(theme::XS);
+    let custom = view::other_effects(p, true, name_of);
+    if index != run.page.selected() {
+        column = column.child(kit::text(
+            Type::Heading,
+            c.text,
+            format!("Conditions for {}", p.shown_name()),
+        ));
+    }
     column = column.child(grid);
     // One Exhaustion level, a stepper: each step replaces the last.
     if let Some(at) = p
@@ -1309,6 +1357,9 @@ fn conditions(
     column.into_any_element()
 }
 
+/// The label and its gap before a stepper, shared by local and linked corrections.
+const CORRECTION_LABEL: Pixels = px(114.0);
+
 /// The Correct tab (`record_tab`): HP, initiative, the DM's notes and the sheet's sync.
 fn record(
     run: &Run,
@@ -1382,7 +1433,7 @@ fn record(
         .syncs()
         .get(&index)
         .filter(|sync| sync.ready() && (run.connected || run.simulate_connection))
-        .and_then(|sync| sync_editor::run_life(index, sync, window, cx));
+        .and_then(|sync| sync_editor::run_life(index, sync, (CORRECTION_LABEL, well), window, cx));
     if let Some(fields) = synced {
         column = column.child(fields);
     } else {
@@ -1473,25 +1524,34 @@ fn record(
         };
         column = column
             .child(
-                kit::h_flex()
+                kit::wrapping_row()
                     .gap(theme::XS)
-                    .child(div().w(px(110.0)).child(kit::secondary_text("Initiative")))
                     .child(
-                        div().key_context("RunField").w(px(72.0)).child(
-                            kit::TextField::new(
-                                ElementId::Name(format!("run-correct-initiative-{}", p.key).into()),
-                                text,
-                            )
-                            .placeholder("Total")
-                            .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
-                            .name(format!("Initiative for {}", p.name))
-                            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.edit_correct_total(index, words);
-                                }
-                            }))
-                            .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
-                        ),
+                        div()
+                            .w(CORRECTION_LABEL - theme::XS + kit::stepper::well_offset())
+                            .child(kit::secondary_text("Initiative")),
+                    )
+                    .child(
+                        div()
+                            .key_context("RunField")
+                            .w(kit::stepper::well_for(window, 3))
+                            .child(
+                                kit::TextField::new(
+                                    ElementId::Name(
+                                        format!("run-correct-initiative-{}", p.key).into(),
+                                    ),
+                                    text,
+                                )
+                                .placeholder("Total")
+                                .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
+                                .name(format!("Initiative for {}", p.name))
+                                .on_change(kit::on_edit(cx, move |root, words: &str| {
+                                    if let Some(run) = root.app.encounters.run_mut() {
+                                        run.edit_correct_total(index, words);
+                                    }
+                                }))
+                                .on_enter(super::plain(cx, move |root, _, cx| set(root, cx))),
+                            ),
                     )
                     .child(
                         kit::Button::secondary("run-set-initiative", "Set initiative")
@@ -1738,9 +1798,12 @@ fn number_row(
             cx.notify();
         }
     };
-    let row = kit::h_flex()
-        .gap(theme::XS)
-        .child(div().w(px(110.0)).child(kit::secondary_text(label)));
+    let row = kit::h_flex().gap(theme::XS).child(
+        div()
+            .w(CORRECTION_LABEL - theme::XS)
+            .flex_none()
+            .child(kit::secondary_text(label)),
+    );
     match value {
         Some(number) => {
             let mut stepper = kit::Stepper::new(id, label, number, range)

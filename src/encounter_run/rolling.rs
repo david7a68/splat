@@ -1297,7 +1297,7 @@ impl Run {
             self.roll_save(row, ability, mode);
             return;
         }
-        if !self.page.remove_save_target(row) {
+        if !self.page.remove_target(row) {
             return;
         }
         self.dock.step(Move::RemoveTarget(row));
@@ -2302,7 +2302,7 @@ mod tests {
                     check("applied", Move::Applied, applied.clone());
                     check(
                         "targets",
-                        Move::TargetsChanged { lookup_open: false },
+                        Move::TargetsChanged { fresh: false },
                         if typed {
                             accepted.clone()
                         } else {
@@ -2311,7 +2311,7 @@ mod tests {
                     );
                     check(
                         "lookup",
-                        Move::TargetsChanged { lookup_open: true },
+                        Move::TargetsChanged { fresh: true },
                         applied.clone(),
                     );
                     check(

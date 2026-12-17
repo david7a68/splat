@@ -148,7 +148,8 @@ pub(super) fn render(
         .overflow
         .then(|| overflow_note(run, &handle, &spans, list_height))
         .flatten();
-    let header_sheet = header::sheet_in_header(run, roster_width, window).is_some();
+    let (header, header_sheet) =
+        header::live(run, &root.app.party.reader, roster_width, window, cx);
     let notice = live_notice(run, header_sheet, roster_width, window, cx);
     let messages = footer::messages(run, false, cx);
     let main =
@@ -157,13 +158,7 @@ pub(super) fn render(
             .h_full()
             .w(roster_width)
             .flex_none()
-            .child(header::live(
-                run,
-                &root.app.party.reader,
-                roster_width,
-                window,
-                cx,
-            ))
+            .child(header)
             .child(roster::labels(&plan, order.len()))
             // A long participant menu may use the roster header above the scroll
             // view, while staying clear of the scroll bar and panel splitter.

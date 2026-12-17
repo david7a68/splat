@@ -48,7 +48,7 @@ pub(in crate::encounter_run) enum Move<'a> {
     Refuse(String),
     Applied,
     TargetsChanged {
-        lookup_open: bool,
+        fresh: bool,
     },
     Copy(i64),
     ForgetCopy,
@@ -167,9 +167,9 @@ impl Dock {
                 dock.amount_refused = None;
                 dock.amount.clear();
             }
-            Move::TargetsChanged { lookup_open } => {
+            Move::TargetsChanged { fresh } => {
                 dock.amount_refused = None;
-                if lookup_open || dock.amount_source != AmountSource::Typed {
+                if fresh || dock.amount_source != AmountSource::Typed {
                     dock.amount.clear();
                 }
             }
