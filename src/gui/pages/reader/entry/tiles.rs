@@ -29,7 +29,6 @@ pub fn tile_row(
     if tiles.is_empty() {
         return div().into_any_element();
     }
-    let c = colors();
     let row = kit::flex_row().flex_wrap().gap(S).children(
         tiles
             .into_iter()
@@ -52,6 +51,17 @@ pub fn tile_row(
                 }
             }),
     );
+    with_result(row, id, ctx, entry, chips)
+}
+
+pub(super) fn with_result(
+    row: gpui::Div,
+    id: &ElementId,
+    ctx: Option<&StateContext>,
+    entry: &RollSource,
+    chips: &[Chip],
+) -> AnyElement {
+    let c = colors();
     let mut block = kit::v_flex().pt(XS).child(row).child(kit::gap(XS));
     let refs: Vec<&Chip> = chips.iter().collect();
     if let Some(ctx) = ctx {

@@ -26,7 +26,7 @@ impl Op {
     pub fn label(self) -> &'static str {
         match self {
             Self::In => "In place",
-            Self::Type => "Type",
+            Self::Type => "Note type",
             Self::Mentions => "Mentions",
         }
     }

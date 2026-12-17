@@ -1,6 +1,5 @@
 //! A stat block's spells as tiles: each spell that its Spellcasting lists, with what the spell
-//! rolls when this creature casts it. A spell with an attack or a save is an action tile; a
-//! spell with neither opens its description.
+//! rolls when this creature casts it. The description and each effect have their own target.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::{reader, view::Links};
 use crate::rolls::{Chip, SpellOccurrence};
@@ -411,11 +410,25 @@ fn item_tile<'a>(
     ))
 }
 
+/// Preserve one place for each explicit reference, including broken ones.
+pub type SpellReference = Result<(usize, String), String>;
+
+pub fn references(entry: &Entry, links: &dyn Links) -> Vec<SpellReference> {
+    super::creature::spell_references(entry)
+        .into_iter()
+        .map(|reference: Reference| {
+            links
+                .find_spell(&reference)
+                .map_err(|reason| format!("{reference} · {reason}"))
+        })
+        .collect()
+}
+
 /// The spells of one list line.
 pub fn line(
     line: &str,
     caster: Casting,
-    references: &[Option<(usize, String)>],
+    references: &[SpellReference],
     links: &dyn Links,
 ) -> Option<SpellLine> {
     // Read once, as the run's day counters read it (`spell_list::read`).
@@ -503,14 +516,14 @@ fn alternatives(names: &str) -> impl Iterator<Item = &str> {
 pub fn cast_line(
     entry: &Entry,
     paragraph: &str,
-    references: &[Option<(usize, String)>],
+    references: &[SpellReference],
     links: &dyn Links,
 ) -> Option<SpellLine> {
     let (title, names) = named_cast(paragraph)?;
     let sequence = super::creature::sequence_references(entry, title);
     let local: Vec<_> = sequence
         .iter()
-        .filter_map(|r| links.find_spell(r))
+        .filter_map(|r| links.find_spell(r).ok())
         .collect();
     let base = groups(&entry.body)
         .first()
@@ -545,14 +558,6 @@ pub fn cast_line(
     })
 }
 
-/// The entry's spells, each with the entry it opens, or `None` when it is missing.
-pub fn references(entry: &Entry, links: &dyn Links) -> Vec<Option<(usize, String)>> {
-    super::creature::spell_references(entry)
-        .iter()
-        .map(|reference: &Reference| links.find_spell(reference))
-        .collect()
-}
-
 /// A paragraph that is only a comment, such as `<!-- SRD page 325 -->` where a printed page
 /// ends: it parts no Spellcasting paragraph from its lists.
 pub fn aside(paragraph: &str) -> bool {
@@ -585,8 +590,7 @@ pub fn groups(body: &str) -> Vec<(&str, Vec<&str>)> {
 /// action bar and by Ctrl+number.
 #[derive(Default)]
 pub struct Resolved {
-    /// The entry's spells, each with the entry it opens, or `None` when it is missing.
-    pub references: Vec<Option<(usize, String)>>,
+    pub references: Vec<SpellReference>,
     /// Each list line, trimmed, with its tiles.
     lines: Vec<(String, Casting, SpellLine)>,
     /// Each paragraph that casts spells by name, by its words, with its tiles, or `None` when
@@ -634,12 +638,7 @@ impl Resolved {
 
     /// References select an edition. A name found in prose must not add a
     /// different edition of that spell. Keep distinct explicit links intact.
-    pub fn unlisted(
-        &self,
-        text: &str,
-        shown: &[usize],
-        links: &dyn Links,
-    ) -> Vec<Option<(usize, String)>> {
+    pub fn unlisted(&self, text: &str, shown: &[usize], links: &dyn Links) -> Vec<SpellReference> {
         let key = words(text);
         let fresh;
         let named = match self.named.iter().find(|(group, _)| *group == key) {
@@ -658,14 +657,14 @@ impl Resolved {
             .collect();
         self.references
             .iter()
-            .filter(|reference| reference.as_ref().is_none_or(|(at, _)| !shown.contains(at)))
+            .filter(|reference| !matches!(reference, Ok((at, _)) if shown.contains(at)))
             .cloned()
             .chain(
                 named
                     .iter()
                     .filter(|(_, name)| !known.contains(&spell_name(name)))
                     .cloned()
-                    .map(Some),
+                    .map(Ok),
             )
             .collect()
     }
@@ -901,7 +900,7 @@ mod tests {
             self.lookups.set(self.lookups.get() + 1);
             self.index.find(reference)
         }
-        fn find_spell(&self, reference: &Reference) -> Option<(usize, String)> {
+        fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
             self.lookups.set(self.lookups.get() + 1);
             self.index.find_spell(reference)
         }

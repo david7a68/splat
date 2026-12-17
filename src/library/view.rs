@@ -3,12 +3,28 @@
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use splat::content::{Entry, Reference};
 
+/// Both catalogues use the same rule for resolving an explicit spell.
+pub fn unique_spell(
+    links: &dyn Links,
+    mut positions: impl Iterator<Item = usize>,
+) -> Result<(usize, String), &'static str> {
+    let first = positions.next().ok_or("No matching entry")?;
+    if positions.next().is_some() {
+        return Err("More than one matching entry");
+    }
+    let entry = links.entry(first).ok_or("No matching entry")?;
+    if entry.kind != "spell" {
+        return Err("The entry is not a spell");
+    }
+    Ok((first, entry.name.clone()))
+}
+
 /// What the reader's links can open. An index belongs to the implementer.
 pub trait Links {
     /// The one entry a reference names, or nothing if it is missing or ambiguous.
     fn find(&self, reference: &Reference) -> Option<(usize, String)>;
     /// Like `find`, for a reference that must name a spell.
-    fn find_spell(&self, reference: &Reference) -> Option<(usize, String)>;
+    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str>;
     /// Spells named in the words of a stat block paragraph.
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)>;
     /// The one spell with this name, in any case.
@@ -48,8 +64,8 @@ impl Links for NoLinks {
     fn find(&self, _: &Reference) -> Option<(usize, String)> {
         None
     }
-    fn find_spell(&self, _: &Reference) -> Option<(usize, String)> {
-        None
+    fn find_spell(&self, _: &Reference) -> Result<(usize, String), &'static str> {
+        Err("No matching entry")
     }
     fn spells_named_in(&self, _: &str) -> Vec<(usize, String)> {
         Vec::new()

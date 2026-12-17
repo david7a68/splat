@@ -4362,9 +4362,12 @@ impl view::Links for ContentIndex {
         let index = self.position_of(reference)?;
         Some((index, self.items[index].entry.name.clone()))
     }
-    fn find_spell(&self, reference: &Reference) -> Option<(usize, String)> {
-        self.find(reference)
-            .filter(|(index, _)| self.items[*index].entry.kind == "spell")
+    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
+        let files = match reference {
+            Reference::Id(id) => self.files_with_id(*id),
+            Reference::Key(key) => self.files_with_key(key),
+        };
+        view::unique_spell(self, files.iter().copied())
     }
     fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
         self.spells
@@ -4435,11 +4438,18 @@ enum Shown {
     Card,
 }
 
+/// The scroll position and the section that opened it travel together.
+#[derive(Clone, Default)]
+struct Passage {
+    id: u64,
+    heading: Option<String>,
+}
+
 /// Back restores the search that opened the reference. Recent only needs the reference.
 struct Visit {
     shown: Shown,
     selected: Option<Selection>,
-    passage: u64,
+    passage: Passage,
 }
 
 /// A row number belongs to one set of matches. Keep the address of the result
@@ -4508,6 +4518,8 @@ pub enum SearchFocus {
     Keep,
     /// With its words selected, so typing replaces them (Ctrl+K).
     Selected,
+    /// Enter accepted the first match while it was still loading.
+    Reader,
 }
 
 /// What the page leaves Lookup this frame: the one answer of `pages::screen::lookup_host`,
@@ -4534,6 +4546,7 @@ enum HistoryOwner {
 enum WaitingFor {
     Id(Uuid),
     Search,
+    AcceptSearch,
     Link(card::PendingLink, LinkVisit),
 }
 
@@ -4543,6 +4556,8 @@ enum WaitingFor {
 enum View {
     #[default]
     Lookup,
+    /// A compact Run temporarily needed the panel's room.
+    Interrupted,
     TrackersOverLookup,
     TrackersFromClosed,
 }
@@ -4586,7 +4601,7 @@ pub struct Lookup {
     /// What was on screen, by identity. A new index or a reordered session list can change positions.
     trail: Trail<Visit>,
     /// A deliberate heading jump keeps a distinct scroll position for Back and Forward.
-    passage: u64,
+    passage: Passage,
     next_passage: u64,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
@@ -4597,13 +4612,10 @@ pub struct Lookup {
     show_all: bool,
     selected: Option<Selection>,
     highlight: Option<usize>,
-    /// An arrow key moved the highlight to its row, and the field still has its words: the
-    /// highlighted row has the keyboard (its card, `kit::link_card`).
-    arrowed: bool,
     /// An entry the DM asked to see in the Library.
-    pub open_in_library: Option<Entry>,
+    pub open_in_library: Option<(Entry, EntryFile)>,
     /// A note or an event the DM asked to see where it lives.
-    pub open_written: Option<WrittenIn>,
+    pub open_written: Option<(WrittenIn, Option<panel_view::Excerpt>)>,
     /// A draft there means this entry cannot open there yet. Reading here still works.
     pub library_draft: bool,
     campaign: Option<Campaign>,
@@ -4800,7 +4812,7 @@ impl Lookup {
             written: Default::default(),
             reading_written: None,
             trail: Default::default(),
-            passage: 0,
+            passage: Passage::default(),
             next_passage: 0,
             typed_shown: false,
             waiting_for: None,
@@ -4809,7 +4821,6 @@ impl Lookup {
             show_all: false,
             selected: None,
             highlight: None,
-            arrowed: false,
             open_in_library: None,
             open_written: None,
             library_draft: false,
@@ -4935,6 +4946,7 @@ impl Lookup {
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
                             self.index = Some(Arc::new(index));
+                            self.check_passage();
                             self.restart_search();
                             self.error = None;
                             // A read started before New or Save may finish just as the
@@ -5133,9 +5145,13 @@ impl Lookup {
 
     /// Ctrl+K and the rail both select Lookup's search, including over Trackers.
     pub fn take_keyboard(&mut self) {
+        let resume = self.view == View::Interrupted;
         self.leave_trackers();
         self.typed_shown = false;
         self.focus_search = SearchFocus::Selected;
+        if resume {
+            return;
+        }
         if self.current.is_none() || !self.query.is_empty() {
             self.open_results();
         } else {
@@ -5165,7 +5181,9 @@ impl Lookup {
                 self.open = true;
                 self.view = View::TrackersFromClosed;
             }
-            (Place::Panel | Place::Tile, View::Lookup) => self.view = View::TrackersOverLookup,
+            (Place::Panel | Place::Tile, View::Lookup | View::Interrupted) => {
+                self.view = View::TrackersOverLookup
+            }
         }
         self.focus_search = SearchFocus::Keep;
         self.transition(Transition::View);
@@ -5217,12 +5235,22 @@ impl Lookup {
 
     /// Arrange previews the selected view while neither live host is drawn.
     pub fn tracker_view(&self) -> bool {
-        self.view != View::Lookup
+        matches!(
+            self.view,
+            View::TrackersFromClosed | View::TrackersOverLookup
+        )
     }
 
     /// The DM opened something in Lookup, so the panel shows it.
     fn leave_trackers(&mut self) {
         self.view = View::Lookup;
+    }
+
+    pub fn make_room_for_run(&mut self) {
+        self.close();
+        if self.place() == Place::Closed {
+            self.view = View::Interrupted;
+        }
     }
 
     pub fn close(&mut self) {
@@ -5322,8 +5350,8 @@ impl Lookup {
                     self.show_now(Landing::Entry(at));
                 }
             }
-            Some(WaitingFor::Search) if self.drawn() => {
-                self.waiting_for = Some(WaitingFor::Search);
+            Some(search @ (WaitingFor::Search | WaitingFor::AcceptSearch)) if self.drawn() => {
+                self.waiting_for = Some(search);
                 self.refresh_matches();
             }
             Some(WaitingFor::Link(link, visit)) if self.drawn() => {
@@ -5410,7 +5438,7 @@ impl Lookup {
         self.trail.leave(Some(Visit {
             shown: Shown::Tracker(note, key.clone()),
             selected: None,
-            passage: 0,
+            passage: Passage::default(),
         }));
         self.tracker_focus = Some((note, key));
     }
@@ -5446,19 +5474,51 @@ impl Lookup {
     }
 
     fn navigate(&mut self, position: usize) {
-        let jump = self.reader.heading_requested();
-        if jump && self.showing() == Showing::Entry(position) {
+        let heading = self.reader.requested_heading().map(str::to_owned);
+        if heading.is_some() && self.showing() == Showing::Entry(position) {
             self.trail.leave(self.visit());
         }
         self.show_now(Landing::Entry(position));
-        if jump {
+        if heading.is_some() {
             self.next_passage += 1;
-            self.passage = self.next_passage;
+            self.passage = Passage {
+                id: self.next_passage,
+                heading,
+            };
+            self.check_passage();
         }
     }
 
     pub fn passage(&self) -> u64 {
-        self.passage
+        self.passage.id
+    }
+
+    /// A removed section leaves the file readable but cannot be handed on.
+    fn check_passage(&mut self) {
+        if self.passage.heading.is_some()
+            && self.reading_file().is_none_or(|file| {
+                self.index
+                    .as_ref()
+                    .is_none_or(|index| index.at_entry_file(&file).is_err())
+            })
+        {
+            self.passage.heading = None;
+        }
+    }
+
+    /// Unlike a file identity for history, a transfer carries the selected section.
+    pub fn reading_file(&self) -> Option<EntryFile> {
+        let mut file = self.current_file()?;
+        file.heading.clone_from(&self.passage.heading);
+        Some(file)
+    }
+
+    /// Jumping to a section can move the whole note’s actions out of view.
+    pub fn reading_section(&self) -> Option<EntryFile> {
+        self.passage.heading.as_ref()?;
+        let file = self.reading_file()?;
+        (matches!(self.showing(), Showing::Entry(_)) && file.folder == Folder::Campaign)
+            .then_some(file)
     }
 
     fn follow(&mut self, nav: Nav) {
@@ -5632,6 +5692,7 @@ impl Lookup {
             self.typed_shown = false;
             self.land(landing);
             self.passage = visit.passage;
+            self.check_passage();
             self.selected = visit.selected;
             self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
             let query = self
@@ -5646,7 +5707,7 @@ impl Lookup {
         Some(Visit {
             shown: self.shown()?,
             selected: self.selected.clone(),
-            passage: self.passage,
+            passage: self.passage.clone(),
         })
     }
 
@@ -5665,7 +5726,7 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
-        self.passage = 0;
+        self.passage = Passage::default();
         self.cancel_pending_navigation();
         self.selected = None;
         self.highlight = None;
@@ -5721,7 +5782,7 @@ impl Lookup {
             self.trail.leave(here.map(|shown| Visit {
                 shown,
                 selected: self.selected.clone(),
-                passage: self.passage,
+                passage: self.passage.clone(),
             }));
         }
         self.land(landing);
@@ -5761,6 +5822,12 @@ impl Lookup {
 
     /// The open action's words for the entry on show: where a press takes it.
     pub fn open_action_label(&self) -> Option<&'static str> {
+        if let Showing::Written(at) = self.showing() {
+            return Some(match self.written.get(at)?.place {
+                WrittenIn::Session(_) => "Open this session",
+                WrittenIn::Event(_) => "Open on the timeline",
+            });
+        }
         let index = self.index.as_ref()?;
         let current = self.open_target(index)?;
         Some(
@@ -9013,14 +9080,14 @@ mod tests {
         let mut session = written("Beacon", "Another watch");
         session.place = WrittenIn::Session(Uuid::from_u128(9));
         lookup.set_written(vec![session, written("Beacon", "West gate")]);
-        lookup.press_open(&open);
+        lookup.press_open(&open, None);
         assert_eq!(
             lookup.open_written.take(),
-            Some(WrittenIn::Event(String::new())),
+            Some((WrittenIn::Event(String::new()), None)),
             "the press follows the event past a namesake"
         );
         lookup.set_query("another watch");
-        lookup.press_open(&open);
+        lookup.press_open(&open, None);
         assert_eq!(
             lookup.open_written, None,
             "an old reader button cannot open a different note"
@@ -9437,6 +9504,39 @@ mod tests {
                     "Old Mill"
                 );
                 panel.set_query("wheel");
+                panel.accept_search();
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    (
+                        panel.match_count() > 1,
+                        panel.results_shown(),
+                        panel.take_focus_search()
+                    ),
+                    (true, false, SearchFocus::Reader),
+                    "Enter waits for the new reader and folds the matching rows"
+                );
+                panel.set_query("old mill");
+                panel.accept_search();
+                panel.set_query("smugglers");
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    (panel.results_shown(), panel.take_focus_search()),
+                    (true, SearchFocus::Keep),
+                    "replacement cancels Enter"
+                );
+                panel.set_query("old mill");
+                panel.accept_search();
+                assert!(panel.cancel_accept());
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    panel.take_focus_search(),
+                    SearchFocus::Keep,
+                    "Escape cancels Enter"
+                );
+                panel.set_query("wheel");
                 assert!(panel.search_pending() && !panel.results_shown());
                 panel.navigate(at + 1);
                 panel.wait_for_load();
@@ -9453,6 +9553,7 @@ mod tests {
                 panel.finish_search();
                 assert_eq!(panel.current, Some(at));
                 panel.set_query("zzzxqnomatch");
+                panel.accept_search();
                 assert!(panel.search_pending());
                 panel.show();
                 panel.close();
@@ -9469,6 +9570,7 @@ mod tests {
                 panel.finish_search();
                 assert!(panel.current.is_none());
                 panel.set_query("zzzxqnomatch");
+                panel.accept_search();
                 panel.wait_for_load();
                 panel.finish_search();
                 assert!(panel.results_shown() && panel.match_count() == 0);
@@ -10313,6 +10415,31 @@ mod tests {
                 .at_entry_file(&file(Folder::Campaign, "Gate.md", Some("Gone")))
                 .is_err_and(|why| why.contains("Gone")),
             "a heading that is gone says so"
+        );
+        let mut lookup = Lookup {
+            index: Some(Arc::new(index)),
+            campaign: Some(campaign.clone()),
+            ..Default::default()
+        };
+        lookup.set_query("Floodgate");
+        let target = lookup.reader_target().expect("the matching section");
+        lookup.press_open(&target, None);
+        let (_, opened) = lookup.open_in_library.take().expect("Open in World");
+        assert_eq!(opened, file(Folder::Campaign, "Gate.md", Some("Floodgate")));
+        lookup.clear_search();
+        std::fs::write(campaign.path.join("Gate.md"), "# Gate\n\nRust.\n").unwrap();
+        lookup.index = Some(Arc::new(
+            ContentIndex::load(&modules, Some(&campaign)).unwrap(),
+        ));
+        lookup.go(Step::Back);
+        assert_eq!(
+            lookup.reading_file(),
+            Some(file(Folder::Campaign, "Gate.md", None))
+        );
+        lookup.press_open(&target, None);
+        assert!(
+            lookup.open_in_library.is_none(),
+            "a stale press cannot transfer the lost section"
         );
     }
 

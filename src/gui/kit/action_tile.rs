@@ -1,5 +1,5 @@
 //! One roll or readable spell, shared by stat blocks and character sheets.
-//! Readers supply their own Find and keyboard handling. A sheet spell has
+//! Readers supply their own Find and keyboard handling. Each reference spell has
 //! separate controls for reading and rolling, in that order.
 use crate::gui::kit::{self, WithTooltip};
 use crate::gui::theme::{
@@ -15,16 +15,11 @@ use gpui::{
 };
 use splat::content::dice_text::RollLink;
 
-/// What a tile's press does.
+/// A roll is always separate from opening a spell.
 #[derive(Clone)]
-pub enum Press {
-    /// Ask for a roll, with the spell it casts.
-    Roll {
-        link: RollLink,
-        occurrence: Option<SpellOccurrence>,
-    },
-    /// Open the linked entry.
-    Open(kit::OnClick),
+pub struct Press {
+    pub link: RollLink,
+    pub occurrence: Option<SpellOccurrence>,
 }
 
 /// Sheet actions and inline combat rolls share the same emphasis, even when
@@ -108,7 +103,7 @@ impl Tile {
             plain::Rules::Instructions => {}
             plain::Rules::Spell { display, numbers } => {
                 let preview = match press {
-                    Some(Press::Roll { link, .. }) => kit::spell::Preview {
+                    Some(Press { link, .. }) => kit::spell::Preview {
                         action: kit::spell::Action::PreviewRoll,
                         roll: numbers,
                         hint: match link {
@@ -224,10 +219,7 @@ pub fn tile(
     };
     let c = colors();
     let style = appearance(view.armed || (compact && press.preview(ctx, entry)));
-    let icon_color = match &press {
-        Press::Roll { .. } => style.icon,
-        Press::Open(_) => c.muted,
-    };
+    let icon_color = style.icon;
     let summary = |words: String| {
         if compact {
             kit::fact::secondary_summary(words)
@@ -301,12 +293,11 @@ pub fn tile(
 
 impl Press {
     fn preview(&self, ctx: Option<&StateContext>, entry: &RollSource) -> bool {
-        matches!((self, ctx), (Self::Roll { link, .. }, Some(ctx))
-            if plain::preview_parts(ctx, entry, &[link]).is_some())
+        ctx.is_some_and(|ctx| plain::preview_parts(ctx, entry, &[&self.link]).is_some())
     }
 }
 
-/// The sheet may supply a real roll in addition to the printed description.
+/// A separate roll for one effect of a spell.
 pub struct SpellRoll<'a> {
     pub view: TileView,
     pub link: RollLink,
@@ -319,26 +310,61 @@ pub struct SpellRoll<'a> {
 /// so activating a spell name can never request a roll.
 pub fn spell(
     id: ElementId,
-    mut view: TileView,
+    view: TileView,
     open: bool,
     toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     roll: Option<SpellRoll<'_>>,
 ) -> gpui::Div {
+    spell_for(id, view, SpellHost::Sheet(open), toggle, roll, |tile, _| {
+        tile
+    })
+}
+
+pub enum SpellHost<'a> {
+    Sheet(bool),
+    Reader(Option<&'a kit::FindHandle>),
+}
+
+/// Present a single reading target followed by its effects in Tab order.
+/// The reader supplies its own focus handles and reveal behaviour.
+pub fn spell_for<'a>(
+    id: ElementId,
+    mut view: TileView,
+    host: SpellHost<'_>,
+    toggle: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    rolls: impl IntoIterator<Item = SpellRoll<'a>>,
+    mut track: impl FnMut(Tile, &str) -> Tile,
+) -> gpui::Div {
+    let open = matches!(host, SpellHost::Sheet(true));
+    let reader = matches!(host, SpellHost::Reader(_));
     let c = colors();
     let mut highlighted = false;
     if open {
         view = view.without_spell_card();
     }
-    let roll = roll.map(|roll| {
+    let mut effects = Vec::new();
+    for (at, roll) in rolls.into_iter().enumerate() {
         if let plain::Rules::Spell { numbers, .. } = &mut view.rules {
             numbers.get_or_insert_with(|| roll.view.plain_detail());
         }
-        let press = Press::Roll {
+        let press = Press {
             link: roll.link,
             occurrence: roll.occurrence,
         };
-        highlighted = roll.view.armed || press.preview(Some(roll.ctx), &roll.source);
-        let roll_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "roll".into());
+        highlighted |= roll.view.armed || press.preview(Some(roll.ctx), &roll.source);
+        let roll_id =
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("roll-{at}").into());
+        let verb = if reader { "Preview roll" } else { "Roll" };
+        let label = if at == 0 {
+            verb.to_owned()
+        } else {
+            format!("Hit or miss · {verb}")
+        };
+        let name = if reader {
+            format!("{verb} {}", roll.view.name)
+        } else {
+            format!("{verb} {}", view.name)
+        };
         let (bonus, damage) = roll
             .view
             .detail
@@ -356,27 +382,34 @@ pub fn spell(
             .cursor_pointer()
             .hover(|s| s.bg(c.selected))
             .role(gpui::Role::Button)
-            .aria_label(format!("Roll {}", roll.view.label))
-            .child(kit::roll_link::roll_label(kit::text(
-                Type::Small,
-                c.accent,
-                format!("Roll {bonus}"),
-            )))
-            .children(
-                damage.map(|words| kit::text(Type::Small, c.accent, words.replace('\u{a0}', " "))),
-            );
+            .aria_label(format!("{verb} {}", roll.view.label))
+            .child(
+                kit::roll_link::roll_label(kit::text(
+                    Type::Small,
+                    c.accent,
+                    format!("{label} {bonus}"),
+                ))
+                .max_w_full(),
+            )
+            .children(damage.map(|words| {
+                kit::text(Type::Small, c.accent, words.replace('\u{a0}', " ")).max_w_full()
+            }));
         let mut tile = Tile::with_rules(
             roll_id,
-            kit::target(line, format!("Roll {}", view.name)),
+            kit::target(line, name.clone()),
             view.name.clone(),
-            view.rules.clone(),
+            if reader {
+                roll.view.rules
+            } else {
+                view.rules.clone()
+            },
             roll.view.tip,
             Some(&press),
         )
         .bind(press, Some(roll.ctx), &roll.source);
         tile.focus = Focus::Own(kit::focus::Ring::Border);
-        tile
-    });
+        effects.push((tile, name));
+    }
     if open {
         view.tip
             .push(format!("Hide the description of {}.", view.name));
@@ -397,19 +430,34 @@ pub fn spell(
         .border_color(if highlighted { c.accent } else { fill })
         .cursor_pointer()
         .hover(|s| s.border_color(c.focus))
-        .aria_expanded(open)
+        .when(!reader, |tile| tile.aria_expanded(open))
+        .relative()
+        .children(match host {
+            SpellHost::Reader(find) => kit::find::row_mark(find, &id, || {
+                format!(
+                    "{} {} {}",
+                    view.name,
+                    view.detail,
+                    view.facts.as_deref().unwrap_or("")
+                )
+            }),
+            SpellHost::Sheet(_) => None,
+        })
         .child(kit::target(
             kit::text::lines(appearance(highlighted).title, c.text, view.name.clone(), 2),
             format!("Spell name {}", view.name),
         ))
         .when(!view.detail.is_empty(), |read| {
             read.child(kit::fact::secondary_summary(view.detail))
-        });
+        })
+        .children(view.facts.map(kit::fact::secondary_summary));
     let read = kit::named_target(read, gpui::Role::Button, view.label.clone())
         .when(view.label != view.name, |read| {
             kit::target(read, view.name.clone())
         });
-    let read = Tile::with_rules(id, read, view.name, view.rules, view.tip, None).on_click(toggle);
+    let read =
+        Tile::with_rules(id, read, view.name.clone(), view.rules, view.tip, None).on_click(toggle);
+    let read = track(read, &view.name);
     kit::v_flex()
         .w((READER_MEASURE - XS * 2.) / 3.)
         .max_w_full()
@@ -419,7 +467,7 @@ pub fn spell(
         .relative()
         .when(open, |tile| tile.child(kit::selected_mark()))
         .child(read)
-        .children(roll)
+        .children(effects.into_iter().map(|(tile, name)| track(tile, &name)))
 }
 
 /// A fixed title band above the scrolling spell text. Actions follow the level.

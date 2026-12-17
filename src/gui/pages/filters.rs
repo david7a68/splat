@@ -132,18 +132,25 @@ fn controls(
         let name = if host == Host::Canvas {
             "Filter notes on canvas"
         } else {
-            "Filter Lookup"
+            "Filter World notes"
         };
         let trigger = host.id("filter");
         let menu = host.id("menu");
         let mut button = if in_menu {
             kit::MenuButton::new(
                 menu,
-                kit::Button::quiet(trigger, query.filters.len().to_string())
-                    .icon(icons::FILTER)
-                    .name(name)
-                    .hint(name)
-                    .selected(true),
+                kit::Button::quiet(
+                    trigger,
+                    if host == Host::Tile {
+                        format!("World · {}", query.filters.len())
+                    } else {
+                        query.filters.len().to_string()
+                    },
+                )
+                .icon(icons::FILTER)
+                .name(name)
+                .hint(name)
+                .selected(true),
             )
         } else {
             kit::MenuButton::icon(menu, kit::IconButton::new(trigger, icons::FILTER, name))
@@ -193,6 +200,9 @@ fn controls(
     });
     if host != Host::World && !in_menu && query.filtered() {
         let mut chips = kit::wrapping_row().gap(XS).min_w_0();
+        if host == Host::Lookup {
+            chips = chips.child(kit::secondary_text("World notes"));
+        }
         for (at, clause) in query.filters.iter().enumerate() {
             let words = clause.label();
             let input = edit.clone();

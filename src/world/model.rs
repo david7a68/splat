@@ -863,7 +863,10 @@ impl Reader {
 
     /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        let heading = self.many_heading.take();
+        let heading = self
+            .link_words()
+            .and_then(|target| target.split('|').next()?.rsplit_once('#'))
+            .map(|(_, heading)| heading.trim().to_owned());
         self.heading_document = Some(index.items[position].entry.id);
         self.settle(Go::Item(position, heading))
     }

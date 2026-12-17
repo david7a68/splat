@@ -1165,10 +1165,10 @@ impl Splat {
             && run.page.hide_panel()
         {
             // The requested card needs its space back. Keep a reference beside
-            // the card when both fit. Lookup retains its entry for reopening.
+            // the card when both fit. Preserve the reference and its reading room.
             self.sessions.notes_open = false;
             self.notes_gave_way = false;
-            self.lookup.close();
+            self.lookup.make_room_for_run();
         }
     }
 
@@ -1671,34 +1671,34 @@ impl Splat {
             ));
         }
         match self.lookup.open_written.take() {
-            Some(lookup::WrittenIn::Session(id)) => {
+            Some((lookup::WrittenIn::Session(id), excerpt)) => {
                 self.sessions.open(id);
+                if let Some(excerpt) = excerpt {
+                    self.sessions.gv_show_excerpt(id, &excerpt);
+                } else {
+                    self.sessions.gv_show_match(id, self.lookup.query());
+                }
                 self.page = Page::Sessions;
             }
-            Some(lookup::WrittenIn::Event(id)) => {
+            Some((lookup::WrittenIn::Event(id), _)) => {
                 self.timeline_page.reveal(&id, &self.timeline);
                 self.page = Page::Timeline;
             }
             None => {}
         }
-        if let Some(entry) = self.lookup.open_in_library.take() {
+        if let Some((entry, file)) = self.lookup.open_in_library.take() {
             // Lookup offers this for typed World notes and plain ones alike.
             if (entry.kind == "world" || entry.kind == world::NOTE_KIND)
                 && let Some(campaign) = self.campaigns.active_campaign()
             {
                 self.world_page.reveal(campaign.id, entry.id);
+                self.world_page.reader.show_heading(file.heading);
                 self.lookup.close();
                 self.page = Page::World;
             } else if !self.library.dirty() {
                 self.page = Page::Library;
-                let file = self.lookup.index().and_then(|index| {
-                    let lookup::panel_view::Showing::Entry(at) = self.lookup.showing() else {
-                        return None;
-                    };
-                    index.entry_file(at)
-                });
                 self.library
-                    .read_from_lookup(file, &entry, self.campaigns.active_id());
+                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id());
                 self.lookup.close();
             }
         }

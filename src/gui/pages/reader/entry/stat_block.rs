@@ -6,7 +6,7 @@ use super::tiles;
 use super::{Out, SpellLinks};
 use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::kit::action_tile::Press;
+use crate::gui::kit::action_tile::{self, Press};
 use crate::gui::theme::{L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::presentation::ReadingSection;
@@ -272,7 +272,7 @@ fn draw_tiles(out: &mut Out<'_>, tiles: &[(Option<usize>, crate::rolls::Chip)]) 
         .map(|(view, (_, chip))| {
             (
                 view,
-                Press::Roll {
+                Press {
                     link: chip.link.clone(),
                     occurrence: chip.spell_occurrence,
                 },
@@ -656,19 +656,10 @@ impl SpellLinks<'_> {
             .gap_x(S)
             .child(kit::secondary_text("Spell descriptions:"));
         for (at, target) in targets.into_iter().enumerate() {
-            if let Some((index, name)) = target {
-                // The entry's own link: on Tab it comes into the reader's view.
-                line = line.child(out.link(format!("spell-link-{at}"), name, index));
-            } else {
-                line = line.child(
-                    div()
-                        .id(parts::child(&out.id, format!("spell-gone-{at}")))
-                        .child(kit::secondary_text("Spell unavailable"))
-                        .with_tooltip(
-                            "This spell cannot be found, or two files claim to be the same entry in this package.",
-                        ),
-                );
-            }
+            line = match target {
+                Ok((index, name)) => line.child(out.link(format!("spell-link-{at}"), name, index)),
+                Err(problem) => line.child(kit::secondary_text(problem)),
+            };
         }
         out.push(item(line));
     }
@@ -680,83 +671,77 @@ impl SpellLinks<'_> {
             self.shown.extend(line.tiles.iter().map(|tile| tile.open));
             return;
         }
-        let mut tiles = Vec::new();
-        let mut chips = Vec::new();
-        let mut read = kit::wrapping_row().gap_x(S);
-        let mut any = false;
+        if line.tiles.is_empty() {
+            return;
+        }
         let id = out.next_id("spell-tiles");
+        let mut row = kit::flex_row().flex_wrap().gap(XS);
+        let mut chips = Vec::new();
         for (at, spell) in line.tiles.iter().enumerate() {
-            let link = out.entry_id(spell.open);
-            // Only combat can ask a target to save. A save with no damage
-            // has nothing to preview in a reference reader.
-            if let (Some(chip), Some(ctx)) = (&spell.chip, &out.ctx)
-                && chip.can_preview()
-            {
-                let effects = std::iter::once((spell.place, chip)).chain(
-                    spell
-                        .hit_or_miss
-                        .iter()
-                        .filter(|save| save.can_preview())
-                        .map(|save| (None, save)),
-                );
-                for (i, (place, effect)) in effects.enumerate() {
-                    let mut view = plain::roll_tiles(ctx, &[(place, effect.clone())])
+            let mut view = plain::open_tile(spell);
+            let mut rolls = Vec::new();
+            if let Some(ctx) = &out.ctx {
+                for (place, effect, secondary) in [
+                    (spell.place, spell.chip.as_ref(), false),
+                    (None, spell.hit_or_miss.as_ref(), true),
+                ] {
+                    let Some(effect) = effect.filter(|chip| chip.can_preview()) else {
+                        continue;
+                    };
+                    let mut roll = plain::roll_tiles(ctx, &[(place, effect.clone())])
                         .pop()
                         .unwrap();
-                    if i == 0 {
-                        view.rules = plain::Rules::Spell {
-                            display: spell.display.clone(),
-                            numbers: plain::spell_numbers(Some(ctx), spell),
-                        };
+                    if secondary {
+                        roll.name = format!("{} · Hit or miss", spell.name);
+                        roll.label =
+                            format!("{} · {}", roll.name, rolls::tile_detail(&effect.link));
                     } else {
-                        view.name = format!("{} · Hit or miss", spell.name);
-                        view.label =
-                            format!("{} · {}", view.name, rolls::tile_detail(&effect.link));
-                        view.set_spell(spell.display.clone());
+                        // Show the adjusted numbers once, on the roll itself.
+                        view.detail = view.facts.take().unwrap_or_default();
+                        roll.name.clone_from(&spell.name);
                     }
-                    tiles.push((
-                        view,
-                        Press::Roll {
-                            link: effect.link.clone(),
-                            occurrence: effect.spell_occurrence,
-                        },
-                    ));
+                    roll.set_spell(spell.display.clone());
+                    rolls.push(action_tile::SpellRoll {
+                        view: roll,
+                        link: effect.link.clone(),
+                        occurrence: effect.spell_occurrence,
+                        ctx,
+                        source: out.text.rolls.clone(),
+                    });
                     chips.push(effect.clone());
                 }
-                if link.is_some() {
-                    any = true;
-                    read = read.child(out.link(
-                        format!("{id}-read-{at}"),
-                        format!("Read {}", spell.name),
-                        spell.open,
-                    ));
-                }
-            } else {
-                let open = out.on_open.clone();
-                tiles.push((
-                    plain::open_tile(spell),
-                    Press::Open(std::rc::Rc::new(move |_, window, cx| {
-                        if let (Some(open), Some(link)) = (&open, &link) {
-                            open(link, window, cx);
-                        }
-                    })),
-                ));
             }
+            view.rules = plain::Rules::Spell {
+                display: spell.display.clone(),
+                numbers: plain::spell_numbers(out.ctx.as_ref(), spell),
+            };
+            let open = out.on_open.clone();
+            let link = out.entry_id(spell.open);
+            let mut stops = 0;
+            row = row.child(action_tile::spell_for(
+                parts::child(&id, format!("spell-{at}")),
+                view,
+                action_tile::SpellHost::Reader(out.find.as_ref()),
+                move |_, window, cx| {
+                    if let (Some(open), Some(link)) = (&open, &link) {
+                        open(link, window, cx);
+                    }
+                },
+                rolls,
+                |tile, name| {
+                    let keys = out.keyboard(&format!("{id}-spell-{at}-{stops}"));
+                    stops += 1;
+                    tile.tracked(keys.focus.clone(), |element| keys.on(element, name))
+                },
+            ));
         }
-        let keys = (0..tiles.len())
-            .map(|at| out.keyboard(&format!("{id}-tile-{at}")))
-            .collect();
-        let row = tiles::tile_row(
+        out.push(tiles::with_result(
+            row,
             &id,
             out.ctx.as_ref(),
             &out.text.rolls,
-            (tiles, keys),
             &chips,
-        );
-        out.push(row);
-        if any {
-            out.push(item(read));
-        }
+        ));
         // On the run, a concentration spell with no roll has Cast: its caster concentrates on
         // it (`Run::concentrate_on`, as a tile that rolls does on its first roll).
         let casts: Vec<String> = out
