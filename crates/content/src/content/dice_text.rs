@@ -337,10 +337,17 @@ pub(super) fn on_save(text: &str, damage: &[DamagePart]) -> OnSave {
     if damage.is_empty() {
         return OnSave::Unknown;
     }
-    if half_on_success(text) {
+    let plain = text.replace(['*', '_'], "").to_ascii_lowercase();
+    if half_on_success(&plain) {
         return OnSave::Half;
     }
-    let plain = text.replace(['*', '_'], "").to_ascii_lowercase();
+    // An unrecognized qualification can override the usual “save or take” rule.
+    if plain
+        .split(|c: char| !c.is_alphabetic())
+        .any(|word| matches!(word, "half" | "halve" | "halved" | "halves" | "halving"))
+    {
+        return OnSave::Unknown;
+    }
     let first = plain.split(['.', ';', '\n']).next().unwrap_or_default();
     if first.contains("saving throw or take ")
         || first.contains("saving throw or suffer ")
@@ -363,7 +370,7 @@ pub(super) fn on_save(text: &str, damage: &[DamagePart]) -> OnSave {
 
 /// Require the half to belong to an explicit success clause in this save's text.
 /// A later effect can deal half as much damage for an unrelated reason.
-fn half_on_success(text: &str) -> bool {
+fn half_on_success(plain: &str) -> bool {
     let target_takes = |words: &str| {
         matches!(
             words,
@@ -374,7 +381,6 @@ fn half_on_success(text: &str) -> bool {
                 | "the creature takes"
         )
     };
-    let plain = text.replace(['*', '_'], "").to_ascii_lowercase();
     plain.split(['.', ';', '\n']).any(|clause| {
         let clause = clause.trim();
         [
@@ -382,6 +388,8 @@ fn half_on_success(text: &str) -> bool {
             "half as much damage",
             "half the initial damage",
             "half that damage",
+            "half as much",
+            "half",
         ]
         .iter()
         .any(|words| {
@@ -404,7 +412,11 @@ fn half_on_success(text: &str) -> bool {
                 }
                 after.is_empty() || after == "only" || after.starts_with(", and ")
             } else {
-                (before.is_empty() || before.ends_with(" or") || target_takes(before))
+                (before.is_empty()
+                    || before.ends_with(" or")
+                    || before.ends_with(" damage,")
+                    || before.ends_with(" damage, taking")
+                    || target_takes(before))
                     && matches!(
                         after,
                         "on a successful save"
@@ -945,6 +957,29 @@ mod tests {
             &spans[0].link,
             RollLink::SaveDc { dc: 13, success: OnSave::Half, ability, .. } if ability == "Dexterity"
         ));
+        let cases = [
+            ("half as much on a success", OnSave::Half),
+            ("taking half damage on a success", OnSave::Half),
+            ("half on success", OnSave::Half),
+            ("halved for a creature behind cover", OnSave::Unknown),
+            ("an ally takes half damage on a success", OnSave::Unknown),
+            ("half damage unless prone", OnSave::Unknown),
+        ];
+        let outcomes = cases.map(|(clause, _)| {
+            let text =
+                format!("DC 15 Dexterity saving throw or take 28 (8d6) fire damage, {clause}.");
+            let result = find(&text, "Burst")
+                .into_iter()
+                .find_map(|span| match span.link {
+                    RollLink::SaveDc { success, .. } => Some(success),
+                    _ => None,
+                });
+            (clause, result)
+        });
+        assert_eq!(
+            outcomes,
+            cases.map(|(clause, expected)| (clause, Some(expected)))
+        );
         let both = "Dexterity Saving Throw: DC 12 Dexterity saving throw. Failure: 7 (2d6) Fire damage. Half damage on success.";
         let spans = find(both, "Burst");
         assert_eq!(spans.len(), 2);

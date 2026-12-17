@@ -108,7 +108,8 @@ impl Tool {
         if let Some(path) = path {
             command.arg(path);
         } else if self == Self::PwRecord {
-            command.arg("-");
+            // Otherwise stdout starts with an AU header, which sounds loud even in silence.
+            command.args(["--raw", "-"]);
         }
         command
     }
@@ -1029,7 +1030,7 @@ mod tests {
         );
         assert_eq!(
             args(Tool::PwRecord, Some("usb"), None),
-            "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } -"
+            "--rate 16000 --channels 1 --format s16 --target usb --properties { node.dont-fallback = true } --raw -"
         );
         assert_eq!(
             args(Tool::Parecord, Some("usb"), None),
