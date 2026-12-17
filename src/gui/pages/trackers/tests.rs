@@ -209,7 +209,7 @@ fn no_note_in_play_routes_to_the_rules() {
     crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.screen_reader();
     shell.press("ctrl-t");
-    let reason = "Close the open run first. Making a note also puts its rule in play.";
+    let reason = "Pause the fight first. Making a note also puts its rule in play.";
     assert_eq!(
         shell.accessible("Button", MAKE_HOUSE_RULE)["description"],
         reason,

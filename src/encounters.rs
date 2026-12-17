@@ -9271,6 +9271,11 @@ mod tests {
         page.page.open_saved_run(&path, &active);
         assert_eq!(
             page.page.make_house_rule_blocked(),
+            Some("Pause the fight first. Making a note also puts its rule in play."),
+            "Pause before adding a rule"
+        );
+        assert_eq!(
+            page.page.run_row(&active).unwrap().state.save_blocked(),
             Some("Pause the fight to save run settings."),
             "live fight names Pause"
         );
@@ -9281,6 +9286,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             page.page.make_house_rule_blocked(),
+            Some("Close the fight first. Making a note also puts its rule in play."),
+            "Close before adding a rule"
+        );
+        assert_eq!(
+            page.page.run_row(&active).unwrap().state.save_blocked(),
             Some("Close the fight to save run settings."),
             "ended fight names Close"
         );

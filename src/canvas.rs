@@ -862,5 +862,20 @@ mod tests {
             ),
             "an unrelated broken board must allow removal"
         );
+        outside::write(&board.path, &by_id).unwrap();
+        assert!(
+            check_retired_id(root.path(), id).is_err_and(|why| why.contains("Bridge.canvas")),
+            "an unreadable card still needs its assigned identity"
+        );
+        // Restoring a plain file keeps its path and the links that use it.
+        outside::write(
+            &board.path,
+            r#"{"nodes":[{"file":"Places\/\u00c9lan.md","label":""}"#,
+        )
+        .unwrap();
+        assert!(
+            check_retired_id(root.path(), id).is_ok(),
+            "a path and an empty label do not depend on the assigned identity"
+        );
     }
 }

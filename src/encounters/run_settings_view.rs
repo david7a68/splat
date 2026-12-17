@@ -206,25 +206,16 @@ impl Encounters {
         )
     }
 
-    /// The rules and house rule notes wait for the editor and any open run.
-    fn change_waits(&self) -> Option<&'static str> {
-        settings_wait(self.run(), self.draft_dirty())
-    }
-
     /// Why `Make a house rule note` waits: the run settings cannot change now, or the form has
     /// changes of its own, which a later Save would write over the note's switch.
     pub fn make_house_rule_blocked(&self) -> Option<&'static str> {
-        match &self.snapshot {
-            None => Some("Wait for the campaign’s settings to be read."),
-            Some(_) if self.has_run() && !self.draft_dirty() => {
-                Some("Close the open run first. Making a note also puts its rule in play.")
-            }
-            Some(_) if self.change_waits().is_some() => self.change_waits(),
-            Some(_) if !self.settings.rules.is_empty() => {
-                Some("Save or discard the changes in Rules and runs first.")
-            }
-            Some(_) => None,
+        if self.snapshot.is_none() {
+            return Some("Wait for the campaign’s settings to be read.");
         }
+        settings_wait(self.run(), self.draft_dirty(), SettingsChange::MakeNote).or_else(|| {
+            (!self.settings.rules.is_empty())
+                .then_some("Save or discard the changes in Rules and runs first.")
+        })
     }
 
     /// `Make a house rule note`: a new note with an example tracker, put in play
@@ -256,7 +247,7 @@ impl Encounters {
     /// The rules' save row: the word, the repair of an unread choice, Save's weight and why it
     /// waits. It ends the last Save's `Saved` and the discard's draft at the form's first edit.
     pub fn run_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
-        let open = self.change_waits();
+        let open = settings_wait(self.run(), self.draft_dirty(), SettingsChange::Save);
         let snapshot = self.snapshot.as_ref()?;
         Some(run_row_of(
             snapshot,
@@ -276,7 +267,7 @@ impl Encounters {
 
     /// Only changing the run folder can leave saved runs behind.
     pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
-        let wait = settings_wait(self.run(), self.folder_locked(kind));
+        let wait = settings_wait(self.run(), self.folder_locked(kind), SettingsChange::Save);
         let left = if kind == CombatFolder::Runs {
             self.runs_left_now(active)
         } else {
@@ -363,7 +354,7 @@ impl Encounters {
     }
 
     fn commit_folder(&mut self, kind: CombatFolder, active: &Campaign, runs: Runs) {
-        if settings_wait(self.run(), self.folder_locked(kind)).is_some() {
+        if settings_wait(self.run(), self.folder_locked(kind), SettingsChange::Save).is_some() {
             return;
         }
         let Some(snapshot) = &mut self.snapshot else {
@@ -613,25 +604,32 @@ fn write_folder(
     Ok(warning)
 }
 
+enum SettingsChange {
+    Save,
+    MakeNote,
+}
+
 /// Why the run settings cannot change now: an open encounter draft (its Save writes the same
 /// settings), or an open run (it reads them). The one answer every change of them asks.
 fn settings_wait(
     run: Option<&crate::encounter_run::Run>,
     draft_open: bool,
+    change: SettingsChange,
 ) -> Option<&'static str> {
     if draft_open {
-        Some("Save or discard the open encounter first.")
-    } else if let Some(run) = run {
-        Some(
-            if matches!(run.state().phase, crate::encounter_run::Phase::Running) {
-                "Pause the fight to save run settings."
-            } else {
-                "Close the fight to save run settings."
-            },
-        )
-    } else {
-        None
+        return Some("Save or discard the open encounter first.");
     }
+    let playing = matches!(run?.state().phase, crate::encounter_run::Phase::Running);
+    Some(match (playing, change) {
+        (true, SettingsChange::Save) => "Pause the fight to save run settings.",
+        (false, SettingsChange::Save) => "Close the fight to save run settings.",
+        (true, SettingsChange::MakeNote) => {
+            "Pause the fight first. Making a note also puts its rule in play."
+        }
+        (false, SettingsChange::MakeNote) => {
+            "Close the fight first. Making a note also puts its rule in play."
+        }
+    })
 }
 
 /// The save row's rule of Rules and runs (`run_row`): the word (`Unsaved`, `Saved` while the
