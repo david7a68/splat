@@ -53,19 +53,19 @@ pub struct Equipment {
     pub allowed: Vec<String>,
     pub attunement: String,
 }
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Action<S = Step> {
-    pub name: String,
-    pub activation: Activation,
+#[derive(Deserialize)]
+#[serde(rename = "Action", deny_unknown_fields)]
+struct RawAction {
+    name: String,
+    activation: Activation,
     #[serde(default)]
-    pub requirements: Vec<Requirement>,
-    pub targets: Map<Target>,
+    requirements: Vec<RawRequirement>,
+    targets: Map<Target>,
     #[serde(default)]
-    pub costs: Vec<Cost>,
+    costs: Vec<RawCost>,
     #[serde(default)]
-    pub rolls: Map<RollDef>,
-    pub steps: Vec<S>,
+    rolls: Map<RollDef>,
+    steps: Vec<RawStep>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,13 +75,13 @@ pub struct Activation {
     pub timing: String,
     pub cost_at: String,
 }
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Requirement {
-    pub predicate: String,
-    pub subject: Option<String>,
-    pub minimum: Option<i64>,
-    pub spell: Option<String>,
+#[derive(Deserialize)]
+#[serde(rename = "Requirement", deny_unknown_fields)]
+struct RawRequirement {
+    predicate: String,
+    subject: Option<String>,
+    minimum: Option<i64>,
+    spell: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,14 +115,14 @@ pub struct Range {
     pub touch: bool,
     pub long: Option<i64>,
 }
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Cost {
-    pub from: String,
-    pub resource: Option<Value>,
-    pub amount: Option<i64>,
-    pub quantity: Option<i64>,
-    pub at: String,
+#[derive(Deserialize)]
+#[serde(rename = "Cost", deny_unknown_fields)]
+struct RawCost {
+    from: String,
+    resource: Option<Value>,
+    amount: Option<i64>,
+    quantity: Option<i64>,
+    at: String,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,6 +139,52 @@ pub struct DynamicDice {
     pub sides: u32,
     pub add: Value,
 }
+
+#[derive(Clone, Debug)]
+pub struct Action {
+    pub name: String,
+    pub activation: Activation,
+    pub requirements: Vec<Requirement>,
+    pub targets: Map<Target>,
+    pub cost: Option<Cost>,
+    pub rolls: Map<CompiledRoll>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Requirement {
+    SpellCasting,
+    Accessible,
+    FreeHands(i64),
+}
+
+// The proof supports a single debit of exactly one slot or one item.
+#[derive(Clone, Debug)]
+pub enum Cost {
+    Slot { binding: String },
+    Item,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledRoll {
+    pub dice: RollDice,
+    pub modifier: Option<Value>,
+    pub scope: Scope,
+}
+
+#[derive(Clone, Debug)]
+pub enum RollDice {
+    Fixed(Dice),
+    Dynamic(DynamicDice),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Scope {
+    Use,
+    Target,
+    Attack,
+}
+
 // Only the note reader handles optional operation fields. A compiled step carries
 // the operands for exactly one operation.
 #[derive(Deserialize)]
@@ -220,6 +266,7 @@ pub struct Definition {
     pub creature: Option<Creature>,
     pub health: Option<Health>,
     pub traits: Map<Trait>,
+    pub affinities: Affinities,
     pub pools: Map<Pool>,
     pub spell: Option<Spell>,
     pub item: Option<Item>,
@@ -294,13 +341,14 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         creature: read(entry, "splat_creature")?,
         health: read(entry, "splat_health")?,
         traits: read(entry, "splat_traits")?.unwrap_or_default(),
+        affinities: Affinities::default(),
         pools: read(entry, "splat_resources")?.unwrap_or_default(),
         spell: read(entry, "splat_spell")?,
         item: read(entry, "splat_item")?,
         parameters: read(entry, "splat_parameters")?.unwrap_or_default(),
         actions: Map::new(),
     };
-    let actions: Map<Action<RawStep>> = read(entry, "splat_actions")?.unwrap_or_default();
+    let actions: Map<RawAction> = read(entry, "splat_actions")?.unwrap_or_default();
     if !entry.inventory.is_empty() {
         return Err("Authored inventories are not instantiated by this proof executor".into());
     }
@@ -401,6 +449,11 @@ pub fn compile(entry: &Entry) -> Result<Definition, String> {
         {
             damage_type(damage)?;
         }
+        d.affinities.immunities.extend(affinities.immunities);
+        d.affinities.resistances.extend(affinities.resistances);
+        d.affinities
+            .vulnerabilities
+            .extend(affinities.vulnerabilities);
     }
     if let Some(required) = read::<Vec<String>>(entry, "splat_requires_mechanics")? {
         for name in required {
@@ -513,11 +566,7 @@ pub fn expression(
     }
     Err("Unsupported expression shape".into())
 }
-fn compile_action(
-    key: &str,
-    a: Action<RawStep>,
-    parameters: &Map<Parameter>,
-) -> Result<Action, String> {
+fn compile_action(key: &str, a: RawAction, parameters: &Map<Parameter>) -> Result<Action, String> {
     if !["action", "bonus_action"].contains(&a.activation.economy.as_str())
         || a.activation.timing != "on_turn"
         || a.activation.cost_at != "commit"
@@ -525,22 +574,21 @@ fn compile_action(
     {
         return Err(format!("{key}: unsupported activation"));
     }
-    for requirement in &a.requirements {
-        match requirement.predicate.as_str() {
-            "dnd2024:spell_casting"
-                if requirement.spell.as_deref() == Some("self")
-                    && requirement.subject.is_none()
-                    && requirement.minimum.is_none() => {}
-            "accessible"
-                if requirement.subject.as_deref() == Some("source_item")
-                    && requirement.minimum.is_none()
-                    && requirement.spell.is_none() => {}
-            "free_hands"
-                if requirement.subject.as_deref() == Some("actor")
-                    && requirement.minimum.is_some_and(|n| n > 0)
-                    && requirement.spell.is_none() => {}
-            _ => return Err(format!("Unsupported requirement {}", requirement.predicate)),
-        }
+    let mut requirements = Vec::with_capacity(a.requirements.len());
+    for r in a.requirements {
+        requirements.push(
+            match (
+                r.predicate.as_str(),
+                r.subject.as_deref(),
+                r.minimum,
+                r.spell.as_deref(),
+            ) {
+                ("dnd2024:spell_casting", None, None, Some("self")) => Requirement::SpellCasting,
+                ("accessible", Some("source_item"), None, None) => Requirement::Accessible,
+                ("free_hands", Some("actor"), Some(n), None) if n > 0 => Requirement::FreeHands(n),
+                _ => return Err(format!("Unsupported requirement {}", r.predicate)),
+            },
+        );
     }
     for t in a.targets.values() {
         if t.assumption.is_some() != t.area.is_some()
@@ -561,19 +609,18 @@ fn compile_action(
             return Err("Unsupported target selector".into());
         }
     }
-    if a.costs.len() > 1 {
-        return Err("Multiple costs require a wider cost contract than this proof supports".into());
-    }
-    for cost in &a.costs {
-        if cost.from == "actor"
-            && let Some(resource_value) = &cost.resource
-            && cost.amount == Some(1)
-            && cost.quantity.is_none()
-            && cost.at == "dnd2024:spell_slot_expenditure"
-        {
-            let resource = resource_value
-                .as_mapping()
-                .ok_or("Resource needs a binding")?;
+    let cost = match a.costs.as_slice() {
+        [] => None,
+        [
+            RawCost {
+                from,
+                resource: Some(resource),
+                amount: Some(1),
+                quantity: None,
+                at,
+            },
+        ] if from == "actor" && at == "dnd2024:spell_slot_expenditure" => {
+            let resource = resource.as_mapping().ok_or("Resource needs a binding")?;
             let name = resource
                 .get("binding")
                 .and_then(Value::as_str)
@@ -585,34 +632,57 @@ fn compile_action(
             {
                 return Err("Invalid resource binding type".into());
             }
-        } else if !(cost.from == "source_item"
-            && cost.quantity == Some(1)
-            && cost.resource.is_none()
-            && cost.amount.is_none()
-            && cost.at == "resolution")
-        {
-            return Err("Unsupported cost".into());
+            Some(Cost::Slot {
+                binding: name.to_owned(),
+            })
         }
-    }
-    for roll in a.rolls.values() {
-        if !["use", "target", "attack"].contains(&roll.scope.as_str())
-            || roll.expression.is_some() == roll.dice.is_some()
-        {
-            return Err("Invalid roll definition".into());
+        [
+            RawCost {
+                from,
+                resource: None,
+                amount: None,
+                quantity: Some(1),
+                at,
+            },
+        ] if from == "source_item" && at == "resolution" => Some(Cost::Item),
+        [_] => return Err("Unsupported cost".into()),
+        _ => {
+            return Err(
+                "Multiple costs require a wider cost contract than this proof supports".into(),
+            );
         }
-        if let Some(text) = &roll.expression {
-            Dice::parse(text)?;
-        }
-        if let Some(dice) = &roll.dice {
-            if dice.sides == 0 || dice.sides > 1_000_000 {
-                return Err("Invalid die size".into());
+    };
+    let mut rolls = Map::new();
+    for (name, roll) in &a.rolls {
+        let scope = match roll.scope.as_str() {
+            "use" => Scope::Use,
+            "target" => Scope::Target,
+            "attack" => Scope::Attack,
+            _ => return Err("Invalid roll definition".into()),
+        };
+        let dice = match (&roll.expression, &roll.dice) {
+            (Some(text), None) => RollDice::Fixed(Dice::parse(text)?),
+            (None, Some(dice)) => {
+                if dice.sides == 0 || dice.sides > 1_000_000 {
+                    return Err("Invalid die size".into());
+                }
+                expression(&dice.count, parameters, false, &a.rolls)?;
+                expression(&dice.add, parameters, false, &a.rolls)?;
+                RollDice::Dynamic(dice.clone())
             }
-            expression(&dice.count, parameters, false, &a.rolls)?;
-            expression(&dice.add, parameters, false, &a.rolls)?;
-        }
+            _ => return Err("Invalid roll definition".into()),
+        };
         if let Some(modifier) = &roll.modifier {
             expression(modifier, parameters, false, &a.rolls)?;
         }
+        rolls.insert(
+            name.clone(),
+            CompiledRoll {
+                dice,
+                modifier: roll.modifier.clone(),
+                scope,
+            },
+        );
     }
     fn compile_steps(
         steps: Vec<RawStep>,
@@ -751,10 +821,10 @@ fn compile_action(
     Ok(Action {
         name: a.name,
         activation: a.activation,
-        requirements: a.requirements,
+        requirements,
         targets: a.targets,
-        costs: a.costs,
-        rolls: a.rolls,
+        cost,
+        rolls,
         steps,
     })
 }

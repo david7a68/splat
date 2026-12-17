@@ -333,6 +333,7 @@ fn change_entry(
         instance: place.1.clone(),
         ..Entry::default()
     };
+    let bad_amount = || Refused::BadAmount(target.name.clone());
     match (
         change.set,
         change
@@ -340,7 +341,7 @@ fn change_entry(
             .as_ref()
             .map(Amount::read)
             .transpose()
-            .map_err(|_| Refused::BadAmount(target.name.clone()))?,
+            .map_err(|_| bad_amount())?,
     ) {
         (Some(set), _) => {
             entry.set = Some(set);
@@ -348,18 +349,21 @@ fn change_entry(
         }
         (None, Some(Add::Number(n))) => entry.add = Some(n),
         (None, Some(Add::Dice(dice))) => {
-            let (total, faces) =
-                roll_dice(&dice, new_id).ok_or_else(|| Refused::BadAmount(target.name.clone()))?;
+            let (total, faces) = roll_dice(&dice, new_id).ok_or_else(bad_amount)?;
             entry.add = Some(total);
             entry.roll = Some(Roll::Dice(faces_text(&dice, &faces)));
         }
         (None, Some(Add::Ask { minus })) => {
             let typed = asked.ok_or(Refused::NoNumber)?;
-            entry.add = Some(if minus { -typed } else { typed });
+            entry.add = Some(if minus {
+                typed.checked_neg().ok_or_else(bad_amount)?
+            } else {
+                typed
+            });
         }
         (None, None) => return Err(Refused::NoAmount(target.name.clone())),
     }
-    let after = entry.value_after(before);
+    let after = entry.value_after(before).ok_or_else(bad_amount)?;
     if let Some(min) = target.min
         && after < min
         && after < before

@@ -61,7 +61,7 @@ fn official_guard_attack_commits_even_when_it_misses() {
     e.use_action(r.clone()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 13);
     assert!(!e.actors["guard"].action_available);
-    assert!(e.use_action(r).is_err());
+    assert_eq!(e.use_action(r).unwrap_err(), "Action economy is spent");
 }
 #[test]
 fn critical_rolls_extra_dice_without_doubling_flat_damage() {
@@ -88,8 +88,13 @@ fn multiattack_has_independent_rolls_and_one_action_cost() {
     ))
     .unwrap();
     assert_eq!(e.actors["skeleton"].hp, 6);
-    assert_eq!(e.events.iter().filter(|e| e.kind == "commit").count(), 1);
-    assert_eq!(e.events.iter().filter(|e| e.kind == "attack").count(), 2);
+    let attacks = e
+        .events
+        .iter()
+        .map(|event| event.kind.as_str())
+        .filter(|kind| matches!(*kind, "commit" | "attack"))
+        .collect::<Vec<_>>();
+    assert_eq!(attacks, ["commit", "attack", "attack"]);
 }
 fn caster(e: &mut Engine) {
     // This is an explicitly authored test grant, not a claim that an SRD Guard casts spells.
@@ -106,17 +111,21 @@ fn caster(e: &mut Engine) {
     );
     e.definitions.insert("proof:caster".into(), d);
     e.add_actor("caster", "proof:caster").unwrap();
-    e.actors.get_mut("caster").unwrap().spells.extend([
-        "dnd2024:spells/acid_splash".into(),
-        "dnd2024:spells/cure_wounds".into(),
-        "dnd2024:spells/inflict_wounds".into(),
-        "dnd2024:spells/healing_word".into(),
-    ]);
-    e.actors.get_mut("caster").unwrap().spellcasting = Some(Spellcasting {
-        actor_level: 1,
-        modifier: 3,
-        save_dc: 13,
-    });
+    e.set_spellcasting(
+        "caster",
+        Spellcasting {
+            actor_level: 1,
+            modifier: 3,
+            save_dc: 13,
+        },
+        BTreeSet::from([
+            "dnd2024:spells/acid_splash".into(),
+            "dnd2024:spells/cure_wounds".into(),
+            "dnd2024:spells/inflict_wounds".into(),
+            "dnd2024:spells/healing_word".into(),
+        ]),
+    )
+    .unwrap();
     e.start_turn("caster").unwrap();
 }
 #[test]
@@ -190,9 +199,9 @@ fn unresolved_facts_do_not_spend_resources_or_randomness() {
     e.start_turn("guard").unwrap();
     let mut bad = guard_spear();
     bad.facts.clear();
-    let before = serde_json::to_value(&e.events).unwrap();
+    let before = e.events.clone();
     assert!(e.use_action(bad).is_err());
-    assert_eq!(serde_json::to_value(&e.events).unwrap(), before);
+    assert_eq!(e.events, before);
     assert!(e.actors["guard"].action_available);
     e.use_action(guard_spear()).unwrap();
     assert_eq!(e.actors["skeleton"].hp, 7);

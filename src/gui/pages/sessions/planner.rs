@@ -37,7 +37,11 @@ pub(crate) struct State {
 
 impl State {
     fn outline(&mut self, id: Uuid, s: &Snapshot) -> Rc<Outline> {
-        if self.model.as_ref().is_none_or(|m| m.revision != s.revision) {
+        if let Some(model) = &self.model
+            && model.revision == s.revision
+        {
+            model.clone()
+        } else {
             self.error = None;
             let model = Outline::new(id, s);
             let before = self
@@ -92,9 +96,8 @@ impl State {
             {
                 self.outline.reset();
             }
-            self.model = Some(Rc::new(model));
+            Rc::clone(self.model.insert(Rc::new(model)))
         }
-        self.model.as_ref().unwrap().clone()
     }
 }
 

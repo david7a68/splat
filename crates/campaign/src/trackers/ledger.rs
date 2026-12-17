@@ -127,8 +127,9 @@ pub struct TableRoll {
 }
 
 impl Entry {
-    pub(super) fn value_after(&self, before: i64) -> i64 {
-        self.set.unwrap_or(before + self.add.unwrap_or(0))
+    pub(super) fn value_after(&self, before: i64) -> Option<i64> {
+        self.set
+            .or_else(|| before.checked_add(self.add.unwrap_or(0)))
     }
 
     /// The entries of one act: those that share its `use`, or itself.
@@ -351,20 +352,19 @@ mod tests {
     #[test]
     fn the_designs_ledger_reads_and_writes_back_every_field() {
         let ledger = Ledger::parse(DESIGN).unwrap();
-        assert_eq!(ledger.changes.len(), 5);
-        assert_eq!(ledger.changes[0].instance.as_deref(), Some("Old Guard"));
-        assert_eq!(ledger.changes[1].roll, Some(Roll::Dice("1d6: [4]".into())));
-        assert!(matches!(
-            &ledger.changes[2].roll,
-            Some(Roll::Table(TableRoll { value: 4, name: Some(name), .. })) if name == "Old Guard"
-        ));
-        assert!(ledger.changes[3].done);
-        assert_eq!(
-            ledger.changes[4].notice,
-            Some(NoticeRef::Day {
-                mark: "month_end".into(),
-                day: 32
-            })
+        assert!(
+            matches!(
+                ledger.changes.as_slice(),
+                [
+                    Entry { instance: Some(line), .. },
+                    Entry { roll: Some(Roll::Dice(dice)), .. },
+                    Entry { roll: Some(Roll::Table(TableRoll { value: 4, name: Some(name), .. })), .. },
+                    Entry { done: true, .. },
+                    Entry { notice: Some(NoticeRef::Day { mark, day: 32 }), .. }
+                ] if line == "Old Guard" && dice == "1d6: [4]" && name == "Old Guard" && mark == "month_end"
+            ),
+            "{:?}",
+            ledger.changes
         );
         let text = ledger.render(DESIGN).unwrap();
         assert!(text.ends_with("---\n\nThe DM's own words.\n"), "{text}");

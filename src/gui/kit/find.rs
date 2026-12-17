@@ -1090,8 +1090,11 @@ impl FindHandle {
             if state
                 .source
                 .as_ref()
-                .is_none_or(|(seen, _)| *seen != revision)
+                .is_some_and(|(seen, _)| *seen != revision)
             {
+                state.source = None;
+            }
+            let (_, found) = state.source.get_or_insert_with(|| {
                 let matches = query
                     .matches(text, 0..text.len())
                     .into_iter()
@@ -1102,9 +1105,9 @@ impl FindHandle {
                         source: Some(range),
                     })
                     .collect();
-                state.source = Some((revision, Rc::new(Revised::new(matches))));
-            }
-            state.source.as_ref().unwrap().1.clone()
+                (revision, Rc::new(Revised::new(matches)))
+            });
+            Rc::clone(found)
         };
         let marks = self.report(id, found, None, window, cx);
         if marks.reveal

@@ -515,18 +515,24 @@ pub(crate) fn accepts_by(
         }
         Declared::ItemGone | Declared::ItemOut => {
             // The item on the edit's line: the last that starts before the edit's end.
-            let Some(at) = before.iter().rposition(|(token, start)| {
-                matches!(token, Token::Para(para) if para.lead.is_some())
-                    && start.is_some_and(|start| start <= cut.end)
-            }) else {
+            let Some((at, item)) =
+                before
+                    .iter_mut()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(at, (token, start))| {
+                        let Token::Para(para) = token else {
+                            return None;
+                        };
+                        (para.lead.is_some() && start.is_some_and(|start| start <= cut.end))
+                            .then_some((at, para))
+                    })
+            else {
                 return false;
             };
             if matches!(declared, Declared::ItemGone) {
                 before.remove(at);
             } else {
-                let Token::Para(item) = &mut before[at].0 else {
-                    unreachable!()
-                };
                 let Some(depth) = item.depth.checked_sub(1) else {
                     return false;
                 };

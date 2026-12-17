@@ -271,16 +271,12 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 ),
         );
     let state = &mut root.pages.sessions.comparison;
-    let scroll = state.scrolls.entry((owner.0, note.id)).or_default().clone();
     let target = (owner.0, note.id);
-    if state
-        .search
-        .as_ref()
-        .is_none_or(|(seen, _)| *seen != target)
-    {
-        state.search = Some((target, kit::FindHandle::default()));
-    }
-    let find = state.search.as_ref().unwrap().1.clone();
+    let scroll = state.scrolls.entry(target).or_default().clone();
+    let (_, find) = match &mut state.search {
+        Some(entry) if entry.0 == target => entry,
+        search => search.insert((target, kit::FindHandle::default())),
+    };
     let body = match sessions.gv_compare(note, &mut state.body) {
         Some(text) if text.is_empty() => {
             kit::secondary_text("Nothing written yet.").into_any_element()
@@ -295,7 +291,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .full_width()
             .document(file)
             .jump_in(&scroll)
-            .find(&find)
+            .find(find)
             .on_note(kit::on_edit(cx, |root, to| {
                 root.app.sessions.gv_open_destination(to)
             }))
@@ -335,7 +331,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .child(header)
         .child(div().flex_1().min_h_0().child(reader))
         .children(find.is_open().then(|| {
-            kit::FindBar::new("compare-find", &find)
+            kit::FindBar::new("compare-find", find)
                 .stacked(true)
                 .placeholder("Find in compared session")
         }));

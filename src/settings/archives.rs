@@ -16,24 +16,21 @@ use std::{
 
 /// Only names produced by character::campaign::archive_copy, including its numbered
 /// alternatives. In particular a .splat-retiring file can still hold the only copy.
-fn archive_name(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let Some((note, suffix)) = name.rsplit_once(".md.splat-archive") else {
-        return false;
-    };
-    !note.is_empty()
-        && (suffix.is_empty()
-            || suffix.strip_prefix('.').is_some_and(|number| {
-                !number.starts_with('0')
-                    && number.bytes().all(|b| b.is_ascii_digit())
-                    && number.parse::<u32>().is_ok()
-            }))
+fn archive_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let (note, suffix) = name.rsplit_once(".md.splat-archive")?;
+    let numbered = suffix.strip_prefix('.').is_some_and(|number| {
+        !number.starts_with('0')
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && number.parse::<u32>().is_ok()
+    });
+    (!note.is_empty() && (suffix.is_empty() || numbered)).then_some(name)
 }
 
 struct Archive {
-    path: PathBuf,
+    /// The folder relative to the preview's campaign root and one filename.
+    folder: PathBuf,
+    name: String,
     identity: Identity,
     print: Print,
     bin: Arc<Bin>,
@@ -106,19 +103,23 @@ fn older_than(age: Duration, days: u32) -> bool {
 fn visit(
     root: &Path,
     now: SystemTime,
-    mut archive: impl FnMut(PathBuf, Identity, Duration) -> Result<(), String>,
+    mut archive: impl FnMut(&Path, &str, Identity, Duration) -> Result<(), String>,
 ) -> Result<Vec<String>, String> {
     let mut faults = Vec::new();
     let mut inspect = |path: PathBuf| -> Result<(), String> {
-        if !archive_name(&path) {
+        let Some(name) = archive_name(&path) else {
             return Ok(());
-        }
+        };
+        let Some(folder) = path.parent().and_then(|p| p.strip_prefix(root).ok()) else {
+            return Ok(());
+        };
         let identity = Identity::of(&path).map_err(on_read(&path))?;
         let meta = fs::symlink_metadata(&path).map_err(on_read(&path))?;
         if meta.is_file() && in_campaign(root, &path)? {
             let modified = meta.modified().map_err(on_read(&path))?;
             archive(
-                path,
+                folder,
+                name,
                 identity,
                 now.duration_since(modified).unwrap_or_default(),
             )?;
@@ -157,7 +158,7 @@ impl Counts {
     pub fn read(campaign: &Campaign, now: SystemTime) -> Result<Self, String> {
         let root = campaign_root(campaign)?;
         let mut counts = Self::default();
-        let faults = visit(&root, now, |_, _, age| {
+        let faults = visit(&root, now, |_, _, _, age| {
             for (n, days) in counts.matches.iter_mut().zip(AGES) {
                 *n += usize::from(older_than(age, days));
             }
@@ -176,18 +177,19 @@ impl Preview {
             ..Default::default()
         };
         let mut bins = HashMap::new();
-        preview.faults = visit(&root, now, |path, identity, age| {
+        preview.faults = visit(&root, now, |folder, name, identity, age| {
             if !older_than(age, days) {
                 return Ok(());
             }
+            let path = root.join(folder).join(name);
             let bytes = fs::read(&path).map_err(on_read(&path))?;
-            let folder = path.parent().expect("walked file");
             let bin = bins
                 .entry(folder.to_owned())
-                .or_insert_with(|| Arc::new(Bin::of(folder)));
+                .or_insert_with(|| Arc::new(Bin::of(&root.join(folder))));
             preview.permanent += usize::from(!bin.is_trash());
             preview.files.push(Archive {
-                path,
+                folder: folder.to_owned(),
+                name: name.to_owned(),
                 identity,
                 print: Print::of(&bytes),
                 bin: bin.clone(),
@@ -204,19 +206,15 @@ impl Preview {
     /// The campaign-relative folder and the filename with its destination, if needed.
     pub fn entry(&self, at: usize) -> (&Path, String) {
         let file = &self.files[at];
-        let relative = file
-            .path
-            .strip_prefix(&self.root)
-            .expect("walked below root");
-        let name = relative.file_name().expect("walked file").to_string_lossy();
+        let name = &file.name;
         let label = if self.permanent == 0 || self.permanent == self.count() {
-            name.into_owned()
+            name.clone()
         } else if file.bin.is_trash() {
             format!("{name} (Trash)")
         } else {
             format!("{name} (permanent)")
         };
-        (relative.parent().expect("walked file"), label)
+        (&file.folder, label)
     }
 
     pub fn delete(self, campaign: &Campaign) -> Report {
@@ -235,8 +233,8 @@ impl Preview {
             }
         };
         for archive in self.files {
-            let path = &archive.path;
-            let relative = path.strip_prefix(&root).expect("walked below root");
+            let relative = archive.folder.join(&archive.name);
+            let path = &root.join(&relative);
             let unchanged = in_campaign(&root, path).and_then(|inside| {
                 Ok(inside && Identity::of(path).map_err(on_read(path))? == archive.identity)
             });
@@ -258,7 +256,7 @@ impl Preview {
                 report.deleted += 1;
                 report.trashed += usize::from(archive.bin.is_trash());
             }
-            report.faults.extend(written.words(relative));
+            report.faults.extend(written.words(&relative));
         }
         report
     }

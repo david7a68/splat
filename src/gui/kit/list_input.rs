@@ -80,9 +80,6 @@ impl ListCommand {
             ListCursor::Active(row) if row < count => Some(row),
             _ => None,
         };
-        if self == Self::Open {
-            return active.map(ListEffect::Open);
-        }
         let page = page.max(1);
         let row = match self {
             Self::Up => active.map_or(last, |row| row.saturating_sub(1)),
@@ -91,7 +88,7 @@ impl ListCommand {
             Self::PageDown => active.map_or(0, |row| row.saturating_add(page).min(last)),
             Self::First => 0,
             Self::Last => last,
-            Self::Open => unreachable!(),
+            Self::Open => return active.map(ListEffect::Open),
         };
         Some(ListEffect::Select(row))
     }

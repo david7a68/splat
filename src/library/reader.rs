@@ -356,12 +356,15 @@ mod tests {
         assert_eq!(
             facts
                 .iter()
-                .map(|(label, _)| label.as_str())
+                .map(|(label, value)| (label.as_str(), value.as_str()))
                 .collect::<Vec<_>>(),
-            ["Casting Time", "Range", "Components", "Duration"]
+            [
+                ("Casting Time", "Action"),
+                ("Range", "150 feet"),
+                ("Components", "V, S, M"),
+                ("Duration", "up to 1 minute"),
+            ]
         );
-        assert_eq!(facts[0].1, "Action");
-        assert_eq!(facts[3].1, "up to 1 minute");
         for feet in ["0", "null"] {
             spell["range"] =
                 serde_yaml_ng::from_str(&format!("{{feet: {feet}, origin: Touch}}")).unwrap();

@@ -412,11 +412,12 @@ fn referenced_id(reference: &EntryRef, catalogue: Option<&Catalogue>) -> Option<
 
 impl Slot {
     fn controller(party: bool) -> Value {
-        yaml(if party {
-            "{kind: manual, role: player}"
-        } else {
-            "{kind: manual, role: gm}"
-        })
+        let role = if party { "player" } else { "gm" };
+        Mapping::from_iter([
+            ("kind".into(), "manual".into()),
+            ("role".into(), role.into()),
+        ])
+        .into()
     }
 
     /// A new creature from the finder starts on Enemies with no initiative group,
@@ -491,12 +492,26 @@ fn is_true(value: &bool) -> bool {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+#[cfg(test)]
 fn yaml(text: &str) -> Value {
     serde_yaml_ng::from_str(text).expect("static YAML")
 }
 impl Default for Setup {
     fn default() -> Self {
-        serde_yaml_ng::from_value(yaml("roster: []\nsides:\n  party: {hostile_to: [enemies]}\n  enemies: {hostile_to: [party]}\nassumptions: []\ncompletion: {mode: manual}\nlimits: {rounds: 20, resolution_events: 10000}\n")).expect("default setup")
+        Self {
+            roster: Vec::new(),
+            sides: content::list_formats::default_sides(),
+            assumptions: Value::Sequence(Vec::new()),
+            completion: Mapping::from_iter([("mode".into(), "manual".into())]).into(),
+            limits: Mapping::from_iter([
+                ("rounds".into(), 20.into()),
+                ("resolution_events".into(), 10000.into()),
+            ])
+            .into(),
+            combat_sync: sync_by_default(),
+            repeatable: false,
+            extra: Mapping::new(),
+        }
     }
 }
 /// A table row that the parser excluded. Keep its identity beside the repair.
@@ -1251,8 +1266,7 @@ impl Draft {
                 group.add(id);
             }
             None => {
-                self.add(id, party);
-                self.reveal_added = self.setup.roster.last().map(|slot| slot.key.clone());
+                self.reveal_added = Some(self.add(id, party).key.clone());
             }
         }
     }
@@ -1280,15 +1294,9 @@ impl Draft {
             });
         } else {
             self.add_rows(Addition::Named(name.to_owned()), |draft| {
-                draft.add(npc_stat.unwrap_or(id), party);
+                let slot = draft.add(npc_stat.unwrap_or(id), party);
                 if npc_stat.is_some() {
-                    draft
-                        .setup
-                        .roster
-                        .last_mut()
-                        .expect("added slot")
-                        .overrides
-                        .insert("name".into(), name.into());
+                    slot.overrides.insert("name".into(), name.into());
                 }
                 draft.keep_sides();
             });
@@ -1338,8 +1346,11 @@ impl Draft {
         disk::write_text(self.text()?, snapshot)
     }
 
-    fn add(&mut self, id: Uuid, party: bool) {
-        self.setup.roster.push(Slot {
+    fn add(&mut self, id: Uuid, party: bool) -> &mut Slot {
+        for (key, value) in content::list_formats::default_sides() {
+            self.setup.sides.entry(key).or_insert(value);
+        }
+        self.setup.roster.push_mut(Slot {
             key: format!("actor_{}", Uuid::new_v4().simple()),
             creature: Some(EntryRef::id(id)),
             party_slot: None,
@@ -1349,10 +1360,7 @@ impl Draft {
             initial: Mapping::new(),
             overrides: Mapping::new(),
             extra: Mapping::new(),
-        });
-        for (key, value) in Setup::default().sides {
-            self.setup.sides.entry(key).or_insert(value);
-        }
+        })
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
     fn save(
@@ -2025,7 +2033,8 @@ impl CreatureEditor {
             &self.path
         };
         let base = Entry::parse(path, &self.baseline)?;
-        let stat = |value: i64| yaml(&format!("{{value: {value}}}"));
+        let stat =
+            |value: i64| Value::Mapping(Mapping::from_iter([("value".into(), value.into())]));
         if whole {
             // A made-up creature's first Save writes its note whole from what the DM typed.
             let mut stat_fields = Mapping::new();
@@ -5095,31 +5104,28 @@ impl Encounters {
     /// fight lists its unfinished run: `saved_runs_revision`), never on a quiet frame.
     pub fn plan_kept(&mut self) -> PlanKept {
         let revision = (self.plan_fights_revision(), self.saved_runs_revision());
-        if self.plan_kept.get(revision).is_none() {
-            self.plan_kept_builds += 1;
-            let fights = self.plan_fights();
-            let fight_of_run = splat_session_records::encounters::fight_of_run(&fights);
-            let groups = self.plan_groups();
-            let names = splat_session_records::encounters::PlanNames::new(
-                fights
-                    .iter()
-                    .map(|fight| (fight.name.as_str(), fight.path.as_str(), fight.id)),
-                groups
-                    .iter()
-                    .map(|group| (group.name.as_str(), group.path.as_str(), group.id)),
-            );
-            let built = PlanKept {
-                fights: fights.into(),
-                groups: groups.into(),
-                fight_of_run: fight_of_run.into(),
-                names: names.into(),
-            };
-            let _ = self.plan_kept.get_or(revision, || built);
+        if let Some(kept) = self.plan_kept.get(revision) {
+            return kept.clone();
         }
-        self.plan_kept
-            .get(revision)
-            .expect("the plan lists were just kept")
-            .clone()
+        self.plan_kept_builds += 1;
+        let fights = self.plan_fights();
+        let fight_of_run = splat_session_records::encounters::fight_of_run(&fights);
+        let groups = self.plan_groups();
+        let names = splat_session_records::encounters::PlanNames::new(
+            fights
+                .iter()
+                .map(|fight| (fight.name.as_str(), fight.path.as_str(), fight.id)),
+            groups
+                .iter()
+                .map(|group| (group.name.as_str(), group.path.as_str(), group.id)),
+        );
+        let built = PlanKept {
+            fights: fights.into(),
+            groups: groups.into(),
+            fight_of_run: fight_of_run.into(),
+            names: names.into(),
+        };
+        self.plan_kept.get_or(revision, || built).clone()
     }
 
     pub fn plan_fights(&self) -> Vec<PlanFight> {
@@ -5749,14 +5755,9 @@ impl Encounters {
             draft.add(creature.id, true);
         }
         if let Some(id) = fight.creature {
-            draft.add(id, false);
+            let slot = draft.add(id, false);
             if fight.npc {
-                draft
-                    .setup
-                    .roster
-                    .last_mut()
-                    .expect("added slot")
-                    .overrides
+                slot.overrides
                     .insert("name".into(), fight.name.clone().into());
             }
         }
@@ -6415,7 +6416,7 @@ impl Encounters {
                         draft.setup.roster[at].creature = Some(EntryRef::id(id));
                     } else {
                         draft.add_rows(Addition::Named(made.name.clone()), |draft| {
-                            draft.add(id, false)
+                            draft.add(id, false);
                         });
                     }
                 }
@@ -6717,11 +6718,13 @@ impl Encounters {
 
     /// `Discard changes` in the encounter editor: the saved encounter comes back, and the draft
     /// waits for one step of undo.
-    fn discard_draft(&mut self, active: &Campaign) {
+    fn discard_draft(&mut self, active: &Campaign) -> bool {
+        let Some(draft) = self.draft.take() else {
+            return false;
+        };
         self.clear_notice();
         self.creature = None;
         self.plan_on_save = false;
-        let draft = self.draft.take().expect("the editor has a draft");
         // A new draft has nothing to go back to, so it is no longer the session's.
         if draft.baseline.is_none() {
             self.from_session = None;
@@ -6741,6 +6744,7 @@ impl Encounters {
         self.discarded = Some(draft);
         self.discarded_group = None;
         self.stamp_kept(KeptResult::Discarded);
+        true
     }
     /// The undo of `discard_draft`.
     fn undo_discard(&mut self) {
@@ -9752,11 +9756,15 @@ mod tests {
     /// Restored behind the group editor, the encounter draft could be neither reached nor closed.
     #[test]
     fn undo_discard_waits_while_the_other_kind_of_draft_is_open() {
+        let (_dir, active) = temp_campaign(campaign);
+        let ctx = StateContext::new();
         let mut encounters = Encounters {
             discarded: Some(Draft::new()),
             group_draft: Some(GroupDraft::new()),
             ..Default::default()
         };
+        // A repeated Discard from the closed editor cannot close the other editor or lose Undo.
+        assert!(!encounters.editor_head_act(&ctx, &active, &[], model::HeadAct::Discard));
         assert!(!encounters.encounter_undo_ready());
         encounters.group_draft = None;
         assert!(encounters.encounter_undo_ready(), "back at the list");
@@ -9766,6 +9774,7 @@ mod tests {
             draft: Some(Draft::new()),
             ..Default::default()
         };
+        assert!(!encounters.group_head_act(&ctx, &active, &[], model::HeadAct::Discard));
         assert!(!encounters.group_undo_ready());
         encounters.draft = None;
         assert!(encounters.group_undo_ready(), "back at the list");
@@ -12216,8 +12225,7 @@ mod tests {
         page.add_result(Roster::Encounter, guard);
         page.add_result(Roster::Encounter, guard);
         let draft = page.draft.as_mut().unwrap();
-        assert_eq!(draft.setup.roster.len(), 1);
-        assert_eq!(draft.setup.roster[0].count(), 2);
+        assert!(matches!(draft.setup.roster.as_slice(), [slot] if slot.count() == 2));
         draft.save(&campaign, &[]).unwrap();
         let saved = Draft::open(dir.path(), &draft.path).unwrap();
         assert_eq!(saved.setup, draft.setup);

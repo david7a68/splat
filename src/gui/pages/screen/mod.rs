@@ -82,6 +82,14 @@ impl Loaded {
             edits: Default::default(),
         }
     }
+
+    fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
+        self.tiles.entry(key.clone()).or_insert_with(|| TileState {
+            focus: cx.focus_handle(),
+            tabs: tabs::State::default(),
+            presented: None,
+        })
+    }
 }
 
 type PinOrigin = (crate::Page, crate::design::memo::Revision);
@@ -248,41 +256,34 @@ impl State {
             .or_default()
     }
 
-    /// The state of the tile `key` names, made the first time it shows.
-    pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
+    fn loaded_for(&mut self, file: &screen::ScreenFile) -> &mut Loaded {
         if self
             .loaded
             .as_ref()
-            .is_none_or(|loaded| loaded.file != *key.file())
+            .is_some_and(|loaded| loaded.file != *file)
         {
-            self.loaded = Some(Loaded::new(key.file().clone(), None));
+            self.loaded = None;
         }
-        let loaded = self.loaded.as_mut().expect("made above");
-        loaded
-            .tiles
-            .entry(key.clone())
-            .or_insert_with(|| TileState {
-                focus: cx.focus_handle(),
-                tabs: tabs::State::default(),
-                presented: None,
-            })
+        self.loaded
+            .get_or_insert_with(|| Loaded::new(file.clone(), None))
+    }
+
+    /// The state of the tile `key` names, made the first time it shows.
+    pub(crate) fn tile(&mut self, key: &TileKey, cx: &mut gpui::App) -> &mut TileState {
+        self.loaded_for(key.file()).tile(key, cx)
     }
 
     pub(crate) fn tab(&mut self, key: &TabKey, cx: &mut gpui::App) -> &mut TabState {
-        let focus = self.tile(key.tile_key(), cx).focus.clone();
-        self.loaded
-            .as_mut()
-            .expect("tile loaded")
-            .tabs
-            .entry(key.clone())
-            .or_insert_with(|| TabState {
-                focus,
-                body: ScrollHandle::new(),
-                find: kit::FindHandle::default(),
-                rows: UniformListScrollHandle::new(),
-                row_focus: tile::RowFocus::default(),
-                kind: tiles::Kept::default(),
-            })
+        let loaded = self.loaded_for(key.file());
+        let focus = loaded.tile(key.tile_key(), cx).focus.clone();
+        loaded.tabs.entry(key.clone()).or_insert_with(|| TabState {
+            focus,
+            body: ScrollHandle::new(),
+            find: kit::FindHandle::default(),
+            rows: UniformListScrollHandle::new(),
+            row_focus: tile::RowFocus::default(),
+            kind: tiles::Kept::default(),
+        })
     }
 
     pub(crate) fn tab_if(&self, key: &TabKey) -> Option<&TabState> {
@@ -801,34 +802,35 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
 }
 
 /// A link that reveals Lookup in the same box owns one return to its source tab.
+fn return_target(root: &SplatRoot) -> Option<&TabKey> {
+    let (key, at) = root.pages.screen.lookup_return.as_ref()?;
+    let id = root.app.campaigns.active_id()?;
+    let screen = root.app.screen.screen().ok()?;
+    if root.app.page != crate::Page::Screen
+        || &screen.grids()[root.app.screen_kept.shown(id, screen)].id != key.grid()
+        || root.app.lookup.current_id() != at.id()
+    {
+        return None;
+    }
+    root.app.screen.tab(key)?;
+    let active = current_tab(root, key.tile_key())?;
+    root.app
+        .screen
+        .tab(&active)?
+        .kind()
+        .is_lookup()
+        .then_some(key)
+}
+
 pub(crate) fn can_return(root: &SplatRoot) -> bool {
-    root.app.page == crate::Page::Screen
-        && root
-            .pages
-            .screen
-            .lookup_return
-            .as_ref()
-            .is_some_and(|(key, at)| {
-                root.app.campaigns.active_id().is_some_and(|id| {
-                    root.app.screen.screen().is_ok_and(|screen| {
-                        &screen.grids()[root.app.screen_kept.shown(id, screen)].id == key.grid()
-                    })
-                }) && root.app.lookup.current_id() == at.id()
-                    && root.app.screen.tab(key).is_some()
-                    && current_tab(root, key.tile_key()).is_some_and(|tab| {
-                        root.app
-                            .screen
-                            .tab(&tab)
-                            .is_some_and(|tab| tab.kind().is_lookup())
-                    })
-            })
+    return_target(root).is_some()
 }
 
 pub(crate) fn return_to_tab(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
-    if !can_return(root) {
+    let Some(key) = return_target(root).cloned() else {
         return false;
-    }
-    let (key, _) = root.pages.screen.lookup_return.take().unwrap();
+    };
+    root.pages.screen.lookup_return = None;
     tabs::choose(root, &key, window, cx)
 }
 

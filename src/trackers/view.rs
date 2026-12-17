@@ -469,29 +469,6 @@ pub enum TrackerPress {
     ShowEvent,
 }
 
-impl TrackerPress {
-    /// Every press, in one order: a view that carries a press by number (a DM screen tile's
-    /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 8] = [
-        Self::UndoAct,
-        Self::AddToTimeline,
-        Self::UndoAdd,
-        Self::ReadAgain,
-        Self::ShowFile,
-        Self::UndoSet,
-        Self::ShowNotice,
-        Self::ShowEvent,
-    ];
-
-    /// Its place in [`Self::ALL`].
-    pub fn at(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|press| *press == self)
-            .expect("every press is in ALL")
-    }
-}
-
 /// Apply `act`, pressed by `asker`: why it records nothing is its view's answer.
 fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
     let records = matches!(

@@ -294,79 +294,76 @@ impl CombatSync {
         })
     }
 
-    /// The panel's stepper changed a value to `value`. The stepper keeps to its range, except
-    /// that a value already outside it may step back towards it. Nothing changes when the sheet
-    /// is read only, the group is gone, or the value is the same.
-    pub fn step(&mut self, step: &Step, value: i64) {
-        if !self.remote_writable().unwrap_or(false) {
-            return;
-        }
-        let max_hp = self.max_hp().unwrap_or(0);
-        let Some(group) = self.desired.groups.get(&step.key) else {
-            return;
-        };
-        let shown = match step.field {
-            Field::Value(field) => group[field].as_i64().unwrap_or(0),
-            Field::CurrentHp => current_hp(group, max_hp),
-            Field::Exhaustion => match group.get("4") {
-                Some(level) => level.as_i64().unwrap_or(1),
-                None => return,
-            },
-        };
-        let value = value.clamp(
-            (*step.range.start()).min(shown),
-            (*step.range.end()).max(shown),
-        );
-        if value == shown {
-            return;
-        }
-        let group = self
-            .desired
-            .write()
-            .get_mut(&step.key)
-            .expect("the group is there");
-        match step.field {
-            Field::Value(field) => group[field] = value.into(),
-            Field::CurrentHp => group["removedHitPoints"] = (max_hp - value).into(),
-            Field::Exhaustion => group["4"] = value.into(),
-        }
-        self.changed = Some(Instant::now());
-    }
-
-    /// `Inspiration`.
-    pub fn set_inspiration(&mut self, on: bool) {
-        if !self.remote_writable().unwrap_or(false) {
-            return;
-        }
-        if let Some(group) = self.desired.groups.get("inspiration")
-            && (group["inspiration"] == true) != on
+    /// An edit returns true only when it changed the group. A stale control or
+    /// a no-op keeps the sheet's revision and the time of its last edit.
+    fn edit_group(&mut self, key: &str, edit: impl FnOnce(&mut Value) -> bool) {
+        if self.remote_writable() == Some(true)
+            && let Some(group) = self.desired.groups.get_mut(key)
+            && edit(group)
         {
-            self.desired.write().get_mut("inspiration").expect("group")["inspiration"] = on.into();
+            self.desired.touch();
             self.changed = Some(Instant::now());
         }
     }
 
+    /// The panel's stepper changed a value to `value`. The stepper keeps to its range, except
+    /// that a value already outside it may step back towards it. Nothing changes when the sheet
+    /// is read only, the group is gone, or the value is the same.
+    pub fn step(&mut self, step: &Step, value: i64) {
+        let max_hp = self.max_hp().unwrap_or(0);
+        self.edit_group(&step.key, |group| {
+            let shown = match step.field {
+                Field::Value(field) => group[field].as_i64().unwrap_or(0),
+                Field::CurrentHp => current_hp(group, max_hp),
+                Field::Exhaustion => match group.get("4") {
+                    Some(level) => level.as_i64().unwrap_or(1),
+                    None => return false,
+                },
+            };
+            let value = value.clamp(
+                (*step.range.start()).min(shown),
+                (*step.range.end()).max(shown),
+            );
+            if value == shown {
+                return false;
+            }
+            match step.field {
+                Field::Value(field) => group[field] = value.into(),
+                Field::CurrentHp => group["removedHitPoints"] = (max_hp - value).into(),
+                Field::Exhaustion => group["4"] = value.into(),
+            }
+            true
+        });
+    }
+
+    /// `Inspiration`.
+    pub fn set_inspiration(&mut self, on: bool) {
+        self.edit_group("inspiration", |group| {
+            if (group["inspiration"] == true) == on {
+                return false;
+            }
+            group["inspiration"] = on.into();
+            true
+        });
+    }
+
     /// One sheet condition's box. Exhaustion starts at level 1.
     pub fn set_condition(&mut self, id: u64, present: bool) {
-        if !self.remote_writable().unwrap_or(false) {
-            return;
-        }
-        let key = id.to_string();
-        let Some(Value::Object(conditions)) = self.desired.groups.get("conditions") else {
-            return;
-        };
-        if conditions.contains_key(&key) == present {
-            return;
-        }
-        let Some(Value::Object(conditions)) = self.desired.write().get_mut("conditions") else {
-            return;
-        };
-        if present {
-            conditions.insert(key, if id == 4 { 1.into() } else { Value::Null });
-        } else {
-            conditions.remove(&key);
-        }
-        self.changed = Some(Instant::now());
+        self.edit_group("conditions", |group| {
+            let Value::Object(conditions) = group else {
+                return false;
+            };
+            let key = id.to_string();
+            if conditions.contains_key(&key) == present {
+                return false;
+            }
+            if present {
+                conditions.insert(key, if id == 4 { 1.into() } else { Value::Null });
+            } else {
+                conditions.remove(&key);
+            }
+            true
+        });
     }
 
     pub fn preparing_rest(&self) -> bool {

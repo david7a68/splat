@@ -16,7 +16,7 @@ use std::cell::Cell;
 
 const SELECT_EXISTING: &str = "Select existing tab";
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Side {
     Tab,
     Left,
@@ -102,38 +102,33 @@ fn zones(grid: &screen::Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
         if !arranging {
             continue;
         }
+        // On load, an overlap can push a tile below the last legal starting row.
+        // Offer a split only when both new places can be saved.
+        let mut split = |side, new, old| {
+            if let (Some(new), Some(old)) = (new, old) {
+                add(side, new, Some(old));
+            }
+        };
         let least = t.tabs().least();
         if cols >= min.cols + least.cols {
             let take = (cols / 2).clamp(min.cols, cols - least.cols);
-            let part =
-                |offset, cols| Place::new(p.col() + offset, p.row(), Span { cols, rows }).unwrap();
-            add(Side::Left, part(0, take), Some(part(take, cols - take)));
-            add(
-                Side::Right,
-                part(cols - take, take),
-                Some(part(0, cols - take)),
-            );
+            let part = |offset, cols| Place::new(p.col() + offset, p.row(), Span { cols, rows });
+            split(Side::Left, part(0, take), part(take, cols - take));
+            split(Side::Right, part(cols - take, take), part(0, cols - take));
         }
         if rows >= min.rows + least.rows {
             let take = (rows / 2).clamp(min.rows, rows - least.rows);
             let part = |offset, rows| Place::new(p.col(), p.row() + offset, Span { cols, rows });
-            for (side, new, old) in [
-                (Side::Top, part(0, take), part(take, rows - take)),
-                (Side::Bottom, part(rows - take, take), part(0, rows - take)),
-            ] {
-                if let (Some(new), Some(old)) = (new, old) {
-                    add(side, new, Some(old))
-                }
-            }
+            split(Side::Top, part(0, take), part(take, rows - take));
+            split(Side::Bottom, part(rows - take, take), part(0, rows - take));
         }
     }
     // Only tile bottoms can start a new gap. Never walk thousands of empty rows.
-    let mut starts = vec![0];
-    starts.extend(grid.tiles().iter().map(|t| t.place.end_row()));
+    let mut starts: Vec<_> = grid.tiles().iter().map(|t| t.place.end_row()).collect();
     starts.sort_unstable();
     starts.dedup();
-    let bottom = *starts.last().unwrap();
-    for row in starts {
+    let bottom = starts.last().copied().unwrap_or(0);
+    for row in std::iter::once(0).chain(starts) {
         for col in 0..=screen::COLUMNS - min.cols {
             let fits = |p: &Place| {
                 grid.is_free(*p, None)
@@ -1066,4 +1061,32 @@ pub(super) fn drop_area(
         }),
     ))
     .into_any_element()
+}
+
+#[test]
+fn a_tile_moved_below_the_last_starting_row_can_take_a_tab_but_no_split() {
+    let mut grid = screen::Grid::new(screen::GridId("table".into()), "Table");
+    let place = Place::inside(0, 9999, 12, 3, Kind::Party.spec().least);
+    for id in ["first", "second"] {
+        let tile = Tile::new(TileId(id.into()), grid.free_below(place), Kind::Party);
+        grid.apply(screen::Change::Add(tile)).unwrap();
+    }
+    let map = zones(
+        &grid,
+        &Kind::Section(screen::Section::this_session("Market")),
+        true,
+    );
+    let choices: Vec<_> = map
+        .iter()
+        .filter_map(|zone| Some((zone.tile.as_ref()?.0.as_str(), zone.side)))
+        .collect();
+    assert_eq!(
+        choices,
+        [
+            ("first", Side::Tab),
+            ("first", Side::Left),
+            ("first", Side::Right),
+            ("second", Side::Tab),
+        ]
+    );
 }

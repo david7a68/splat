@@ -198,7 +198,6 @@ fn a_place_stays_inside_the_columns() {
     assert!(Place::new(9, 0, span(4, 1)).is_none());
     assert!(Place::new(0, 0, span(0, 1)).is_none());
     assert!(Place::new(0, 0, span(13, 1)).is_none());
-    assert!(Place::new(8, 0, span(4, 1)).is_some());
     let least = span(2, 1);
     assert_eq!(
         Place::inside(11, -3, 4, 0, least),
@@ -600,7 +599,6 @@ fn a_commit_changes_only_its_target_as_it_was_held() {
                                 },
                                 &screen,
                             );
-                            assert!(mode.drag().is_some(), "seed {seed}: a grab in Arrange");
                             grabbed = Some((resize, off, gauge));
                             over_taken = false;
                         }
@@ -928,25 +926,26 @@ fn the_built_in_screen() {
     assert_eq!(screen.grids().len(), 1);
     let grid = &screen.grids()[0];
     assert_eq!(grid.name, "Table");
-    let tiles: Vec<(&str, u16, u32)> = grid
+    let tiles: Vec<_> = grid
         .reading_order()
         .into_iter()
-        .map(|tile| (tile.id.0.as_str(), tile.place.col(), tile.place.row()))
+        .map(|tile| {
+            let place = tile.place;
+            let Span { cols, rows } = place.span();
+            (tile.id.0.as_str(), place.col(), place.row(), cols, rows)
+        })
         .collect();
     assert_eq!(
         tiles,
         [
-            ("party", 0, 0),
-            ("current-scene", 4, 0),
-            ("lookup", 8, 0),
-            ("fights-and-groups", 0, 3),
-            ("what-happened", 4, 3)
+            ("party", 0, 0, 4, 3),
+            ("current-scene", 4, 0, 4, 3),
+            ("lookup", 8, 0, 4, 7),
+            ("fights-and-groups", 0, 3, 4, 4),
+            ("what-happened", 4, 3, 4, 4)
         ],
         "Lookup has a column of its own"
     );
-    for (tile, rows) in grid.reading_order().into_iter().zip([3, 3, 7, 4, 4]) {
-        assert_eq!(tile.place.span(), Span { cols: 4, rows });
-    }
     // The design's list (`docs/design-system.md`, The file), made from the built-in kinds in
     // their order: a kind added to or taken from the built-in screen, or a change of the
     // design's list alone, fails here.

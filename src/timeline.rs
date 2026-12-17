@@ -405,7 +405,7 @@ static REMOVAL_ACTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 pub fn removed_event_words(
     book: &Book,
     session: Option<Uuid>,
-    days: &[u32],
+    days: &[u64],
     label: &str,
     planned: &[(String, bool)],
 ) -> String {
@@ -874,7 +874,7 @@ pub struct EventNames {
 pub struct EventName {
     pub id: String,
     pub name: String,
-    pub day: u32,
+    pub day: u64,
     /// `[[Timeline#^id|name]]`, the one form a link to an event has (`reference`).
     pub link: String,
     /// The Timeline file marks the event with its `^id`, so Obsidian follows the link to it. A
@@ -1093,7 +1093,7 @@ impl BookRevision {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shape {
     starts: Vec<Option<u64>>,
-    days: Vec<u32>,
+    days: Vec<u64>,
     now: Option<u64>,
     at: std::collections::HashMap<String, usize>,
     sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>>,
@@ -1106,11 +1106,8 @@ pub struct Shape {
 impl Shape {
     fn new(events: &[Event]) -> Self {
         crate::walks::walked(events.len());
-        let starts = clock(events);
-        let days = starts
-            .iter()
-            .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
-            .collect();
+        let (starts, now) = clock_and_now(events);
+        let days = starts.iter().copied().map(day_number).collect();
         let mut sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>> =
             std::collections::HashMap::new();
         let mut fights_in: std::collections::HashMap<String, Vec<usize>> =
@@ -1131,7 +1128,7 @@ impl Shape {
         Self {
             starts,
             days,
-            now: clock_now(events),
+            now,
             at: events
                 .iter()
                 .enumerate()
@@ -1154,7 +1151,7 @@ impl Shape {
     }
 
     /// Each event's day (`day_numbers`).
-    pub fn days(&self) -> &[u32] {
+    pub fn days(&self) -> &[u64] {
         &self.days
     }
 
@@ -1433,7 +1430,7 @@ impl Book {
 
     /// The link words of the event at `at`, on day `day`: a new title keeps the old words, so
     /// the notes' links to it can follow (`renamed_links`).
-    fn follow_link_title(&mut self, at: usize, day: u32) {
+    fn follow_link_title(&mut self, at: usize, day: u64) {
         let event = &self.events[at];
         let label = reference_label(event, day);
         if let Some((title, old_label)) = self
@@ -1497,23 +1494,31 @@ impl Book {
     /// act's Undo outside the Timeline (Trackers' add).
     fn record_act(&mut self, id: &str, what: Act) -> Option<crate::design::results::Ticket> {
         let at = self.position(id)?;
+        Some(self.record_act_at(at, what))
+    }
+
+    fn record_act_at(&mut self, at: usize, what: Act) -> crate::design::results::Ticket {
         let event = self.events[at].clone();
         let label = event.label(self.shape().days()[at]);
-        Some(self.results.acts.record_ticketed(EventAct {
+        let owner = self.of_event(&event.id);
+        if matches!(what, Act::Added) {
+            self.results
+                .latest_add
+                .insert(self.file(), event.id.clone());
+        }
+        self.results.acts.record_ticketed(EventAct {
             row: RowUndo::Pending,
-            owner: self.of_event(id),
+            owner,
             event,
             label,
             what,
-        }))
+        })
     }
 
     /// Keep the add of `id`, as the event is now, with its Undo (`Act::Added`), in the event's
     /// one slot. Its ticket, for Trackers, which holds the Undo of an add it made.
     pub fn record_added(&mut self, id: &str) -> Option<crate::design::results::Ticket> {
-        let ticket = self.record_act(id, Act::Added)?;
-        self.results.latest_add.insert(self.file(), id.to_owned());
-        Some(ticket)
+        self.record_act(id, Act::Added)
     }
 
     /// The version of the events' acts (`Results::revision`): a page that holds an add's ticket
@@ -2341,10 +2346,9 @@ impl Book {
         // A run is in the shape: a word edit keeps the index.
         let revision = self.shape_revision();
         let events = &self.events;
-        let _ = self.by_run.get_or(revision, || EventsByRun::new(events));
         RunEvents {
-            events: &self.events,
-            by_run: self.by_run.get(revision).expect("the index was just made"),
+            events,
+            by_run: self.by_run.get_or(revision, || EventsByRun::new(events)),
         }
     }
 
@@ -2701,17 +2705,19 @@ impl Book {
         if self.events.is_empty() || self.shape().now().is_some() {
             return None;
         }
-        Some(self.add_at(0, Kind::Day, session))
+        Some(self.add_at(0, Event::new(new_id(), Kind::Day, session)))
     }
 
     pub fn add(&mut self, kind: Kind, session: Option<Uuid>) -> String {
-        self.add_at(self.session_end(session), kind, session)
+        self.add_at(
+            self.session_end(session),
+            Event::new(new_id(), kind, session),
+        )
     }
 
-    fn add_at(&mut self, at: usize, kind: Kind, session: Option<Uuid>) -> String {
-        let id = new_id();
-        self.events
-            .insert(at, Event::new(id.clone(), kind, session));
+    fn add_at(&mut self, at: usize, event: Event) -> String {
+        let id = event.id.clone();
+        self.events.insert(at, event);
         self.touch();
         id
     }
@@ -2719,12 +2725,10 @@ impl Book {
     /// A live party rest always counts for starting HP. Recorded events use `add`
     /// and affect starting HP only if the DM chooses to count them.
     pub fn add_long_rest(&mut self, session: Uuid) -> String {
-        let order = self.next_order();
-        let id = self.add(Kind::LongRest, Some(session));
-        let event = self.event_mut(&id).expect("the rest just added");
+        let mut event = Event::new(new_id(), Kind::LongRest, Some(session));
         event.restores = true;
-        event.played_order = order;
-        id
+        event.played_order = self.next_order();
+        self.add_at(self.session_end(Some(session)), event)
     }
 
     pub fn set_restores(&mut self, id: &str, restores: bool) {
@@ -2756,20 +2760,19 @@ impl Book {
     }
 
     pub fn rest_undo_id(&self) -> Option<&str> {
-        self.results
-            .ruling
-            .get(&self.file())
-            .map(|shown| shown.value())
-            .filter(|ruling| {
-                self.position(&ruling.after.id)
-                    .is_some_and(|at| self.events[at] == ruling.after)
-            })
-            .map(|ruling| ruling.after.id.as_str())
+        self.rest_undo_position()
+            .map(|at| self.events[at].id.as_str())
     }
 
-    fn can_put_back(current: bool) -> Result<(), crate::design::results::Refusal> {
+    fn rest_undo_position(&self) -> Option<usize> {
+        let ruling = self.results.ruling.get(&self.file())?.value();
+        self.position(&ruling.after.id)
+            .filter(|&at| self.events[at] == ruling.after)
+    }
+
+    fn can_put_back<T>(current: Option<T>) -> Result<T, crate::design::results::Refusal> {
         use crate::design::results::{Cause, FailedAct, File, Part, Recovery, Refusal, Step};
-        current.then_some(()).ok_or_else(|| {
+        current.ok_or_else(|| {
             Refusal::new(
                 FailedAct::NothingPutBack,
                 Cause::PartChanged(Part::Event),
@@ -2789,16 +2792,17 @@ impl Book {
         if ruling.file != self.file() {
             return;
         }
-        let current = self.rest_undo_id() == Some(id)
-            && ruling.row.matches(self, id)
-            && self.event_unchanged_on_disk(id);
-        if let Ok((ruling, ())) = self
+        let current = self.rest_undo_position().filter(|&at| {
+            self.events[at].id == *id
+                && ruling.row.matches(self, id)
+                && self.event_unchanged_on_disk(id)
+        });
+        if let Ok((ruling, at)) = self
             .results
             .ruling
             .undo_or_refuse(ticket, |_| Self::can_put_back(current))
         {
             ruling.row.restore(self, &ruling.after.id);
-            let at = self.position(&ruling.after.id).expect("the unchanged rest");
             let event = &mut self.events[at];
             (event.restores, event.hp_order) = ruling.before;
             self.touch();
@@ -2949,7 +2953,7 @@ impl Book {
         let (removal, ()) = self
             .results
             .removal
-            .undo_or_refuse(ticket, |_| Self::can_put_back(current))
+            .undo_or_refuse(ticket, |_| Self::can_put_back(current.then_some(())))
             .ok()?;
         removal.row.restore(self, &id);
         let at = match &removal.after {
@@ -3228,8 +3232,7 @@ impl Book {
         key: &str,
         session: Option<Uuid>,
     ) -> crate::design::results::Ticket {
-        let id = self.add(marker.kind, session);
-        let event = self.event_mut(&id).expect("the event just added");
+        let mut event = Event::new(new_id(), marker.kind, session);
         event.title.clone_from(&marker.title);
         event.place.clone_from(&marker.place);
         event.duration.clone_from(&marker.duration);
@@ -3237,7 +3240,9 @@ impl Book {
         if !marker.at.is_empty() {
             event.notes = format!("Near {} in the recording.", marker.at);
         }
-        self.record_added(&id).expect("the marker just added")
+        let at = self.session_end(session);
+        self.add_at(at, event);
+        self.record_act_at(at, Act::Added)
     }
 
     /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
@@ -4097,6 +4102,17 @@ mod tests {
             (vec![0, 1], Some(0))
         );
         assert_eq!(days(&[(Day, ""), (Day, "")]).0, [1, 2]);
+        let far = [
+            event(Day, ""),
+            event(Travel, "4294967295 days"),
+            event(Event, ""),
+        ];
+        assert_eq!(Shape::new(&far).days(), [1, 1, 4294967296]);
+        let long = (Travel, "9000000000000000000 minutes");
+        assert_eq!(
+            days(&[(Day, ""), long, long, long, (Day, "")]).1,
+            Some(u64::MAX)
+        );
         // A journey moves the clock, so adding a day after it counts another.
         assert_eq!(
             days(&[(Day, ""), (Travel, "1 day"), (Day, "")]),
@@ -4481,10 +4497,9 @@ mod tests {
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
         book.save();
         fs::set_permissions(dir.path(), open).unwrap();
-        assert!(book.error.is_some(), "the save failed and says so");
         assert_eq!(
-            book.error.as_ref().unwrap().cause,
-            "No permission to save",
+            book.error.as_ref().map(|error| error.cause),
+            Some("No permission to save"),
             "the event shows the file error's short cause"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
@@ -4668,6 +4683,12 @@ mod tests {
         );
         events[2].duration = "1 hour".into();
         assert_eq!(clock_now(&events), Some(2 * DAY), "the journey ends later");
+        // A saved hour offset whose minute conversion would wrap to zero is off the road.
+        events[2].within.as_mut().unwrap().at = 1 << 62;
+        assert_eq!(
+            (road_day(&events, &clock(&events), 2, 1), clock_now(&events)),
+            (None, Some(2 * DAY + HOUR))
+        );
     }
 
     /// Review finding 5: the road fight's Undo gives back a valid file with no blank line
@@ -4876,6 +4897,13 @@ mod tests {
         book.record_run(&bridge, session, true);
         let fights = party_state(&book.events, session).fights;
         assert_eq!(fights.last().map(|fight| fight.0), Some(bridge.id));
+        // The last representable order stays last on another save of that fight.
+        book.events[0].played_order = u64::MAX;
+        let next = book.next_order();
+        assert_eq!(
+            (next, book.events[0].record_play(session, next)),
+            (u64::MAX, false)
+        );
     }
 
     #[test]

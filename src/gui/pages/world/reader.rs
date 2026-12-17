@@ -2914,10 +2914,10 @@ impl RenderOnce for NoteSections {
         );
         let (words, folds, excerpt) = kept.update(cx, |kept, _| {
             let revision = item.revision();
-            if kept.as_ref().is_none_or(|(seen, _)| *seen != revision) {
-                *kept = Some((revision, ReadNote::new(item)));
-            }
-            let (_, note) = kept.as_mut().expect("just prepared");
+            let (_, note) = match kept {
+                Some(entry) if entry.0 == revision => entry,
+                cache => cache.insert((revision, ReadNote::new(item))),
+            };
             (
                 note.words.clone(),
                 note.folds(),
@@ -3142,18 +3142,18 @@ fn connection_view<'a>(
             .map(|view| view.start)
             .unwrap_or_default()
     });
-    if let Some(view) = cache.as_mut()
-        && view.id == id
-        && view.generation == index.generation()
+    if cache
+        .as_ref()
+        .is_some_and(|view| view.id != id || view.generation != index.generation())
     {
-        if view.size != size || view.start != start {
-            view.size = size;
-            view.show(start);
-        }
-    } else {
-        *cache = Some(Connections::new(item, index, size, start));
+        *cache = None;
     }
-    cache.as_mut().expect("a connections view for this note")
+    let view = cache.get_or_insert_with(|| Connections::new(item, index, size, start));
+    if view.size != size || view.start != start {
+        view.size = size;
+        view.show(start);
+    }
+    view
 }
 
 /// Keep the note's tasks in its own pane, even when Connections is hidden.

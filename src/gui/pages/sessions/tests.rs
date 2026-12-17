@@ -2509,8 +2509,7 @@ fn session_recording_states() {
     assert!(shell.read_app(|app| !app.sessions.recording() && app.sessions.gv_conflict()));
     let session = shell.selected_session().unwrap();
     let recordings = crate::sessions::list_recordings(outside.path(), session);
-    assert_eq!(recordings.len(), 1);
-    assert!(recordings[0].path.starts_with(storage));
+    assert!(matches!(recordings.as_slice(), [only] if only.path.starts_with(storage)));
     shell.click_through(&["Settings", "Recording and processing"]);
     assert!(shell.has_text(|words| words.contains("Recordings in the session folder")));
 

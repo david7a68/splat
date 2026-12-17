@@ -75,14 +75,17 @@ pub fn list_empty_words(
     searching: bool,
 ) -> (String, bool) {
     let wider = (filtered.is_some() || searching) && scope != Scope::All;
-    let text = if filtered.is_some() && kinds.len() > 1 {
+    let text = if filtered.is_some()
+        && let [before @ .., last] = kinds
+        && !before.is_empty()
+    {
         // A search applies every kind's chosen facts, and an entry is of one kind: the words
         // name the kinds, so the DM knows which filter to remove.
-        let names: Vec<&str> = kinds.iter().map(|kind| kind.plural()).collect();
-        let (last, before) = names.split_last().expect("two kinds");
+        let names: Vec<&str> = before.iter().map(|kind| kind.plural()).collect();
         format!(
-            "These filters are for {} and {last}, and no entry is {}. Remove a filter.",
-            before.join(", "),
+            "These filters are for {} and {}, and no entry is {}. Remove a filter.",
+            names.join(", "),
+            last.plural(),
             if kinds.len() == 2 {
                 "both"
             } else {

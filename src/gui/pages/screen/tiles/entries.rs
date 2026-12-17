@@ -1,5 +1,5 @@
 //! A pinned entry's Reader and Lookup search. The tile container owns the tab list.
-use super::super::tile::{self, Body, Room, View};
+use super::super::tile::{self, Body, Room, Stamped, View};
 use crate::gui::pages::reader::entry::{self, EntryLink};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -26,12 +26,16 @@ pub(in crate::gui::pages::screen) enum Purpose {
 }
 
 #[derive(Default)]
-pub(in crate::gui::pages::screen) struct Picker(Option<(Tabs, Search)>);
+pub(in crate::gui::pages::screen) struct Picker(Option<Stamped<Tabs, Search>>);
 
 /// The entry picker: its search, stamped with the tabs it was opened over.
 impl super::super::ViewState for Picker {}
 
 impl Picker {
+    fn search_for(&mut self, tabs: &Tabs) -> Option<&mut Search> {
+        self.0.as_mut()?.get_mut(tabs)
+    }
+
     pub(in crate::gui::pages::screen) fn close(&mut self) {
         self.0 = None;
     }
@@ -79,11 +83,14 @@ impl Search {
     /// the index.
     pub(in crate::gui::pages::screen) fn rows(&mut self, index: &ContentIndex) -> &[usize] {
         let generation = index.generation();
-        let stale = self
+        if self
             .found
             .as_ref()
-            .is_none_or(|found| found.words != self.words || found.generation != generation);
-        if stale {
+            .is_some_and(|found| found.words != self.words || found.generation != generation)
+        {
+            self.found = None;
+        }
+        let found = self.found.get_or_insert_with(|| {
             #[cfg(test)]
             SEARCHES.with(|count| count.set(count.get() + 1));
             let mut rows: Vec<usize> = Vec::new();
@@ -102,14 +109,14 @@ impl Search {
             }
             let more = rows.len() > RESULTS;
             rows.truncate(RESULTS);
-            self.found = Some(Results {
+            Results {
                 more,
                 words: self.words.clone(),
                 generation,
                 rows,
-            });
-        }
-        &self.found.as_ref().expect("worked out above").rows
+            }
+        });
+        &found.rows
     }
 
     pub(in crate::gui::pages::screen) fn more(&self) -> bool {
@@ -281,10 +288,9 @@ fn search_of<'a>(
     tile: &TileKey,
     cx: &mut gpui::App,
 ) -> Option<&'a mut Search> {
-    let tabs = root.app.screen.tile(tile)?.tabs().clone();
+    let tabs = root.app.screen.tile(tile)?.tabs();
     let picker = &mut root.pages.screen.tile(tile, cx).tabs.search;
-    let (stamp, search) = picker.0.as_mut()?;
-    (stamp == &tabs).then_some(search)
+    picker.search_for(tabs)
 }
 
 pub(in crate::gui::pages::screen) fn open_search(
@@ -314,11 +320,9 @@ pub(in crate::gui::pages::screen) fn open_search(
         root.app.screen.end_tab_refusal(&tab);
     }
     let picker = &mut root.pages.screen.tile(tile, cx).tabs.search;
-    match picker.0.as_mut() {
-        Some((stamp, search)) if stamp == &tabs && matches!(search.purpose, Purpose::Pin) => {
-            search.focus = true
-        }
-        _ => picker.0 = Some((tabs, Search::new(Purpose::Pin))),
+    match picker.search_for(&tabs) {
+        Some(search) if matches!(search.purpose, Purpose::Pin) => search.focus = true,
+        _ => picker.0 = Some(Stamped::new(tabs, Search::new(Purpose::Pin))),
     }
 }
 
@@ -332,29 +336,29 @@ fn open_replacement(root: &mut SplatRoot, key: &TabKey, cx: &mut Context<SplatRo
         return;
     };
     let tabs = tile.tabs().clone();
-    root.pages.screen.tile(key.tile_key(), cx).tabs.search.0 =
-        Some((tabs, Search::new(Purpose::Replace(Box::new(pending)))));
+    let search = Search::new(Purpose::Replace(Box::new(pending)));
+    root.pages.screen.tile(key.tile_key(), cx).tabs.search.0 = Some(Stamped::new(tabs, search));
 }
 
 pub(in crate::gui::pages::screen) fn picker(
     root: &mut SplatRoot,
     key: &TileKey,
-    tabs: &Tabs,
     cx: &mut Context<SplatRoot>,
 ) -> Option<(AnyElement, Option<AnyElement>)> {
-    search_of(root, key, cx)?;
-    let line = search_line(root, key, cx);
+    let tabs = root.app.screen.tile(key)?.tabs();
+    let state = &mut root.pages.screen.tile(key, cx).tabs;
+    let search = state.search.search_for(tabs)?;
+    let line = search_line(search, key, cx);
     let results = root
         .app
         .lookup
         .index()
-        .map(|index| results(root, &index, tabs, key, cx));
+        .map(|index| results(search, &state.search_rows, &index, tabs, key, cx));
     Some((line, results))
 }
 
 /// The `+` search's field, in the tabs' place.
-fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let search = search_of(root, tile, cx).expect("open");
+fn search_line(search: &mut Search, tile: &TileKey, cx: &mut Context<SplatRoot>) -> AnyElement {
     let focus = std::mem::take(&mut search.focus);
     let words = search.words.clone();
     let label = match search.purpose {
@@ -433,14 +437,14 @@ fn search_line(root: &mut SplatRoot, tile: &TileKey, cx: &mut Context<SplatRoot>
 /// The `+` search's results, as a list on a raised layer over the body (`tile::picker`): a
 /// press on one pins it; a result pinned already says so at its row's end.
 fn results(
-    root: &mut SplatRoot,
+    search: &mut Search,
+    scroll: &gpui::UniformListScrollHandle,
     index: &Arc<ContentIndex>,
     tabs: &Tabs,
     tile: &TileKey,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let search = search_of(root, tile, cx).expect("open");
     let chosen = search.chosen_row(index);
     let empty = search.words.trim().is_empty();
     let refused = search.refused.clone();
@@ -481,7 +485,7 @@ fn results(
     let count = rows.len();
     let (index, key) = (index.clone(), tile.clone());
     let list = tile::picker(
-        root,
+        scroll,
         tile,
         count,
         height,
@@ -601,14 +605,23 @@ fn pin_entry(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    if search_of(root, tile, cx).is_none() {
+    let Some(data) = root.app.screen.tile(tile) else {
         return;
-    }
+    };
+    let tabs = data.tabs();
+    let Some(search) = root
+        .pages
+        .screen
+        .tile(tile, cx)
+        .tabs
+        .search
+        .search_for(tabs)
+    else {
+        return;
+    };
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    let state = root.pages.screen.tile(tile, cx);
-    let (tabs, search) = state.tabs.search.0.as_mut().expect("the open search");
     let replacing = matches!(search.purpose, Purpose::Replace(_));
     let one = match Row::for_entry(&index, tabs, entry, replacing) {
         Row::Blocked(_) => {

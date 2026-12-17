@@ -3910,18 +3910,11 @@ fn world_escape_closes_a_picker() {
         ),
     ]
     .map(|(name, id)| (shell.bounds(name).map(|at| at.origin.y), id));
-    assert!(
-        rows.iter().all(|(at, _)| at.is_some())
-            && shell.bounds("Clear value").is_some()
-            && shell
-                .bounds("Create location “gate house” · Locations/gate house.md")
-                .is_some(),
-        "two places of one name are two rows, before Clear value and Create: {rows:?}"
-    );
     let clear = shell.expect_unclipped("Clear value");
     assert!(
         rows.iter()
-            .all(|(top, _)| top.is_some_and(|top| top < clear.top()))
+            .all(|(top, _)| top.is_some_and(|top| top < clear.top())),
+        "both places of one name appear before Clear value: {rows:?}"
     );
     assert!(
         clear.top()
@@ -8480,8 +8473,7 @@ fn world_continuity() {
                 "residence survives travel"
             );
             assert_eq!(facts.members[0].1[0].name, "Ira");
-            assert_eq!(facts.here.len(), 1);
-            assert_eq!(facts.here[0].name, "Esen");
+            assert!(matches!(facts.here.as_slice(), [only] if only.name == "Esen"));
             assert_eq!(index.contents(town, false).len(), 2);
             assert_eq!(
                 index.contents(town, true).len(),

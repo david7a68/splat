@@ -56,7 +56,7 @@ pub struct Event {
 pub struct Engine {
     // Only compile can supply the definitions an action executes against.
     definitions: Map<Definition>,
-    pub actors: Map<Actor>,
+    actors: Map<Actor>,
     pub events: Vec<Event>,
     pub current: Option<String>,
     random: Random,
@@ -157,6 +157,33 @@ impl Engine {
             next_use: 0,
         })
     }
+    /// Only placement can bind an actor to a compiled creature.
+    ///
+    /// ```compile_fail,E0616
+    /// fn rebind(engine: &mut splat_execution::execution::Engine) {
+    ///     engine.actors.get_mut("guard").unwrap().definition = "missing".into();
+    /// }
+    /// ```
+    pub fn actors(&self) -> &Map<Actor> {
+        &self.actors
+    }
+
+    /// Set the controller's spell grant without replacing the placed creature.
+    pub fn set_spellcasting(
+        &mut self,
+        actor: &str,
+        grant: Spellcasting,
+        spells: BTreeSet<String>,
+    ) -> Result<(), String> {
+        let actor = self.actors.get_mut(actor).ok_or("Unknown actor")?;
+        if !(1..=20).contains(&grant.actor_level) {
+            return Err("Unsupported actor level".into());
+        }
+        actor.spellcasting = Some(grant);
+        actor.spells = spells;
+        Ok(())
+    }
+
     pub fn add_actor(&mut self, key: &str, definition: &str) -> Result<(), String> {
         if self.actors.contains_key(key) {
             return Err("Duplicate actor placement".into());
@@ -253,22 +280,20 @@ impl Engine {
     /// miss/successful save still commits costs. Interruptions are unsupported.
     pub fn use_action(&mut self, request: Use) -> Result<(), String> {
         let mut candidate = self.clone();
-        candidate.resolve(request)?;
+        candidate.resolve(request, self)?;
         *self = candidate;
         Ok(())
     }
-    fn resolve(&mut self, mut request: Use) -> Result<(), String> {
-        let definition = self
+    fn resolve(&mut self, mut request: Use, initial: &Self) -> Result<(), String> {
+        let definition = initial
             .definitions
             .get(&request.definition)
-            .ok_or("Unknown executable definition")?
-            .clone();
+            .ok_or("Unknown executable definition")?;
         let action = definition
             .actions
             .get(&request.action)
-            .ok_or("Unknown action")?
-            .clone();
-        let actor = self.actors.get(&request.actor).ok_or("Unknown actor")?;
+            .ok_or("Unknown action")?;
+        let actor = self.actors.get_mut(&request.actor).ok_or("Unknown actor")?;
         if self.current.as_deref() != Some(&request.actor) || actor.hp == 0 {
             return Err("Actor is not active on its turn".into());
         }
@@ -286,12 +311,12 @@ impl Engine {
         if definition.spell.is_some() && !actor.spells.contains(&request.definition) {
             return Err("Actor has no grant for this spell".into());
         }
+        let source = request
+            .source_item
+            .as_ref()
+            .and_then(|key| actor.items.get_mut(key).map(|item| (key, item)));
         if definition.item.is_some() {
-            let item = request
-                .source_item
-                .as_ref()
-                .and_then(|key| actor.items.get(key))
-                .ok_or("Missing source item instance")?;
+            let (_, item) = source.as_ref().ok_or("Missing source item instance")?;
             if item.definition != request.definition || item.quantity <= 0 {
                 return Err("Item is unavailable".into());
             }
@@ -301,9 +326,6 @@ impl Engine {
                 .spellcasting
                 .as_ref()
                 .ok_or("Missing spellcasting grant values")?;
-            if !(1..=20).contains(&grant.actor_level) {
-                return Err("Unsupported actor level".into());
-            }
             let tier = [5, 11, 17]
                 .into_iter()
                 .filter(|level| grant.actor_level >= *level)
@@ -356,6 +378,15 @@ impl Engine {
                 _ => (),
             }
         }
+        // Defer a missing slot error to the spell or cost that needs it.
+        let slot = match &action.cost {
+            Some(Cost::Slot { binding }) => request
+                .bindings
+                .get(binding)
+                .and_then(Value::as_str)
+                .ok_or("Missing resource binding"),
+            _ => Err("Leveled spell needs slot method"),
+        };
         if let Some(spell) = &definition.spell {
             if spell.components.iter().any(|s| s == "verbal") && request.can_speak != Some(true) {
                 return Err("Verbal component unavailable or unknown".into());
@@ -366,15 +397,9 @@ impl Engine {
                 return Err("Somatic component unavailable or unknown".into());
             }
             if spell.level > 0 {
-                let cost = action
-                    .costs
-                    .iter()
-                    .find(|c| c.at == "dnd2024:spell_slot_expenditure")
-                    .ok_or("Leveled spell needs slot method")?;
-                let pool = resource_name(cost.resource.as_ref().unwrap(), &request.bindings)?;
-                let pooldef = self.definitions[&actor.definition]
+                let pooldef = initial.definitions[&actor.definition]
                     .pools
-                    .get(&pool)
+                    .get(slot?)
                     .ok_or("Unknown slot pool definition")?;
                 let level = request
                     .bindings
@@ -392,13 +417,10 @@ impl Engine {
                 }
             }
         }
-        if request.targets.keys().collect::<BTreeSet<_>>()
-            != action.targets.keys().collect::<BTreeSet<_>>()
-        {
+        if !request.targets.keys().eq(action.targets.keys()) {
             return Err("Target binding mismatch".into());
         }
-        for (key, selector) in &action.targets {
-            let targets = &request.targets[key];
+        for (selector, targets) in action.targets.values().zip(request.targets.values()) {
             let unique: BTreeSet<_> = targets.iter().collect();
             if unique.len() != targets.len()
                 || targets.len() < selector.count.min
@@ -422,7 +444,7 @@ impl Engine {
                 }
             }
             for target in targets {
-                let target_actor = self.actors.get(target).ok_or("Unknown target")?;
+                let target_actor = initial.actors.get(target).ok_or("Unknown target")?;
                 if target_actor.hp == 0 {
                     return Err("Dead targets are outside this proof’s legal target set".into());
                 }
@@ -442,47 +464,65 @@ impl Engine {
                 }
             }
         }
-        for r in &action.requirements {
-            match r.predicate.as_str() {
-                "accessible" if request.item_accessible != Some(true) => {
+        for requirement in &action.requirements {
+            match requirement {
+                Requirement::Accessible if request.item_accessible != Some(true) => {
                     return Err("Item access unavailable or unknown".into());
                 }
-                "free_hands" if request.free_hands.is_none_or(|n| n < r.minimum.unwrap()) => {
+                Requirement::FreeHands(minimum)
+                    if request.free_hands.is_none_or(|n| n < *minimum) =>
+                {
                     return Err("Free hand requirement not met".into());
                 }
                 _ => (),
             }
         }
-        for cost in &action.costs {
-            if let Some(resource) = &cost.resource {
-                let pool = resource_name(resource, &request.bindings)?;
-                if actor.pools.get(&pool).copied().unwrap_or(0) < cost.amount.unwrap() {
-                    return Err("Insufficient resource".into());
-                }
+        // Stage a single debit on the candidate. A later failure drops it together
+        // with any rolls and events. The public trace still starts with commit.
+        let debit = match &action.cost {
+            Some(Cost::Slot { .. }) => {
+                let pool = slot?;
+                let balance = actor
+                    .pools
+                    .get_mut(pool)
+                    .filter(|balance| **balance > 0)
+                    .ok_or("Insufficient resource")?;
+                *balance -= 1;
+                actor.slot_expended = true;
+                Some((
+                    "resource_expended",
+                    serde_json::json!({"pool":pool,"amount":1}),
+                ))
             }
-            if let Some(quantity) = cost.quantity {
-                let item = request
-                    .source_item
-                    .as_ref()
-                    .and_then(|key| actor.items.get(key))
-                    .ok_or("Missing item cost source")?;
-                if item.quantity < quantity {
+            Some(Cost::Item) => {
+                let (key, item) = source.ok_or("Missing item cost source")?;
+                if item.quantity < 1 {
                     return Err("Insufficient item quantity".into());
                 }
+                item.quantity -= 1;
+                Some((
+                    "quantity_expended",
+                    serde_json::json!({"item":key,"amount":1}),
+                ))
             }
-        }
-        // Evaluate dynamic dice before commitment. Every action-supplied roll is bounded.
+            None => None,
+        };
+        // Fixed dice were parsed when the profile was compiled.
         let mut dice = Map::new();
         for (name, r) in &action.rolls {
-            let expression = if let Some(text) = &r.expression {
-                text.clone()
-            } else {
-                let d = r.dice.as_ref().unwrap();
-                let count = eval(&d.count, &request.bindings)?;
-                if !(1..=1000).contains(&count) {
-                    return Err("Dynamic dice count is out of bounds".into());
+            let roll = match &r.dice {
+                RollDice::Fixed(dice) => Ok(dice.clone()),
+                RollDice::Dynamic(d) => {
+                    let count = eval(&d.count, &request.bindings)?;
+                    if !(1..=1000).contains(&count) {
+                        return Err("Dynamic dice count is out of bounds".into());
+                    }
+                    Dice::parse(&format!(
+                        "{count}d{}{:+}",
+                        d.sides,
+                        eval(&d.add, &request.bindings)?
+                    ))
                 }
-                format!("{count}d{}{:+}", d.sides, eval(&d.add, &request.bindings)?)
             };
             let modifier = r
                 .modifier
@@ -490,53 +530,21 @@ impl Engine {
                 .map(|v| eval(v, &request.bindings))
                 .transpose()?
                 .unwrap_or(0);
-            dice.insert(name.clone(), (Dice::parse(&expression)?, modifier));
+            dice.insert(name.clone(), (roll?, modifier, r.scope));
         }
         self.next_use += 1;
         let use_id = self.next_use;
-        let a = self.actors.get_mut(&request.actor).unwrap();
         if action.activation.economy == "action" {
-            a.action_available = false
+            actor.action_available = false
         } else {
-            a.bonus_action_available = false
+            actor.bonus_action_available = false
         }
         self.log(use_id,&request.actor,None,"commit",serde_json::json!({"definition":request.definition,"action":request.action,"budget":action.activation.economy}));
-        for cost in &action.costs {
-            if let Some(resource) = &cost.resource {
-                let pool = resource_name(resource, &request.bindings)?;
-                let amount = cost.amount.unwrap();
-                let a = self.actors.get_mut(&request.actor).unwrap();
-                *a.pools.get_mut(&pool).unwrap() -= amount;
-                a.slot_expended = true;
-                self.log(
-                    use_id,
-                    &request.actor,
-                    None,
-                    "resource_expended",
-                    serde_json::json!({"pool":pool,"amount":amount}),
-                );
-            }
-            if let Some(quantity) = cost.quantity {
-                let key = request.source_item.as_ref().unwrap();
-                self.actors
-                    .get_mut(&request.actor)
-                    .unwrap()
-                    .items
-                    .get_mut(key)
-                    .unwrap()
-                    .quantity -= quantity;
-                self.log(
-                    use_id,
-                    &request.actor,
-                    None,
-                    "quantity_expended",
-                    serde_json::json!({"item":key,"amount":quantity}),
-                );
-            }
+        if let Some((kind, detail)) = debit {
+            self.log(use_id, &request.actor, None, kind, detail);
         }
         let mut context = Resolution {
             request: &request,
-            action: &action,
             dice: &dice,
             cache: Map::new(),
             use_id,
@@ -585,7 +593,7 @@ impl Engine {
                             .ok_or("Attack disadvantage state is unknown")?
                             || facts.range == Some(RangeBand::Long);
                         let advantage = i8::from(has_advantage) - i8::from(has_disadvantage);
-                        let (_, modifier) = &ctx.dice[roll];
+                        let (_, modifier, _) = &ctx.dice[roll];
                         let natural = self.d20(advantage)?;
                         let total = natural
                             .checked_add(*modifier)
@@ -675,18 +683,16 @@ impl Engine {
             .and_then(|m| m.get("roll"))
             .and_then(Value::as_str)
         {
-            let def = &ctx.action.rolls[name];
-            let scope = match def.scope.as_str() {
-                "use" => "use".into(),
-                "target" => format!("target/{target}"),
-                "attack" => format!("attack/{}", ctx.attack_index),
-                _ => return Err("Unknown roll scope".into()),
+            let (dice, modifier, scope) = &ctx.dice[name];
+            let scope = match scope {
+                Scope::Use => "use".into(),
+                Scope::Target => format!("target/{target}"),
+                Scope::Attack => format!("attack/{}", ctx.attack_index),
             };
             let cache_key = format!("{name}/{scope}/{critical}");
             if let Some(value) = ctx.cache.get(&cache_key) {
                 return Ok(*value);
             }
-            let (dice, modifier) = &ctx.dice[name];
             let roll = dice.roll(&mut self.random, critical)?;
             let total = roll.total.checked_add(*modifier).ok_or("Roll overflow")?;
             self.log(ctx.use_id,&ctx.request.actor,Some(target),"roll",serde_json::json!({"name":name,"scope":scope,"dice":roll.dice,"total":total,"critical":critical}));
@@ -724,19 +730,6 @@ impl Engine {
         denominator: i64,
         ctx: &mut Resolution<'_>,
     ) -> Result<(), String> {
-        let d = self.definitions[&self.actors[target].definition].clone();
-        let mut affinities = Affinities::default();
-        for t in d
-            .traits
-            .values()
-            .filter(|t| t.rule == "dnd2024:damage_affinities")
-        {
-            let a: Affinities =
-                serde_yaml_ng::from_value(t.parameters.clone()).map_err(|e| e.to_string())?;
-            affinities.immunities.extend(a.immunities);
-            affinities.resistances.extend(a.resistances);
-            affinities.vulnerabilities.extend(a.vulnerabilities);
-        }
         let mut grouped = Map::<i64>::new();
         for component in components {
             let amount = self
@@ -745,6 +738,7 @@ impl Engine {
             let total = grouped.entry(component.kind.clone()).or_default();
             *total = total.checked_add(amount).ok_or("Damage overflow")?;
         }
+        let affinities = &self.definitions[&self.actors[target].definition].affinities;
         let mut total = 0_i64;
         let mut details = Vec::new();
         for (kind, raw) in grouped {
@@ -777,24 +771,11 @@ impl Engine {
 }
 struct Resolution<'a> {
     request: &'a Use,
-    action: &'a Action,
-    dice: &'a Map<(Dice, i64)>,
+    dice: &'a Map<(Dice, i64, Scope)>,
     cache: Map<i64>,
     use_id: usize,
     operations: usize,
     attack_index: usize,
-}
-fn resource_name(value: &Value, bindings: &Map<Value>) -> Result<String, String> {
-    let name = value
-        .as_mapping()
-        .and_then(|m| m.get("binding"))
-        .and_then(Value::as_str)
-        .ok_or("Resource selector must be a binding")?;
-    bindings
-        .get(name)
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "Missing resource binding".into())
 }
 fn eval(value: &Value, bindings: &Map<Value>) -> Result<i64, String> {
     if let Some(n) = value.as_i64() {

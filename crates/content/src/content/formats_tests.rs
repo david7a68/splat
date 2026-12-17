@@ -817,6 +817,19 @@ fn fmt_f2_missing_rows_insert_in_order_and_unrelated_flags_do_not_block_edit() {
             .replace("| Hit Points |", "| Armor Class | 14 |\n| Hit Points |")
             .replace("| Dex | 15 | +9 |", "| Dex | 15 | +2 |")
     );
+
+    let short = note(
+        "creature",
+        "",
+        "## Stat block\n\n| Stat | Value |\n|---|---|\n| Armor Class | 13 |\n| Hit Points | 12 |\n| Speed |\n| Initiative |\n| Challenge |\n",
+    )
+    .text();
+    let mut stats = model(&short)["splat_stats"].clone();
+    stats["armor_class"]["value"] = 14.into();
+    assert_eq!(
+        formats::patch_model(&short, &[("splat_stats", Some(stats))]).unwrap(),
+        short.replace("| Armor Class | 13 |", "| Armor Class | 14 |")
+    );
 }
 
 #[test]
@@ -873,6 +886,14 @@ fn fmt_f2_spell_item_edits_preserve_other_cells_and_extras() {
             formats::patch_model(&text, &[(root, Some(entry.fields[root].clone()))]).unwrap();
         assert_eq!(edited, text.replace(before, after));
     }
+}
+
+fn check_list_rename(text: &str) {
+    let renamed = formats::patch_model(text, &[("splat_name", Some("New name".into()))]).unwrap();
+    assert_eq!(
+        renamed,
+        text.replace("splat_name: Rook", "splat_name: New name")
+    );
 }
 
 #[test]
@@ -937,11 +958,18 @@ fn fmt_f3_campaign_golden_toggle_noise_and_bad_rows() {
             .unwrap()
             .is_empty()
     );
-    let renamed = formats::patch_model(&bad, &[("splat_name", Some("New name".into()))]).unwrap();
-    assert_eq!(
-        renamed,
-        bad.replace("splat_name: Rook", "splat_name: New name")
+    check_list_rename(&bad);
+    // An incomplete task has no editable checkbox, even next to a valid task.
+    let incomplete = new.replace(
+        "- [x] Core",
+        &format!("- [x]\n+ [x]é\n* [ ]   \n- [x] Broken ^oops\n- [x] Core ^{id}\n- [x] Copy"),
     );
+    let edited = formats::patch_model(
+        &incomplete,
+        &[("splat_packages", Some(Value::Sequence(vec![])))],
+    )
+    .unwrap();
+    assert_eq!(edited, incomplete.replace("[x] Core", "[ ] Core"));
 }
 
 #[test]
@@ -964,10 +992,13 @@ fn fmt_f3_group_golden_one_cell_noise_and_bad_changes() {
     assert_eq!(edited, new.replace("HP +5", "HP +10"));
     let bad = format!("{new}| 1 | [Goblin](splat:{key}) | | HP lots | Keep this |\n");
     let entry = Entry::parse("Group.md", &bad).unwrap();
-    assert_eq!(entry.flags.len(), 1);
     assert_eq!(
-        entry.flags[0].message,
-        "Line 16: The change “HP lots” was not read. Use a number, such as HP +5."
+        entry
+            .flags
+            .iter()
+            .map(|flag| flag.message.as_str())
+            .collect::<Vec<_>>(),
+        ["Line 16: The change “HP lots” was not read. Use a number, such as HP +5."]
     );
     assert_eq!(
         entry.fields["splat_encounter_group"]["members"]
@@ -976,8 +1007,8 @@ fn fmt_f3_group_golden_one_cell_noise_and_bad_changes() {
             .len(),
         1
     );
-    let renamed = formats::patch_model(&bad, &[("splat_name", Some("New name".into()))]).unwrap();
-    assert!(renamed.contains("HP lots | Keep this"));
+    check_list_rename(&bad);
+    check_list_rename(&new.replace("splat_side:", "splat_packages: [Core]\nsplat_side:"));
     // FA1: each member that reads has its own line; the unread row is not one of them, and a
     // flow-style front matter gives none.
     assert_eq!(
@@ -1046,8 +1077,30 @@ fn fmt_f3_roster_golden_one_cell_noise_and_bad_rows() {
             .len(),
         1
     );
-    let renamed = formats::patch_model(&bad, &[("splat_name", Some("New name".into()))]).unwrap();
-    assert!(renamed.contains("HP lots"));
+    check_list_rename(&bad);
+    // The flat rounds and the other slot still read when stored data is malformed.
+    let damaged = new.replace(
+        "splat_name: Rook",
+        "splat_name: Rook\nsplat_rounds: 4\nsplat_list_data: {splat_encounter: {limits: wrong, slots: {actor_two: {controller: wrong}}}}",
+    );
+    let damaged = format!(
+        "{damaged}| enemies (GM) | 1 | [Goblin](splat:{key}) | | | %% splat slot=actor_two %% |\n"
+    );
+    let read = Entry::parse("Encounter.md", &damaged).unwrap();
+    assert_eq!(
+        read.flags
+            .iter()
+            .map(|flag| flag.message.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Line 7: Invalid encounter limits",
+            "Line 20: Invalid controller"
+        ]
+    );
+    let mut usable = model(&new)["splat_encounter"].clone();
+    usable["limits"]["rounds"] = 4.into();
+    assert_eq!(read.fields["splat_encounter"], usable);
+    check_list_rename(&damaged);
     // A mistyped Count is the row's own fault, as a group member's is: the other rows read. An
     // empty Count counts 1.
     let row = |count: &str, slot: &str| {
@@ -1152,6 +1205,12 @@ fn fmt_f3_campaign_toggle_ignores_unrelated_tasks_and_rule_edit_is_one_cell() {
         edited,
         new.replace(&format!("- [x] Core ^{id}"), &format!("- [ ] Core ^{id}"))
     );
+    // A prose line with the same block id does not own the editable name.
+    let prose = new.replace("- [x] Core", &format!("A ^{id}\r\n- [x] Core"));
+    let mut packages = model(&new)["splat_packages"].clone();
+    packages[0]["name"] = "New Core".into();
+    let renamed = formats::patch_model(&prose, &[("splat_packages", Some(packages))]).unwrap();
+    assert_eq!(renamed, prose.replace("[x] Core", "[x] New Core"));
     let mut rules = model(&new)["splat_rule_choices"].clone();
     rules["dnd2024:rules/combat_initiative"]["id"] = other.into();
     let edited = formats::patch_model(&new, &[("splat_rule_choices", Some(rules))]).unwrap();
@@ -1739,15 +1798,16 @@ fn i19_x9_saved_links_use_catalogue_names_and_keep_custom_aliases() {
         super::list_formats::write_references(&alias, [&target]).unwrap(),
         alias
     );
+    let only = "  - Only: [goblin warrior](splat:dnd2024:creatures/goblin_warrior)";
     let campaign = note(
         "campaign",
         "splat_namespace: rook",
-        "## Packages\n\n  - Only: [goblin warrior](splat:dnd2024:creatures/goblin_warrior)\n",
+        &format!("## Packages\n\n{only}\n\n~~~\n{only}\n~~~\n\n## Notes\n\n{only}\n"),
     )
     .text();
     assert_eq!(
         super::list_formats::write_references(&campaign, [&target]).unwrap(),
-        campaign.replace("[goblin warrior]", "[Goblin Warrior]")
+        campaign.replacen("[goblin warrior]", "[Goblin Warrior]", 1)
     );
 }
 

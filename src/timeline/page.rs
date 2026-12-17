@@ -52,8 +52,8 @@ impl Filter {
 /// (`TimelinePage::view`).
 #[derive(Clone)]
 pub struct ListView {
-    pub flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
-    pub days: std::sync::Arc<Vec<u32>>,
+    pub flagged: std::sync::Arc<std::collections::HashMap<String, u64>>,
+    pub days: std::sync::Arc<Vec<u64>>,
     pub rows: Vec<usize>,
     pub now: Option<u64>,
 }
@@ -63,8 +63,8 @@ pub struct ListView {
 /// fights' days, and the clock now. A word edit changes only a journey's fights' road days
 /// (`WordEdit::road`), which follow by those fights alone (`follow_road`).
 pub struct BookView {
-    flagged: std::sync::Arc<std::collections::HashMap<String, u32>>,
-    days: std::sync::Arc<Vec<u32>>,
+    flagged: std::sync::Arc<std::collections::HashMap<String, u64>>,
+    days: std::sync::Arc<Vec<u64>>,
     road: std::collections::HashMap<String, String>,
     now: Option<u64>,
 }
@@ -130,7 +130,7 @@ thread_local! {
 }
 
 impl EventWords {
-    fn make(book: &Book, days: &[u32]) -> Self {
+    fn make(book: &Book, days: &[u64]) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         WORDS_MADE.with(|made| made.set(made.get() + 1));
         splat_session_records::walks::walked(book.events().len());
@@ -155,7 +155,7 @@ impl EventWords {
     /// Bring the words up to the book: compare the events with word edits since the last
     /// compare (`Book::word_edits_since`), or every event after any other change, and make the
     /// index again only when it must.
-    fn follow(kept: &mut Option<Self>, book: &Book, days: &[u32]) {
+    fn follow(kept: &mut Option<Self>, book: &Book, days: &[u64]) {
         let words = match kept {
             Some(words) if words.texts.len() == book.events().len() => words,
             _ => {
@@ -323,7 +323,7 @@ impl ListView {
 }
 
 /// An event's texts that a search reads.
-fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 6] {
+fn searched_texts(event: &Event, day: u64) -> [std::borrow::Cow<'_, str>; 6] {
     [
         event.label(day).into(),
         event.place.as_str().into(),
@@ -339,7 +339,7 @@ fn searched_texts(event: &Event, day: u32) -> [std::borrow::Cow<'_, str>; 6] {
 }
 
 /// Does this event pass the filters?
-fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, day: u32) -> bool {
+fn matches(filter: Filter, search: &str, session: Option<Uuid>, event: &Event, day: u64) -> bool {
     #[cfg(any(test, feature = "test-support"))]
     EVENTS_TESTED.with(|tested| tested.set(tested.get() + 1));
     if !filter.includes(event.kind) {
@@ -919,15 +919,18 @@ impl TimelinePage {
         if self
             .book_view
             .as_ref()
-            .is_none_or(|kept| kept.shape != shape)
+            .is_some_and(|kept| kept.shape != shape)
         {
-            self.book_view = Some(KeptBook {
+            self.book_view = None;
+        }
+        let made = &self
+            .book_view
+            .get_or_insert_with(|| KeptBook {
                 shape,
                 seen: book.revision(),
                 view: BookView::make(book),
-            });
-        }
-        let made = &self.book_view.as_ref().expect("just made").view;
+            })
+            .view;
         let searching = !self.filters.search.trim().is_empty();
         let held = self.held.as_deref().and_then(|id| book.position(id));
         let released = self.held != self.selected;
@@ -1023,9 +1026,9 @@ impl TimelinePage {
     pub fn row_words(
         &self,
         event: &Event,
-        day: u32,
+        day: u64,
         session: Option<SessionLabel<'_>>,
-        written_as: Option<u32>,
+        written_as: Option<u64>,
         on_road: Option<&str>,
     ) -> RowWords {
         let title = event.label(day);

@@ -280,13 +280,15 @@ impl<F> Mode<F> {
 
     /// Close the form open, with no write. A form that waits stays.
     pub fn close(&mut self) -> Option<F> {
-        match self {
-            Self::Arrange(arranging) => arranging.form.take(),
-            Self::Editing(_) => match std::mem::take(self) {
-                Self::Editing(form) => Some(form),
-                _ => unreachable!("the open form was in Play"),
-            },
-            _ => None,
+        if let Self::Arrange(arranging) = self {
+            return arranging.form.take();
+        }
+        match std::mem::take(self) {
+            Self::Editing(form) => Some(form),
+            other => {
+                *self = other;
+                None
+            }
         }
     }
 
