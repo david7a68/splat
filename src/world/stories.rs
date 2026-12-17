@@ -211,7 +211,7 @@ impl Stories {
                     self.by_target.entry(target).or_default().insert((at, i));
                     Destination::Note(target)
                 }
-                Go::Many(_) => Destination::Warning(format!(
+                Go::Many(..) => Destination::Warning(format!(
                     "Several notes match {}. Add the folder to the link to see this reminder in play.",
                     reminder.link
                 )),

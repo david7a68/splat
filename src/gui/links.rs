@@ -1415,7 +1415,7 @@ impl kit::LinkSource for CampaignLinks {
             .update(cx, |_, cx| {
                 kit::world_type::place(
                     id,
-                    place.get(),
+                    kit::world_type::Place::Id(place.get()),
                     &index,
                     super::pages::world::reader::place_choices(Uuid::nil()),
                     cx,

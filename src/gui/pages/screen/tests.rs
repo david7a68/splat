@@ -3568,6 +3568,15 @@ fn lookup_follows_the_grid_and_the_page() {
             .scroll
             .set_offset(gpui::point(px(0.), px(0.)))
     });
+    shell.click("Open this session");
+    let first = shell
+        .read(crate::gui::pages::sessions::note::visible_editor)
+        .expect("first session passage");
+    assert_eq!(
+        shell.inspect(|cx| first.read(cx).selection.end),
+        session_words(&mut shell).find("Quillback ford").unwrap(),
+        "automatic Open skips a hidden link target"
+    );
     let third = "Line 3: the ferry waits at the Quillback ford.";
     shell.scroll_into_view(third);
     let excerpt = shell.target_starting("…");
@@ -3599,11 +3608,21 @@ fn lookup_follows_the_grid_and_the_page() {
         "Open keeps the repeated match"
     );
 
+    shell.click("id:nav-back");
+    assert_eq!(
+        shell.page(),
+        Page::Screen,
+        "Back returns from the session to the grid"
+    );
+    shell.click("id:nav-forward");
+    if !shell.lookup_open() {
+        shell.click("Lookup");
+    }
     let gate = shell.campaign().path.join("Gate.md");
     fs::write(
         gate,
         format!(
-            "# Gate\n\n{}## Floodgate\n\nRust on the hinges.\n",
+            "# Gate\n\nFirst hinges.\n\n{}## Floodgate\n\nRust on the hinges.\n",
             "A long road.\n\n".repeat(80)
         ),
     )
@@ -3618,6 +3637,9 @@ fn lookup_follows_the_grid_and_the_page() {
         "Pin keeps the chosen heading"
     );
     shell.click("id:pin-cancel");
+    shell.click("id:lookup-world-sections");
+    shell.click(Query::menu("Floodgate"));
+    shell.expect_unclipped("Pin section…");
     shell.click("Open in World");
     assert_eq!(shell.page(), Page::World);
     let down = shell.update(|root, _, _| {
@@ -3631,6 +3653,90 @@ fn lookup_follows_the_grid_and_the_page() {
     assert!(
         down < px(0.),
         "World shows the passage at the end of the note"
+    );
+    shell.click("id:nav-back");
+    assert_eq!(
+        shell.page(),
+        Page::Sessions,
+        "Back returns from World to the session"
+    );
+    shell.click("id:nav-forward");
+    let path = shell.campaign().path.join("Locks.md");
+    fs::write(
+        path,
+        format!(
+            "{}\n\nFirst hinges.\n\n{}Last hinges at the copper ford.\n",
+            crate::library::note_text("Copperlocks", "rule", None),
+            "A long road.\n\n".repeat(80)
+        ),
+    )
+    .unwrap();
+    shell.reload_index(None);
+    for (name, destination) in [
+        ("Gate", "Open in World"),
+        ("Copperlocks", "Open in Library"),
+    ] {
+        shell.click("Lookup");
+        shell.replace_in(crate::lookup::SEARCH_NAME, name);
+        shell.press("enter ctrl-f");
+        shell.replace_in("Find", "hinges");
+        shell.press("enter");
+        assert_eq!(
+            shell.read(|root| root.pages.lookup.jump.find.current()),
+            Some(1),
+            "Lookup found the second hinges in {name}"
+        );
+        shell.click(destination);
+        shell.settle();
+        if name == "Gate" {
+            let id = crate::world::note_id("Gate.md");
+            let campaign = shell.campaign().id;
+            let caret = shell.update(|root, window, cx| {
+                root.pages
+                    .world
+                    .jump
+                    .editor(campaign, id, window, cx)
+                    .caret(cx)
+            });
+            let words = shell.read_app(|app| {
+                app.world_notes
+                    .texts()
+                    .snapshot(campaign, id)
+                    .unwrap()
+                    .words
+                    .clone()
+            });
+            assert_eq!(
+                caret,
+                words.rfind("hinges").unwrap(),
+                "World shows the second match"
+            );
+        } else {
+            assert_eq!(
+                shell.read(|root| root.pages.library.find.current()),
+                Some(1),
+                "Library keeps the second match"
+            );
+            assert!(
+                shell.has_text(|line| line.contains("copper ford")),
+                "Library reveals the later line"
+            );
+        }
+    }
+    shell.click("id:nav-back");
+    assert_eq!(
+        shell.page(),
+        Page::World,
+        "Back returns from Library to the World passage"
+    );
+    shell.click("Lookup");
+    shell.replace_in(crate::lookup::SEARCH_NAME, "copper ford");
+    shell.click("Open in Library");
+    shell.settle();
+    assert_eq!(
+        shell.read(|root| root.pages.library.find.current()),
+        Some(0),
+        "Library prose opens at the matching line"
     );
 }
 
@@ -3709,6 +3815,76 @@ fn lookup_filter_hosts_layout() {
                 "inner",
                 "the tile removes just Mentions"
             );
+            if window == size(px(960.), px(640.)) {
+                for end in ["North", "South"] {
+                    let dir =
+                        shell
+                            .campaign()
+                            .path
+                            .join(format!("{}{}", "longfolder".repeat(6), end));
+                    fs::create_dir_all(&dir).unwrap();
+                    fs::write(dir.join("TarnGate.md"), "A road.").unwrap();
+                }
+                shell.reload_index(None);
+                for host in ["tile", "panel"] {
+                    if host == "panel" {
+                        shell.press("ctrl-2 ctrl-k");
+                    }
+                    shell.replace_in(crate::lookup::SEARCH_NAME, "q");
+                    let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
+                    crate::gui::kit::key_list::take_visits();
+                    let measured = shell.read(|root| root.pages.lookup.measured);
+                    shell.update_and_notify(|root| {
+                        let lookup = &mut root.app.lookup;
+                        lookup.show_all_results();
+                        let last = lookup.result_count() - 1;
+                        lookup.results().preview(lookup, last);
+                    });
+                    let old = shell.read_app(|app| app.lookup.results());
+                    shell.reload_index(None);
+                    assert!(
+                        shell
+                            .read_app(|app| app.lookup.highlighted()
+                                == Some(app.lookup.result_count() - 1)),
+                        "{host} keeps the last result after refresh"
+                    );
+                    assert!(
+                        !shell.update_app(|app| old.open(&mut app.lookup, 0)),
+                        "{host} rejects stale result actions"
+                    );
+                    assert!(
+                        crate::gui::kit::key_list::ROWS_INDEXED.get() - indexed < 200,
+                        "{host} indexes only visible rows"
+                    );
+                    assert!(
+                        crate::gui::kit::key_list::take_visits() < 200,
+                        "{host} looks up visible keys only"
+                    );
+                    assert!(
+                        shell.read(|root| root.pages.lookup.measured) - measured < 200,
+                        "{host} fits only visible labels"
+                    );
+                    shell.replace_in(crate::lookup::SEARCH_NAME, "TarnGate");
+                    for end in ["North", "South"] {
+                        assert!(
+                            shell.has_text(|text| text.starts_with('…') && text.ends_with(end)),
+                            "{host} distinguishes {end} before selection"
+                        );
+                    }
+                    shell.capture(&format!("lookup-folders__{host}__{suffix}"));
+                    shell.press("down");
+                    let chosen = shell.read_app(|app| {
+                        let row = app.lookup.highlighted().unwrap();
+                        app.lookup.result_file(row).unwrap().path
+                    });
+                    shell.press("shift-f10 enter");
+                    let link = shell.clipboard_text().unwrap();
+                    assert!(
+                        link.contains(chosen.trim_end_matches(".md")),
+                        "{host} copies the chosen path: {link}"
+                    );
+                }
+            }
             size(width, height)
         },
     );

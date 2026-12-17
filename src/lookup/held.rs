@@ -23,9 +23,6 @@ pub enum HeldEnd {
     Saved,
     /// `Discard` let it go.
     Discarded,
-    /// `Use your own names` handed it to the World page, which hands it back if it does not
-    /// take it.
-    ToWorld,
 }
 
 /// The held NPC, if any, its card's `Undo reroll`, and the NPC that `Discard` let go in a
@@ -106,20 +103,24 @@ impl HeldNpc {
         }
     }
 
-    /// Only a discard leaves the card here for Undo.
-    pub fn end(&mut self, why: HeldEnd) -> Option<GeneratedCard> {
+    pub fn take_card(&mut self) -> Option<OpenCard<GeneratedCard>> {
         let state = std::mem::take(&mut self.0);
         let State::Held(card) = state else {
             self.0 = state;
             return None;
         };
-        let card = card.into_current();
+        Some(card)
+    }
+
+    /// Only a discard leaves the card here for Undo.
+    pub fn end(&mut self, why: HeldEnd) -> Option<GeneratedCard> {
+        let card = self.take_card()?.into_current();
         match why {
             HeldEnd::Discarded => {
                 self.0 = State::Discarded(card);
                 None
             }
-            HeldEnd::Saved | HeldEnd::ToWorld => Some(card),
+            HeldEnd::Saved => Some(card),
         }
     }
 

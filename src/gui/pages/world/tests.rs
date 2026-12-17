@@ -2205,6 +2205,7 @@ fn world_held_npc_row_discard_and_undo() {
         "a new file name"
     );
     shell.replace_in("NPC name", "Wren");
+    shell.replace_in("NPC want", "To find the lost bell");
     shell.click("NPC name");
     for _ in 0..7 {
         shell.press("tab");
@@ -2219,6 +2220,10 @@ fn world_held_npc_row_discard_and_undo() {
         (&before.name, &before.attributes[..2]),
         "the keyboard's reroll keeps the other parts"
     );
+    shell.click_starting("Ilsa · ");
+    shell.click("Show");
+    shell.click(crate::gui::kit::npc_card::UNDO_REROLL);
+    assert_eq!(held(&mut shell), before, "Show keeps the previous Want");
     // Reroll all replaces the whole NPC; `Undo reroll all` brings back the one from before,
     // once, and the next change of the card takes the Undo away.
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
@@ -8015,6 +8020,142 @@ fn two_panes_of_one_note() {
     );
 }
 
+/// A chooser is valid only on the source note and index that resolved it.
+#[test]
+fn ambiguous_links_end_when_either_reader_changes() {
+    for lookup in [false, true] {
+        let mut shell = world("world-changing-choices", default_size());
+        let dir = shell.campaign().path;
+        let source = flat_entry(
+            &mut shell,
+            "Road.md",
+            "Road",
+            "splat_type: location",
+            "[[Zzzzzz]]",
+        );
+        let other = flat_entry(
+            &mut shell,
+            "Ford.md",
+            "Ford",
+            "splat_type: location",
+            "A boat.",
+        );
+        for folder in ["North", "South"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("Zzzzzz.md"), "A road.").unwrap();
+        }
+        shell.reload_index(Some(source));
+        if lookup {
+            shell.click("Lookup");
+        }
+        let open = |shell: &mut Shell, id| {
+            shell.update_and_notify(|root| {
+                if lookup {
+                    root.app.lookup.open_id(id);
+                } else {
+                    root.app.world_page.press_note(id);
+                }
+            })
+        };
+        open(&mut shell, source);
+        let count = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                let reader = if lookup {
+                    &app.lookup.reader
+                } else {
+                    &app.world_page.reader
+                };
+                reader.link_choices().len()
+            })
+        };
+        for change in ["source", "insert", "delete"] {
+            shell.update_and_notify(|root| {
+                let index = root.app.lookup.index().unwrap();
+                let to = index.note_link("Zzzzzz", None);
+                if lookup {
+                    root.app.lookup.open_destination(&to);
+                } else {
+                    root.app.world_page.reader.follow_to(&index, &to);
+                }
+            });
+            assert_eq!(
+                count(&mut shell),
+                2,
+                "Lookup {lookup} offers both files before {change}"
+            );
+            match change {
+                "source" => open(&mut shell, other),
+                "insert" => {
+                    std::fs::write(dir.join("Aardvark.md"), "The first file.").unwrap();
+                    shell.reload_index(Some(source));
+                }
+                _ => {
+                    std::fs::remove_file(dir.join("South/Zzzzzz.md")).unwrap();
+                    shell.reload_index(Some(source));
+                }
+            }
+            assert_eq!(
+                count(&mut shell),
+                0,
+                "Lookup {lookup} dismisses the old choice on {change}"
+            );
+            open(&mut shell, source);
+        }
+    }
+}
+
+#[test]
+fn the_second_heading_survives_refresh_and_open() {
+    let mut shell = world("lookup-duplicate-heading", default_size());
+    let body = format!(
+        "## Nightwatch\n\nThe ford.\n\n{}## Nightwatch\n\nThe quay.\n",
+        "A road.\n\n".repeat(70)
+    );
+    let id = flat_entry(
+        &mut shell,
+        "Watch.md",
+        "Watch",
+        "splat_type: location",
+        &body,
+    );
+    shell.reload_index(Some(id));
+    shell.click("Lookup");
+    shell.insert_text("Nightwatch");
+    let row = shell.read_app(|app| {
+        app.lookup
+            .result_rows()
+            .iter()
+            .position(|row| row.detail.starts_with("Section 2"))
+            .expect("second section labelled")
+    });
+    assert!(
+        shell.read_app(|app| app.lookup.result_file(row).is_none()),
+        "a repeated heading has no copyable link"
+    );
+    shell.click(&format!("id:lookup-result-{row}"));
+    shell.reload_index(Some(id));
+    assert_eq!(
+        shell.read_app(|app| app.lookup.highlighted()),
+        Some(row),
+        "reload keeps the occurrence"
+    );
+    shell.expect_no_target("Pin section…", "a repeated heading cannot be pinned");
+    shell.click("Open in World");
+    let campaign = shell.campaign().id;
+    let caret = shell.update(|root, window, cx| {
+        root.pages
+            .world
+            .jump
+            .editor(campaign, id, window, cx)
+            .caret(cx)
+    });
+    assert_eq!(
+        caret,
+        body.rfind("Nightwatch").unwrap(),
+        "the second section opens in World"
+    );
+}
+
 /// Two passages with the same words. Open the second through either search.
 #[test]
 fn a_search_excerpt_keeps_its_occurrence_in_world() {
@@ -8314,12 +8455,41 @@ fn a_session_excerpt_opens_the_actual_occurrence() {
         y < px(-500.) && shell.shows_text("A vesperbell rang."),
         "Lookup shows the matching sentence at {y:?}"
     );
+    shell.press("enter");
     shell.update_and_notify(|root| root.app.lookup.set_query("foxfireglyph"));
     shell.settle();
     assert!(
         shell.shows_text("Beyond the ford."),
         "Lookup shows the end of the wrapped paragraph"
     );
+    shell.press("enter");
+    let at = |shell: &mut Shell| {
+        shell.read(|root| {
+            root.pages
+                .lookup
+                .written
+                .as_ref()
+                .unwrap()
+                .scroll
+                .offset()
+                .y
+        })
+    };
+    let later = at(&mut shell);
+    shell.press("alt-left");
+    assert_eq!(
+        shell.lookup_query(),
+        "vesperbell",
+        "Back returns to the first query"
+    );
+    assert_eq!(at(&mut shell), y, "Back returns to the first paragraph");
+    shell.press("alt-right");
+    assert_eq!(
+        shell.lookup_query(),
+        "foxfireglyph",
+        "Forward restores the second query"
+    );
+    assert_eq!(at(&mut shell), later, "Forward restores its scroll");
     shell.press("escape");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -9273,6 +9443,10 @@ fn world_continuity() {
         shell.click_through(&["More actions for Esen", "Copy link"]);
         assert_eq!(shell.clipboard_text().as_deref(), Some("[[Esen]]"));
         assert!(
+            shell.shows_text("Copied"),
+            "the title confirms a hidden row’s link"
+        );
+        assert!(
             !row_shown(&mut shell, "Esen"),
             "copying preserves Only here"
         );
@@ -10090,8 +10264,21 @@ fn world_file_commands() {
             );
             let undo = undo_words(Verb::Rename, "Arin");
             shell.expect_unclipped(&undo);
+            assert!(
+                !shell.shows_text("Copied"),
+                "a rename retires the old link receipt"
+            );
             shell.capture(&format!("world-files__renamed__{label}"));
             shell.click(&undo);
+            assert_eq!(
+                shell.clipboard_text().as_deref(),
+                Some("[[Aryn]]"),
+                "Undo leaves the clipboard alone"
+            );
+            assert!(
+                !shell.shows_text("Copied"),
+                "Undo does not revive old feedback"
+            );
             assert_eq!(std::fs::read(&path).unwrap(), before);
             assert!(!new.exists());
             assert_eq!(note_id(shell, "Aryn"), id);

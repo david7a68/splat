@@ -102,7 +102,8 @@ pub(crate) fn sources(
                 .max_w(theme::READER_MEASURE)
                 .child(
                     kit::Message::new(kit::Tone::Warning, problem.message.clone()).action(
-                        kit::Button::secondary((problem_id, at), format!("Open {}", problem.path))
+                        kit::Button::secondary((problem_id, at), "Open note")
+                            .name(format!("Open {}", problem.path))
                             .density(theme::Density::Read)
                             .hint(problem.marker.clone())
                             .on_click(kit::clicked(cx, move |root| open(root, &path))),

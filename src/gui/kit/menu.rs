@@ -1774,7 +1774,11 @@ impl ChoiceFrame {
                     .when(title || self.one_line, |text| text.truncate())
                     .map(|text| match short {
                         Some(label) => target(text, label.clone()).child(label),
-                        None => text.child(words.clone()),
+                        None => {
+                            #[cfg(test)]
+                            let text = super::shown_text(text, &words);
+                            text.child(words.clone())
+                        }
                     }),
                 format!("{} value", self.name),
             ))

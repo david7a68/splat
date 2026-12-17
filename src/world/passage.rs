@@ -8,6 +8,11 @@ use std::ops::Range;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Passage {
     Heading(String),
+    /// An explicit Find selection is valid only on the words searched.
+    Match {
+        bytes: Range<usize>,
+        stamp: u64,
+    },
     Excerpt(SourceLine, Option<String>),
     /// An outline choice refers to a specific occurrence, even with duplicate headings.
     Section {
@@ -17,6 +22,14 @@ pub enum Passage {
 }
 
 impl Passage {
+    pub fn found(words: &str, bytes: Range<usize>) -> Option<Self> {
+        words.get(bytes.clone())?;
+        Some(Self::Match {
+            bytes,
+            stamp: crate::lookup::text_hash(words),
+        })
+    }
+
     pub fn heading(&self) -> Option<&str> {
         match self {
             Self::Heading(words) => Some(words),
@@ -32,7 +45,9 @@ impl Passage {
             Self::Heading(words) | Self::Section { words, .. } => {
                 format!("This note has no heading “{words}”.")
             }
-            Self::Excerpt(..) => "The passage changed. Search the note again.".into(),
+            Self::Match { .. } | Self::Excerpt(..) => {
+                "The passage changed. Search the note again.".into()
+            }
         }
     }
 
@@ -50,6 +65,9 @@ impl Passage {
     /// that the first typed character would replace.
     pub fn range(&self, snapshot: &Snapshot) -> Option<Range<usize>> {
         match self {
+            Self::Match { bytes, stamp } => {
+                (crate::lookup::text_hash(&snapshot.words) == *stamp).then(|| bytes.clone())
+            }
             Self::Excerpt(line, term) => {
                 let bytes = line.range(&snapshot.words)?;
                 let Some(term) = term else {

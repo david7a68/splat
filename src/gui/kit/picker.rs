@@ -881,7 +881,9 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 format!("{} choices", self.name),
                 part.row_height,
                 (layout.count(), PAGE),
-                move |range, _, cx| rows.rows(range, (&clear, &create, &chosen), cx),
+                move |range, _, cx| {
+                    rows.rows(range, (&clear, &create, chosen_set.then_some(&chosen)), cx)
+                },
                 move |event, window, cx| keys.key(event, false, window, cx),
             );
             content = content.child(list);
@@ -1045,7 +1047,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
         (clear, create, chosen): (
             &Option<SharedString>,
             &Option<SharedString>,
-            &Option<S::Key>,
+            Option<&Option<S::Key>>,
         ),
         cx: &mut App,
     ) -> Vec<AnyElement> {
@@ -1077,7 +1079,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                         Active::Clear,
                         clear.clone()?,
                         None,
-                        chosen.is_none(),
+                        chosen.is_some_and(Option::is_none),
                         None,
                     ),
                     Slot::Create => (
@@ -1098,7 +1100,7 @@ impl<V: 'static, S: PickerSource<V>> Part<V, S> {
                     ),
                     Slot::Match(_) => {
                         let PickerRow { key, words, detail } = found.next()?;
-                        let checked = chosen.as_ref() == Some(&key);
+                        let checked = chosen.and_then(Option::as_ref) == Some(&key);
                         let id = format!("row:{key:?}");
                         (
                             id,
@@ -1472,7 +1474,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                 count,
                 (Density::Read.control() * PAGE as f32 / self.part.row_height) as usize,
             ),
-            move |range, _, cx| rows.rows(range, (&None, &create, &None), cx),
+            move |range, _, cx| rows.rows(range, (&None, &create, None), cx),
             move |event, window, cx| keys.key(event, false, window, cx),
         );
         Some(match refused {

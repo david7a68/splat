@@ -2539,7 +2539,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         && inputs.index.is_some_and(|index| {
                             matches!(
                                 index.resolve_link(named, inputs.from),
-                                crate::world::Go::Item(..) | crate::world::Go::Many(_)
+                                crate::world::Go::Item(..) | crate::world::Go::Many(..)
                             )
                         })
                         && let Some(control) = blocks.control(from..range.end)

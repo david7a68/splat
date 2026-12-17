@@ -3011,8 +3011,9 @@ impl Library {
             _ => 0,
         };
         match to {
-            Destination::Object { id, .. } if files > 1 => Destination::Several {
-                ids: vec![id; files],
+            Destination::Object { id, path, heading } if files > 1 => Destination::Several {
+                heading,
+                files: vec![crate::lookup::NoteFile::new(id, &path); files],
                 words: target.to_owned(),
             },
             to => to,

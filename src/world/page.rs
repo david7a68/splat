@@ -93,7 +93,7 @@ enum HeldNpc {
     /// An unsaved NPC (a held draft), and its card is the view. Only Save NPC and Discard end it.
     Card(OpenCard<Held>),
     /// An unsaved NPC whose card is not the view: one row above the view names it.
-    Row(Held),
+    Row(OpenCard<Held>),
     /// The NPC that Discard let go, for one `Undo discard`.
     Discarded(Held),
 }
@@ -103,7 +103,7 @@ enum HeldNpc {
 enum HeldMove {
     /// A new NPC (Generate NPC, Again, Lookup's NPC): its card is the view, and it replaces a
     /// discarded NPC's Undo.
-    Rolled(Held),
+    Rolled(OpenCard<Held>),
     /// `Show` on the row, the rail's link, Lookup's link, Generate NPC while one is held.
     Show,
     /// Another view takes the pane. A held NPC keeps its row and a discard keeps its Undo.
@@ -123,12 +123,10 @@ impl HeldNpc {
     fn step(self, act: HeldMove) -> Self {
         use HeldMove as M;
         match (self, act) {
-            (_, M::Rolled(held)) => Self::Card(OpenCard::new(held)),
+            (_, M::Rolled(card)) | (Self::Row(card), M::Show) => Self::Card(card),
             (_, M::Drop) | (Self::Card(_), M::Saved) => Self::None,
-            (Self::Row(held), M::Show) | (Self::Discarded(held), M::UndoDiscard) => {
-                Self::Card(OpenCard::new(held))
-            }
-            (Self::Card(card), M::Leave) => Self::Row(card.into_current()),
+            (Self::Discarded(held), M::UndoDiscard) => Self::Card(OpenCard::new(held)),
+            (Self::Card(card), M::Leave) => Self::Row(card),
             (Self::Card(card), M::Discard) => Self::Discarded(card.into_current()),
             (state, M::Show | M::Leave | M::Saved | M::Discard | M::UndoDiscard) => state,
         }
@@ -137,8 +135,7 @@ impl HeldNpc {
     /// The unsaved NPC, on its card or in its row.
     fn held(&self) -> Option<&Held> {
         match self {
-            Self::Card(card) => Some(card.current()),
-            Self::Row(held) => Some(held),
+            Self::Card(card) | Self::Row(card) => Some(card.current()),
             Self::None | Self::Discarded(_) => None,
         }
     }
@@ -161,7 +158,7 @@ impl HeldNpc {
     /// The unsaved NPC while its row names it.
     fn row(&self) -> Option<&Held> {
         match self {
-            Self::Row(held) => Some(held),
+            Self::Row(card) => Some(card.current()),
             _ => None,
         }
     }
@@ -995,7 +992,7 @@ impl WorldPage {
         if let Some(held) = npc_work
             && !self.has_generated()
         {
-            self.move_held(HeldMove::Rolled(held));
+            self.move_held(HeldMove::Rolled(OpenCard::new(held)));
             self.leave_card();
         }
         npc.changes(drafts, self.has_generated(), || self.held.held());
@@ -1266,8 +1263,8 @@ impl WorldPage {
     }
 
     /// Lookup's generated NPC, with the full help for using the campaign's own names.
-    pub fn show_generated(&mut self, card: crate::lookup::GeneratedCard) {
-        self.set_campaign(card.campaign);
+    pub fn show_generated(&mut self, card: OpenCard<crate::lookup::GeneratedCard>) {
+        self.set_campaign(card.current().campaign);
         self.set_view(View::Reader);
         self.keep_repair();
         self.hide_new();
@@ -1276,13 +1273,13 @@ impl WorldPage {
         self.hold_card(card);
     }
 
-    fn hold_card(&mut self, card: crate::lookup::GeneratedCard) {
-        self.move_held(HeldMove::Rolled(Held {
+    fn hold_card(&mut self, card: OpenCard<crate::lookup::GeneratedCard>) {
+        self.move_held(HeldMove::Rolled(card.map(|card| Held {
             place: card.place,
             npc: card.npc,
             problems: card.problems,
             sources: card.sources,
-        }));
+        })));
     }
 
     pub fn open_repair(&mut self, campaign: &Campaign, path: &str) {
@@ -1358,12 +1355,12 @@ impl WorldPage {
         match crate::npc_generator::roll(&tables) {
             Ok(npc) => {
                 let place = self.place_for_new(index, self.selected).map(Arc::new);
-                self.move_held(HeldMove::Rolled(Held {
+                self.move_held(HeldMove::Rolled(OpenCard::new(Held {
                     place,
                     npc,
                     problems: tables.problems,
                     sources: tables.sources,
-                }));
+                })));
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -2927,7 +2924,7 @@ impl WorldPage {
         let lookup_card = match card {
             Some(SavedCard::Lookup(card)) => Some(card),
             Some(SavedCard::World(card)) => {
-                self.hold_card(card);
+                self.hold_card(OpenCard::new(card));
                 if !open || self.new.is_some() || self.repair.is_some() || self.view != View::Reader
                 {
                     self.leave_card();
@@ -4141,11 +4138,11 @@ mod tests {
         let words = |state: &HeldNpc| match state {
             HeldNpc::None => "none".to_owned(),
             HeldNpc::Card(card) => format!("card {}", card.current().npc.name),
-            HeldNpc::Row(held) => format!("row {}", held.npc.name),
+            HeldNpc::Row(held) => format!("row {}", held.current().npc.name),
             HeldNpc::Discarded(held) => format!("discarded {}", held.npc.name),
         };
         let act = |name: &str| match name {
-            "rolled B" => HeldMove::Rolled(named("B")),
+            "rolled B" => HeldMove::Rolled(OpenCard::new(named("B"))),
             "show" => HeldMove::Show,
             "leave" => HeldMove::Leave,
             "saved" => HeldMove::Saved,
@@ -4170,7 +4167,7 @@ mod tests {
                 "card B, card A, row A, none, discarded A, card A, none",
             ),
             (
-                HeldNpc::Row(named("A")),
+                HeldNpc::Row(OpenCard::new(named("A"))),
                 "card B, card A, row A, row A, row A, row A, none",
             ),
             (
@@ -4220,6 +4217,8 @@ mod tests {
             let rolled = page.card(&changed).unwrap();
             assert_eq!(rolled.npc.name, "Ferryman");
             assert_eq!((rolled.sources.len(), rolled.problems.len()), (1, 1));
+            page.leave_card();
+            page.show_held();
             page.card_act(CardAct::UndoReroll, &campaign, &changed);
             let restored = page.card(&changed).unwrap();
             assert_eq!(restored.npc.name, npc);

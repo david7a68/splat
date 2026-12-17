@@ -232,6 +232,7 @@ impl Host {
 /// A reader's scroll columns and the heading a link asked it to show (`asked`).
 #[derive(Default)]
 pub(crate) struct Jump {
+    reveal_initiative: Option<Uuid>,
     /// A follow or history step gives this note the keyboard when the reader draws it.
     pub(crate) resume_text: Option<Uuid>,
     log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
@@ -484,6 +485,7 @@ pub(crate) fn link_choices(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let reader = host.reader(root);
+    reader.refresh_choice(index);
     if reader.link_choices().is_empty() {
         return None;
     }
@@ -500,7 +502,7 @@ pub(crate) fn link_choices(
     ));
     for &position in reader.link_choices() {
         let item = &index.items[position];
-        let to = item.entry.id;
+        let generation = index.generation();
         let label = if item.owner.is_empty() || item.is_world_note() {
             item.entry.path.clone()
         } else {
@@ -510,13 +512,13 @@ pub(crate) fn link_choices(
             kit::Link::object(
                 host.id(("world-many", position)),
                 label,
-                index.destination_of(to),
+                Some(index.result_destination(position)),
             )
             .wrap()
             .on_click(kit::clicked(cx, move |root| {
                 // Reading a package does not require a writable campaign.
                 if let Some(index) = root.app.lookup.index()
-                    && let Some(position) = index.position(to)
+                    && index.generation() == generation
                     && let Some(nav) = host.reader(root).choose_many(&index, position)
                 {
                     host.take_nav(root, nav, &index);
@@ -1426,6 +1428,9 @@ fn title_line(
     }
     if host == Host::World {
         actions.extend(super::files::title_menu(root, id, files, cx));
+        if root.pages.world.list.copied_title(id) {
+            actions.push(kit::secondary_text("Copied").into_any_element());
+        }
         if root.pages.world.hide_connections && has_connections(root, item, index) {
             actions.push(
                 kit::Button::quiet("world-show-connections", "Show connections")
@@ -2436,7 +2441,7 @@ pub(crate) fn creation_place(
     }
     Some(kit::world_type::place(
         id,
-        current.and_then(|place| place.id(index)),
+        kit::world_type::Place::Suggested(current),
         index,
         place_choices(Uuid::nil()),
         cx,
@@ -2964,29 +2969,34 @@ fn join_form(
             })),
         ));
     }
-    form = form.child(kit::field(
-        "Initiative",
-        Some("Leave empty to roll it.".into()),
-        view.initiative_error.map(Into::into),
-        kit::TextField::new(
-            host.id(("world-join-initiative", id.as_u128() as u64)),
-            view.initiative,
-        )
-        .name("Initiative")
-        .width(theme::L * 5.0)
-        .on_change(words(cx, JoinAct::Initiative))
-        .on_enter(on_key(cx, move |root, campaign, index, _, _| {
-            if let Some(at) = index.position(id)
-                && let Some(nav) = host.reader(root).join_act(
-                    JoinAct::Add,
-                    &index.items[at],
-                    index,
-                    Some(campaign),
-                )
-            {
-                host.take_nav(root, nav, index);
-            }
-        })),
+    let reveal = host.jump(root).reveal_initiative.take() == Some(id);
+    form = form.child(kit::reveal::revealed(
+        kit::field(
+            "Initiative",
+            Some("Leave empty to roll it.".into()),
+            view.initiative_error.map(Into::into),
+            kit::TextField::new(
+                host.id(("world-join-initiative", id.as_u128() as u64)),
+                view.initiative,
+            )
+            .name("Initiative")
+            .width(theme::L * 5.0)
+            .on_change(words(cx, JoinAct::Initiative))
+            .on_enter(on_key(cx, move |root, campaign, index, _, _| {
+                host.jump(root).reveal_initiative = Some(id);
+                if let Some(at) = index.position(id)
+                    && let Some(nav) = host.reader(root).join_act(
+                        JoinAct::Add,
+                        &index.items[at],
+                        index,
+                        Some(campaign),
+                    )
+                {
+                    host.take_nav(root, nav, index);
+                }
+            })),
+        ),
+        reveal.then_some(kit::reveal::Align::Least),
     ));
     let blocked = chosen_none
         .then_some("Choose a stat block first.")

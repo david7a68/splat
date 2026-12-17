@@ -328,6 +328,14 @@ impl<T: Card> OpenCard<T> {
         &self.current
     }
 
+    /// Change hosts without separating a roll from its Undo.
+    pub fn map<U>(self, convert: impl Fn(T) -> U) -> OpenCard<U> {
+        OpenCard {
+            current: convert(self.current),
+            before: self.before.map(convert),
+        }
+    }
+
     pub fn into_current(self) -> T {
         self.current
     }

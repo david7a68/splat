@@ -3930,7 +3930,7 @@ pub enum Go {
     /// written in, which the reader shows. The index may not hold that file, or may know its id
     /// by another file (a sync copy), so the rule never looks it up by id.
     Own(Option<String>),
-    Many(Vec<usize>),
+    Many(Vec<usize>, Option<String>),
     Missing(String),
     Timeline(String),
     Reload(Uuid),
@@ -4274,8 +4274,7 @@ pub struct Reader {
     /// no editor can open it either: its error has no `Edit in Obsidian` link.
     group_error_unread_file: bool,
     /// A link that matches several files, waiting for the DM to choose.
-    many: Vec<usize>,
-    many_target: Option<String>,
+    many: Option<LinkChoice>,
     /// The note whose place chooser is open.
     place_choices_open: Option<Uuid>,
     /// A link choice may have to wait for the new note's first frame.
@@ -4765,6 +4764,13 @@ impl Fault for ReaderFault {
     }
 }
 
+struct LinkChoice {
+    generation: u64,
+    positions: Vec<usize>,
+    words: String,
+    heading: Option<String>,
+}
+
 /// A reader with drafts of its own, for a test without a window. A window binds its readers
 /// (`texts::WorldNotes::reader`), so the app's build has no reader with a second store.
 #[cfg(any(test, feature = "test-support"))]
@@ -4804,7 +4810,6 @@ impl Reader {
             group_error: false,
             group_error_unread_file: false,
             many: Default::default(),
-            many_target: None,
             place_choices_open: None,
             passage: None,
             join: None,
@@ -5146,20 +5151,52 @@ impl Reader {
         );
     }
 
-    /// Offer the same short chooser to links opened outside the World page.
-    pub fn choose_link(&mut self, positions: Vec<usize>, target: &str) {
-        self.many = positions;
-        self.many_target = Some(target.to_owned());
+    /// The positions are valid only within the snapshot that resolved the link.
+    pub(crate) fn choose_link(
+        &mut self,
+        index: &ContentIndex,
+        positions: Vec<usize>,
+        target: &str,
+        heading: Option<String>,
+    ) {
+        self.many = (!positions.is_empty()).then(|| LinkChoice {
+            generation: index.generation(),
+            positions,
+            words: target.to_owned(),
+            heading,
+        });
+    }
+
+    pub fn offer_files(
+        &mut self,
+        index: &ContentIndex,
+        files: &[crate::lookup::NoteFile],
+        words: &str,
+        heading: Option<String>,
+    ) {
+        let positions = files
+            .iter()
+            .filter_map(|file| index.place(file.id(), file.path()))
+            .collect();
+        self.choose_link(index, positions, words, heading);
     }
 
     pub fn link_words(&self) -> Option<&str> {
-        self.many_target.as_deref()
+        Some(&self.many.as_ref()?.words)
     }
 
-    /// The choice of a link to several notes ends: the reader shows something else.
+    pub fn refresh_choice(&mut self, index: &ContentIndex) {
+        if self
+            .many
+            .as_ref()
+            .is_some_and(|choice| choice.generation != index.generation())
+        {
+            self.drop_choice();
+        }
+    }
+
     pub fn drop_choice(&mut self) {
-        self.many.clear();
-        self.many_target = None;
+        self.many = None;
     }
 
     /// Show this heading the next time the item is drawn.
@@ -5182,7 +5219,7 @@ impl Reader {
                 self.show_heading(heading);
                 return Some(Nav::Item(position));
             }
-            Go::Many(positions) => self.many = positions,
+            Go::Many(..) => {}
             Go::Missing(words) => return Some(Nav::Missing(words)),
             Go::Timeline(id) => self.open_timeline = Some(id),
             Go::Reload(id) => return Some(Nav::Reload(id)),
@@ -5198,6 +5235,7 @@ impl Reader {
     /// error and pickers end here. Both the footer and the body call it first.
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
+            self.drop_choice();
             self.kept = None;
             self.inline.leave(self.showing);
             self.showing = Some(item.entry.id);

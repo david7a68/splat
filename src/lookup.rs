@@ -94,7 +94,7 @@ pub(crate) fn next_made() -> u64 {
 }
 
 /// One line of the results.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Hit {
     Entry(usize),
     /// A typed World note and a heading within its current revision.
@@ -184,7 +184,7 @@ impl WrittenNotes {
         hits.extend_from_slice(&results[..exact]);
         for (row, hit) in results.into_iter().enumerate() {
             if let Hit::Entry(at) = hit {
-                for (n, heading) in index.items[at].headings.iter().enumerate() {
+                for (n, heading) in index.items[at].searchable_headings().iter().enumerate() {
                     if typed
                         .name(&heading.to_lowercase())
                         .is_some_and(|rank| !rank.typo)
@@ -416,6 +416,11 @@ pub const HISTORY: &str = "History";
 /// The World page's list, by group, with each row's position and how deep it sits.
 pub type WorldGroups = BTreeMap<(u8, String), Vec<(usize, usize)>>;
 
+struct Outline {
+    headings: Vec<String>,
+    counts: HashMap<crate::note_draft::headings::LinkHeading, usize>,
+}
+
 pub struct Item {
     pub entry: Entry,
     lower: String,
@@ -434,9 +439,8 @@ pub struct Item {
     /// Only the original prose can mention a note. A profession or tag matching
     /// another note's name is searchable without creating a connection to it.
     mention_end: usize,
-    /// Typed notes can gain and lose headings in a one-file index update. Keep them
-    /// on the note so editing one does not renumber the other search results.
-    headings: Vec<String>,
+    /// The editor's heading order, including plain notes whose hits have their own items.
+    outline: std::sync::OnceLock<Box<Outline>>,
     /// A note's or a world entry's text, one fact at a time.
     pub lines: Vec<Line>,
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
@@ -865,7 +869,7 @@ pub struct ContentIndex {
     pub duplicate_world: BTreeMap<String, Arc<[DuplicateCopy]>>,
     /// World notes whose name another World note also has, found once when the index loads, so
     /// a result or a chooser names their folder without a search on each frame.
-    shared_world_names: Arc<imbl::HashMap<usize, String>>,
+    shared_world_names: Arc<imbl::HashMap<usize, (String, String)>>,
     /// Each session note's name as the Sessions page shows it (`sessions::Note::label`:
     /// `Session 1: The Crossing`), by the lower-case link that opens it (`session_names`). Read
     /// when the index loads; a file change, or a session's new number or title
@@ -1115,6 +1119,38 @@ impl Item {
 
     pub fn is_note(&self) -> bool {
         matches!(self.source, Source::Note(..))
+    }
+
+    fn outline(&self) -> &Outline {
+        self.outline.get_or_init(|| {
+            let body = world::edit::editor_body(&self.entry.body, &self.entry.name);
+            let headings: Vec<_> = crate::note_draft::headings::headings(body)
+                .iter()
+                .map(|h| h.words.clone())
+                .collect();
+            let mut counts = HashMap::new();
+            for words in &headings {
+                *counts
+                    .entry(crate::note_draft::headings::LinkHeading::heading(words))
+                    .or_default() += 1;
+            }
+            Box::new(Outline { headings, counts })
+        })
+    }
+
+    /// Typed World notes own search rows for their headings. Plain notes
+    /// already have separate heading items.
+    fn searchable_headings(&self) -> &[String] {
+        if self.private && self.entry.kind == "world" {
+            &self.outline().headings
+        } else {
+            &[]
+        }
+    }
+
+    fn unique_heading(&self, words: &str) -> bool {
+        let key = crate::note_draft::headings::LinkHeading::heading(words);
+        self.outline().counts.get(&key) == Some(&1)
     }
 
     /// A heading of a note, which Lookup finds as its own item: not a file.
@@ -1586,7 +1622,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         reading: std::sync::OnceLock::new(),
         card: std::sync::OnceLock::new(),
         properties: None,
-        headings: Vec::new(),
+        outline: Default::default(),
         duplicate_identity: from.duplicate_identity,
         lower: entry.name.to_lowercase(),
         subtitle: if from.duplicate_identity {
@@ -1638,9 +1674,7 @@ fn finish_world_entry(
         item.reminders = world::stories::read(text);
     }
     if item.private {
-        item.headings = world::headings(&item.entry.body);
-        item.headings
-            .retain(|heading| !heading.eq_ignore_ascii_case(&item.entry.name));
+        item.outline();
     }
     item.entry.body =
         world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
@@ -1679,7 +1713,7 @@ fn note_items(
         reading: std::sync::OnceLock::new(),
         card: std::sync::OnceLock::new(),
         properties: None,
-        headings: Vec::new(),
+        outline: Default::default(),
         entry,
     };
     let headings = world::headings(&body);
@@ -1698,7 +1732,7 @@ fn note_items(
             lower_body.push(' ');
         }
     }
-    lower_body.push_str(&note.body);
+    lower_body.push_str(&splat::content::uses::without_comments(&note.body));
     let mut main = item(
         entry,
         subtitle.to_owned(),
@@ -3339,14 +3373,14 @@ impl ContentIndex {
             return Vec::new();
         };
         match self.resolve_link(target, Some(&NoteFile::of(&self.items[at].entry))) {
-            Go::Many(choices) => choices,
+            Go::Many(choices, _) => choices,
             _ => Vec::new(),
         }
     }
 
     /// The World notes whose name another World note in another file also has. It runs once
     /// per index; the test count is kept here.
-    fn find_shared_world_names(&self) -> imbl::HashMap<usize, String> {
+    fn find_shared_world_names(&self) -> imbl::HashMap<usize, (String, String)> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(campaign) = &self.campaign {
             *SHARED_NAME_SEARCHES
@@ -3368,7 +3402,10 @@ impl ContentIndex {
         self.labels_of(by_name.into_values())
     }
 
-    fn labels_of(&self, groups: impl Iterator<Item = Vec<usize>>) -> imbl::HashMap<usize, String> {
+    fn labels_of(
+        &self,
+        groups: impl Iterator<Item = Vec<usize>>,
+    ) -> imbl::HashMap<usize, (String, String)> {
         // Count folder suffixes once for each shared name. If two files
         // share even their folder, only the full file path tells them apart.
         let suffixes = |at: usize| {
@@ -3386,11 +3423,37 @@ impl ContentIndex {
             for suffix in found.iter().copied().flat_map(suffixes) {
                 *counts.entry(suffix).or_insert(0) += 1;
             }
-            for at in found {
-                let suffix = suffixes(at)
-                    .find(|suffix| counts[suffix] == 1)
-                    .unwrap_or(&self.items[at].entry.path);
-                labels.insert(at, suffix.to_owned());
+            let mut paths = found
+                .into_iter()
+                .map(|at| {
+                    let suffix = suffixes(at)
+                        .find(|suffix| counts[suffix] == 1)
+                        .unwrap_or(&self.items[at].entry.path);
+                    (suffix, at)
+                })
+                .collect::<Vec<_>>();
+            // Neighbours in path order have the longest common prefixes.
+            // Keep the part that differs even in a narrow Lookup tile.
+            paths.sort_unstable();
+            for (n, &(path, at)) in paths.iter().enumerate() {
+                let different = paths[n.saturating_sub(1)..(n + 2).min(paths.len())]
+                    .iter()
+                    .filter(|(_, other)| *other != at)
+                    .map(|(other, _)| {
+                        path.bytes()
+                            .zip(other.bytes())
+                            .take_while(|(a, b)| a == b)
+                            .count()
+                    })
+                    .max()
+                    .unwrap_or(0);
+                labels.insert(
+                    at,
+                    (
+                        path.to_owned(),
+                        crate::matching::cut_around(path, different, 20),
+                    ),
+                );
             }
         }
         labels
@@ -3415,7 +3478,7 @@ impl ContentIndex {
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
         let entry = &self.items[at].entry;
         match self.shared_world_names.get(&at) {
-            Some(detail) => format!("{} ({detail})", entry.name),
+            Some((detail, _)) => format!("{} ({detail})", entry.name),
             None => self.name_of(&self.items[at]).to_owned(),
         }
     }
@@ -3569,7 +3632,7 @@ impl ContentIndex {
             Leads::Own if from.is_some() => Go::Own(heading),
             Leads::Own => Go::Missing(target.into()),
             Leads::One(at) => Go::Item(at, heading),
-            Leads::Many(found) => Go::Many(found),
+            Leads::Many(found) => Go::Many(found, heading),
             Leads::Missing => Go::Missing(link.name.into()),
         }
     }
@@ -3942,7 +4005,7 @@ impl ContentIndex {
         for target in world::links_in(&entry.body) {
             match self.resolve_link(&target, Some(&from)) {
                 Go::Item(at, _) => found.push(at),
-                Go::Many(many) => found.extend(many),
+                Go::Many(many, _) => found.extend(many),
                 _ => {}
             }
         }
@@ -4433,7 +4496,7 @@ impl ContentIndex {
             return Ok(at);
         };
         // A typed note owns its headings. A plain note's heading has its own item.
-        if self.items[at].headings.contains(heading) {
+        if self.items[at].searchable_headings().contains(heading) {
             return Ok(at);
         }
         // A heading's item is known by its path in its note (`Note.md#Heading`).
@@ -4764,6 +4827,7 @@ struct Visit {
 /// instead so another reading of the files can put the keyboard on the same row.
 #[derive(Clone)]
 struct Selection {
+    section: Option<usize>,
     query: String,
     result: ResultAddress,
     expanded: bool,
@@ -4924,7 +4988,7 @@ pub struct Lookup {
     selected: Option<Selection>,
     highlight: Option<usize>,
     /// An entry the DM asked to see in the Library.
-    pub open_in_library: Option<(Entry, EntryFile)>,
+    pub open_in_library: Option<panel_view::OpenEntry>,
     /// A note or an event the DM asked to see where it lives.
     pub open_written: Option<(WrittenIn, Option<panel_view::Excerpt>)>,
     /// A draft there means this entry cannot open there yet. Reading here still works.
@@ -4939,7 +5003,7 @@ pub struct Lookup {
     generated_shown: bool,
     pub open_world_repair: Option<String>,
     /// A generated NPC that `Use your own names` hands to the World page.
-    pub open_world_names: Option<GeneratedCard>,
+    pub open_world_names: bool,
     /// A check of campaign and package files, away from the frame.
     pub files_changed: bool,
     checking: Option<mpsc::Receiver<Changed>>,
@@ -5203,7 +5267,7 @@ impl Lookup {
             held: Default::default(),
             generated_shown: false,
             open_world_repair: None,
-            open_world_names: None,
+            open_world_names: false,
             files_changed: false,
             checking: None,
             files_checked: false,
@@ -5715,7 +5779,12 @@ impl Lookup {
         self.reading_written = None;
     }
 
-    /// Take back a generated NPC that the World page did not take.
+    /// Transfer only when World has an empty slot.
+    pub fn take_generated(&mut self) -> Option<crate::npc_generator::OpenCard<GeneratedCard>> {
+        self.held.take_card()
+    }
+
+    /// Recover the saved draft.
     pub fn keep_generated(&mut self, card: GeneratedCard) {
         self.held.hold(card);
         self.show_now(Landing::Card);
@@ -5786,16 +5855,19 @@ impl Lookup {
                 self.reader.show_heading(heading.clone());
                 self.open_position(at);
             }
-            card::Destination::Several { ids, words } => {
-                let Some(index) = &self.index else {
+            card::Destination::Several {
+                files,
+                words,
+                heading,
+            } => {
+                let Some(index) = self.index.clone() else {
                     return false;
                 };
-                let positions: Vec<usize> =
-                    ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
                 self.leave_trackers();
                 self.cancel_pending_navigation();
-                self.reader.choose_link(positions, words);
+                self.reader
+                    .offer_files(&index, files, words, heading.clone());
             }
             card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
             card::Destination::Nothing { .. } => return false,
@@ -5896,23 +5968,36 @@ impl Lookup {
 
     /// A block link can travel to World but cannot name a pinned section.
     fn section_heading(&self) -> Option<&str> {
-        self.target
-            .as_ref()?
-            .heading()
-            .filter(|words| !words.starts_with('^'))
+        let item = self.index.as_ref()?.items.get(self.current?)?;
+        let words = match self.target.as_ref()? {
+            world::Passage::Heading(words) => words,
+            world::Passage::Section { index, words }
+                if item.outline().headings.get(*index) == Some(words) =>
+            {
+                words
+            }
+            _ => return None,
+        };
+        (!words.starts_with('^') && item.unique_heading(words)).then_some(words)
     }
 
     /// Resolve a link's spelling once per jump or revision. A removed section
     /// leaves the file readable but cannot be handed on.
     fn check_passage(&mut self) {
         use crate::note_draft::headings::LinkHeading;
-        let Some(heading) = self.section_heading() else {
+        let Some(heading) = self
+            .target
+            .as_ref()
+            .and_then(world::Passage::heading)
+            .filter(|words| !words.starts_with('^'))
+        else {
             return;
         };
-        let Some((index, mut file)) = self.index.as_ref().zip(self.reading_file()) else {
+        let Some((index, mut file)) = self.index.as_ref().zip(self.current_file()) else {
             self.target = None;
             return;
         };
+        file.heading = Some(heading.to_owned());
         if index.at_entry_file(&file).is_ok() {
             return;
         }
@@ -6704,7 +6789,9 @@ mod tests {
         assert!(lookup.held.is_held());
         lookup.step(Step::Back);
         assert_eq!(lookup.showing(), Showing::Generated);
-        lookup.reader.choose_link(vec![0, 1], "Twin");
+        lookup
+            .reader
+            .choose_link(lookup.index.as_ref().unwrap(), vec![0, 1], "Twin", None);
         assert!(!lookup.generated_on_screen());
         assert!(!lookup.can_step(Step::Forward));
         assert!(!lookup.can_return_to_tab());
@@ -7134,7 +7221,7 @@ mod tests {
         }));
         assert!(index.position(id).is_none());
         assert!(
-            matches!(index.follow("Rook", &index.items[index.world[0]]), Go::Many(positions) if positions.len() == 2)
+            matches!(index.follow("Rook", &index.items[index.world[0]]), Go::Many(positions, _) if positions.len() == 2)
         );
         std::fs::write(dir.path().join("Guard copy.md"), &creature).unwrap();
         let copied = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -8924,7 +9011,7 @@ mod tests {
             _ => panic!("the note exists"),
         }
         assert!(matches!(index.follow("powers/verori", from), Go::Item(..)));
-        assert!(matches!(index.follow("Twin", from), Go::Many(found) if found.len() == 2));
+        assert!(matches!(index.follow("Twin", from), Go::Many(found, _) if found.len() == 2));
         assert!(matches!(index.follow("A/Twin", from), Go::Item(..)));
         assert!(
             matches!(index.follow("Ashori Deepcut", from), Go::Missing(name) if name == "Ashori Deepcut")
@@ -8936,6 +9023,98 @@ mod tests {
         // Who links to a note is listed on it.
         let verori = index.position(world::note_id("Powers/Verori.md")).unwrap();
         assert_eq!(index.mentions_of(index.items[verori].entry.id), [at]);
+    }
+
+    #[test]
+    fn link_choices_belong_to_one_source_and_index() {
+        let (_dir, campaign) = campaign_with(&[
+            ("A/Twin.md", "## 3\n"),
+            ("B/Twin.md", "## 3\n"),
+            ("A/Room #3.md", "## 3\n"),
+            ("B/Room #3.md", "## 3\n"),
+            ("Source.md", "[[Room #3]]\n"),
+            ("Other.md", "Another note.\n"),
+        ]);
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let source = &index.items[index.at_path("Source.md").unwrap()];
+        let other = &index.items[index.at_path("Other.md").unwrap()];
+        let reader = &mut world::Reader::default();
+        reader.open_item(source);
+        let follow = |reader: &mut world::Reader, words| {
+            reader.follow_to(&index, &index.note_link(words, None));
+            reader.link_choices()[1]
+        };
+        let second = follow(reader, "Room #3");
+        reader.choose_many(&index, second).unwrap();
+        assert_eq!(
+            reader.requested_passage(),
+            None,
+            "a literal # is part of the name"
+        );
+        let second = follow(reader, "Twin#3");
+        reader.choose_many(&index, second).unwrap();
+        assert_eq!(
+            reader.requested_passage().and_then(world::Passage::heading),
+            Some("3"),
+            "an explicit heading survives the choice"
+        );
+        follow(reader, "Room #3");
+        reader.open_item(other);
+        assert!(
+            reader.link_choices().is_empty(),
+            "changing the source ends its choice"
+        );
+        let stale = follow(reader, "Room #3");
+        std::fs::write(campaign.path.join("AAA.md"), "An earlier note.").unwrap();
+        let added = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        reader.refresh_choice(&added);
+        assert!(
+            reader.link_choices().is_empty(),
+            "insertion ends a choice before drawing"
+        );
+        follow(reader, "Room #3");
+        std::fs::remove_file(campaign.path.join("B/Room #3.md")).unwrap();
+        let changed = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert!(
+            reader.choose_many(&changed, stale).is_none(),
+            "reload invalidates the old row"
+        );
+    }
+
+    #[test]
+    fn hidden_comments_do_not_supply_search_hits() {
+        let (_dir, campaign) = campaign_with(&[(
+            "Source.md",
+            "The gate.\n\n<!-- vesperbell -->\n%% vesperbell %%\n",
+        )]);
+        let mut index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        for exposed in [false, true, false] {
+            let hits = index.search("vesperbell");
+            assert_eq!(
+                hits.len(),
+                usize::from(exposed),
+                "only visible prose matches"
+            );
+            if exposed {
+                assert!(
+                    matches!(index.world_excerpt(hits[0], &["vesperbell".to_owned()], ""),
+                        Some((_, Some(world::Passage::Excerpt(_, Some(term))))) if term == "vesperbell"),
+                    "exposed prose supplies a passage"
+                );
+            }
+            std::fs::write(
+                campaign.path.join("Source.md"),
+                if exposed {
+                    "%% vesperbell %%\n"
+                } else {
+                    "A vesperbell rang.\n"
+                },
+            )
+            .unwrap();
+            index = index
+                .followed(&BTreeSet::from(["Source.md".into()]))
+                .unwrap();
+        }
     }
 
     #[test]
@@ -10068,7 +10247,7 @@ mod tests {
             reading: std::sync::OnceLock::new(),
             card: std::sync::OnceLock::new(),
             properties: None,
-            headings: Vec::new(),
+            outline: Default::default(),
         }
     }
 
@@ -10471,6 +10650,14 @@ mod tests {
                 assert_eq!(
                     matches.ranked, 0,
                     "even on the worker the first letter uses indexed rows"
+                );
+                let last = matches.hits.len() - 1;
+                assert_eq!(
+                    matches
+                        .hits
+                        .position(&matches.source.index, matches.hits.get(last).unwrap()),
+                    Some(last),
+                    "restore the last indexed row"
                 );
                 panel.show_all_results();
                 assert!(panel.result_row(panel.match_count() - 1).is_some());
@@ -10983,7 +11170,7 @@ mod tests {
             matches!(index.resolve_link("#^door-1", Some(&NoteFile::of(&rule))), Go::Own(Some(heading)) if heading == "^door-1")
         );
         assert!(
-            matches!(index.resolve_link("Place#Door", Some(&NoteFile::of(&rule))), Go::Many(found) if found.len() == 2)
+            matches!(index.resolve_link("Place#Door", Some(&NoteFile::of(&rule))), Go::Many(found, _) if found.len() == 2)
         );
         assert!(matches!(
             index.resolve_link("Campaign rule|these words", None),
@@ -11201,7 +11388,7 @@ mod tests {
         }];
         let mut shelved = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         shelved.usable.as_mut().unwrap().insert(shared_id);
-        let Go::Many(found) = shelved.resolve_link("Watch House", None) else {
+        let Go::Many(found, _) = shelved.resolve_link("Watch House", None) else {
             panic!("a package's copy and the campaign's entry are a choice");
         };
         let mut found: Vec<Uuid> = found.iter().map(|&at| shelved.items[at].entry.id).collect();
@@ -11420,7 +11607,7 @@ mod tests {
         lookup.set_query("Floodgate");
         let target = lookup.reader_target().expect("the matching section");
         lookup.press_open(&target, None);
-        let (_, opened) = lookup.open_in_library.take().expect("Open in World");
+        let opened = lookup.open_in_library.take().expect("Open in World").file;
         assert_eq!(opened, file(Folder::Campaign, "Gate.md", Some("Floodgate")));
         lookup.clear_search();
         std::fs::write(campaign.path.join("Gate.md"), "# Gate\n\nRust.\n").unwrap();

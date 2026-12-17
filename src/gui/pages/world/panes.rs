@@ -184,7 +184,7 @@ fn suggested_place(
     };
     let menu = kit::world_type::place(
         "world-new-place",
-        place.and_then(|place| place.id(index)),
+        kit::world_type::Place::Suggested(place),
         index,
         super::reader::place_choices(uuid::Uuid::nil()),
         cx,

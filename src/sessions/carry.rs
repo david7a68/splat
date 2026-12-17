@@ -1449,7 +1449,7 @@ impl Sessions {
                     }
                 }
             }
-            crate::world::Go::Many(found) => fault(EmbedFault::Many {
+            crate::world::Go::Many(found, _) => fault(EmbedFault::Many {
                 name: name.to_owned(),
                 count: found.len(),
             }),

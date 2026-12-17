@@ -849,8 +849,9 @@ impl Reader {
             Go::Own(heading) => Go::Item(index.at_file(from.id(), from.path())?, heading),
             go => go,
         };
-        if let Go::Many(positions) = &followed {
-            self.choose_link(positions.clone(), target);
+        if let Go::Many(positions, heading) = followed {
+            self.choose_link(index, positions, target, heading);
+            return None;
         }
         self.settle(followed)
     }
@@ -869,11 +870,13 @@ impl Reader {
             Destination::Object { id, path, heading } => {
                 Go::Item(index.place(*id, path)?, heading.clone())
             }
-            Destination::Several { ids, words } => {
-                let positions: Vec<usize> =
-                    ids.iter().filter_map(|&id| index.position(id)).collect();
-                self.choose_link(positions.clone(), words);
-                Go::Many(positions)
+            Destination::Several {
+                files,
+                words,
+                heading,
+            } => {
+                self.offer_files(index, files, words, heading.clone());
+                return None;
             }
             Destination::Nothing { words } => {
                 // The note's name, as a missing note's link names it: no heading, no alias.
@@ -892,17 +895,17 @@ impl Reader {
 
     /// The notes a link to several files waits on, with the words above them.
     pub fn link_choices(&self) -> &[usize] {
-        &self.many
+        self.many.as_ref().map_or(&[], |choice| &choice.positions)
     }
 
     /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        let target = self
-            .link_words()
-            .and_then(|words| splat::content::links::LinkText::of(words).heading)
-            .and_then(|heading| heading.rsplit('#').next())
-            .map(|heading| super::Passage::Heading(heading.trim().to_owned()));
-        self.drop_choice();
+        self.refresh_choice(index);
+        let choice = self.many.as_ref()?;
+        if !choice.positions.contains(&position) {
+            return None;
+        }
+        let target = self.many.take()?.heading.map(super::Passage::Heading);
         self.show_passage(Some(index.items[position].entry.id), target);
         Some(Nav::Item(position))
     }

@@ -749,13 +749,12 @@ impl Splat {
             self.lookup.close();
             self.page = Page::World;
         }
-        if let Some(card) = self.lookup.open_world_names.take() {
+        if std::mem::take(&mut self.lookup.open_world_names) {
             // An unsaved NPC on the World page is never replaced. Lookup keeps its own, and the
             // World page's card shows the same help.
             if self.world_page.has_generated() {
-                self.lookup.keep_generated(card);
                 self.world_page.lookup_kept();
-            } else {
+            } else if let Some(card) = self.lookup.take_generated() {
                 self.world_page.show_generated(card);
             }
             self.lookup.close();
@@ -1755,13 +1754,19 @@ impl Splat {
             }
             None => {}
         }
-        if let Some((entry, file)) = self.lookup.open_in_library.take() {
+        if let Some(lookup::panel_view::OpenEntry {
+            entry,
+            file,
+            passage,
+            find,
+        }) = self.lookup.open_in_library.take()
+        {
             // Lookup offers this for typed World notes and plain ones alike.
             if (entry.kind == "world" || entry.kind == world::NOTE_KIND)
                 && let Some(campaign) = self.campaigns.active_campaign()
             {
                 self.world_page.reveal(campaign.id, entry.id);
-                if let Some(target) = self.lookup.passage_for(entry.id) {
+                if let Some(target) = passage {
                     self.world_page.open_passage(entry.id, Some(target));
                 }
                 self.lookup.close();
@@ -1769,7 +1774,7 @@ impl Splat {
             } else if !self.library.dirty() {
                 self.page = Page::Library;
                 self.library
-                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id());
+                    .read_from_lookup(Some(file), &entry, self.campaigns.active_id(), find);
                 self.lookup.close();
             }
         }

@@ -312,6 +312,10 @@ enum PendingEntry {
     Read {
         campaign: Option<Uuid>,
         file: crate::lookup::EntryFile,
+        find: Option<(
+            splat::content::SharedText,
+            crate::lookup::panel_view::ReaderMatch,
+        )>,
     },
     Edit(Uuid),
 }
@@ -400,6 +404,7 @@ pub struct Library {
     /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
     pub open_elsewhere: Option<model::OpenElsewhere>,
     pending_entry: Option<PendingEntry>,
+    lookup_match: Option<(FileId, crate::lookup::panel_view::ReaderMatch)>,
     pending_repair: Option<PathBuf>,
     /// A missing link that Campaign's repair opened this file for. Edit Markdown names it at its
     /// line while the draft still holds it; it ends when another note opens or a Save writes.
@@ -1675,6 +1680,7 @@ impl Library {
         file: Option<crate::lookup::EntryFile>,
         entry: &Entry,
         campaign: Option<Uuid>,
+        find: Option<crate::lookup::panel_view::ReaderMatch>,
     ) {
         let Some(file) = file.filter(|file| file.id == entry.id && file.path == entry.path) else {
             self.cancel_lookup();
@@ -1685,6 +1691,17 @@ impl Library {
             return;
         };
         self.read_file(file, campaign);
+        if let Some(PendingEntry::Read { find: pending, .. }) = &mut self.pending_entry {
+            *pending = find.map(|found| (entry.body.clone(), found));
+        }
+    }
+
+    pub fn take_lookup_match(
+        &mut self,
+        file: &FileId,
+    ) -> Option<crate::lookup::panel_view::ReaderMatch> {
+        let (owner, found) = self.lookup_match.take()?;
+        (&owner == file).then_some(found)
     }
 
     pub fn read_file(&mut self, file: crate::lookup::EntryFile, campaign: Option<Uuid>) {
@@ -1692,7 +1709,11 @@ impl Library {
         if self.pending_repair.take().is_some() {
             self.repair_link = None;
         }
-        self.pending_entry = Some(PendingEntry::Read { campaign, file });
+        self.pending_entry = Some(PendingEntry::Read {
+            campaign,
+            file,
+            find: None,
+        });
     }
 
     pub fn cancel_lookup(&mut self) {
@@ -1714,6 +1735,7 @@ impl Library {
             PendingEntry::Read {
                 campaign: asked,
                 file,
+                find,
             } => {
                 if asked != campaign || self.dirty() {
                     return;
@@ -1729,6 +1751,11 @@ impl Library {
                         .as_ref()
                         .is_some_and(|entry| entry.id == file.id)
                 {
+                    self.lookup_match = find.and_then(|(body, found)| {
+                        let note = &loaded.notes[at];
+                        (note.entry.as_ref()?.body == body)
+                            .then(|| ((note.owner.key(), note.path.clone()), found))
+                    });
                     // A Lookup transfer opens the requested reader beside the DM's current search.
                     // Repairs and spell tiles still explicitly navigate to the entry's section.
                     if !loaded.notes[at].is_manifest()
@@ -5446,7 +5473,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         library.pending = Some(rx);
         library.stale = false;
-        library.read_from_lookup(Some(file), entry, None);
+        library.read_from_lookup(Some(file), entry, None, None);
         tx.send(Ok(loaded)).unwrap();
         library.begin(&StateContext::new(), &mut Campaigns::default());
         assert_eq!(library.selected(), Some(0));

@@ -580,27 +580,27 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         "Rematch",
         None,
         None,
-        kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx)
-            .chosen(
-                gallery
-                    .rematch
-                    .map_or_else(|| "No rematch".to_owned(), |key| fight(key).0),
-                gallery.rematch,
-            )
-            .search_name("Find a rematch")
-            .initial_search(match &gallery.picked {
-                Some(kit::Pick::Create(words)) => words.clone(),
-                _ => String::new(),
-            })
-            .clear("No rematch")
-            .on_pick(|root, pick, _, cx| {
-                root.gallery_mut().rematch = match pick {
-                    kit::Pick::Row(key) => Some(key),
-                    _ => None,
-                };
-                cx.notify();
-                kit::Answer::Took
-            }),
+        {
+            let picker = kit::Picker::new("g-picker-rematch", "Rematch", Fights, cx);
+            match gallery.rematch {
+                Some(key) => picker.chosen(fight(key).0, Some(key)),
+                None => picker.placeholder("Choose a rematch"),
+            }
+        }
+        .search_name("Find a rematch")
+        .initial_search(match &gallery.picked {
+            Some(kit::Pick::Create(words)) => words.clone(),
+            _ => String::new(),
+        })
+        .clear("No rematch")
+        .on_pick(|root, pick, _, cx| {
+            root.gallery_mut().rematch = match pick {
+                kit::Pick::Row(key) => Some(key),
+                _ => None,
+            };
+            cx.notify();
+            kit::Answer::Took
+        }),
     ));
     let fields = fields.child(fights).child(rematch);
     let choices = row()

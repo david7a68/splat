@@ -440,8 +440,28 @@ pub(crate) fn open_action(
         .density(Density::Read)
         .blocked(lookup.open_reason())
         .on_click(kit::clicked(cx, move |root| {
-            let excerpt = root.pages.lookup.jump.find.current_source();
+            let state = &root.pages.lookup;
+            let excerpt = state.jump.find.current_source().or_else(|| {
+                let view = state.written.as_ref()?;
+                let found = view.found.get(root.app.lookup.written_revision())?;
+                (view.visit.1 == root.app.lookup.passage()).then_some(found.first.as_ref()?.start)
+            });
             root.app.lookup.press_open(&target, excerpt);
+            if let Some(open) = &mut root.app.lookup.open_in_library
+                && let Some(found) = state.jump.find.current_match()
+            {
+                if let Some(campaign) = root.app.campaigns.active_id()
+                    && let Some(bytes) = found.source.clone()
+                    && let Some(snapshot) = root
+                        .app
+                        .world_notes
+                        .texts()
+                        .snapshot(campaign, open.file.id)
+                {
+                    open.passage = crate::world::Passage::found(&snapshot.words, bytes);
+                }
+                open.find = Some(found);
+            }
         }));
     Some(if own_line {
         kit::button::flush_line([action]).into_any_element()
@@ -830,6 +850,24 @@ fn recent(
     )
 }
 
+/// The row number is an identity only within one immutable search result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ResultIds(crate::lookup::panel_view::Results);
+
+impl kit::RowIds for ResultIds {
+    fn id(&self, row: usize) -> Option<SharedString> {
+        kit::key_list::visit();
+        (row < self.0.count).then(|| format!("{}-{row}", self.0.made).into())
+    }
+
+    fn row_of(&self, id: &str) -> Option<usize> {
+        kit::key_list::visit();
+        let (made, row) = id.split_once('-')?;
+        let row = row.parse().ok()?;
+        (made.parse::<u64>().ok()? == self.0.made && row < self.0.count).then_some(row)
+    }
+}
+
 /// The result list's keys (`kit::Keys`): Up and Down in the field move over the rows the list
 /// shows, and each match opens as they reach it, the list staying open; Enter on the active row
 /// reads it and closes the list, as a press does. An entry's row copies its `[[link]]` on Ctrl+C,
@@ -844,11 +882,8 @@ fn result_keys(
     let lookup = &root.app.lookup;
     let made = lookup.results();
     let count = made.count;
-    let (index, new) = root.pages.lookup.result_index.made(made, || {
-        (0..count)
-            .map(|row| lookup.result_id(row).map(SharedString::from))
-            .collect()
-    });
+    let index = ResultIds(made);
+    let new = root.pages.lookup.result_index.replace(index) != Some(index);
     // A result id is local to its index. Lookup restores the same address
     // across indexes. Leave a row menu's keyboard choice alone between changes.
     if new || requested {
@@ -858,7 +893,7 @@ fn result_keys(
             requested,
         );
     }
-    let rows = std::rc::Rc::clone(&index);
+    let rows = std::rc::Rc::new(index);
     kit::Keys::new(
         count,
         page,
@@ -879,13 +914,14 @@ fn result_keys(
         },
     )
     .rows(
-        move |_| std::rc::Rc::clone(&index),
+        move |_| std::rc::Rc::clone(&rows),
         move |root, id| {
             use kit::RowIds as _;
             if root.app.lookup.results() != made {
                 return Vec::new();
             }
-            rows.row_of(id)
+            index
+                .row_of(id)
                 .map_or_else(Vec::new, |row| result_commands(root, id, row))
         },
     )
@@ -895,14 +931,23 @@ fn result_keys(
 fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
     // Copy names exactly the file and heading a drag of this result carries.
     let mut commands = Vec::new();
-    if let Some(id) = root.app.lookup.result_event(row)
-        && let Some((owner, kind)) = event_link(root, id)
+    if let Some(event) = root.app.lookup.result_event(row)
+        && let Some((owner, kind)) = event_link(root, event)
     {
+        let shown = root.app.lookup.results();
+        let key = SharedString::from(id.to_owned());
         return vec![kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
             timeline::copy_label(kind),
-            move |root, window, cx| {
-                timeline::copy_event(root, &owner, window, cx);
+            move |root: &mut SplatRoot, window, cx| {
+                if shown == root.app.lookup.results()
+                    && let Some(link) = timeline::event_reference(root, &owner)
+                {
+                    root.pages
+                        .lookup
+                        .result_keys
+                        .copy_link(key.clone(), link, window, cx);
+                }
             },
         )];
     }
@@ -1214,10 +1259,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
     kit::v_flex()
         .size_full()
         .gap(S)
-        .child(div().flex_1().min_h_0().child(kit::scroll::scroll_column(
-            "lookup-generated-details",
-            column.pr(S),
-        )))
+        .child(kit::scroll::scroll_column("lookup-generated-details", column.pr(S)).fit())
         .child(kit::npc_card::controls(
             &destination,
             actions.min_h(Density::Read.control() * 2.0 + S),
@@ -1277,6 +1319,7 @@ fn written(
         note,
         root.app.lookup.written_revision(),
         query,
+        root.app.lookup.passage(),
         document
             .as_ref()
             .filter(|_| jump)

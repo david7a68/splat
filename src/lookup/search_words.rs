@@ -10,6 +10,7 @@ pub struct SearchWords {
     text: String,
     /// Only a result selection requests a jump. History restores its scroll.
     written_jump: Option<(WrittenIn, crate::design::memo::Revision)>,
+    pub(super) create_error: Option<String>,
     pub(super) place: Option<crate::world::SuggestedPlace>,
     /// A search or history request remains pending until its results are shown.
     pub(super) requested: bool,
@@ -36,6 +37,7 @@ impl SearchWords {
     }
 
     fn replace(&mut self, words: &str) {
+        self.create_error = None;
         self.place = None;
         self.written_jump = None;
         self.state = SearchState::Idle;
@@ -147,11 +149,24 @@ impl Lookup {
                 self.preview_passage(index, position, target);
             }
             Hit::Heading(at, n) => {
-                let heading = index.items[at].headings[n].clone();
-                self.preview_passage(index, at, Some(crate::world::Passage::Heading(heading)));
+                let heading = index.items[at].searchable_headings()[n].clone();
+                let target = if index.items[at].unique_heading(&heading) {
+                    crate::world::Passage::Heading(heading)
+                } else {
+                    crate::world::Passage::Section {
+                        index: n,
+                        words: heading,
+                    }
+                };
+                self.preview_passage(index, at, Some(target));
             }
             Hit::Written(top) => {
+                if !self.typed_shown && self.showing() == super::Showing::Written(top) {
+                    self.trail.leave(self.visit());
+                    self.typed_shown = true;
+                }
                 self.show_typed(Landing::Written(top));
+                self.passage = super::super::next_made();
                 self.query.written_jump = self
                     .written
                     .get(top)

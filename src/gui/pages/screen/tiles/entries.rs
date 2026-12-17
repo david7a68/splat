@@ -741,7 +741,7 @@ fn follow_named(
             },
             Named::Bold(words) => match index.resolve_link(words, None) {
                 crate::world::Go::Item(at, _) => Some(at),
-                crate::world::Go::Many(_)
+                crate::world::Go::Many(..)
                 | crate::world::Go::Missing(_)
                 | crate::world::Go::Timeline(_)
                 | crate::world::Go::Reload(_)

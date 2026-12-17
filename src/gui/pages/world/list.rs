@@ -235,6 +235,14 @@ pub(super) struct ListCache {
     keys: kit::KeyList,
 }
 
+impl ListCache {
+    pub(super) fn copied_title(&self, id: uuid::Uuid) -> bool {
+        self.keys
+            .copied_row()
+            .is_some_and(|key| key == format!("title:{id}"))
+    }
+}
+
 impl Default for ListCache {
     fn default() -> Self {
         Self {
@@ -344,6 +352,12 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     // A note opened by any way in shows its row: the filter lets it in, its group opens.
+    root.pages.world.list.keys.retain_copy(|id, link| {
+        uuid::Uuid::parse_str(id.strip_prefix("title:").unwrap_or(id))
+            .ok()
+            .and_then(|id| index.position(id))
+            .is_some_and(|position| index.link_to(position) == link)
+    });
     let reveal = root.app.world_page.take_reveal(index);
     let changes = root.app.world_page.take_branch_changes();
     let (before, after) = small_rows(root, index);
@@ -828,16 +842,25 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     })
 }
 
-pub(super) fn copy_link(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+pub(super) fn copy_title(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut App) {
+    copy_link(root, id, format!("title:{id}"), window, cx);
+}
+
+fn copy_link(
+    root: &mut SplatRoot,
+    id: uuid::Uuid,
+    owner: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if let Some((_, index)) = super::world(root)
         && let Some(position) = index.position(id)
     {
-        root.pages.world.list.keys.copy_link(
-            id.to_string().into(),
-            index.link_to(position),
-            window,
-            cx,
-        );
+        root.pages
+            .world
+            .list
+            .keys
+            .copy_link(owner.into(), index.link_to(position), window, cx);
     }
 }
 
@@ -884,7 +907,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     kit::RowAction::CopyLink,
                     "Copy link",
                     move |root: &mut SplatRoot, window, cx| {
-                        copy_link(root, id, window, cx);
+                        copy_link(root, id, id.to_string(), window, cx);
                     },
                 ),
                 kit::RowCommand::keyed(

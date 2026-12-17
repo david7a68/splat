@@ -217,13 +217,21 @@ pub(super) fn copy_event(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let book = &root.app.timeline;
-    if owner.file == book.file()
-        && let Some(at) = book.position(&owner.id)
-    {
-        let link = timeline::reference(&book.events()[at], book.shape().days()[at]);
+    if let Some(link) = event_reference(root, owner) {
         copy_link(root, owner, &link, window, cx);
     }
+}
+
+pub(super) fn event_reference(root: &SplatRoot, owner: &timeline::OfEvent) -> Option<String> {
+    let book = &root.app.timeline;
+    if owner.file != book.file() {
+        return None;
+    }
+    let at = book.position(&owner.id)?;
+    Some(timeline::reference(
+        &book.events()[at],
+        book.shape().days()[at],
+    ))
 }
 
 fn copy_link(

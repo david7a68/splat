@@ -69,7 +69,7 @@ struct Objects {
     /// The active row's object: when the rows change under it (a sync edit, a new note), the
     /// active row follows its object, or goes when the object went.
     active_id: Option<SharedString>,
-    copied: Option<super::Copied<SharedString>>,
+    copied: Option<super::Copied<(SharedString, String)>>,
     menu: Option<OpenRowMenu>,
     /// The list's element id, as it last drew: its rows' menus are named from it.
     id: Option<ElementId>,
@@ -242,7 +242,20 @@ impl KeyList {
 
     /// The row that supplied the link gets the receipt, from either its menu or Ctrl+C.
     pub fn copy_link(&mut self, id: SharedString, link: String, window: &mut Window, cx: &mut App) {
-        self.objects.copied = Some(super::Copied::write(id, link, window, cx));
+        self.objects.copied = Some(super::Copied::write((id, link.clone()), link, window, cx));
+    }
+
+    /// A row can survive a rename while its clipboard text changes.
+    pub fn retain_copy(&mut self, valid: impl FnOnce(&str, &str) -> bool) {
+        if let Some((id, link)) = self.objects.copied.as_ref().and_then(super::Copied::owner)
+            && !valid(id, link)
+        {
+            self.objects.copied = None;
+        }
+    }
+
+    pub fn copied_row(&self) -> Option<&str> {
+        Some(&self.objects.copied.as_ref()?.owner()?.0)
     }
 
     /// What `keystroke` does to a list of `count` rows with `page` rows in view, typed in the
@@ -300,7 +313,7 @@ impl KeyList {
     pub fn replace_results(
         &mut self,
         row: Option<usize>,
-        index: Option<&RowIndex>,
+        index: Option<&dyn RowIds>,
         requested: bool,
     ) {
         self.reset();
@@ -721,7 +734,7 @@ thread_local! {
 }
 
 /// Count one row of work (`VISITS`).
-fn visit() {
+pub(crate) fn visit() {
     #[cfg(test)]
     VISITS.with(|visits| visits.set(visits.get() + 1));
 }
@@ -1459,7 +1472,7 @@ impl<V: 'static> Keys<V> {
             .copied
             .as_ref()
             .and_then(super::Copied::owner)
-            .cloned();
+            .map(|(id, _)| id.clone());
         let active = self.active(view);
         let index = self.rows.as_ref().map(|rows| (rows.index)(view));
         // A measured list builds one row per call, starting at its scroll top.

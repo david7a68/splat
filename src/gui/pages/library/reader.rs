@@ -739,6 +739,9 @@ fn entry(
     root.pages
         .library
         .show_file(root.app.campaigns.active_id(), &view.key);
+    if let Some(found) = root.app.library.take_lookup_match(&view.key) {
+        root.pages.library.find.restore_match(found, window, cx);
+    }
     let mut head = kit::v_flex()
         .w_full()
         .flex_none()

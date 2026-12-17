@@ -48,41 +48,82 @@ impl Row {
 }
 
 pub(super) enum Hits {
-    Ranked(Vec<Hit>),
-    Indexed(Vector<Row>),
+    Ranked(Vec<Hit>, std::collections::HashMap<Hit, usize>),
+    Indexed(usize, Vec<(usize, bool, Vector<Row>)>),
 }
 
 impl Default for Hits {
     fn default() -> Self {
-        Self::Ranked(Vec::new())
+        Vec::new().into()
     }
 }
 
 impl From<Vec<Hit>> for Hits {
     fn from(ranked: Vec<Hit>) -> Self {
-        Self::Ranked(ranked)
+        let positions = ranked
+            .iter()
+            .enumerate()
+            .map(|(at, &hit)| (hit, at))
+            .collect();
+        Self::Ranked(ranked, positions)
     }
 }
 
 impl Hits {
     pub(super) fn len(&self) -> usize {
         match self {
-            Self::Ranked(rows) => rows.len(),
-            Self::Indexed(rows) => rows.len(),
+            Self::Ranked(rows, _) => rows.len(),
+            Self::Indexed(count, _) => *count,
         }
     }
 
     pub(super) fn get(&self, n: usize) -> Option<Hit> {
         match self {
-            Self::Ranked(rows) => rows.get(n).copied(),
-            Self::Indexed(rows) => rows.get(n).map(|row| row.hit()),
+            Self::Ranked(rows, _) => rows.get(n).copied(),
+            Self::Indexed(_, groups) => {
+                let &(base, _, ref rows) = groups.iter().rev().find(|(base, ..)| *base <= n)?;
+                rows.get(n - base).map(|row| row.hit())
+            }
+        }
+    }
+
+    /// Each letter has a bounded set of ranks. Within each, use the same
+    /// ordering that maintains postings on an edit.
+    pub(super) fn position(&self, index: &ContentIndex, wanted: Hit) -> Option<usize> {
+        let (at, part) = match wanted {
+            Hit::Entry(at) => (at, Part::Entry),
+            Hit::Heading(at, n) => (at, Part::Heading(number(n))),
+            Hit::Written(at) => (at, Part::Written),
+        };
+        match self {
+            Self::Ranked(_, positions) => positions.get(&wanted).copied(),
+            Self::Indexed(_, groups) => groups.iter().find_map(|(base, written, rows)| {
+                if *written != (part == Part::Written) {
+                    return None;
+                }
+                rows.binary_search_by(|other| {
+                    let other_at = other.at as usize;
+                    let order = if *written {
+                        other_at.cmp(&at)
+                    } else {
+                        index.compare_items(other_at, at)
+                    };
+                    order.then(other.part.cmp(&part))
+                })
+                .ok()
+                .map(|slot| base + slot)
+            }),
         }
     }
 
     pub(super) fn iter(&self) -> Box<dyn Iterator<Item = Hit> + '_> {
         match self {
-            Self::Ranked(rows) => Box::new(rows.iter().copied()),
-            Self::Indexed(rows) => Box::new(rows.iter().map(|row| row.hit())),
+            Self::Ranked(rows, _) => Box::new(rows.iter().copied()),
+            Self::Indexed(_, groups) => Box::new(
+                groups
+                    .iter()
+                    .flat_map(|(_, _, rows)| rows.iter().map(|row| row.hit())),
+            ),
         }
     }
 }
@@ -133,11 +174,13 @@ impl Letters {
             .flatten()
             .collect();
         groups.sort_unstable_by_key(|&(key, _)| key);
-        let mut indexed = Vector::new();
-        for (_, rows) in groups {
-            indexed.append(rows.clone());
+        let mut count = 0;
+        let mut indexed = Vec::with_capacity(groups.len());
+        for (&(_, group), rows) in groups {
+            indexed.push((count, group == Group::Written, rows.clone()));
+            count += rows.len();
         }
-        Some(Hits::Indexed(indexed))
+        Some(Hits::Indexed(count, indexed))
     }
 
     fn put(&mut self, key: u8, group: Key, row: Row, change: Change<'_>) {
@@ -184,7 +227,7 @@ impl Letters {
         }
         let body = prose | letters(&item.lower_body);
         let headings: Vec<_> = item
-            .headings
+            .searchable_headings()
             .iter()
             .map(|h| letters(&h.to_lowercase()))
             .collect();
