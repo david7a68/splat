@@ -1835,7 +1835,7 @@ impl ContentIndex {
             if private {
                 CAMPAIGN_OWNER.to_owned()
             } else {
-                catalogue.package_name(owner)
+                catalogue.package_label(owner)
             }
         };
         let builtin = catalogue.modules.first().map(|module| module.id);

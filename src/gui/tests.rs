@@ -364,7 +364,16 @@ fn each_page_says_what_it_is_for() {
                 shows(&mut shell, page.purpose()),
                 "{page:?} says what it is for"
             );
-            shell.expect_unclipped(first);
+            let step = shell.expect_unclipped(first);
+            if page == Page::Sessions {
+                let natural = shell.read_window(|window, _| {
+                    super::kit::Button::primary("session-empty-new", primary).width(window)
+                });
+                assert!(
+                    step.size.width <= natural + px(1.),
+                    "the first action fits its label at {w} × {h}"
+                );
+            }
             shell.expect_primary(primary);
             if page == Page::Timeline {
                 shell.expect_unclipped("Other events");

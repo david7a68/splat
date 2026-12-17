@@ -2718,7 +2718,26 @@ fn list_formats_campaign() {
                 Some(user),
                 "the package folder identifies the file that opens in Lookup"
             );
+            assert!(
+                shell.shows_text(&format!("Rule · {folder} · Book")),
+                "Lookup names the same package folder as the menu"
+            );
         }
+        let both_guides = |words: &str| {
+            ["north", "south"]
+                .iter()
+                .all(|folder| words.contains(&format!("{folder} · Book · Guide · Guide.md")))
+        };
+        assert!(
+            shell.has_text(|words| words.contains("needed by ") && both_guides(words)),
+            "the dependency summary identifies both Guides"
+        );
+        let row = shell.read_app(|app| app.campaign_content.entry_row(cultist).unwrap());
+        assert!(
+            row.needed.as_deref().is_some_and(both_guides)
+                && row.locked.as_deref().is_some_and(both_guides),
+            "the package row and locked choice identify both Guides"
+        );
         shell.click("Clear package search");
         shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
         shell.expect_unclipped("Open Bridge Ambush");

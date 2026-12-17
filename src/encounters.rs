@@ -3133,7 +3133,7 @@ impl Snapshot {
                         (true, _) => None,
                         (false, true) => Some("Campaign".to_owned()),
                         (false, false) if e.owner == main_source => None,
-                        (false, false) => Some(catalogue.package_name(e.owner)),
+                        (false, false) => Some(catalogue.package_label(e.owner)),
                     },
                     party,
                     linked: party || e.entry.fields.contains_key("splat_external"),

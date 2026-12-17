@@ -1035,7 +1035,10 @@ struct RecordingInput {
 
 /// Check the same cuts and transcript bytes the job goes on to use. Never
 /// fall back to uploading the whole recording when a transcript stops fitting.
-fn recording_input(request: &Request, approved: AudioPlan) -> Result<RecordingInput, String> {
+fn processing_files(
+    request: &Request,
+    approved: AudioPlan,
+) -> Result<(RecordingInput, Outputs), String> {
     let layout = Layout::read(&request.recording)?;
     let plan = layout.parts(&request.recording, PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
@@ -1057,7 +1060,7 @@ fn recording_input(request: &Request, approved: AudioPlan) -> Result<RecordingIn
     {
         return Err("The raw transcript changed. Nothing was sent. Check what processing will send before trying again.".into());
     }
-    Ok(RecordingInput {
+    let input = RecordingInput {
         layout,
         plan,
         transcript: saved.unwrap_or(Transcript {
@@ -1065,22 +1068,25 @@ fn recording_input(request: &Request, approved: AudioPlan) -> Result<RecordingIn
             ..Transcript::default()
         }),
         baseline,
-    })
+    };
+    // Check the recording first so a saved recap cannot hide a change in
+    // what the DM agreed to send. Check all outputs before the first upload.
+    let outputs = Outputs::read(&request.recording, request.replace.as_ref())?;
+    Ok((input, outputs))
 }
 
 fn transcribe(
     request: &Request,
-    approved: AudioPlan,
+    input: RecordingInput,
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<String, String> {
-    report(Progress::Reading);
     let RecordingInput {
         layout,
         plan,
         mut transcript,
         mut baseline,
-    } = recording_input(request, approved)?;
+    } = input;
     let parts = transcript.parts;
     let path = transcript_path(&request.recording);
     if transcript.complete() {
@@ -1586,10 +1592,9 @@ fn run_approved(
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<Option<String>, String> {
-    // What processing may replace is what the DM agreed to (`Replace`); what it may make is what
-    // is not there now, before any service is asked.
-    let outputs = Outputs::read(&request.recording, request.replace.as_ref())?;
-    let raw = transcribe(request, approved, cancel, report)?;
+    report(Progress::Reading);
+    let (input, outputs) = processing_files(request, approved)?;
+    let raw = transcribe(request, input, cancel, report)?;
     clean_and_review(request, &raw, outputs, cancel, report)
 }
 
@@ -1702,8 +1707,7 @@ fn start_simulated(request: Request, approved: AudioPlan) -> Job {
     let (tx, messages) = mpsc::channel();
     // The same writes as a real run, each while its file holds what the job read at its start.
     let write = || -> Result<Option<String>, String> {
-        recording_input(&request, approved)?;
-        let mut outputs = Outputs::read(&request.recording, request.replace.as_ref())?;
+        let (_, mut outputs) = processing_files(&request, approved)?;
         LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
         Transcript {
             parts_done: 1,

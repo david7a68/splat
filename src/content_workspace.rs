@@ -12,7 +12,7 @@ use splat::character::campaign_package;
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference, uses::UseTarget};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -1243,6 +1243,8 @@ impl RunSource {
 #[cfg_attr(any(test, feature = "test-support"), derive(Clone))]
 pub struct Catalogue {
     pub modules: Vec<ModuleIndex>,
+    /// Current manifest names, qualified by folder only when names repeat.
+    package_labels: HashMap<Uuid, String>,
     pub entries: BTreeMap<Uuid, IndexedEntry>,
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
@@ -1665,6 +1667,14 @@ impl Catalogue {
         );
         Ok(())
     }
+    /// The display name shared by package choices and readers. A run stores the plain name.
+    pub fn package_label(&self, id: Uuid) -> String {
+        self.package_labels
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.package_name(id))
+    }
+
     /// The name of the package with this ID.
     pub fn package_name(&self, id: Uuid) -> String {
         self.modules
@@ -1979,6 +1989,17 @@ impl Catalogue {
                 private: false,
             });
         }
+        // Include unavailable registrations in the same naming pass as loaded packages.
+        let names: HashMap<_, _> = result
+            .modules
+            .iter()
+            .map(|m| (m.id, m.name.as_str()))
+            .collect();
+        let labels = crate::campaigns::folder_labels(modules.iter().map(|folder| {
+            let name = names.get(&folder.id).copied().unwrap_or(&folder.name);
+            (name, folder.path.as_path())
+        }));
+        result.package_labels = modules.iter().map(|m| m.id).zip(labels).collect();
         if let Some(campaign) = campaign {
             let folder = folders[modules.len()].clone()?;
             let (entries, errors) = (folder.entries.clone(), folder.errors.clone());

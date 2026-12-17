@@ -704,12 +704,15 @@ impl CampaignContent {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let mut users = snapshot
-            .closure
-            .users
-            .get(&id)
-            .into_iter()
-            .flatten()
+        let users = snapshot.closure.users.get(&id).into_iter().flatten();
+        Self::user_labels(snapshot, users)
+    }
+
+    pub(super) fn user_labels<'a>(
+        snapshot: &super::Snapshot,
+        users: impl Iterator<Item = &'a Uuid>,
+    ) -> Vec<(Uuid, String)> {
+        let mut users = users
             .filter_map(|user| {
                 let entry = &snapshot.catalogue.entries.get(user)?.entry;
                 Some((*user, format!("{} · {}", entry.name, entry.path)))

@@ -129,7 +129,6 @@ pub struct Snapshot {
     /// What the page shows on each frame from the catalogue and the closure (`Counted`).
     counted: Counted,
     subtitles: std::collections::HashMap<Uuid, String>,
-    labels: std::collections::HashMap<Uuid, String>,
     /// The issue list's error lines (`issue_errors`), worked out once for this catalogue and
     /// closure: a reload makes a new snapshot, and a new closure drops them (`selection_bar`).
     issues: Option<Vec<String>>,
@@ -147,10 +146,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     fn label(&self, module: Uuid) -> String {
-        self.labels
-            .get(&module)
-            .cloned()
-            .unwrap_or_else(|| self.catalogue.package_name(module))
+        self.catalogue.package_label(module)
     }
 
     fn entry_owner(&self, entry: &crate::content_workspace::IndexedEntry) -> String {
@@ -187,7 +183,6 @@ impl Snapshot {
             needed: Needed::default(),
             counted: Counted::default(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
-            labels: Default::default(),
             catalogue,
             issues: None,
             entry_ids: None,
@@ -208,7 +203,26 @@ impl Snapshot {
     }
 
     /// Replace dependent answers together after a load or a change to the dependency graph.
-    fn close(&mut self, closure: Closure) {
+    fn close(&mut self, mut closure: Closure) {
+        // Only repeated names need the full menu labels. Keep the separate reasons
+        // from broken files, which have no Lookup ID. Do this once per closure.
+        for (id, reasons) in &mut closure.required {
+            let Some(users) = closure.users.get(id).filter(|users| users.len() > 1) else {
+                continue;
+            };
+            let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+            for user in users {
+                let name = self.catalogue.entries[user].entry.name.as_str();
+                groups.entry(name).or_default().push(user);
+            }
+            for (name, group) in groups {
+                if group.len() > 1 {
+                    reasons.remove(name);
+                    let labels = CampaignContent::user_labels(self, group.into_iter());
+                    reasons.extend(labels.into_iter().map(|(_, label)| label));
+                }
+            }
+        }
         self.needed = Needed::new(&self.catalogue, &closure);
         self.counted = Counted::new(&self.catalogue, &closure);
         self.closure = closure;
@@ -3024,18 +3038,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
         .unwrap_or_default();
     let result = CampaignDocument::load_with_modules(campaign, modules).and_then(|document| {
         let catalogue = Catalogue::load(modules, Some(campaign))?;
-        let mut snapshot = Snapshot::new(document, catalogue);
-        let labels = crate::campaigns::folder_labels(modules.iter().map(|folder| {
-            let name = snapshot
-                .catalogue
-                .modules
-                .iter()
-                .find(|m| m.id == folder.id)
-                .map_or(&folder.name, |m| &m.name);
-            (name.as_str(), folder.path.as_path())
-        }));
-        snapshot.labels = modules.iter().map(|m| m.id).zip(labels).collect();
-        Ok(snapshot)
+        Ok(Snapshot::new(document, catalogue))
     });
     (repairs, result)
 }
