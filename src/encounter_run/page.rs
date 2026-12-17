@@ -10,6 +10,8 @@ pub struct RunPage {
     /// row that goes (Undo of an arrival) takes it away. Any selection ends it.
     keyboard_row: Option<String>,
     pub focus: Option<FocusTarget>,
+    /// The first press on Next turn must start a new click sequence after Start.
+    pub started_by_click: bool,
     selected: usize,
     /// More targets for one amount, beside the selected row. Never saved.
     also: BTreeSet<usize>,
@@ -37,6 +39,7 @@ pub struct RunPage {
     wants_sign_in: bool,
     wants_packages: bool,
     wants_new_group: bool,
+    pub group_search: String,
     wants_group_editor: Option<String>,
     /// Whether the panel beside the run is Notes, where words typed in Amount belong.
     notes_open: bool,
@@ -67,6 +70,8 @@ impl RunPage {
             wants_sign_in: false,
             wants_packages: false,
             wants_new_group: false,
+            started_by_click: false,
+            group_search: String::new(),
             wants_group_editor: None,
             notes_open: false,
             sheet_page: 0,
@@ -179,7 +184,8 @@ impl RunPage {
     pub fn request_sign_in(&mut self) {
         self.wants_sign_in = true;
     }
-    pub fn request_new_group(&mut self) {
+    pub fn request_new_group(&mut self, name: String) {
+        self.group_search = name;
         self.wants_new_group = true;
     }
     pub(super) fn request_packages(&mut self) {
@@ -198,9 +204,9 @@ impl RunPage {
     pub fn take_unend(&mut self) -> Option<Unend> {
         self.wants_unend.take()
     }
-    pub fn take_group_requests(&mut self) -> (bool, bool, Option<String>) {
+    pub fn take_group_requests(&mut self) -> (Option<String>, bool, Option<String>) {
         (
-            std::mem::take(&mut self.wants_new_group),
+            std::mem::take(&mut self.wants_new_group).then(|| self.group_search.clone()),
             std::mem::take(&mut self.wants_packages),
             self.wants_group_editor.take(),
         )
@@ -414,7 +420,7 @@ mod tests {
         page.request_sign_in();
         page.request_lookup(file.clone());
         page.request_unend(Unend::Undo);
-        page.request_new_group();
+        page.request_new_group("Reserves".into());
         page.request_packages();
         page.request_group_editor("Wave".into());
         page.scroll();
@@ -440,7 +446,11 @@ mod tests {
                     first.then(|| file.clone()),
                     first.then_some(Unend::Undo),
                     first,
-                    (first, first, first.then(|| "Wave".into())),
+                    (
+                        first.then(|| "Reserves".into()),
+                        first,
+                        first.then(|| "Wave".into())
+                    ),
                     first,
                     first.then_some(&FocusTarget::Side)
                 ),

@@ -549,7 +549,7 @@ impl Splat {
             windows: Default::default(),
             // With a run open, the page it began on: Close fight goes back there after a restart.
             page: Some(
-                if self.page == Page::Run {
+                if self.encounters.has_run() {
                     self.run_origin
                 } else {
                     self.page
@@ -990,7 +990,7 @@ impl Splat {
         };
         self.encounters
             .start_fight_with(fight, &campaign, self.campaigns.modules());
-        if !self.encounters.go_to_run {
+        if self.encounters.go_to_run.is_none() {
             self.page = Page::Encounters;
         }
     }
@@ -1530,15 +1530,18 @@ impl Splat {
             }
             // Give the answer to the plan or tile that asked to open the fight.
             if asked && asker.is_none() && self.page == Page::Sessions {
-                let why = (!self.encounters.go_to_run)
+                let why = self
+                    .encounters
+                    .go_to_run
+                    .is_none()
                     .then(|| self.encounters.take_refusal())
                     .flatten();
-                if !self.encounters.go_to_run && why.is_none() {
+                if self.encounters.go_to_run.is_none() && why.is_none() {
                     // Whole run opened the read-only record in History.
                     self.page = Page::Encounters;
                 }
                 self.sessions.plan_fight_answer(why);
-            } else if asked && !self.encounters.go_to_run {
+            } else if asked && self.encounters.go_to_run.is_none() {
                 match asker {
                     Some(key) => {
                         let words = screen::FreeWords::of(
@@ -1596,11 +1599,11 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_destination(&to);
         }
-        if std::mem::take(&mut self.encounters.go_to_run) {
-            if std::mem::take(&mut self.encounters.run_from_session) {
-                self.run_origin = Page::Sessions;
-            } else if self.page != Page::Run {
-                self.run_origin = self.page;
+        if let Some(entry) = self.encounters.go_to_run.take() {
+            match entry {
+                encounters::RunEntry::FromSession => self.run_origin = Page::Sessions,
+                encounters::RunEntry::Open if self.page != Page::Run => self.run_origin = self.page,
+                _ => {}
             }
             self.page = Page::Run;
         }
@@ -1632,8 +1635,8 @@ impl Splat {
                 let _ = self.encounters.open_group_in_plan(&path, campaign);
                 self.page = Page::Encounters;
             }
-            if new_group {
-                let _ = self.encounters.new_group_in_plan();
+            if let Some(name) = new_group {
+                self.encounters.new_group_from_run(&name);
                 self.page = Page::Encounters;
             }
         }

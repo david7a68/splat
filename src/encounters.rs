@@ -2926,6 +2926,9 @@ struct Snapshot {
     /// The saved runs as the last read of the run folder found them. Read only through
     /// `Encounters::runs_now`, which puts the open run over its own row.
     runs: runs::Rows,
+    /// Moves to the open run so Pause, the refreshed list and recovery
+    /// copies all use the same observation of unchanged files.
+    run_index: crate::encounter_run::RunIndex,
     /// The files of the run folder that did not read, by path, from the same read as `runs`
     /// (#1165). None of them is a run row.
     unread_files: Vec<crate::encounter_run::UnreadRunFile>,
@@ -3273,7 +3276,8 @@ impl Snapshot {
             directory.as_path(),
             &splat_campaign::changes::ANY,
         )]);
-        let read = crate::encounter_run::Run::list(&directory, campaign.id);
+        let mut run_index = crate::encounter_run::RunIndex::default();
+        let read = run_index.list(&directory, campaign.id);
         // A folder the timeline names runs in is not one that was never made.
         let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)))
             && !crate::sessions::folder(campaign)
@@ -3313,6 +3317,7 @@ impl Snapshot {
             saved_options: options,
             campaign_text: document.text,
             runs: runs::Rows::default(),
+            run_index,
             unread_files: Vec::new(),
             runs_seen,
             basis: None,
@@ -4097,6 +4102,15 @@ struct HistoryRead {
     rewards: splat_session_records::rewards::Rewards,
 }
 
+/// Opening a fight sets the return page once. Visiting a fight that is
+/// already open leaves that page alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunEntry {
+    Open,
+    FromSession,
+    Return,
+}
+
 pub struct Encounters {
     draft_editor: splat_content::recovery::Editor,
     world_texts: crate::world::texts::Texts,
@@ -4246,7 +4260,7 @@ pub struct Encounters {
     continue_key: Option<(u64, Option<uuid::Uuid>, Option<uuid::Uuid>, bool)>,
     /// A run just opened, or the DM asked to go back to it from its row in the list, so the
     /// shell goes to the Run page.
-    pub go_to_run: bool,
+    pub go_to_run: Option<RunEntry>,
     /// A creature to read beside the draft, in Lookup.
     pub peek: Option<Uuid>,
     focus_name: bool,
@@ -4278,8 +4292,6 @@ pub struct Encounters {
     /// The run folder field takes the keyboard when it next draws: the DM pressed Edit run folder
     /// to edit it (`take_run_folder_focus`).
     run_folder_focus: bool,
-    /// The run just opened began on the Session page, by way of this editor.
-    pub run_from_session: bool,
     /// Where the party stands after the last fight of the session being played.
     pub carry: Option<crate::encounter_run::Carry>,
     /// The saved run `Delete` last removed, for one step of undo.
@@ -4535,7 +4547,7 @@ impl Encounters {
             history_reveal: false,
             history_blocked: None,
             continue_key: None,
-            go_to_run: false,
+            go_to_run: None,
             peek: None,
             focus_name: false,
             focus_search: false,
@@ -4553,7 +4565,6 @@ impl Encounters {
             wants_session: None,
             wants_run_folder: false,
             run_folder_focus: false,
-            run_from_session: false,
             carry: None,
             deleted_run: None,
             removed: BTreeMap::new(),
@@ -5210,7 +5221,7 @@ impl Encounters {
                         run.rest_saved_setup(carry.rest_order);
                     }
                     self.install_run(run);
-                    self.go_to_run = true;
+                    self.go_to_run = Some(RunEntry::Open);
                     self.error = None;
                 }
                 Err(error) => self.fail(error),
@@ -5249,7 +5260,11 @@ impl Encounters {
                 .request_unend(crate::encounter_run::Unend::Continue);
         }
         self.set_history_read(None);
-        self.go_to_run = true;
+        self.go_to_run = Some(if open_here {
+            RunEntry::Return
+        } else {
+            RunEntry::Open
+        });
         self.error = None;
     }
     /// Work out again, by `continue_blocked`, whether the ended fights on screen can go on: the
@@ -5334,17 +5349,26 @@ impl Encounters {
         if let Some(reason) = self.replacement_held() {
             return PlanOpen::Refused(reason);
         }
-        self.clear_notice();
-        self.group_draft = Some(GroupDraft::new());
-        self.discarded_group = None;
+        self.begin_group();
         self.group_in_plan = true;
-        self.search.clear();
-        self.focus_name = true;
-        self.editor_pane = EditorPane::Add;
-        self.expanded = None;
-        self.error = None;
-        self.message = None;
         PlanOpen::Opened
+    }
+
+    /// Keep other drafts safe when a search leads out of the fight.
+    pub fn new_group_from_run(&mut self, name: &str) {
+        if self.replacement_held().is_none() {
+            self.begin_group();
+            if !name.is_empty() {
+                self.edit_group(|group| group.name(name));
+            }
+        }
+    }
+
+    fn begin_group(&mut self) {
+        self.clear_notice();
+        self.new_group();
+        self.discarded_group = None;
+        self.editor_pane = EditorPane::Add;
     }
     /// Open a group in the plan. `Failed` when it cannot be read (Encounters says why);
     /// `Refused` while a draft is unsaved, with that draft's reason, every draft kept. The caller
@@ -6016,6 +6040,9 @@ impl Encounters {
     /// (`Run::hold_file`), so its own saves are no news to the list.
     fn install_run(&mut self, mut run: crate::encounter_run::Run) {
         run.hold_file(InWindow(()));
+        if let Some(snapshot) = &mut self.snapshot {
+            run.run_index = std::mem::take(&mut snapshot.run_index);
+        }
         self.run = Some(run);
     }
     fn poll_reads(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
@@ -6261,6 +6288,9 @@ impl Encounters {
     /// refresh keeps the old read's creature names, and the run settings drafts drop the edits
     /// the file now holds. The saved settings and the manifest's text are the new read's.
     fn take_read(&mut self, snapshot: &mut Snapshot, keep_names: bool) {
+        if let Some(run) = &mut self.run {
+            run.run_index = std::mem::take(&mut snapshot.run_index);
+        }
         if keep_names && let Some(old) = &self.snapshot {
             snapshot.keep_known_names(old);
         }
@@ -6620,7 +6650,7 @@ impl Encounters {
             Ok(mut run) => {
                 run.guard_campaign(&campaign.path);
                 self.install_run(run);
-                self.go_to_run = true;
+                self.go_to_run = Some(RunEntry::Open);
             }
             Err(error) => {
                 self.fail(format!("The last open fight did not reopen: {error}"));
@@ -6644,12 +6674,16 @@ impl Encounters {
     /// The DM closed the run on the Run page: it goes, and the list reads its
     /// runs again.
     pub fn close_shown_run(&mut self, active: &Campaign, pending_forms: bool) {
-        let Some(run) = &self.run else {
+        let Some(mut run) = self.run.take() else {
             return;
         };
         // A setup nobody touched holds nothing. It would only be a line to remove later.
         let fault = run.remove_untouched_setup(pending_forms);
-        self.run = None;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.run_index = std::mem::take(&mut run.run_index);
+        }
+        // Release the live file before the list notes its change count.
+        drop(run);
         self.read_runs_again(active);
         if let Some(error) = fault {
             self.fail(error);
@@ -6691,9 +6725,13 @@ impl Encounters {
                 .ok()
                 .map(|directory| (directory, &splat_campaign::changes::ANY)),
         );
+        let index = self
+            .run
+            .as_mut()
+            .map_or(&mut s.run_index, |run| &mut run.run_index);
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
-            .and_then(|dir| crate::encounter_run::Run::list(&dir, active.id));
+            .and_then(|dir| index.list(&dir, active.id));
         let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)));
         s.take_run_list(read, missing);
         self.note_run_folder(&mut s);
@@ -8014,7 +8052,7 @@ impl Encounters {
     pub fn list_act(&mut self, action: ListAction, active: &Campaign, campaigns: &Campaigns) {
         self.clear_notice();
         match action {
-            ListAction::BackToRun => self.go_to_run = true,
+            ListAction::BackToRun => self.go_to_run = Some(RunEntry::Return),
             ListAction::OpenGroup(path) => {
                 self.open_group_file(&path, active, None);
             }
@@ -8108,7 +8146,7 @@ impl Encounters {
                     return;
                 }
                 self.install_run(run);
-                self.go_to_run = true;
+                self.go_to_run = Some(RunEntry::Open);
                 self.error = None;
             }
             Err(ActFault::Refused { refusal, read }) => {
@@ -11754,7 +11792,7 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         editor.open_saved_run(&path, &campaign);
         assert!(!editor.has_run());
-        assert!(!editor.go_to_run);
+        assert!(editor.go_to_run.is_none());
         assert!(editor.history_read.as_ref().unwrap().summary.ended);
         assert_eq!(fs::read(&path).unwrap(), bytes);
         // History says why an older fight cannot go on, and keeps that answer only while the
@@ -11885,9 +11923,13 @@ mod tests {
         // Timeline. A run opened this way has no answer yet, and that is not a yes: with no
         // event for this fight, the run says why and stays ended.
         editor.run = None;
-        editor.go_to_run = false;
+        editor.go_to_run = None;
         editor.continue_saved_run(&path, &campaign);
-        assert!(editor.error.is_none() && editor.go_to_run && editor.history_read.is_none());
+        assert!(
+            editor.error.is_none()
+                && editor.go_to_run == Some(RunEntry::Open)
+                && editor.history_read.is_none()
+        );
         let mut timeline = crate::timeline::Book::default();
         timeline.open(Some(dir.path()));
         let answer = |editor: &mut Encounters, timeline: &mut crate::timeline::Book| {
@@ -12172,7 +12214,7 @@ mod tests {
             .loaded("Keep this draft");
         editor.open_saved_run(&path, &campaign);
         assert!(editor.has_run());
-        assert!(editor.go_to_run);
+        assert_eq!(editor.go_to_run, Some(RunEntry::Open));
         assert!(editor.paused_run().is_none());
         assert_eq!(
             editor.draft.as_ref().unwrap().body.as_str(),

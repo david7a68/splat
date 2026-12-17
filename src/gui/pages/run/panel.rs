@@ -2089,7 +2089,7 @@ fn arrivals_top(
                         kit::Button::quiet("run-new-group", "New group")
                             .opens_form()
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.page.request_new_group())),
+                            .on_click(on_run(cx, |run| run.page.request_new_group(String::new()))),
                     ),
             )
             .into_any_element();
@@ -2108,13 +2108,20 @@ fn arrivals_top(
                 cx,
             )
             .search_name("Search groups")
+            .initial_search(run.page.group_search.clone())
+            .create("New group")
             .placeholder("Find a group…")
             .width(block)
             .on_pick(|root, pick, _, cx| {
-                if let kit::picker::Pick::Row(id) = pick
-                    && let Some(run) = root.app.encounters.run_mut()
-                {
-                    run.pick_group(id);
+                if let Some(run) = root.app.encounters.run_mut() {
+                    match pick {
+                        kit::picker::Pick::Row(id) => {
+                            run.page.group_search.clear();
+                            run.pick_group(id);
+                        }
+                        kit::picker::Pick::Create(name) => run.page.request_new_group(name),
+                        kit::picker::Pick::Clear => {}
+                    }
                 }
                 cx.notify();
                 kit::Answer::Took
@@ -2200,54 +2207,55 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                     "Not in this fight"
                 })),
         );
-        line = match join.absent {
-            Some(_) => line.child(
-                kit::Button::quiet(
-                    ElementId::Name(format!("run-member-present-{id}").into()),
-                    "Mark present",
-                )
-                .name(format!("Mark {name} present"))
-                .density(Density::Read)
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
-                ),
-            ),
-            None => {
-                let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
-                let enter = add;
-                line.child(kit::secondary_text("Initiative"))
-                    .child(
-                        div().key_context("RunField").w(px(72.0)).flex_none().child(
-                            kit::TextField::new(
-                                ElementId::Name(format!("run-member-total-{id}").into()),
-                                typed,
-                            )
-                            .placeholder("Roll")
-                            .name(format!("Initiative total for {name}"))
-                            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                                if let Some(run) = root.app.encounters.run_mut() {
-                                    run.member_totals.insert(id, words.to_owned());
-                                }
-                            }))
-                            .on_escape(escape_arrival(cx, move |run| {
-                                run.member_totals
-                                    .remove(&id)
-                                    .is_some_and(|words| !words.is_empty())
-                            }))
-                            .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
-                        ),
-                    )
-                    .child(
-                        kit::Button::row_add(ElementId::Name(
-                            format!("run-member-add-{id}").into(),
-                        ))
-                        .name(format!("Add {name} to the initiative list"))
-                        .on_click(cx.listener(
-                            move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx),
-                        )),
-                    )
-            }
+        let absent = join.absent.is_some();
+        let missing = join
+            .absent
+            .is_none_or(|index| run.state().participants[index].initiative.is_none());
+        let action = if absent {
+            kit::Button::quiet(
+                ElementId::Name(format!("run-member-present-{id}").into()),
+                "Mark present",
+            )
+            .name(format!("Mark {name} present"))
+            .density(Density::Read)
+        } else {
+            kit::Button::row_add(ElementId::Name(format!("run-member-add-{id}").into()))
+                .name(format!("Add {name} to the initiative list"))
         };
+        let mut controls = kit::h_flex().gap(theme::XS);
+        if missing {
+            let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
+            let enter = add;
+            controls = controls.child(kit::secondary_text("Initiative")).child(
+                div().key_context("RunField").w(px(72.0)).flex_none().child(
+                    kit::TextField::new(
+                        ElementId::Name(format!("run-member-total-{id}").into()),
+                        typed,
+                    )
+                    .placeholder(if absent { "Last" } else { "Roll" })
+                    .name(format!("Initiative total for {name}"))
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.member_totals.insert(id, words.to_owned());
+                        }
+                    }))
+                    .on_escape(escape_arrival(cx, move |run| {
+                        run.member_totals
+                            .remove(&id)
+                            .is_some_and(|words| !words.is_empty())
+                    }))
+                    .on_enter(super::plain(cx, move |root, _, cx| enter(root, cx))),
+                ),
+            );
+        }
+        controls = controls.child(action.on_click(
+            cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| add(root, cx)),
+        ));
+        if absent && missing {
+            column = column.child(line).child(controls);
+            continue;
+        }
+        line = line.child(controls);
         column = column.child(line);
     }
     Some(column.child(kit::rule()).into_any_element())
@@ -2745,11 +2753,26 @@ fn creature_form(
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)
+                .fit()
                 .name(format!("Add {} to the initiative list", add.name))
                 .density(Density::Read)
                 .blocked(add.blocked())
                 .on_click(on_run(cx, |run| run.add_creature_from_form())),
-        );
+        )
+        .when(form.has_overrides(), |column| {
+            column.child(
+                kit::wrapping_row()
+                    .gap(theme::S)
+                    .child(kit::secondary_text(
+                        "Edits carry over when you change creatures.",
+                    ))
+                    .child(
+                        kit::Button::quiet("run-creature-reset", "Reset to defaults")
+                            .density(Density::Read)
+                            .on_click(on_run(cx, |run| run.ad_hoc.reset_overrides())),
+                    ),
+            )
+        });
     column.into_any_element()
 }
 

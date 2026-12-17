@@ -837,6 +837,14 @@ impl Fight {
             }
             Command::FromSheets(_) => "HP from the sheets".to_owned(),
             Command::Several(commands) => {
+                if let [
+                    Command::Initiative(i, Some(total)),
+                    Command::Presence(row, true),
+                ] = commands.as_slice()
+                    && i == row
+                {
+                    return format!("mark {} present at {total}", name(i));
+                }
                 let word = match commands.first() {
                     Some(Command::Health(_, hp, _)) => format!("HP set to {} on", display(*hp)),
                     Some(Command::RemoveCondition(i, at)) => {

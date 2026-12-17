@@ -1195,6 +1195,20 @@ fn encounter_run_setup() {
     let field_before = small.expect_unclipped(tied_field);
     small.replace_in(tied_field, &same);
     small.expect_unclipped("2 tied");
+    let names = ["Brannoch Vale", "Iselle Marrowind"];
+    let first = if small.has_target("Move Brannoch Vale after Iselle Marrowind") {
+        0
+    } else {
+        1
+    };
+    let (a, b) = (names[first], names[1 - first]);
+    small.click(&format!("Move {a} after {b}"));
+    let moved = small.shows_text(&format!("2 tied · {b} → {a}"));
+    small.click(&format!("Move {a} before {b}"));
+    assert!(
+        moved && small.shows_text(&format!("2 tied · {a} → {b}")),
+        "ties follow both arrow moves"
+    );
     assert_eq!(
         small.expect_unclipped(tied_field),
         field_before,
@@ -1626,6 +1640,21 @@ fn run_end_undo_and_close() {
     );
     drop(copies);
 
+    // Retry uses the same checked save even without another edit.
+    let mut retry = Shell::new("run-retry-folder", Seed::Campaign);
+    open_saved(&mut retry, RUN);
+    splat_campaign::file_batch::fail_folder_sync(true);
+    retry.update_and_notify(|root| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.changed();
+        run.save().unwrap();
+    });
+    retry.click("Retry save");
+    splat_campaign::file_batch::fail_folder_sync(false);
+    retry.click("Retry save");
+    retry.expect_no_target("Retry save", "confirmed retry clears the folder warning");
+    drop(retry);
+
     // Only Lookup has work for this fresh setup. Its form needs the copy's ID.
     let mut setup = Shell::new("run-close-pending-join", Seed::Campaign);
     setup.expect_index();
@@ -2017,7 +2046,7 @@ fn run_loot() {
     assert!(shell.shows_text(&format!(
         "Add rewards will mark {pending} loot lines as not rolled."
     )));
-    assert!(shell.shows_text("2 ready to roll · 1 line needs a table"));
+    assert!(shell.shows_text("2 lines ready, 3 rolls · 1 line needs a table"));
     shell.expect_unclipped("Roll all");
     shell.click("Roll all");
     shell.read_run(|run| {
@@ -2056,7 +2085,7 @@ fn run_loot() {
     );
     shell.click("Undo: 3 loot rolls");
     assert!(shell.read_run(|run| run.ended() && run.state().loot.is_empty()));
-    assert!(shell.shows_text("2 ready to roll · 1 line needs a table"));
+    assert!(shell.shows_text("2 lines ready, 3 rolls · 1 line needs a table"));
     for key in [false, true] {
         let redo = shell.read_run(|run| run.redo_label().unwrap());
         shell.expect_unclipped(&redo);
@@ -2092,6 +2121,16 @@ fn run_loot() {
     assert!(shell.read_app(|app| app.encounters.history_open()));
     assert!(shell.shows_text("In notes"));
     shell.capture("run-loot__06-history-after-restart__1200x800");
+    shell.scroll_into_view("Copy rewards");
+    shell.click("Copy rewards");
+    let copied = shell.clipboard_text().unwrap();
+    assert!(
+        copied.contains("XP ")
+            && copied.contains("120 gp")
+            && copied.contains("Vault key")
+            && copied.contains("missing (not rolled)"),
+        "History copies saved rewards: {copied}"
+    );
     shell.expect_no_target("Add rewards", "restart recognises the existing block");
     shell.expect_no_target("Undo add rewards", "Undo ends on restart");
     assert_eq!(read(), unrolled);
@@ -2099,6 +2138,31 @@ fn run_loot() {
     assert_eq!(shell.page(), Page::Sessions);
     assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(note.id));
     assert_eq!(read(), unrolled);
+}
+
+#[test]
+fn run_loot_history_layout() {
+    let views = crate::gui::harness::layout(
+        "run-loot-history",
+        Seed::Loot,
+        |shell| {
+            open_saved(shell, crate::fixtures::RUN_VAULT);
+            shell.click_through(&["End fight…", "id:run-end-confirm", "Close fight"]);
+            crate::gui::pages::encounters::tests::ready(shell);
+            shell.click("id:encounters-sections-History");
+            shell.click_starting("id:history-open:");
+            shell.scroll_into_view("Copy rewards");
+        },
+        |shell| {
+            shell.expect_unclipped("Copy rewards");
+            shell.expect_unclipped("Selected encounter pane").size
+        },
+    );
+    assert!(
+        views.compact.height < views.desktop.height
+            && views.desktop.height < views.full_4k.height,
+        "a taller History pane shows more of the log beside rewards"
+    );
 }
 
 #[test]
@@ -2159,12 +2223,38 @@ fn run_loot_by_keyboard_beside_lookup() {
         shell.expect_unclipped("Undo add rewards");
         tab_to_entry(&mut shell, "Undo add rewards");
         shell.capture(&format!("run-rewards__02-undo__{width}x1080"));
-        shell.press("space");
+        shell.press(if width == 960 { "space" } else { "ctrl-z" });
         assert_eq!(std::fs::read_to_string(&note.path).unwrap(), before);
+        shell.click_through(&["Include XP", "Add rewards"]);
+        let loot_only = std::fs::read_to_string(&note.path).unwrap();
+        assert!(
+            loot_only.contains("120 gp")
+                && !loot_only.contains("XP ")
+                && shell.shows_text("Recorded · No XP. XP differs from the fight."),
+            "the XP choice controls the award and stays visible"
+        );
+        shell.click("Undo add rewards");
         assert!(shell.lookup_open());
         assert_eq!(std::fs::read_to_string(&next.path).unwrap(), untouched);
         assert_eq!(shell.selected_session(), Some(next.id));
         assert_eq!(shell.page(), Page::Run);
+
+        // The same result belongs to this fight even when it moves to History.
+        shell.click("Add rewards");
+        shell.click("Close fight");
+        crate::gui::pages::encounters::tests::ready(&mut shell);
+        shell.click("id:encounters-sections-History");
+        shell.click_starting("id:history-open:");
+        shell.scroll_into_view("Undo add rewards");
+        shell.click("Copy rewards");
+        tab_to_entry(&mut shell, "Undo add rewards");
+        shell.press(if width == 960 { "ctrl-z" } else { "space" });
+        assert!(
+            std::fs::read_to_string(&note.path).unwrap() == before
+                && std::fs::read_to_string(&next.path).unwrap() == untouched
+                && shell.has_target("Add rewards"),
+            "History Undo restores only the award"
+        );
     }
 }
 
@@ -2196,6 +2286,10 @@ fn run_loot_only_standing() {
     let line = crate::encounter_run::loot::place("actor_guard", 1);
     let gem = shell.read_run(|run| run.state().loot[&line][0].text.clone());
     let copied = format!("**Vault Guard**\n- {gem}");
+    assert!(
+        shell.shows_text("Included in rewards"),
+        "identify the standing guard’s roll"
+    );
     assert_eq!(shell.clipboard_text().unwrap(), copied);
     assert!(shell.has_target("Copied"));
     shell.click("id:run-undo");
@@ -3159,6 +3253,15 @@ fn run_arrivals_add_tie_and_drag() {
     shell.expect_no_target("Search groups", "Escape closed it");
     shell.press("enter");
     shell.expect_bounds("Search groups", "Enter on its trigger opened it");
+    shell.type_text("Marsh Patrol");
+    shell.expect_unclipped("New group “Marsh Patrol”");
+    shell.press("enter");
+    let created = shell.page() == Page::Encounters && shell.has_target("Group name");
+    shell.click_through(&["Discard", "id:run-strip-back", search]);
+    assert!(
+        created && shell.has_target("New group “Marsh Patrol”"),
+        "return after discard keeps the search that opened New group"
+    );
 }
 
 /// Effects on rows: an effect typed in Conditions shows on its row's second

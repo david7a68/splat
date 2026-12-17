@@ -1051,16 +1051,17 @@ impl Run {
                 )),
             );
         }
-        if let Some(words) = self
-            .folder_warning()
-            .map(str::to_owned)
-            .and_then(outside_words)
-        {
+        if let Some(words) = self.folder_warning().and_then(outside_words) {
             messages.outcome(
-                FaultMessage::new(&RunFault::Error(words)).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissWarning,
-                )),
+                FaultMessage::new(&RunFault::Error(words))
+                    .choice(Choice::new(
+                        MessageChoice::Choice("Retry save"),
+                        RunPress::RetrySave,
+                    ))
+                    .choice(Choice::new(
+                        MessageChoice::Dismiss(Lost::Nothing),
+                        RunPress::DismissWarning,
+                    )),
             );
         }
         if let Some(error) = self.error.as_deref().filter(|_| !disk) {
@@ -1447,8 +1448,7 @@ impl Run {
             }
             return Err(error);
         }
-        if !warned && let Some(words) = self.folder_warning() {
-            let warning = words.to_owned();
+        if !warned && let Some(warning) = self.folder_warning() {
             self.ask_close();
             return Err(warning);
         }
@@ -2158,12 +2158,13 @@ impl Run {
     /// `setup_tied` for every row in one pass: a row is tied when another row has its total
     /// and does not share its roll. Counted by total and by total with shared roll, so a frame
     /// grows with the roster, not with its square.
-    pub fn tied_count(&self) -> usize {
-        self.count_ties(0..self.fight.rows().len())
+    pub fn tied_rows(&self) -> Vec<usize> {
+        self.fight.tied_rows(self.state().order.iter().copied())
     }
 
-    fn count_ties(&self, rows: impl Iterator<Item = usize>) -> usize {
-        self.fight.count_ties(rows)
+    #[cfg(test)]
+    pub(super) fn tied_count(&self) -> usize {
+        self.tied_rows().len()
     }
 
     #[cfg(test)]
@@ -2185,7 +2186,7 @@ impl Run {
             .iter()
             .filter(|&&i| self.fight.rows()[i].present && self.fight.rows()[i].initiative.is_none())
             .count();
-        let tied = self.count_ties(rows.iter().copied());
+        let tied = self.fight.tied_rows(rows.iter().copied()).len();
         let mut words = String::new();
         if missing > 0 {
             words.push_str(&format!(
@@ -2295,6 +2296,7 @@ pub enum RunPress {
     Replace,
     DismissError,
     DismissSave,
+    RetrySave,
     DismissWarning,
     /// Dismiss of a refused Continue fight or Undo of the ending.
     DismissRefusal,

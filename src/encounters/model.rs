@@ -1617,7 +1617,7 @@ impl Encounters {
                 match (act, &unfinished) {
                     // This encounter's own fight is the open one: the DM goes back to it.
                     (HeadAct::Start { .. }, Some(run)) if self.open_run_is(run) => {
-                        self.go_to_run = true;
+                        self.go_to_run = Some(RunEntry::Return);
                         self.error = None;
                     }
                     (HeadAct::Start { .. }, Some(run)) => self.open_saved_run(&run.path, active),
@@ -1627,7 +1627,9 @@ impl Encounters {
                 if self.from_session.is_some() && self.run.is_some() && !self.has_staged() {
                     self.draft = None;
                     self.from_session = None;
-                    self.run_from_session = true;
+                    if self.go_to_run == Some(RunEntry::Open) {
+                        self.go_to_run = Some(RunEntry::FromSession);
+                    }
                     return true;
                 }
                 false

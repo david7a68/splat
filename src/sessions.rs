@@ -2915,7 +2915,7 @@ struct Outline<'a> {
     code: Vec<std::ops::Range<usize>>,
 }
 
-/// One rewards block: a list item whose words start with a Timeline reference,
+/// One rewards block: a list item headed by a Timeline reference alone,
 /// `- [[Timeline#^t-…|Name]]`, with the items under it.
 struct Block<'a> {
     id: &'a str,
@@ -2927,11 +2927,13 @@ struct Block<'a> {
     loot: Vec<&'a str>,
 }
 
-/// The Timeline ID that words start with: `[[Timeline#^t-…|Name]]`.
+/// A story bullet can start with the same link. Only a link on its own heads an award.
 fn reference(words: &str) -> Option<&str> {
-    let rest = words.strip_prefix("[[Timeline#^")?;
-    let end = rest.find(['|', ']'])?;
-    Some(rest[..end].trim())
+    let rest = words.strip_prefix("[[Timeline#^")?.strip_suffix("]]")?;
+    if rest.contains("]]") {
+        return None;
+    }
+    Some(rest.split('|').next()?.trim())
 }
 
 /// The one reading of a note's structure for the rewards record (F7): insertion, `In notes`,
@@ -2951,6 +2953,7 @@ fn outline(text: &str) -> Outline<'_> {
         code: Vec::new(),
     };
     let mut items: Vec<Open> = Vec::new();
+    let rewards = section(text, REWARDS);
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
     for (event, range) in splat_content::markdown_events::offset_events(text, options) {
         match event {
@@ -2974,7 +2977,15 @@ fn outline(text: &str) -> Outline<'_> {
                         parent.loot.push(words);
                     }
                 }
-                if let Some(id) = reference(words) {
+                // A moved award still has its XP or loot. An empty award
+                // (no XP and no loot) only makes sense in its own section.
+                if let Some(id) = reference(words)
+                    && (item.xp.is_some()
+                        || !item.loot.is_empty()
+                        || rewards
+                            .as_ref()
+                            .is_some_and(|section| section.words.contains(&item.range.start)))
+                {
                     let end = item.range.start + text[item.range.clone()].trim_end().len();
                     let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
                     out.blocks.push(Block {
@@ -2997,18 +3008,29 @@ fn outline(text: &str) -> Outline<'_> {
     out
 }
 
-/// The loot in each event’s reward block, shared by open drafts and the folder index.
-type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<[String]>>;
+/// The saved words, shared by the editor and the folder index. Do not
+/// normalize XP totals: a hand-written award must stay visible as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordedRewards {
+    pub xp: Option<String>,
+    pub loot: Vec<String>,
+}
 
-/// Compare only the direct child items, since the reference label and the choice
-/// to include XP can change independently.
+type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<RecordedRewards>>;
+
 fn listed_loot(text: &str) -> ListedLoot {
     outline(text)
         .blocks
         .into_iter()
         .map(|block| {
             let loot = block.loot.into_iter().map(str::to_owned).collect();
-            (block.id.to_owned(), loot)
+            (
+                block.id.to_owned(),
+                std::sync::Arc::new(RecordedRewards {
+                    xp: block.xp.map(str::to_owned),
+                    loot,
+                }),
+            )
         })
         .collect()
 }
@@ -3024,7 +3046,7 @@ pub fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
 }
 
 /// Whether the next rewards block gets an XP line, from the newest block that Splat can read
-/// (F7: XP has no switch). `notes` are the session notes in order: this one first, then each
+/// when adding it from the plan. `notes` are the session notes in order: this one first, then each
 /// earlier one, newest first; `None` is a note that cannot be read. A note with no block is
 /// passed. An unreadable note stops the search in its place: what it holds is not known, and an
 /// older block is never used in its stead. `None` when nothing is known. `fight` says which
@@ -3307,11 +3329,18 @@ mod tests {
                 .0
                 .contains('\r')
         );
-        // The fights listed in a note, wherever the line is; a link in prose is not a list line.
-        let listed = listed_references(
-            "Words [[Timeline#^t-c|C]]\n## X\n  * [[Timeline#^t-b]]\n- [[Timeline#^t-a|A]] and more\n",
+        // Ordinary links and story bullets leave the award available. A moved
+        // award with a child still counts, even with no XP.
+        let story = "Words [[Timeline#^t-c|C]]\n## What happened\n- [[Timeline#^t-d]]\n- [[Timeline#^t-a|A]] the captain escaped\n";
+        let added = rewards_file(story, std::slice::from_ref(&ra)).unwrap().0;
+        assert_eq!(
+            (listed_references(&format!("{story}{b}")), added),
+            (
+                ["t-b".to_owned()].into(),
+                format!("{story}\n{REWARDS_HEADING}\n\n{a}")
+            ),
+            "only a reward block counts, and adding one keeps the story"
         );
-        assert_eq!(listed.into_iter().collect::<Vec<_>>(), ["t-a", "t-b"]);
         // Text in a code fence is never a heading and never a block.
         let fenced =
             "# Session\n\n```markdown\n## Loot and rewards\n```\n\n## Open threads\n\nKeep this.\n";
@@ -3568,6 +3597,16 @@ mod tests {
         let rest = "- [[Timeline#^t-rest|Short rest]]\n";
         let read = |notes: &[Option<&str>]| rewards_with_xp(notes.iter().copied(), &fight);
         assert_eq!(read(&[Some(with)]), Some(true));
+        let adjusted = with.replace("1,250 for 3 at 0 HP · 250 each for 5", "900 by agreement");
+        let story = "- [[Timeline#^t-3|Three]] the captain escaped";
+        assert_eq!(
+            (
+                listed_loot(&adjusted)["t-1"].xp.as_deref(),
+                read(&[Some(story), Some(with)]),
+            ),
+            (Some("XP 900 by agreement"), Some(true)),
+            "keep a manual XP-only award and skip the narrative when choosing the next one"
+        );
         assert_eq!(read(&[Some(""), Some(without), Some(with)]), Some(false));
         // The last block of a note is its newest; an event's line is not a block.
         assert_eq!(read(&[Some(&format!("{without}{with}{rest}"))]), Some(true));

@@ -2052,6 +2052,7 @@ pub(super) struct Rewards {
     /// A fight can span game nights. The DM chooses before adding to one of them.
     destination: Option<(Uuid, Uuid)>,
     choices: Option<RewardDestinations>,
+    without_xp: std::collections::BTreeSet<RewardsOwner>,
     /// The exact undo record lives in the draft. Only a saved record can leave the editor.
     parked: BTreeMap<Uuid, crate::sessions::Draft>,
     done: BTreeMap<RewardsOwner, RewardsDone>,
@@ -2250,10 +2251,7 @@ fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
 /// The words of an `Add rewards` result for its XP choice, from the newest block before it.
 fn rewards_choice(with_xp: Option<bool>, xp: u64) -> String {
     match with_xp {
-        Some(true) => format!(
-            "XP {}, as in your last rewards.",
-            crate::encounter_run::grouped_number(xp)
-        ),
+        Some(true) => format!("{}, as in your last rewards.", crate::difficulty::xp_words(xp)),
         Some(false) => "No XP, as in your last rewards.".to_owned(),
         None => "XP line added. Delete it in the note to leave XP out from now on.".to_owned(),
     }
@@ -2273,7 +2271,8 @@ fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
 /// and, for Undo, the ticket of the exact write.
 pub struct RunRewards {
     pub session: String,
-    pub recorded_loot: Option<Arc<[String]>>,
+    pub recorded: Option<Arc<crate::sessions::RecordedRewards>>,
+    pub include_xp: bool,
     pub status: RewardStatus,
     pub notice: Option<String>,
     owner: RewardsOwner,
@@ -2295,6 +2294,10 @@ impl RunRewards {
 
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
+    }
+
+    pub fn undo_order(&self) -> Option<design::ResultOrder> {
+        self.undo.as_ref()?.ticket_order()
     }
 }
 
@@ -2333,6 +2336,20 @@ pub enum RewardRow {
 }
 
 impl Sessions {
+    pub fn gv_set_reward_xp(&mut self, run: Uuid, note: Uuid, include: bool, book: &mut Book) {
+        if let Ok(Some(at)) = reward_event(book, run) {
+            let owner = RewardsOwner {
+                note,
+                event: book.events()[at].id.clone(),
+            };
+            if include {
+                self.rewards.without_xp.remove(&owner);
+            } else {
+                self.rewards.without_xp.insert(owner);
+            }
+        }
+    }
+
     pub fn gv_choose_reward_session(&mut self, run: Uuid, note: Uuid) {
         self.rewards.destination = Some((run, note));
         self.rewards.choices = None;
@@ -2432,7 +2449,7 @@ impl Sessions {
             ));
         }
         let editor = self.draft.as_ref().filter(|_| self.selected == Some(id));
-        let recorded_loot = if let Some(draft) = editor {
+        let recorded = if let Some(draft) = editor {
             self.rewards.see(Some(draft), Some(id), book);
             self.rewards
                 .seen
@@ -2445,7 +2462,7 @@ impl Sessions {
                 .get(&owner.event)
                 .cloned()
         };
-        let listed = recorded_loot.is_some();
+        let listed = recorded.is_some();
         let notice = self
             .rewards
             .fault
@@ -2478,7 +2495,8 @@ impl Sessions {
             .map(Box::new);
         Ok(Some(RewardRow::Ready(
             RunRewards {
-                recorded_loot,
+                recorded,
+                include_xp: !self.rewards.without_xp.contains(&owner),
                 status: if !listed {
                     RewardStatus::Available
                 } else if editor.is_some_and(|d| d.is_waiting()) {
@@ -2516,7 +2534,7 @@ impl Sessions {
                 shown.run,
                 book,
                 directory,
-                RewardFrom::Fight(expected),
+                RewardFrom::Fight(expected, shown.include_xp),
             );
         }
     }
@@ -2590,7 +2608,7 @@ impl Sessions {
             splat_session_records::rewards::rewards(&path, campaign, run).map_err(|_| blocked())
         };
         let found = match read() {
-            Ok(found) if !matches!(origin, RewardFrom::Fight(Some(shown)) if *shown != found) => {
+            Ok(found) if !matches!(origin, RewardFrom::Fight(Some(shown), _) if *shown != found) => {
                 found
             }
             Ok(_) => {
@@ -2611,7 +2629,7 @@ impl Sessions {
         self.write_rewards(
             owner,
             Some(RewardAdd {
-                reveal: matches!(origin, RewardFrom::Plan),
+                origin,
                 found,
                 reference,
                 fight,
@@ -2640,9 +2658,12 @@ impl Sessions {
             self.refresh();
             return;
         };
-        let earlier = add.as_ref().map_or_else(Vec::new, |_| {
-            crate::sessions::earlier_from(&folder, note, &notes)
-        });
+        let earlier = add
+            .as_ref()
+            .filter(|add| matches!(add.origin, RewardFrom::Plan))
+            .map_or_else(Vec::new, |_| {
+                crate::sessions::earlier_from(&folder, note, &notes)
+            });
         if let Some(draft) = self.draft.as_mut().filter(|_| self.selected == Some(note)) {
             if draft.path != file.path && !draft.follow_rewards(file) {
                 self.reward_fault(
@@ -2682,11 +2703,11 @@ impl Sessions {
 
 enum RewardFrom<'a> {
     Plan,
-    Fight(Option<&'a splat_session_records::rewards::Rewards>),
+    Fight(Option<&'a splat_session_records::rewards::Rewards>, bool),
 }
 
 struct RewardAdd<'a> {
-    reveal: bool,
+    origin: RewardFrom<'a>,
     found: splat_session_records::rewards::Rewards,
     reference: String,
     fight: String,
@@ -2714,7 +2735,7 @@ impl Rewards {
             ));
         };
         let Some(RewardAdd {
-            reveal,
+            origin,
             found,
             reference,
             fight,
@@ -2746,7 +2767,6 @@ impl Rewards {
             return None;
         };
         let fault = |words: &str| format!("Rewards for “{fight}” not added. {words}");
-        let fights = played_fights(book);
         let (xp, xp_sum, unknown) = found.xp_line();
         let mut made = None;
         let mut listed = false;
@@ -2756,8 +2776,15 @@ impl Rewards {
                 listed = true;
                 return None;
             }
-            let notes = std::iter::once(Some(text)).chain(earlier.iter().map(Option::as_deref));
-            let with_xp = crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id));
+            let with_xp = match origin {
+                RewardFrom::Fight(_, include) => Some(include),
+                RewardFrom::Plan => {
+                    let fights = played_fights(book);
+                    let notes =
+                        std::iter::once(Some(text)).chain(earlier.iter().map(Option::as_deref));
+                    crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id))
+                }
+            };
             let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
             let written = crate::sessions::RewardsBlock {
                 id: event.clone(),
@@ -2797,14 +2824,20 @@ impl Rewards {
             RewardsDone {
                 ticket,
                 written,
-                choice: rewards_choice(with_xp, xp_sum),
+                choice: match origin {
+                    RewardFrom::Fight(_, true) => {
+                        format!("{}.", crate::difficulty::xp_words(xp_sum))
+                    }
+                    RewardFrom::Fight(_, false) => "XP left out.".into(),
+                    RewardFrom::Plan => rewards_choice(with_xp, xp_sum),
+                },
                 with_xp: has_xp,
                 not_rolled: found.not_rolled,
                 unknown: unknown * u64::from(has_xp),
                 fight,
             },
         );
-        reveal.then_some(byte)
+        matches!(origin, RewardFrom::Plan).then_some(byte)
     }
 }
 

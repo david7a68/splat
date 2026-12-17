@@ -457,6 +457,10 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
                 gallery.rematch,
             )
             .search_name("Find a rematch")
+            .initial_search(match &gallery.picked {
+                Some(kit::Pick::Create(words)) => words.clone(),
+                _ => String::new(),
+            })
             .clear("No rematch")
             .on_pick(|root, pick, _, cx| {
                 root.gallery_mut().rematch = match pick {

@@ -278,6 +278,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     chosen: Option<(SharedString, Option<S::Key>)>,
     placeholder: SharedString,
     search_name: SharedString,
+    initial_search: SharedString,
     clear: Option<SharedString>,
     create: Option<SharedString>,
     density: Density,
@@ -302,6 +303,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
         Self {
             id: id.into(),
             search_name: format!("Find in {name}").into(),
+            initial_search: SharedString::default(),
             name,
             source: Rc::new(source),
             view: cx.entity(),
@@ -391,6 +393,13 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
     /// `reason` (`menu::blocked_reason`).
     pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.blocked = reason.map(Into::into);
+        self
+    }
+
+    /// Start each open with a search kept by the caller, for example
+    /// on return from creating an object. Does not replace typing.
+    pub fn initial_search(mut self, words: impl Into<SharedString>) -> Self {
+        self.initial_search = words.into();
         self
     }
 
@@ -755,6 +764,9 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         };
         let first = part.state.update(cx, |state, cx| {
             let view = part.view.read(cx);
+            if !state.was_open {
+                self.initial_search.as_ref().clone_into(&mut state.words);
+            }
             part.refresh_in(state, view);
             !std::mem::replace(&mut state.was_open, true)
         });

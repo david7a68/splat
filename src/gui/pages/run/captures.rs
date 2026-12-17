@@ -1495,8 +1495,14 @@ fn run_add_creature() {
     shell.type_text("wolf");
     shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
-    shell.click("New creature initiative total");
-    shell.press("ctrl-a backspace");
+    shell.click("Close Add to fight");
+    shell.press("ctrl-g");
+    shell.click("Reset to defaults");
+    assert!(
+        shell.read_run(|run| run.ad_hoc.picked.is_some() && !run.ad_hoc.has_overrides()),
+        "reset removes retained edits and keeps the new source"
+    );
+    shell.type_in("New creature count", "2");
 
     let before = count(&mut shell);
     shell.click("Add Wolf to the initiative list");
@@ -2881,12 +2887,47 @@ fn run_absent_player() {
     );
     shell.click("Undo: NPC initiative roll");
 
-    shell.click("Start round 1");
+    let start = shell.expect_unclipped("Start round 1").center();
+    shell.click_at_count(start, 1);
     assert_eq!(phase(&mut shell), Phase::Running);
+    let first = shell.read_run(Run::current);
+    shell.click_at_count(start, 2);
+    assert_eq!(
+        shell.read_run(Run::current),
+        first,
+        "double-clicking Start keeps the first turn"
+    );
     shell.capture("run-absent-player__02-began-without-them__1200x800");
 
-    shell.click("Next turn");
+    let next = shell.expect_unclipped("Next turn").center();
+    shell.click_at_count(next, 1);
+    let second = shell.read_run(Run::current);
+    shell.click_at_count(next, 2);
+    assert_ne!(
+        shell.read_run(Run::current),
+        second,
+        "a repeated Next turn still acts"
+    );
+    shell.press("ctrl-z");
     let at = index(&mut shell, ABSENT);
+    let turn = shell.read_run(Run::current);
+    shell.press("ctrl-g");
+    shell.type_in(&format!("Initiative total for {ABSENT}"), "23");
+    shell.press("enter");
+    let joined = shell.read_run(|run| {
+        let player = &run.state().participants[at];
+        player.present && player.initiative == Some(23) && run.current() == turn
+    });
+    shell.click("id:run-undo");
+    assert!(
+        joined
+            && shell.read_run(|run| {
+                let player = &run.state().participants[at];
+                !player.present && player.initiative.is_none() && run.current() == turn
+            }),
+        "arrival with a total and its Undo keep the turn"
+    );
+    shell.click("Close Add to fight");
     shell.right_click(ABSENT);
     shell.expect_unclipped("Mark present");
     shell.click("Mark present");
@@ -2969,6 +3010,24 @@ fn run_restart() {
         "the saved turn comes back"
     );
     shell.capture("run-restart__06-paused-run-resumed__1200x800");
+    let file = shell.read_run(|run| run.path().unwrap().to_owned());
+    shell.click("Pause fight");
+    shell.show_page(Page::Sessions);
+    let campaign = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
+    shell.update_and_notify(|root| root.app.encounters.open_saved_run(&file, &campaign));
+    shell.click("View encounters");
+    shell.click_starting("id:resume-open:");
+    shell.click("Pause fight");
+    let from_row = shell.page();
+    shell.update_and_notify(|root| root.app.encounters.open_saved_run(&file, &campaign));
+    shell.show_page(Page::Timeline);
+    let mut resumed = shell.restart("run-restart", crate::gui::harness::Exit::Crash);
+    resumed.click_through(&["View encounters", "id:run-strip-back", "Pause fight"]);
+    assert_eq!(
+        (from_row, resumed.page()),
+        (Page::Sessions, Page::Sessions),
+        "row and strip keep the original return page across a restart"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
