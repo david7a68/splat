@@ -245,23 +245,6 @@ pub(super) fn cell_runs(table: &Table, row: usize, position: usize, role: Type) 
     super::look_runs(looks)
 }
 
-/// The width `text` takes on one line in `role`.
-fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
-    if text.is_empty() {
-        return px(0.0);
-    }
-    window
-        .text_system()
-        .shape_line(
-            SharedString::from(text.to_owned()),
-            role.size_px(),
-            &run(text, role),
-            None,
-        )
-        .width
-        .ceil()
-}
-
 /// Fit columns to their words without breaking a word; a table that cannot fit those widths
 /// scrolls.
 pub(super) fn lay_out(
@@ -290,7 +273,7 @@ pub(super) fn lay_out(
             slot: px(0.0),
         };
     }
-    let measure = |text: &str| line_width(text, Type::StatLabel, window) + XS;
+    let measure = |text: &str| kit::measure::width(window, Type::StatLabel, text) + XS;
     let mut natural = vec![px(1.0); count];
     let mut floor = vec![px(1.0); count];
     for row in 0..table.rows.len() {
@@ -340,24 +323,8 @@ pub(super) fn lay_out(
     };
     // A rollable table's first column holds the dice mark's slot before its words.
     let slot = if table.rolls.is_some() {
-        let font = Type::icons();
-        let glyph = window
-            .text_system()
-            .shape_line(
-                SharedString::new_static(icons::DICE),
-                Type::Stat.size_px(),
-                &[TextRun {
-                    len: icons::DICE.len(),
-                    font,
-                    color: colors().text,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-            .width;
-        (glyph + line_width(" ", Type::Stat, window).max(px(3.0))).ceil()
+        let glyph = kit::measure::shaped(window, Type::icons(), Type::Stat.size_px(), icons::DICE);
+        (glyph + kit::measure::width(window, Type::Stat, " ").max(px(3.0))).ceil()
     } else {
         px(0.0)
     };
@@ -368,7 +335,8 @@ pub(super) fn lay_out(
             } else {
                 Type::Stat
             };
-            widths[0] = widths[0].max(line_width(table.cell(row, 0), role, window) + slot + XS);
+            widths[0] =
+                widths[0].max(kit::measure::width(window, role, table.cell(row, 0)) + slot + XS);
         }
     }
     let heights = (0..table.rows.len())

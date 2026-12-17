@@ -57,7 +57,7 @@ pub(crate) use viewer::FULL_SIZE;
 pub use viewer::image_preview;
 
 use crate::gui::icons;
-use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::kit::{flex_row, measure, v_flex, wrapping_row};
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, LINE_GAP, M, MIN_TARGET, RADIUS_CONTROL,
     READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
@@ -2699,10 +2699,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                 line: words.line,
                 source: None,
             };
-            window
-                .text_system()
-                .shape_line(part.text.clone().into(), size, &runs(&part), None)
-                .width
+            measure::runs_width(window, size, &part.text, &runs(&part))
         };
         if entries {
             for index in 0..paragraph.links.len() {
@@ -2746,11 +2743,7 @@ fn short_links(blocks: &mut [Block], entries: bool, window: &Window) {
                 line: paragraph.words.line,
                 source: None,
             };
-            window
-                .text_system()
-                .shape_line(probe.text.clone().into(), size, &runs(&probe), None)
-                .width
-                .max(px(1.0))
+            measure::runs_width(window, size, &probe.text, &runs(&probe)).max(px(1.0))
         };
         for index in (0..paragraph.links.len()).rev() {
             let range = paragraph.links[index].range.clone();

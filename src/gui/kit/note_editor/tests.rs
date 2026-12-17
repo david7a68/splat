@@ -8997,6 +8997,15 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         shell.press(keys);
         assert_eq!(focused(), Some(format!("{FOCUSED}{stop}")), "after {keys}");
     }
+
+    let label = "Visit /loc\ntoday";
+    pair.reset_note_at(&mut shell, &format!("Lead.\n\n[{label}](Gate)"), 0);
+    shell.press("tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{FOCUSED}{label}")),
+        "a link across a line break keeps both lines in one Tab stop"
+    );
 }
 
 /// A key typed before a far figure's image arrives keeps the document as tall as its rows.

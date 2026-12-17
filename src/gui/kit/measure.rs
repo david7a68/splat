@@ -1,11 +1,10 @@
-//! The width words take on one line, measured by GPUI's text system in a type role. For a part that fits its contents to the room it has (the
-//! party bar) or lines numbers up in a column (a stepper's well).
+//! Measure words with GPUI to fit controls to their content and align columns.
 use crate::gui::icons;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, colors};
 use gpui::{Font, Pixels, TextRun, Window, px};
 
-/// The width of `words` on one line in `ty`.
+/// The width of the widest source line in `ty`.
 pub fn width(window: &Window, ty: Type, words: &str) -> Pixels {
     exact_width(window, ty, words).ceil()
 }
@@ -38,10 +37,25 @@ pub(crate) fn shaped(window: &Window, font: Font, size: Pixels, words: &str) -> 
         color: colors().text,
         ..Default::default()
     };
+    runs_width(window, size, words, &[run])
+}
+
+/// Keep explicit line breaks and measure each line with its own styles.
+pub(crate) fn runs_width(window: &Window, size: Pixels, words: &str, runs: &[TextRun]) -> Pixels {
+    let text = words.to_owned().into();
+    if !words.contains('\n') {
+        return window
+            .text_system()
+            .shape_line(text, size, runs, None)
+            .width;
+    }
     window
         .text_system()
-        .shape_line(words.to_owned().into(), size, &[run], None)
-        .width
+        .shape_text(text, size, runs, None, None)
+        .into_iter()
+        .flatten()
+        .map(|line| line.width())
+        .fold(px(0.0), Pixels::max)
 }
 
 /// How many lines `text` takes in `role`, wrapped at `width`.

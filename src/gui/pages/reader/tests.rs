@@ -835,6 +835,14 @@ fn written_markdown_keeps_the_source_line_positions() {
         top("One bird"),
         "a blank run can take a hole of the same height without moving later text"
     );
+    shell.update(|_, window, _| {
+        let width = |words| kit::measure::width(window, Type::Prose, words);
+        assert_eq!(
+            width("A\nThe old mill\nB"),
+            width("The old mill"),
+            "measure the widest line between explicit breaks"
+        );
+    });
 }
 
 fn div_positions(shell: &mut Shell) -> impl Fn(&str) -> gpui::Pixels + use<> {

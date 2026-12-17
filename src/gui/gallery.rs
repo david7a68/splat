@@ -828,8 +828,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         ));
     let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
-        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n",
-    )).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
+        "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [one level of\nExhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | [[Exhaustion]] gives −2 to d20 tests |\n",
+    ).read_note()).children(gallery.map.as_ref().map(|folder| kit::markdown::image_preview(
         "g-map".into(), folder.path().join("Ford.png"), "The ford".into(), theme::XXL * 3.,
     )));
     let preview = div().w(px(276.)).max_w_full().child(kit::markdown::card(
