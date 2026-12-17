@@ -27,6 +27,12 @@ pub(crate) struct ViewState {
     /// Proposed changes the DM unticked, by notice and the change's own key. Ticked is the
     /// default.
     unticked: HashSet<Tick>,
+    /// Resolved choices are no longer drafts. Keep them for Undo in this campaign.
+    resolved: HashSet<Tick>,
+    // A previous app session did not save the ticks it retired. Reopen those
+    // notices with no proposals selected until the DM chooses again.
+    resolutions: std::collections::HashMap<NoticeRef, Resolution>,
+    pub(super) review: Option<Sentence>,
     /// The act pressed in this frame, with the view it was pressed in and its owner at the press
     /// ([`Asker`]). The shell applies it after Lookup drew, once it has read the day count again,
     /// so an act uses the day at the click; why it recorded nothing goes to that view alone
@@ -115,11 +121,51 @@ pub struct AskingView<'a> {
     pub invalid: bool,
 }
 
+enum Resolution {
+    Recorded(String),
+    ChooseAgain,
+}
+
 impl ViewState {
-    /// Done and both forms of Dismiss consume a choice. A failed write, a missing rule
-    /// or a day count that has not loaded yet leaves it alone.
-    pub(super) fn end_resolved(&mut self, ledger: &super::Ledger) {
-        if self.unticked.is_empty() {
+    /// Only successful ledger writes can make a resolution ours, or undo it.
+    pub(super) fn recorded(&mut self, op: &super::Op) {
+        let (entries, removing) = match op {
+            super::Op::Append(entries) => (entries, false),
+            super::Op::Remove(entries) => (entries, true),
+            super::Op::Restore(_) => return,
+        };
+        for entry in entries.iter().filter(|e| e.done || e.dismissed) {
+            let Some(id) = &entry.notice else { continue };
+            if !removing {
+                self.resolutions
+                    .insert(id.clone(), Resolution::Recorded(entry.id.clone()));
+            } else if !matches!(self.resolutions.get(id), Some(Resolution::Recorded(own)) if *own == entry.id)
+            {
+                self.resolutions.insert(id.clone(), Resolution::ChooseAgain);
+            }
+        }
+    }
+
+    fn needs_choice(&self, id: &NoticeRef) -> bool {
+        matches!(self.resolutions.get(id), Some(Resolution::ChooseAgain))
+    }
+
+    pub(super) fn reopen(&mut self, rules: &Rules, notice: &super::Notice) {
+        if self.needs_choice(&notice.id)
+            && let Some(mark) = super::mark_of(rules, notice)
+        {
+            self.unticked.extend(
+                change_keys(notice, mark)
+                    .into_iter()
+                    .map(|key| (notice.id.clone(), key)),
+            );
+        }
+    }
+
+    /// Only a recorded resolution closes a draft. Reopening its notice restores the
+    /// same choices, including after Undo of a grouped dismissal or a history edit.
+    pub(super) fn follow_resolutions(&mut self, ledger: &super::Ledger) {
+        if self.unticked.is_empty() && self.resolved.is_empty() {
             return;
         }
         let ended: HashSet<_> = ledger
@@ -128,7 +174,11 @@ impl ViewState {
             .filter(|change| change.done || change.dismissed)
             .filter_map(|change| change.notice.as_ref())
             .collect();
-        self.unticked.retain(|(notice, _)| !ended.contains(notice));
+        (self.resolved, self.unticked) = self
+            .unticked
+            .drain()
+            .chain(self.resolved.drain())
+            .partition(|(notice, _)| ended.contains(notice));
     }
 
     /// The amount field again for `asker`, with the number typed for an act that recorded
@@ -246,7 +296,7 @@ pub enum Act {
     Undo(Vec<Entry>),
     /// The exact set the press's ticket named, even when dispatch waits a frame.
     UndoSet(super::SetKept),
-    AddToTimeline(String, String),
+    AddToTimeline(String, String, String),
     UndoAdd(String),
     ReadAgain,
 }
@@ -263,6 +313,11 @@ impl Trackers {
     /// Is an amount field open in any view? Then no tile's digit presses an action.
     pub fn asking_open(&self) -> bool {
         self.view.asking.is_some()
+    }
+
+    /// A shortcut can return to a hidden field without submitting the amount.
+    pub fn resume_asking(&mut self) {
+        self.view.focus_asking = self.asking_open();
     }
 
     /// Was an act pressed in the view this frame?
@@ -398,7 +453,7 @@ impl Trackers {
         );
         if let Some(saved) = draft_work {
             self.view.unticked.extend(saved);
-            self.view.end_resolved(&self.ledger);
+            self.view.follow_resolutions(&self.ledger);
         }
         draft.changes(drafts, !self.view.unticked.is_empty(), || {
             &self.view.unticked
@@ -412,6 +467,10 @@ impl Trackers {
 
     /// Tick or untick a proposed change of a Due row.
     pub fn set_ticked(&mut self, tick: &Tick, on: bool) {
+        if self.view.needs_choice(&tick.0) {
+            self.view.resolutions.remove(&tick.0);
+            self.count_settle();
+        }
         if on {
             self.view.unticked.remove(tick);
         } else {
@@ -456,6 +515,8 @@ impl Trackers {
 pub enum TrackerPress {
     /// `Undo: <label>`: the newest act of the session being played.
     UndoAct,
+    CancelUndo,
+    ConfirmUndo,
     AddToTimeline,
     /// `Undo add`: the event `Add to Timeline` made.
     UndoAdd,
@@ -472,7 +533,7 @@ pub enum TrackerPress {
 impl TrackerPress {
     /// Every press, in one order: a view that carries a press by number (a DM screen tile's
     /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::UndoAct,
         Self::AddToTimeline,
         Self::UndoAdd,
@@ -481,6 +542,8 @@ impl TrackerPress {
         Self::UndoSet,
         Self::ShowNotice,
         Self::ShowEvent,
+        Self::CancelUndo,
+        Self::ConfirmUndo,
     ];
 
     /// Its place in [`Self::ALL`].
@@ -545,7 +608,9 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
         Act::Undo(entries) => trackers.undo(&entries, from),
         Act::UndoSet(set) => trackers.undo_set(set, from),
-        Act::AddToTimeline(entry, label) => trackers.wants_timeline = Some((entry, label)),
+        Act::AddToTimeline(entry, label, notes) => {
+            trackers.wants_timeline = Some((entry, label, notes))
+        }
         // The Timeline's result answers: it goes, or it holds the refusal (`Added::refused`).
         Act::UndoAdd(event) => trackers.wants_undo_add = Some(event),
         Act::ReadAgain => {
@@ -567,6 +632,7 @@ pub struct DueRoll {
     pub table: String,
     pub label: String,
     pub for_names: Option<String>,
+    pub progress: Option<String>,
     pub blocked: Option<&'static str>,
     pub results: Vec<String>,
 }
@@ -584,12 +650,45 @@ pub struct DueParts {
     pub short: String,
     pub finish: String,
     pub done_name: String,
+    pub dismiss_series: Option<String>,
     /// Each check's place in the DM's unticked set: its notice and its change's own key.
     pub ticks: Vec<Tick>,
 }
 
 /// Why a roll is blocked: each name of its table has its roll.
 const EACH_ROLLED: &str = "Each name has its roll.";
+
+fn change_words(rules: &Rules, key: &str, line: Option<&str>, change: &super::Change) -> String {
+    let key = change.tracker.as_deref().unwrap_or(key);
+    let line = change
+        .instance
+        .as_deref()
+        .or(line)
+        .filter(|_| rules.def(key).is_some_and(|def| !def.per.is_empty()));
+    let name = super::place_name(rules, key, line);
+    let amount = match (&change.add, change.set) {
+        (_, Some(set)) => format!("set to {set}"),
+        (Some(super::Amount::Number(n)), None) => crate::design::signed(*n),
+        (Some(super::Amount::Words(words)), None) => match words.trim() {
+            "ask" => "+amount".into(),
+            "-ask" => "−amount".into(),
+            _ => format!("+{words}"),
+        },
+        (None, None) => String::new(),
+    };
+    format!("{name} {amount}")
+}
+
+fn effects(rules: &Rules, action: &super::ActionRef) -> Option<String> {
+    let changes = &action.does.changes;
+    (changes.len() > 1).then(|| {
+        changes
+            .iter()
+            .map(|change| change_words(rules, &action.tracker, action.line.as_deref(), change))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
 
 pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DueParts {
     let mut by_table = std::collections::HashMap::new();
@@ -608,6 +707,7 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
             let name = rules.table_name(key);
             DueRoll {
                 table: key.to_owned(),
+                progress: None,
                 for_names: (headings[name] > 1 && !table.names().is_empty())
                     .then(|| format!("For {}", table.names().join(", "))),
                 label: if headings[name] > 1 {
@@ -643,28 +743,17 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
     }
     for (at, table) in mark.tables.iter().enumerate() {
         let names = table.names();
-        if !names.is_empty() && rolls[by_table[table.key()]].results.len() >= names.len() {
+        let count = rolls[by_table[table.key()]].results.len();
+        if let Some(next) = names.get(count) {
+            rolls[at].progress = Some(format!("Next {next} · {count} of {} rolled", names.len()));
+        } else if !names.is_empty() {
             rolls[at].blocked = Some(EACH_ROLLED);
         }
     }
     let checks = mark
         .changes
         .iter()
-        .map(|change| {
-            let key = change.tracker.as_deref().unwrap_or(&notice.key);
-            let name = rules.def(key).map_or(key, |def| def.name.as_str());
-            let name = match &change.instance {
-                Some(line) => format!("{name} ({line})"),
-                None => name.to_owned(),
-            };
-            let amount = match (&change.add, change.set) {
-                (_, Some(set)) => format!("set to {set}"),
-                (Some(super::Amount::Number(n)), None) => crate::design::signed(*n),
-                (Some(super::Amount::Words(words)), None) => format!("+{words}"),
-                (None, None) => String::new(),
-            };
-            format!("{name} {amount}")
-        })
+        .map(|change| change_words(rules, &notice.key, notice.instance.as_deref(), change))
         .collect();
     let short = notice.name(rules);
     let (words, under_heading) = notice_words(rules, notice, mark);
@@ -677,6 +766,13 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
             .collect(),
         done_name: format!("Done: {short}"),
         finish: finish_label(notice),
+        dismiss_series: (notice.days.len() > 1).then(|| {
+            format!(
+                "Dismiss {} days of {}",
+                notice.days.len(),
+                rules.day_title(&notice.key)
+            )
+        }),
         short,
         rolls,
         other_results,
@@ -706,7 +802,14 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
         .iter()
         .filter_map(|notice| {
             let mark = super::mark_of(rules, notice)?;
-            let parts = due_parts(rules, notice, mark);
+            let mut parts = due_parts(rules, notice, mark);
+            if !parts.ticks.is_empty() && trackers.view.needs_choice(&notice.id) {
+                let instruction = " Choose the changes again. Earlier choices are unavailable.";
+                parts.words.push_str(instruction);
+                if let Some(words) = &mut parts.under_heading {
+                    words.push_str(instruction);
+                }
+            }
             *names.entry(parts.short.clone()).or_insert(0) += 1;
             Some(DueRow {
                 notice: notice.clone(),
@@ -740,6 +843,7 @@ pub struct QuickAction {
     pub asks: bool,
     pub tracker: String,
     pub marked: bool,
+    pub effects: Option<String>,
 }
 
 /// Every quick action of the trackers, in their order: each tracker in the notes' order, each of
@@ -762,8 +866,10 @@ fn work_out_quick_actions(trackers: &Trackers) -> Vec<QuickAction> {
             }
             for quick in &def.quick {
                 let marked = labels.contains(quick.label.as_str());
+                let reference = super::ActionRef::of(&tracker.key, line, quick);
                 actions.push(QuickAction {
-                    reference: super::ActionRef::of(&tracker.key, line, quick),
+                    effects: effects(rules, &reference),
+                    reference,
                     asks: quick.asks(),
                     tracker: def.name.clone(),
                     marked,
@@ -814,7 +920,7 @@ impl Trackers {
 
     /// What the newest act was made on, while there is one.
     pub fn newest_on(&self) -> Option<ActOn> {
-        let entries = self.newest();
+        let entries = self.last_press_entries();
         let first = entries.first()?;
         if entries.iter().any(|entry| entry.notice.is_some()) {
             return Some(ActOn::Notice);
@@ -863,6 +969,7 @@ impl Trackers {
         press: TrackerPress,
         ticket: &crate::design::results::Ticket,
         from: Asker,
+        session_number: impl FnMut(uuid::Uuid) -> Option<u32>,
     ) -> Option<NoticeRef> {
         let owner = self.played_owner()?;
         if let Some(shown) = self.set_results.get_by(ticket) {
@@ -886,6 +993,18 @@ impl Trackers {
         if !current {
             return None;
         }
+        match press {
+            TrackerPress::UndoAct if self.last_press_entries().len() != self.newest.len() => {
+                self.view.review = self.undo_review(session_number);
+                return None;
+            }
+            TrackerPress::CancelUndo => {
+                self.view.review = None;
+                return None;
+            }
+            TrackerPress::ConfirmUndo if self.view.review.take().is_none() => return None,
+            _ => {}
+        }
         if press == TrackerPress::ShowNotice {
             return result_notice(self, &self.newest).cloned();
         }
@@ -900,6 +1019,33 @@ impl Trackers {
             self.press_in_view(act, from);
         }
         None
+    }
+
+    /// Only the original press names this result. A later roll or resolution
+    /// can have a different owner and must be disclosed before it goes too.
+    fn undo_review(&self, mut number: impl FnMut(uuid::Uuid) -> Option<u32>) -> Option<Sentence> {
+        let (name, _) = self.result.as_ref()?;
+        let mut words = crate::sentence!("Undoing “{}” also removes these changes.", name);
+        for entry in &self.newest[self.last_press_entries().len()..] {
+            let session = match entry.session {
+                None => "No session".to_owned(),
+                Some(id) => {
+                    number(id).map_or_else(|| format!("Session {id}"), |n| format!("Session {n}"))
+                }
+            };
+            let what = super::result_words(
+                &self.rules,
+                &self.ledger,
+                &self.state,
+                std::slice::from_ref(entry),
+            );
+            words = words.then(crate::sentence!(
+                "{} · {}.",
+                session,
+                what.as_str().trim_end_matches('.')
+            ));
+        }
+        Some(words)
     }
 
     /// `Done` pressed on a Due row's notice as drawn, by `from`, with its proposed changes'
@@ -954,7 +1100,7 @@ pub struct LineWords {
     pub number: i64,
     /// Each action's place in `quick` (for its element's id) and the reference that
     /// supplies its label, accessible name, press and amount field.
-    pub actions: Vec<(usize, super::ActionRef)>,
+    pub actions: Vec<(usize, super::ActionRef, Option<String>)>,
     pub instance: Option<String>,
     pub twin: usize,
     pub fault: Option<TrackerFault>,
@@ -1001,7 +1147,11 @@ pub fn line_words(
         said |= fault.is_some();
         let actions = (0..def.quick.len())
             .filter(|at| !left_out(*at))
-            .map(|at| (at, super::ActionRef::of(key, instance, &def.quick[at])))
+            .map(|at| {
+                let action = super::ActionRef::of(key, instance, &def.quick[at]);
+                let hint = effects(rules, &action);
+                (at, action, hint)
+            })
             .collect();
         let number = state.value(rules, key, instance);
         lines.push(LineWords {
@@ -1090,7 +1240,9 @@ pub fn set_lines<'f>(
                 .positions(owner.root.as_path())
                 .filter_map(|(at, shown)| {
                     let super::SetKept(line, entries) = shown.value();
-                    (line.session == owner.session && *entries != trackers.newest).then_some(at)
+                    (line.session == owner.session
+                        && entries.as_ref() != trackers.last_press_entries())
+                    .then_some(at)
                 })
                 .collect()
         },
@@ -1183,6 +1335,15 @@ pub fn kept<'f>(
             .undo(UndoStep::of(Verb::Add, added.title.clone()).pressed_as(TrackerPress::UndoAdd))
             .into(),
         },
+        None if let Some(review) = &trackers.view.review => crate::design::outcome::Offer::new(
+            review.clone(),
+            Choice::new(MessageChoice::Choice("Cancel"), TrackerPress::CancelUndo),
+        )
+        .choice(Choice::new(
+            MessageChoice::Lose("Undo together"),
+            TrackerPress::ConfirmUndo,
+        ))
+        .into(),
         None => {
             let words = if trackers.reason.is_some()
                 || trackers.view.asking.as_ref().is_some_and(|ask| ask.invalid)
@@ -1191,8 +1352,21 @@ pub fn kept<'f>(
             } else {
                 words.clone()
             };
-            let said = Said::new(words)
-                .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct));
+            let preview;
+            let undo = if entries.len() == trackers.press_len {
+                label.as_str()
+            } else {
+                preview = format!(
+                    "{label} and {}…",
+                    crate::design::count(
+                        entries.len() - trackers.press_len,
+                        "related entry",
+                        "related entries"
+                    )
+                );
+                &preview
+            };
+            let said = Said::new(words).undo(UndoStep::act(undo).pressed_as(TrackerPress::UndoAct));
             with_notice(said, trackers, entries)
                 .choice(Choice::new(
                     MessageChoice::Choice(ADD_TO_TIMELINE),
@@ -1217,10 +1391,20 @@ fn footer_act(trackers: &Trackers, pressed: TrackerPress) -> Option<Act> {
     });
     match (pressed, first, added) {
         (TrackerPress::UndoAdd, _, Some(added)) => Some(Act::UndoAdd(added.event.clone())),
-        (TrackerPress::UndoAct, Some(_), None) => Some(Act::Undo(entries.to_vec())),
+        (TrackerPress::UndoAct | TrackerPress::ConfirmUndo, Some(_), None) => {
+            Some(Act::Undo(entries.to_vec()))
+        }
         (TrackerPress::AddToTimeline, Some(first), None) => {
-            let title = super::timeline_title(&trackers.rules, &trackers.ledger, entries);
-            Some(Act::AddToTimeline(first.id.clone(), title))
+            let title = super::timeline_title(
+                &trackers.rules,
+                &trackers.ledger,
+                trackers.last_press_entries(),
+            );
+            Some(Act::AddToTimeline(
+                first.id.clone(),
+                title,
+                trackers.result.as_ref()?.1.to_string(),
+            ))
         }
         _ => None,
     }

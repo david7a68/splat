@@ -368,17 +368,27 @@ fn trackers_fault(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl 
     if !trackers.in_play() {
         return None;
     }
-    let file = if trackers.unreadable.is_some() {
-        crate::trackers::ledger::FILE
-    } else if trackers.rules.unreadable.is_some() {
-        "A house rule file"
+    let (status, reason) = if trackers.unreadable.is_some() || trackers.rules.unreadable.is_some() {
+        let file = if trackers.unreadable.is_some() {
+            crate::trackers::ledger::FILE
+        } else {
+            "A house rule file"
+        };
+        (
+            kit::Status::new(icons::ERROR, "Trackers not read", colors().result.error),
+            format!("{file} cannot be read."),
+        )
+    } else if trackers.due_incomplete() {
+        (
+            kit::Status::new(icons::WARN, "Check rules", colors().result.warning),
+            "Some notices may be missing.".to_owned(),
+        )
     } else {
         return None;
     };
-    let status = kit::Status::new(icons::ERROR, "Trackers not read", colors().result.error);
     Some(
         kit::status_link("rail-trackers", status)
-            .hint(format!("{file} cannot be read. Open Trackers (Ctrl+T)."))
+            .hint(format!("{reason} Open Trackers (Ctrl+T)."))
             .on_click(kit::clicked(cx, |root| {
                 super::pages::trackers::show(root, None);
             })),

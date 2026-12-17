@@ -68,6 +68,7 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
         return Rules::default();
     }
     let mut notes = Vec::new();
+    let mut broken = Vec::new();
     for id in ids {
         let Some((entry, is_campaign_note)) = index.note(id) else {
             notes.push(Err((
@@ -92,27 +93,26 @@ pub fn rules_on_disk(campaign: &Campaign, manifest: &str, index: &dyn RuleSource
                 Ok(entry) if entry.id == id => notes.push(Ok(entry)),
                 Ok(_) => notes.push(Err((id, moved))),
                 Err(error) => {
-                    return Rules::cannot_read(
-                        RulesFile::HouseRuleNote,
-                        format!("{path} cannot be read: {error}"),
-                    );
+                    broken.push(entry);
+                    notes.push(Err((id, format!("{path} cannot be read: {error}"))));
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 notes.push(Err((id, moved)))
             }
             Err(error) => {
-                return Rules::cannot_read(
-                    RulesFile::HouseRuleNote,
+                broken.push(entry);
+                notes.push(Err((
+                    id,
                     format!(
                         "{path} cannot be read: {}",
                         splat_content::file_fault::cause(&error)
                     ),
-                );
+                )));
             }
         }
     }
-    read_rules(index.loot_sources(), notes)
+    read_rules(index.loot_sources(), notes, broken)
 }
 
 /// The one answer to "what is the day count now, or why is it not known": the view, the rail's
@@ -604,6 +604,8 @@ pub struct Trackers {
     first_due: HashMap<String, NoticeRef>,
     /// The entries that `Undo` takes back now: worked out when the ledger or the session changes.
     newest: Arc<[Entry]>,
+    /// Entries written together, before any later actions on their notices.
+    press_len: usize,
     /// The newest act's label and the result line's words, worked out with `newest`.
     pub(crate) result: Option<(String, Sentence)>,
     /// The newest act as a kept result, for the footer's order: recorded when `newest` changes,
@@ -622,7 +624,7 @@ pub struct Trackers {
     /// The session being played, for the stamp and for Undo.
     pub played: Option<Uuid>,
     /// `Add to Timeline` for this entry, with this title: the shell has the Timeline.
-    pub wants_timeline: Option<(String, String)>,
+    pub wants_timeline: Option<(String, String, String)>,
     /// The event of the current Add, when its Show event link was pressed.
     pub wants_event: Option<String>,
     /// The campaign's day count, as the Timeline held it when its count of changes was
@@ -773,6 +775,11 @@ impl Trackers {
         self.rules.in_play()
     }
 
+    /// A problem in one note can hide notices from this count.
+    pub fn due_incomplete(&self) -> bool {
+        !self.rules.problems.is_empty() || !self.state.missing_lines.is_empty()
+    }
+
     /// The open notices, or none while the ledger or the definitions cannot be read.
     pub fn due(&self) -> usize {
         if self.in_play() && self.unreadable.is_none() && self.rules.unreadable.is_none() {
@@ -787,6 +794,10 @@ impl Trackers {
         &self.newest
     }
 
+    pub(crate) fn last_press_entries(&self) -> &[Entry] {
+        &self.newest[..self.press_len]
+    }
+
     /// A new settle: the count, and so its revision, moves on.
     pub(crate) fn count_settle(&mut self) {
         self.revision.revise(|settles| {
@@ -798,9 +809,10 @@ impl Trackers {
     /// Work the values, the notices, the histories and the newest act out of the ledger again.
     fn settle(&mut self) {
         self.state = replay(&self.rules, &self.ledger, &self.today);
-        self.view.end_resolved(&self.ledger);
+        self.view.follow_resolutions(&self.ledger);
         self.first_due.clear();
         for notice in &self.state.due {
+            self.view.reopen(&self.rules, notice);
             if let NoticeRef::Value { change, .. } = &notice.id {
                 self.first_due
                     .entry(change.clone())
@@ -818,10 +830,17 @@ impl Trackers {
         // that keeps what it worked out by the revision works it out again.
         self.count_settle();
         self.newest = undo_target(&self.ledger, self.played).into();
+        self.view.review = None;
+        self.press_len = self
+            .newest
+            .iter()
+            .take_while(|entry| entry.same_press(&self.newest[0]))
+            .count();
         self.result = (!self.newest.is_empty()).then(|| {
+            let press = self.last_press_entries();
             (
-                label(&self.rules, &self.ledger, &self.newest),
-                result_words(&self.rules, &self.ledger, &self.state, &self.newest),
+                label(&self.rules, &self.ledger, press),
+                result_words(&self.rules, &self.ledger, &self.state, press),
             )
         });
         self.end_moved_sets();
@@ -1031,7 +1050,8 @@ impl Trackers {
         result: Result<(Vec<u8>, Ledger, Op), Fault>,
     ) -> Result<(), Option<Unrecorded>> {
         match result {
-            Ok((bytes, ledger, _)) => {
+            Ok((bytes, ledger, op)) => {
+                self.view.recorded(&op);
                 self.baseline = Some(Some(bytes));
                 self.ledger = ledger;
                 self.unreadable = None;

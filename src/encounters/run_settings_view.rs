@@ -427,8 +427,19 @@ impl Encounters {
         active: &Campaign,
         campaigns: &Campaigns,
         press: design::outcome::Press<FooterPress>,
-    ) {
+    ) -> Option<uuid::Uuid> {
         match press.id {
+            FooterPress::EditHouseRule => {
+                let shown = self.kept.get_by(press.ticket.as_ref()?)?;
+                if shown.value().0
+                    == (super::KeptOwner {
+                        root: active.path.clone(),
+                        kind: super::KeptResult::HouseRuleMade,
+                    })
+                {
+                    return Some(self.made_rule.as_ref()?.entry.id);
+                }
+            }
             FooterPress::Undo => {
                 if let Some(ticket) = press.ticket {
                     let made = self.made_rule.is_some();
@@ -446,6 +457,7 @@ impl Encounters {
             }
             _ => {}
         }
+        None
     }
 
     /// A press in a folder's messages: the discard's Undo, the folder warning's choices,

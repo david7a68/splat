@@ -512,17 +512,38 @@ impl Rules {
     }
 }
 
+fn members<'a>(
+    entry: &'a crate::content::Entry,
+    part: &str,
+) -> impl Iterator<Item = (String, Value)> + 'a {
+    entry
+        .fields
+        .get("splat_members")
+        .and_then(|members| members.get(part))
+        .and_then(Value::as_mapping)
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value.clone())))
+}
+
 /// Read the notes in play, or why each cannot be used. Each member is checked alone, so a bad
 /// one is reported and the others still work.
 pub fn read_rules(
     tables: Arc<Sources>,
     notes: Vec<Result<crate::content::Entry, (Uuid, String)>>,
+    unreadable: Vec<&crate::content::Entry>,
 ) -> Rules {
     let mut rules = Rules {
         tables: Some(tables),
         ..Rules::default()
     };
     let mut owners: HashMap<String, Vec<String>> = HashMap::new();
+    // Reserve the keys from the last readable copy. Never use a stale definition.
+    for entry in unreadable {
+        for (key, _) in members(entry, "trackers").chain(members(entry, "day_marks")) {
+            owners.entry(key).or_default().push(entry.name.clone());
+        }
+    }
     for note in notes {
         let entry = match note {
             Ok(entry) => entry,
@@ -543,18 +564,8 @@ pub fn read_rules(
             continue;
         }
         rules.notes.push(entry.name.clone());
-        let members = |part: &str| {
-            entry
-                .fields
-                .get("splat_members")
-                .and_then(|members| members.get(part))
-                .and_then(Value::as_mapping)
-                .into_iter()
-                .flatten()
-                .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value.clone())))
-        };
         let mut empty = true;
-        for (key, value) in members("trackers").chain(members("day_marks")) {
+        for (key, value) in members(entry, "trackers").chain(members(entry, "day_marks")) {
             empty = false;
             if let Some(name) = value.get("name").and_then(Value::as_str) {
                 let pin = value.get("pin").and_then(Value::as_bool).unwrap_or(false);
@@ -567,7 +578,7 @@ pub fn read_rules(
         if empty {
             rules.empty_notes.push((entry.id, entry.name.clone()));
         }
-        for (key, value) in members("trackers") {
+        for (key, value) in members(entry, "trackers") {
             rules.trackers.push(Tracker {
                 key,
                 def: serde_yaml_ng::from_value::<Definition>(value)
@@ -575,7 +586,7 @@ pub fn read_rules(
                 note: entry.id,
             });
         }
-        for (key, value) in members("day_marks") {
+        for (key, value) in members(entry, "day_marks") {
             rules.day_marks.push(Dated {
                 key,
                 def: serde_yaml_ng::from_value::<DayMark>(value).map_err(|error| error.to_string()),
@@ -817,6 +828,10 @@ pub struct State {
     /// How many entries name each tracker that no note in play has, in the file's order. They
     /// count for nothing, and the view names them.
     pub unknown: Vec<(String, usize)>,
+    /// The rule still exists but these ledger entries no longer have a line.
+    pub missing_lines: std::collections::BTreeMap<(String, Option<String>), usize>,
+    /// One-time marks keep their outcome when the clock moves back.
+    pub finished_days: HashMap<String, &'static str>,
     /// Why the day count is not known while day marks are in play. Then no day notice shows.
     pub clock_not_read: Option<String>,
 }
@@ -885,12 +900,17 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
         .filter_map(|entry| entry.notice.as_ref())
         .collect();
     for entry in &ledger.changes {
-        if let Some(id @ NoticeRef::Day { mark, .. }) = &entry.notice {
+        if let Some(id @ NoticeRef::Day { mark, day }) = &entry.notice {
             if rules.day_mark(mark).is_none() {
                 if !rules.day_marks.iter().any(|m| m.key == *mark) {
                     state.count_unknown(mark);
                 }
             } else if entry.done || entry.dismissed {
+                if rules.day_mark(mark).and_then(|def| def.at) == Some(*day) {
+                    state
+                        .finished_days
+                        .insert(mark.clone(), if entry.done { "Done" } else { "Dismissed" });
+                }
                 ended.insert(id.clone());
             } else if let Some(Roll::Table(roll)) = &entry.roll {
                 day_rolls.entry(id.clone()).or_default().push(roll.clone());
@@ -916,10 +936,11 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             continue;
         };
         let instance = entry.instance.as_deref();
+        let place = (key.clone(), entry.instance.clone());
         if !def.has_line(instance) {
+            *state.missing_lines.entry(place).or_default() += 1;
             continue;
         }
-        let place = (key.clone(), entry.instance.clone());
         let before = state
             .values
             .get(&place)

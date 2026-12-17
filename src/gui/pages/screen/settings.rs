@@ -485,6 +485,7 @@ pub(super) fn dialog(
     } else {
         None
     };
+    let quick_actions = matches!(open.draft, Draft::QuickActions(_));
     let picking = picker.is_some();
     let waits = if picking {
         None
@@ -503,7 +504,13 @@ pub(super) fn dialog(
         }
         dialog
     } else {
-        kit::Dialog::new("screen-settings", title).child(tiles::settings_form(root, window, cx)?)
+        let dialog = kit::Dialog::new("screen-settings", title);
+        let dialog = if quick_actions {
+            dialog.wide(crate::gui::theme::FORM_WIDTH * 2.0)
+        } else {
+            dialog
+        };
+        dialog.child(tiles::settings_form(root, window, cx)?)
     };
     if let Some(settings) = inline {
         let (list, _) = section_choices(root, &settings, owner, window, cx);

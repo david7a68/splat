@@ -1748,11 +1748,11 @@ impl Library {
                     self.focus_body = true;
                 } else if self.dirty() {
                     self.error = Some(PageError::Own(crate::sentence!(
-                        "Save or discard your changes before editing the copy."
+                        "Save or discard your changes before editing the note."
                     )));
                 } else {
                     self.error = Some(PageError::Own(crate::sentence!(
-                        "Library cannot find the copy. Reload and check its file."
+                        "Library cannot find the note. Reload and check its file."
                     )));
                 }
             }

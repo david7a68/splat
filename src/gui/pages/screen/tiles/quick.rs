@@ -21,8 +21,8 @@
 //! rest as it has them: the tile shows the first nine and `This tile shows nine. 3 more are chosen.`
 //!
 //! **Settings.** One checkbox for each quick action in play, in the trackers' order, then each
-//! chosen one that does not name one action now. New choices go last. Each ticked box shows
-//! its key (`Key 1`) and controls to swap adjacent keys. With nine ticked, every other box is blocked
+//! chosen one that does not name one action now. New choices go last. A separate list shows
+//! the key order and controls to swap adjacent keys. With nine ticked, every other box is blocked
 //! (`A tile holds nine quick actions.`). The file's entries past the ninth are not boxes: the
 //! form says how many, and Save writes them back after the nine, as they are.
 //!
@@ -278,7 +278,12 @@ pub(super) fn view(
     let asker = root.app.trackers.asker(from.clone());
     let tile_focus = root.pages.screen.tab(&room.key, cx).focus.clone();
     // The digits press while the tile holds the keyboard: then each button shows its own.
-    let digits = tile_focus.contains_focused(window, cx);
+    let paused = root.app.trackers.asking_open();
+    let digits = !paused && tile_focus.contains_focused(window, cx);
+    let panel_amount = root
+        .app
+        .trackers
+        .takes_escape(&crate::trackers::view::AskedIn::Trackers);
     let name = room.key.element_name();
     let focus = root.app.trackers.take_focus_asking(&from);
     let asking = root.app.trackers.asking(&from);
@@ -361,10 +366,17 @@ pub(super) fn view(
             }
         };
         let digit = (n < 9).then(|| (n + 1).to_string());
-        let hint = match &digit {
-            Some(digit) => format!("{words} ({digit})"),
-            None => words.clone(),
+        let mut hint = match &digit {
+            Some(digit) if !paused => format!("{words} ({digit})"),
+            _ => words.clone(),
         };
+        if let Some(effect) = slot
+            .resolved
+            .one()
+            .and_then(|action| action.effects.as_ref())
+        {
+            hint = format!("{hint} · {effect}");
+        }
         let (pressed, by) = (slot.reference.clone(), asker.clone());
         let button = kit::Button::secondary(id, words)
             .key_before(digit, digits)
@@ -410,6 +422,24 @@ pub(super) fn view(
                     .w_full()
                     .children(buttons),
             )
+            .children(paused.then(|| {
+                kit::wrapping_row()
+                    .items_center()
+                    .gap(S)
+                    .child(kit::secondary_text("Number keys paused"))
+                    .children(panel_amount.then(|| {
+                        kit::Link::new(format!("screen-amount-{name}"), "Return to amount")
+                            .on_click(super::super::tile::on(
+                                root,
+                                &room.key,
+                                cx,
+                                |root, _, _, cx| {
+                                    trackers::resume_amount(root);
+                                    cx.notify();
+                                },
+                            ))
+                    }))
+            }))
             .children(more)
             .into_any_element(),
     ));
@@ -449,13 +479,13 @@ pub(super) fn key(
 }
 
 /// The settings form: one checkbox for each quick action, in the trackers' order, then each
-/// chosen action that names no one action now; a ticked box shows its key.
+/// chosen action that names no one action now. Keep the key order beside the list.
 pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     // The trackers keep their list of actions, with each one's mark, for each revision
     // (`Trackers::quick_actions`); the chosen ones the DM ticked by hand are a small list.
     let actions = root.app.trackers.quick_actions();
-    let mut boxes: Vec<(ActionRef, String)> = actions
+    let mut boxes: Vec<(ActionRef, String, Option<String>)> = actions
         .iter()
         .map(|action| {
             (
@@ -465,6 +495,7 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                     action.reference.button_words(action.marked, action.asks),
                     action.tracker
                 ),
+                action.effects.clone(),
             )
         })
         .collect();
@@ -477,11 +508,13 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                     "{} (more than one action has this name)",
                     chosen.words(true)
                 ),
+                None,
             )),
             Resolved::None => {
                 boxes.push((
                     chosen.clone(),
                     format!("{} (not in play)", chosen.words(false)),
+                    None,
                 ));
             }
         }
@@ -502,29 +535,25 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             "No quick actions are in play.",
         ));
     }
-    // Keep each control's identity as it moves. The stable sort leaves
-    // unchosen actions in the same order as in Trackers.
-    let mut rows: Vec<_> = boxes
-        .into_iter()
-        .enumerate()
-        .map(|(slot, (reference, words))| {
-            let place = draft
-                .chosen
-                .as_slice()
-                .iter()
-                .position(|chosen| *chosen == reference);
-            (slot, reference, words, place)
-        })
-        .collect();
-    rows.sort_by_key(|(_, _, _, place)| place.unwrap_or(usize::MAX));
-    for (slot, reference, words, place) in rows {
+    let mut choices = kit::v_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(XS)
+        .child(kit::group_heading("Actions", 0, false));
+    let mut keys = kit::v_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(XS)
+        .child(kit::group_heading("Key order", 0, false));
+    for (slot, (reference, words, effect)) in boxes.iter().enumerate() {
+        let chosen = draft.chosen.as_slice().contains(reference);
         let toggled = reference.clone();
         let checkbox = kit::Checkbox::new(
             ElementId::Name(format!("screen-settings-quick-{slot}").into()),
-            words,
-            place.is_some(),
+            words.clone(),
+            chosen,
         )
-        .blocked((place.is_none() && draft.chosen.is_full()).then_some(QUICK_FULL))
+        .blocked((!chosen && draft.chosen.is_full()).then_some(QUICK_FULL))
         .on_click(super::super::settings::on_draft(
             root,
             cx,
@@ -534,7 +563,19 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
                 }
             },
         ));
-        let controls = place.map(|at| {
+        choices = choices
+            .child(checkbox)
+            .children(effect.clone().map(kit::secondary_text));
+    }
+    for (at, reference) in draft.chosen.as_slice().iter().enumerate() {
+        let Some((slot, (_, words, _))) = boxes
+            .iter()
+            .enumerate()
+            .find(|(_, (item, _, _))| item == reference)
+        else {
+            continue;
+        };
+        let controls = {
             let swap = |earlier: bool| {
                 let (direction, icon, edge) = if earlier {
                     ("up", crate::gui::icons::MOVE_UP, at == 0)
@@ -569,16 +610,25 @@ pub(super) fn form(root: &SplatRoot, draft: &Draft, cx: &mut Context<SplatRoot>)
             kit::h_flex()
                 .flex_none()
                 .gap(XS)
-                .child(kit::secondary_text(format!("Key {}", at + 1)))
                 .child(swap(true))
                 .child(swap(false))
-        });
-        column = column.child(
+        };
+        keys = keys.child(
             kit::h_flex()
                 .gap(S)
-                .child(gpui::div().min_w_0().flex_1().child(checkbox))
-                .children(controls),
+                .child(kit::secondary_text(format!("Key {}", at + 1)))
+                .child(kit::body_text(words.clone()).flex_1().min_w_0())
+                .child(controls),
         );
     }
-    column.into_any_element()
+    column
+        .child(
+            kit::flex_row()
+                .w_full()
+                .items_start()
+                .gap(crate::gui::theme::L)
+                .child(choices)
+                .child(keys),
+        )
+        .into_any_element()
 }
