@@ -50,9 +50,10 @@ jobs:
       - name: Test scripts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils python3-pil python3-yaml
+          sudo apt-get install -y --no-install-recommends python3-pil python3-yaml
           devenv shell -- cargo build --locked --bin format-notes
-          devenv shell -- /usr/bin/python3 -m unittest discover -s scripts
+          # The SRD tests depend on how Poppler extracts text from the PDF.
+          devenv shell --option packages:pkgs poppler-utils -- /usr/bin/python3 -m unittest discover -s scripts
 
       - name: Test the workspace including the headless GUI
         id: tests
