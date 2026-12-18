@@ -220,7 +220,7 @@ impl Reader {
     pub(super) fn resume_inline(&mut self, entry: &Entry) {
         // A crash can leave a checkpoint behind a successful save. Restoring
         // the matching value would create a spurious, permanently dirty field.
-        if let Some(drafts) = self.inline.drafts.get_mut(&entry.id) {
+        if let Some(drafts) = self.held.fields.write().inline.drafts.get_mut(&entry.id) {
             drafts.retain(|draft| {
                 !matches!(draft.save, Save::Idle)
                     || draft.field.unread(entry).is_some()
@@ -230,8 +230,9 @@ impl Reader {
     }
 
     pub fn has_open_fields(&self) -> bool {
+        let inputs = self.held.fields.read();
         self.showing
-            .and_then(|id| self.inline.drafts.get(&id))
+            .and_then(|id| inputs.inline.drafts.get(&id))
             .is_some_and(|fields| !fields.is_empty())
     }
 
@@ -240,33 +241,49 @@ impl Reader {
         InlineField::ALL
             .iter()
             .copied()
-            .filter(|&field| self.field_words(field).is_some())
+            .filter(|&field| self.field_open(field))
     }
 
-    pub fn field_words(&self, field: InlineField) -> Option<&str> {
-        Some(&self.inline.get(self.showing?, field)?.words)
+    fn current_field(&self, field: InlineField) -> Option<std::cell::Ref<'_, InlineDraft>> {
+        let id = self.showing?;
+        std::cell::Ref::filter_map(self.held.fields.read(), |inputs| {
+            inputs.inline.get(id, field)
+        })
+        .ok()
+    }
+
+    pub fn field_open(&self, field: InlineField) -> bool {
+        self.current_field(field).is_some()
+    }
+
+    pub fn field_words(&self, field: InlineField) -> Option<String> {
+        Some(self.current_field(field)?.words.clone())
     }
 
     pub fn field_unsaved(&self, field: InlineField) -> bool {
-        self.showing
-            .and_then(|id| self.inline.get(id, field))
-            .is_some_and(InlineDraft::dirty)
+        self.current_field(field).is_some_and(|draft| draft.dirty())
     }
 
     pub fn field_error(&self, field: InlineField) -> Option<String> {
-        let draft = self.inline.get(self.showing?, field)?;
+        let draft = self.current_field(field)?;
         draft.field.value(&draft.words).err()
     }
 
-    pub fn field_failure(&self, field: InlineField) -> Option<&str> {
-        match &self.inline.get(self.showing?, field)?.save {
-            Save::Failed(reason) => Some(reason),
+    pub fn field_failure(&self, field: InlineField) -> Option<String> {
+        match &self.current_field(field)?.save {
+            Save::Failed(reason) => Some(reason.clone()),
             _ => None,
         }
     }
 
     pub fn take_inline_select(&mut self, field: InlineField) -> bool {
-        self.inline.focus.take_if(|key| *key == field).is_some()
+        self.held
+            .fields
+            .write()
+            .inline
+            .focus
+            .take_if(|key| *key == field)
+            .is_some()
     }
 
     pub fn edit_text_fields(&mut self, item: &Item, index: &ContentIndex) {
@@ -283,12 +300,17 @@ impl Reader {
                 self.press_change(row.key, item);
             }
         }
-        self.inline.focus = first;
+        self.held.fields.write().inline.focus = first;
     }
 
     pub fn set_field_text(&mut self, campaign: Uuid, field: InlineField, words: &str) {
         if let Some(id) = self.showing
-            && self.inline.edit(id, field, words, Instant::now())
+            && self
+                .held
+                .fields
+                .write()
+                .inline
+                .edit(id, field, words, Instant::now())
         {
             self.end(Slot::Discarded(campaign, id));
             self.end_field_reload(id);
@@ -297,23 +319,25 @@ impl Reader {
 
     pub fn discard_inline(&mut self, campaign: Uuid, id: Uuid, field: InlineField, expected: &str) {
         if self.showing == Some(id)
-            && self.field_words(field) == Some(expected)
+            && self.field_words(field).as_deref() == Some(expected)
             && self.field_unsaved(field)
-            && let Some(draft) = self.inline.take(id, field)
         {
+            let Some(draft) = self.held.fields.write().inline.take(id, field) else {
+                return;
+            };
             self.held
                 .results
                 .record(ReaderResult::InlineDiscarded((campaign, id), draft));
-            self.inline.advance(id, field);
+            self.held.fields.write().inline.advance(id, field);
         }
     }
 
     pub fn close_field(&mut self, id: Uuid, field: InlineField) {
         if self.showing == Some(id)
             && !self.field_unsaved(field)
-            && self.inline.take(id, field).is_some()
+            && self.held.fields.write().inline.take(id, field).is_some()
         {
-            self.inline.advance(id, field);
+            self.held.fields.write().inline.advance(id, field);
         }
     }
 
@@ -345,7 +369,11 @@ impl Reader {
         }
         let nav = self.commit_field(field, item, index, campaign, false)?;
         if !self.editing(item.entry.id, campaign) {
-            self.inline.advance(item.entry.id, field);
+            self.held
+                .fields
+                .write()
+                .inline
+                .advance(item.entry.id, field);
         }
         Some(nav)
     }
@@ -362,25 +390,34 @@ impl Reader {
         if !edit::editable(item, index) || self.editing(id, campaign) {
             return None;
         }
-        let draft = self.inline.get(id, field).filter(|d| d.dirty())?;
-        let value = field.value(&draft.words).ok()?;
+        let value = {
+            let inputs = self.held.fields.read();
+            let draft = inputs.inline.get(id, field).filter(|d| d.dirty())?;
+            field.value(&draft.words).ok()?
+        };
         let saved = field.words(Some(&value));
         let go = self.change(campaign, item, index, field.key(), value)?;
         self.end(recovery(Recovery::Inline(field), campaign.id, id));
-        let mut draft = self.inline.take(id, field)?;
+        let mut draft = self.held.fields.write().inline.take(id, field)?;
         // A conflict transferred these words into the guarded review form. A
         // normal timer write leaves the active text box and its caret alone.
-        if timer && self.showing == Some(id) && !self.edits.contains_key(&id) {
+        if timer && self.showing == Some(id) && !self.held.fields.read().forms.contains_key(&id) {
             draft.saved_spelling = (draft.words != saved).then(|| draft.words.clone());
             draft.start = saved;
             draft.was_unread = false;
-            self.inline.insert(id, draft);
+            self.held.fields.write().inline.insert(id, draft);
         }
         self.settle(go)
     }
 
     pub fn next_field_save(&self) -> Option<Instant> {
-        self.inline.due.first().map(|(at, _, _)| *at)
+        self.held
+            .fields
+            .read()
+            .inline
+            .due
+            .first()
+            .map(|(at, _, _)| *at)
     }
 
     /// Save even after navigation. Never switch the visible note to the one a
@@ -395,7 +432,8 @@ impl Reader {
         if index.campaign.as_ref().map(|active| active.id) != Some(campaign.id) {
             return refresh;
         }
-        while let Some((id, field)) = self.inline.pop_due(now) {
+        let next = |reader: &Self| reader.held.fields.write().inline.pop_due(now);
+        while let Some((id, field)) = next(self) {
             // A pause is not an event in play. Keep the local draft until the
             // DM saves the field and its Log line as one action.
             if self.played.is_some() && logged_in_play(field.key()) {
@@ -404,8 +442,11 @@ impl Reader {
             if self.editing(id, campaign) {
                 // Only one field can be compared to disk at a time. Other
                 // typed fields resume after that decision.
-                self.inline
-                    .transition(id, field, Save::Waiting(SaveDeadline::edited(None, now)));
+                self.held.fields.write().inline.transition(
+                    id,
+                    field,
+                    Save::Waiting(SaveDeadline::edited(None, now)),
+                );
                 continue;
             }
             if let Some(position) = index.position(id)

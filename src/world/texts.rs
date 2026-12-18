@@ -432,6 +432,7 @@ impl ExternalEdit {
 pub struct WorldNotes {
     texts: Texts,
     renames: super::rename_file::Renames,
+    pending: super::Pending,
 }
 
 impl Default for WorldNotes {
@@ -439,6 +440,7 @@ impl Default for WorldNotes {
         Self {
             texts: Texts::for_window(),
             renames: Default::default(),
+            pending: Default::default(),
         }
     }
 }
@@ -449,7 +451,11 @@ impl WorldNotes {
     }
 
     pub fn reader(&self) -> super::Reader {
-        super::Reader::new(self.texts.clone(), self.renames.clone())
+        super::Reader::new(
+            self.texts.clone(),
+            self.renames.clone(),
+            self.pending.clone(),
+        )
     }
 }
 

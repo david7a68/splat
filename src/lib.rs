@@ -821,9 +821,6 @@ impl Splat {
             self.world_page.reader.forget_gone_log_lines(&index);
             self.lookup.reader.forget_gone_log_lines(&index);
         }
-        // An edit form in one reader holds back the other's Log field for that entry, and the
-        // one save row on screen says so (ruling Q-t).
-        self.lookup.reader.sync_forms(&mut self.world_page.reader);
         let mut start_fight = None;
         // A reader's `Add to fight` (round 27 FJ5), with the reader that asked, for its reason.
         let mut add_to_fight = None;

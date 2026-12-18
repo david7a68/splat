@@ -65,6 +65,9 @@ impl Reader {
     /// An inline draft whose field vanished must not keep the campaign locked.
     fn missing_statuses(&mut self, campaign: Uuid, index: &ContentIndex) {
         let gone: Vec<_> = self
+            .held
+            .fields
+            .read()
             .inline
             .drafts
             .keys()
@@ -72,7 +75,15 @@ impl Reader {
             .filter(|id| index.position(*id).is_none())
             .collect();
         for id in gone {
-            for status in self.inline.gone(id).into_iter().filter(InlineDraft::dirty) {
+            for status in self
+                .held
+                .fields
+                .write()
+                .inline
+                .gone(id)
+                .into_iter()
+                .filter(InlineDraft::dirty)
+            {
                 self.held.gone_log_lines.push(super::GoneLog {
                     field: match status.field {
                         super::InlineField::Status => super::GoneField::Status,
@@ -106,12 +117,12 @@ impl Reader {
         let (draft, draft_work) = drafts.claim::<ReaderDraft>(&self.draft_editor, key);
         if let Some(saved) = draft_work {
             for (id, edit) in saved.forms {
-                if edit.campaign == campaign && !self.edits.contains_key(&id) {
+                if edit.campaign == campaign && !self.held.fields.read().forms.contains_key(&id) {
                     self.start_review(id, edit);
                 }
             }
             for (id, field) in saved.fields {
-                self.inline.insert(id, field);
+                self.held.fields.write().inline.insert(id, field);
             }
             for (id, key, draft) in saved.creations {
                 if let Some(&key) = super::CREATION_FIELDS.iter().find(|&&field| field == key) {
@@ -156,7 +167,7 @@ impl Reader {
                     ..Default::default()
                 };
                 restored.field.words = words;
-                let logs = &mut self.held.log_fields;
+                let logs = &mut self.held.fields.write().logs;
                 if logs.open(key).field.words.is_empty() {
                     *logs.open(key) = restored;
                 } else {
@@ -192,50 +203,53 @@ impl Reader {
         }
         let mut logs = BTreeMap::new();
         let mut parked = Vec::new();
-        let fields = &mut self.held.log_fields;
-        for (&(owner, id), open) in fields.all_mut() {
-            let words = open.field.words.trim();
-            if owner != campaign || words.is_empty() {
-                continue;
-            }
-            let line = open
-                .stamp
-                .clone()
-                .and_then(super::LogStamp::words)
-                .map_or_else(|| words.to_owned(), |stamp| format!("{stamp}: {words}"));
-            let line = match &open.source {
-                LogSource::Reminder(reminder) => reminder.entry(&line),
-                _ => line,
-            };
-            if let Some(path) = note_path(id)
-                && open
-                    .check
-                    .as_ref()
-                    .is_none_or(|check| check.line != line || check.path != path)
-            {
-                open.check = LogCheck::count(active, id, path, &line).map(|before| LogCheck {
-                    path: path.to_owned(),
-                    line,
-                    before,
-                });
-            }
-            let saved = SavedLog {
-                name: open.name.clone(),
-                words: open.field.words.clone(),
-                source: open.source.clone(),
-                stamp: open.stamp.clone(),
-                from: open.from,
-                check: open.check.clone(),
-            };
-            if let std::collections::btree_map::Entry::Vacant(slot) = logs.entry(id) {
-                slot.insert(saved);
-            } else {
-                parked.push((id, saved));
+        {
+            let fields = &mut self.held.fields.write().logs;
+            for (&(owner, id), open) in fields.all_mut() {
+                let words = open.field.words.trim();
+                if owner != campaign || words.is_empty() {
+                    continue;
+                }
+                let line = open
+                    .stamp
+                    .clone()
+                    .and_then(super::LogStamp::words)
+                    .map_or_else(|| words.to_owned(), |stamp| format!("{stamp}: {words}"));
+                let line = match &open.source {
+                    LogSource::Reminder(reminder) => reminder.entry(&line),
+                    _ => line,
+                };
+                if let Some(path) = note_path(id)
+                    && open
+                        .check
+                        .as_ref()
+                        .is_none_or(|check| check.line != line || check.path != path)
+                {
+                    open.check = LogCheck::count(active, id, path, &line).map(|before| LogCheck {
+                        path: path.to_owned(),
+                        line,
+                        before,
+                    });
+                }
+                let saved = SavedLog {
+                    name: open.name.clone(),
+                    words: open.field.words.clone(),
+                    source: open.source.clone(),
+                    stamp: open.stamp.clone(),
+                    from: open.from,
+                    check: open.check.clone(),
+                };
+                if let std::collections::btree_map::Entry::Vacant(slot) = logs.entry(id) {
+                    slot.insert(saved);
+                } else {
+                    parked.push((id, saved));
+                }
             }
         }
+        let inputs = self.held.fields.read();
         let mut work = ReaderDraft {
-            forms: self
-                .edits
+            forms: inputs
+                .forms
                 .iter()
                 .filter(|(_, form)| form.campaign == campaign && form.dirty())
                 .map(|(&id, form)| (id, form))
@@ -269,7 +283,7 @@ impl Reader {
             || !work.gone.is_empty()
             || !work.types.is_empty()
             || !work.adding.is_empty();
-        let fields: Vec<_> = self.inline.unsaved().collect();
+        let fields: Vec<_> = inputs.inline.unsaved().collect();
         if fields.is_empty() {
             draft.changes(drafts, other, || work);
             return;

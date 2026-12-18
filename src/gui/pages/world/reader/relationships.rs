@@ -125,13 +125,6 @@ pub(super) fn add_member(host: Host, guild: Uuid, cx: &mut Context<SplatRoot>) -
         let Some((campaign, index)) = super::super::world(root) else {
             return kit::Answer::Took;
         };
-        if root.app.world_page.reader.editing(person, &campaign)
-            || root.app.lookup.reader.editing(person, &campaign)
-        {
-            return kit::Answer::Refused(
-                world::model::FINISH_FIELD_EDIT.as_str().to_owned().into(),
-            );
-        }
         match host
             .reader(root)
             .add_member(guild, person, &index, &campaign)

@@ -1850,7 +1850,7 @@ fn values(
     for (key, label, blocked, unset, value) in rows {
         if writable
             && let Some(field) = InlineField::of_key(key)
-            && host.reader(root).field_words(field).is_some()
+            && host.reader(root).field_open(field)
         {
             column = column.child(inline_field(root, host, item, field, false, window, cx));
             continue;
@@ -1916,7 +1916,7 @@ fn values(
                                 return None;
                             }
                             page.press_change("status", item);
-                            if page.field_words(InlineField::Status).is_none()
+                            if !page.field_open(InlineField::Status)
                                 || page.field_unsaved(InlineField::Status)
                             {
                                 return None;
@@ -2674,7 +2674,7 @@ fn inline_field(
 ) -> AnyElement {
     let reader = host.reader(root);
     let focused = host.focused_field(window) == Some(key);
-    let Some(words) = reader.field_words(key).map(str::to_owned) else {
+    let Some(words) = reader.field_words(key) else {
         return div().into_any_element();
     };
     let label = key.label(item);
@@ -2711,7 +2711,7 @@ fn inline_field(
                         host,
                         id,
                         move |reader, item, index, campaign| {
-                            if reader.field_words(key).is_none() || reader.field_unsaved(key) {
+                            if !reader.field_open(key) || reader.field_unsaved(key) {
                                 return None;
                             }
                             reader.set_field_text(campaign.id, key, choice);
@@ -2781,7 +2781,7 @@ fn inline_field(
             let Some(current) = reader.field_words(key) else {
                 return kit::Answer::Took;
             };
-            let Some(words) = crate::world::add_relationship(current, &index.link_to(at)) else {
+            let Some(words) = crate::world::add_relationship(&current, &index.link_to(at)) else {
                 return kit::Answer::Refused("Type a role before choosing a note.".into());
             };
             reader.set_field_text(campaign.id, key, &words);
@@ -2799,7 +2799,7 @@ fn inline_field(
                 return;
             };
             let reader = host.reader(root);
-            if reader.showing() == Some(id) && reader.field_words(key).is_some() {
+            if reader.showing() == Some(id) && reader.field_open(key) {
                 reader.set_field_text(campaign_id, key, words);
             }
         }))
@@ -2825,7 +2825,7 @@ fn inline_field(
             .or_else(|| (!unsaved).then(|| "No changes to save.".to_owned())),
     )
     .on_click(save(cx));
-    let error = error.or_else(|| reader.field_failure(key).map(str::to_owned));
+    let error = error.or_else(|| reader.field_failure(key));
     let mut context = gpui::KeyContext::default();
     context.set(host.inline_context(), key.key());
     kit::wrapping_row()

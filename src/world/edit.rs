@@ -1,4 +1,4 @@
-//! Field edits belong to the reader. An external change to a text field or a draft recovered
+//! The window keeps field edits by note and reader. An external change to a text field or a draft recovered
 //! with pending values waits for review. The note's text has its own autosave (`texts`).
 #![warn(deprecated)] // Its old message functions are gone; the parent file still allows them.
 use super::{
@@ -204,24 +204,7 @@ impl Fields {
     }
 }
 
-/// Readers share the IDs of open forms, never the drafts. A Reload keeps a draft
-/// for Undo but closes its form. Keep the set up to date as drafts enter and leave,
-/// so sharing at the start of a frame needs no walk of either reader's drafts.
-#[derive(Default)]
-pub(super) struct EditForms {
-    drafts: std::collections::HashMap<Uuid, EditDraft>,
-    open: imbl::HashSet<Uuid>,
-}
-
-impl std::ops::Deref for EditForms {
-    type Target = std::collections::HashMap<Uuid, EditDraft>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.drafts
-    }
-}
-
-impl EditForms {
+impl super::Inputs {
     /// A discard can also appear on another note when its file is gone.
     /// Check the draft's own slot, including a backup held for Undo reload.
     pub(super) fn can_restore(
@@ -231,40 +214,15 @@ impl EditForms {
         campaign: &Campaign,
     ) -> Result<(), String> {
         super::owned(draft, campaign)?;
-        if self.contains_key(&id) {
+        if self.forms.contains_key(&id) {
             return Err(format!("{} already has a field draft.", draft.name));
         }
         Ok(())
     }
 
-    pub(super) fn insert(&mut self, id: Uuid, draft: EditDraft) {
-        if draft.was_reloaded() {
-            self.open.remove(&id);
-        } else if !self.open.contains(&id) {
-            self.open.insert(id);
-        }
-        self.drafts.insert(id, draft);
-    }
-
-    pub(super) fn remove(&mut self, id: &Uuid) -> Option<EditDraft> {
-        let draft = self.drafts.remove(id)?;
-        self.open.remove(id);
-        Some(draft)
-    }
-
     pub(super) fn leave_note(&mut self) {
-        self.drafts.retain(|id, draft| {
-            if draft.dirty() || draft.was_reloaded() {
-                return true;
-            }
-            self.open.remove(id);
-            false
-        });
-    }
-
-    #[cfg(test)]
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
+        self.forms
+            .retain(|_, draft| draft.dirty() || draft.was_reloaded());
     }
 }
 
@@ -815,14 +773,22 @@ impl Reader {
     /// A waiting field can reach review without another keystroke.
     pub(super) fn start_review(&mut self, id: Uuid, draft: EditDraft) {
         self.end(super::Slot::Discarded(draft.campaign, id));
-        self.edits.insert(id, draft);
+        self.held.fields.write().forms.insert(id, draft);
     }
 
     /// A real edit ends this note's reload backup. Opening a field leaves it alone.
     pub(super) fn end_field_reload(&mut self, id: Uuid) {
-        if let Some(draft) = self.edits.get(&id).filter(|draft| draft.was_reloaded()) {
-            self.end(super::Slot::Reloaded(draft.campaign, id));
-            self.edits.remove(&id);
+        let campaign = self
+            .held
+            .fields
+            .read()
+            .forms
+            .get(&id)
+            .filter(|draft| draft.was_reloaded())
+            .map(|draft| draft.campaign);
+        if let Some(campaign) = campaign {
+            self.end(super::Slot::Reloaded(campaign, id));
+            self.held.fields.write().forms.remove(&id);
         }
     }
 
@@ -843,9 +809,7 @@ impl Reader {
     /// A form is open for this campaign's note. A draft from another campaign with the same
     /// note id (a copied note) is never selected: Lookup keeps its reader across a change.
     pub fn editing(&self, id: Uuid, campaign: &Campaign) -> bool {
-        self.edits
-            .get(&id)
-            .is_some_and(|draft| draft.campaign == campaign.id && !draft.was_reloaded())
+        self.held.fields.read().reviewing((campaign.id, id))
     }
 
     /// Whether this campaign's open form of the note would save now, as its `Save changes`
@@ -853,7 +817,7 @@ impl Reader {
     /// of the note does not hold the form's own Save (`LOG_WAITS_FOR_SAVE` is a sentence on the
     /// save row, not a block), so it does not hold Ctrl+S. Ctrl+S follows this in both readers.
     pub fn draft_can_save(&self, id: Uuid, campaign: &Campaign) -> bool {
-        self.edits.get(&id).is_some_and(|draft| {
+        self.held.fields.read().forms.get(&id).is_some_and(|draft| {
             draft.campaign == campaign.id && draft.save_offer() == SaveOffer::Save
         })
     }
@@ -877,11 +841,13 @@ impl Reader {
     }
 
     fn unsaved_fields(&self, id: Uuid, campaign: Option<Uuid>) -> bool {
+        let inputs = self.held.fields.read();
         let here = |owner| campaign.is_none_or(|campaign| campaign == owner);
-        self.edits
+        inputs
+            .forms
             .get(&id)
             .is_some_and(|draft| here(draft.campaign) && draft.dirty())
-            || self
+            || inputs
                 .inline
                 .drafts
                 .get(&id)
@@ -889,7 +855,7 @@ impl Reader {
             || super::CREATION_FIELDS
                 .iter()
                 .any(|key| self.has_creation(id, key))
-            || self.held.log_fields.all().any(|((owner, at), open)| {
+            || inputs.logs.all().any(|((owner, at), open)| {
                 *at == id && here(*owner) && !open.field.words.trim().is_empty()
             })
     }
@@ -910,13 +876,14 @@ impl Reader {
         campaign: Uuid,
         index: Option<&ContentIndex>,
     ) -> bool {
+        let inputs = self.held.fields.read();
         let linked = |id, words: &str| target.in_entry(index, id, words);
         self.protects_note(campaign, target.id)
             || self
                 .creations
                 .values()
                 .any(|draft| draft.place == Some(target.id))
-            || self.edits.values().any(|draft| {
+            || inputs.forms.values().any(|draft| {
                 draft.campaign == campaign
                     && draft.dirty()
                     && (draft.path == target.path
@@ -930,10 +897,10 @@ impl Reader {
                             .chain(&draft.now.groups)
                             .any(|value| target.field(value)))
             })
-            || self.held.log_fields.all().any(|((owner, id), open)| {
+            || inputs.logs.all().any(|((owner, id), open)| {
                 *owner == campaign && !open.field.words.is_empty() && linked(*id, &open.field.words)
             })
-            || self
+            || inputs
                 .inline
                 .unsaved()
                 .any(|(id, draft)| linked(id, &draft.words))
@@ -950,14 +917,18 @@ impl Reader {
     }
 
     fn any_unsaved_field(&self, mut found: impl FnMut(Uuid, &str) -> bool) -> bool {
-        self.edits
+        let inputs = self.held.fields.read();
+        inputs
+            .forms
             .iter()
             .any(|(&id, draft)| draft.dirty() && found(id, &draft.name))
-            || self.typed_log_lines().any(|(id, name)| found(id, name))
+            || inputs.logs.all().any(|((_, id), open)| {
+                !open.field.words.trim().is_empty() && found(*id, &open.name)
+            })
             || self.creations.iter().any(|(&(id, _), draft)| {
                 draft.source.as_deref().is_some_and(|name| found(id, name))
             })
-            || self
+            || inputs
                 .inline
                 .unsaved()
                 .any(|(id, draft)| found(id, &draft.name))
@@ -986,38 +957,38 @@ impl Reader {
     }
 
     fn reset_view(&mut self) -> Self {
-        let mut next = Self::new(self.held.texts.clone(), self.held.renames.clone());
+        let mut next = Self::new(
+            self.held.texts.clone(),
+            self.held.renames.clone(),
+            self.held.fields.pending.clone(),
+        );
         std::mem::swap(&mut self.held, &mut next.held);
         next
     }
 
     /// A campaign change keeps the reader's Log lines and results.
     pub fn keep_log_lines(&mut self) {
+        {
+            let mut inputs = self.held.fields.write();
+            inputs.forms.clear();
+            inputs.inline = Default::default();
+            inputs.drawn = None;
+            inputs.visible = None;
+        }
         *self = self.reset_view();
     }
 
     /// Start again with nothing on show. Unsaved changes stay.
     pub fn clear(&mut self) {
-        self.inline.leave(self.showing);
+        self.held.fields.write().inline.leave(self.showing);
         *self = Self {
             // The same forms still own their checkpoint, even between keystrokes and the next save.
             draft_editor: std::mem::take(&mut self.draft_editor),
-            inline: std::mem::take(&mut self.inline),
             other_types: std::mem::take(&mut self.other_types),
             adding: std::mem::take(&mut self.adding),
             creations: std::mem::take(&mut self.creations),
-            edits: std::mem::take(&mut self.edits),
             ..self.reset_view()
         };
-    }
-
-    /// The Log lines with typed words, by entry and name.
-    fn typed_log_lines(&self) -> impl Iterator<Item = (Uuid, &str)> + '_ {
-        self.held
-            .log_fields
-            .all()
-            .filter(|(_, open)| !open.field.words.trim().is_empty())
-            .map(|((_, id), open)| (*id, open.name.as_str()))
     }
 
     /// Drop the Log fields of this index's campaign whose entry is gone (deleted, or another
@@ -1025,19 +996,21 @@ impl Reader {
     /// not lost without a word: the pane's footer says them, with `Copy text`, until the DM
     /// dismisses them.
     pub fn forget_gone_log_lines(&mut self, index: &ContentIndex) {
-        if self.held.log_fields.is_empty() {
+        if self.held.fields.read().logs.is_empty() {
             return;
         }
         let campaign = index_campaign(index);
         let gone: Vec<_> = self
             .held
-            .log_fields
+            .fields
+            .read()
+            .logs
             .keys()
             .filter(|(owner, id)| *owner == campaign && index.position(*id).is_none())
             .copied()
             .collect();
         for key in gone {
-            while let Some(open) = self.held.log_fields.remove(&key) {
+            while let Some(open) = self.held.fields.write().logs.remove(&key) {
                 if open.field.words.trim().is_empty() {
                     continue;
                 }
@@ -1135,59 +1108,24 @@ impl Reader {
         }
     }
 
-    /// Whether this reader's save row names a waiting Log field of the note: its edit form is
-    /// open here, and a Log field of the note is open in either reader (ruling Q-t).
-    pub(super) fn save_row_names_log(&self, key: super::LogKey) -> bool {
-        self.edits
-            .get(&key.1)
-            .is_some_and(|draft| draft.campaign == key.0 && !draft.was_reloaded())
-            && self.log_waits(key)
+    /// A review pauses Log entries across the window.
+    pub fn reviewing(&self, id: Uuid, campaign: &Campaign) -> bool {
+        self.held.fields.pending.reviewing((campaign.id, id))
     }
 
-    /// Whether a Log field of the note is open in either reader.
-    fn log_waits(&self, key: super::LogKey) -> bool {
-        self.held.log_fields.contains_key(&key) || self.logs_elsewhere.contains(&key)
-    }
-
-    /// Whether this reader's footer names its own waiting Log field: the note's edit form is
-    /// open in the other reader, whose save row is not on screen. One cause, one place.
+    /// The Log's own footer explains the pause only while no review row says it.
     pub(super) fn footer_names_log(&self, key: super::LogKey) -> bool {
-        self.held.log_fields.contains_key(&key)
-            && !self.save_row_names_log(key)
-            && !self
-                .edits
-                .get(&key.1)
-                .is_some_and(|draft| !draft.was_reloaded())
-            && self.edited_elsewhere.contains(&key.1)
-            && self.form_shown_elsewhere != Some(key.1)
+        let inputs = self.held.fields.read();
+        inputs.logs.contains_key(&key)
+            && !inputs.reviewing(key)
+            && self.held.fields.pending.hidden_review(key)
     }
 
-    /// Exchange the forms, Log fields and visible save rows from the last draw.
-    pub fn sync_forms(&mut self, other: &mut Self) {
-        self.share_with(other);
-        other.share_with(self);
-    }
-
-    fn share_with(&self, other: &mut Self) {
-        other.edited_elsewhere = self.edits.open.clone();
-        // Copied again only when a field here opened or closed (its stamp), not each pass.
-        if other.logs_elsewhere_from != self.held.log_fields.keys {
-            #[cfg(any(test, feature = "test-support"))]
-            super::LOG_KEY_SHARES.with(|count| count.set(count.get() + 1));
-            other.logs_elsewhere.clear();
-            other
-                .logs_elsewhere
-                .extend(self.held.log_fields.keys().copied());
-            other.logs_elsewhere_from = self.held.log_fields.keys;
-        }
-        other.form_shown_elsewhere = self.form_drawn.filter(|id| self.edits.contains_key(id));
-    }
-
-    /// A frame starts to draw: no edit form of this reader is on screen until the view draws
-    /// one (`draft_view`). The shell calls it after the frame logic and before the pages draw,
-    /// so `sync_forms` reads what the last frame showed.
+    /// Keep the last complete frame's visibility while this frame draws, so
+    /// either reader can draw first.
     pub fn begin_draw(&mut self) {
-        self.form_drawn = None;
+        let mut inputs = self.held.fields.write();
+        inputs.visible = inputs.drawn.take();
     }
 
     /// Whether a field of this reader that owns Escape (Log, Status or Text) has the keyboard, as the view found it when it drew. While one has, Escape is
@@ -1271,23 +1209,26 @@ impl Reader {
     }
 
     /// The drafts of this index's campaign whose note is gone, by name.
-    pub(super) fn lost_drafts(&self, index: &ContentIndex) -> Vec<(Uuid, &str)> {
+    pub(super) fn lost_drafts(&self, index: &ContentIndex) -> Vec<(Uuid, String)> {
         let here = index_campaign(index);
         let mut lost: Vec<_> = self
-            .edits
+            .held
+            .fields
+            .read()
+            .forms
             .iter()
             .filter(|(id, draft)| {
                 draft.campaign == here && index.position(**id).is_none() && draft.dirty()
             })
-            .map(|(id, draft)| (*id, draft.name.as_str()))
+            .map(|(id, draft)| (*id, draft.name.clone()))
             .collect();
-        lost.sort_by(|a, b| a.1.cmp(b.1));
+        lost.sort_by(|a, b| a.1.cmp(&b.1));
         lost
     }
 
     /// `Discard draft` of a lost draft: it waits in the reader's store for `Undo discard`.
     pub(super) fn discard_lost(&mut self, id: Uuid) {
-        if let Some(draft) = self.edits.remove(&id) {
+        if let Some(draft) = self.held.fields.write().forms.remove(&id) {
             self.held
                 .results
                 .record(super::ReaderResult::Discarded(id, Box::new(draft)));
@@ -1411,12 +1352,12 @@ impl Reader {
             Ok(Saved::Waiting) => {
                 // The note changed on disk. Read it again for its list row and header count,
                 // as a refused Part of write does. The draft waits for the DM's choice.
-                self.edits.insert(id, draft);
+                self.held.fields.write().forms.insert(id, draft);
                 return Some(Go::Reload(id));
             }
             Err(error) => self.error = Some(error),
         }
-        self.edits.insert(id, draft);
+        self.held.fields.write().forms.insert(id, draft);
         None
     }
 }
@@ -2241,7 +2182,7 @@ mod tests {
             "missing",
         )
         .unwrap();
-        reader.edits.insert(id, draft);
+        reader.held.fields.write().forms.insert(id, draft);
         reader.resolve_conflict(item, &index, &campaign, design::DiskConflictChoice::Reload);
         let slot = super::super::Slot::Reloaded(campaign.id, id);
         let ticket = |reader: &Reader| {
@@ -2266,7 +2207,7 @@ mod tests {
         );
         reader.undo_result(ticket(&reader), Some(id), &campaign);
         assert_eq!(
-            reader.edits[&id].typed(),
+            reader.held.fields.read().forms[&id].typed(),
             "missing",
             "retry restores the discarded status"
         );
@@ -2345,7 +2286,13 @@ mod tests {
             reader.footer_press(stale, Some(id), &campaign, None);
             restart(&mut reader);
             assert_eq!(
-                reader.edits.get(&id).map(EditDraft::typed),
+                reader
+                    .held
+                    .fields
+                    .read()
+                    .forms
+                    .get(&id)
+                    .map(EditDraft::typed),
                 Some("Pilot"),
                 "keep the second conflict"
             );
@@ -2357,7 +2304,7 @@ mod tests {
             );
             reader.open_item(other);
             assert_eq!(
-                reader.field_words(InlineField::Relationships),
+                reader.field_words(InlineField::Relationships).as_deref(),
                 Some("Owes Rook"),
                 "keep the unrelated draft"
             );
@@ -2435,12 +2382,18 @@ mod tests {
         };
         reader.undo_result(ticket(&reader), Some(open), &other);
         assert!(
-            !reader.edits.contains_key(&id),
+            !reader.held.fields.read().forms.contains_key(&id),
             "refuse a different campaign"
         );
         reader.undo_result(ticket(&reader), Some(vell), &home);
         assert_eq!(
-            reader.edits.get(&id).map(EditDraft::typed),
+            reader
+                .held
+                .fields
+                .read()
+                .forms
+                .get(&id)
+                .map(EditDraft::typed),
             Some("gone"),
             "restore the missing note's draft"
         );
@@ -2499,7 +2452,7 @@ mod tests {
         assert!(draft.dirty());
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         let mut reader = Reader::default();
-        reader.edits.insert(id, draft);
+        reader.held.fields.write().forms.insert(id, draft);
         reader.recover(
             &mut drafts,
             splat_content::recovery::Kind::WORLD_READER,
@@ -2514,7 +2467,7 @@ mod tests {
             &campaign,
             Some(&index),
         );
-        let mut draft = restored.edits.remove(&id).unwrap();
+        let mut draft = restored.held.fields.write().forms.remove(&id).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         let change = draft
             .save(&texts, &campaign, &index, None)
@@ -2658,13 +2611,12 @@ impl Reader {
     ) -> Option<DraftView> {
         let id = item.entry.id;
         // Borrow the draft for this draw without closing and reopening the form.
-        let mut draft = self.edits.drafts.remove(&id)?;
+        let mut draft = self.held.fields.write().forms.remove(&id)?;
         if draft.campaign != campaign.id {
-            self.edits.insert(id, draft);
+            self.held.fields.write().forms.insert(id, draft);
             return None;
         }
-        // The form and its save row are on screen this frame (`sync_forms`).
-        self.form_drawn = Some(id);
+        self.held.fields.write().drawn = Some((campaign.id, id));
         self.follow_file(&mut draft, item, campaign);
         if draft.reloaded.is_some() && !draft.now_is_start() {
             draft.reloaded = None;
@@ -2732,15 +2684,16 @@ impl Reader {
             changes,
             conflict,
             save: draft.save_offer(),
-            log_waits: super::takes_log(item, index) && self.log_waits((campaign.id, id)),
+            log_waits: super::takes_log(item, index)
+                && self.held.fields.pending.log_open((campaign.id, id)),
         };
-        self.edits.insert(id, draft);
+        self.held.fields.write().forms.insert(id, draft);
         Some(view)
     }
 
     #[cfg(test)]
     pub(super) fn set_draft_status(&mut self, id: Uuid, words: &str) {
-        if let Some(draft) = self.edits.drafts.get_mut(&id) {
+        if let Some(draft) = self.held.fields.write().forms.get_mut(&id) {
             words.clone_into(&mut draft.now.words);
         }
     }
@@ -2760,7 +2713,7 @@ impl Reader {
         if let Some(status) = status {
             status.clone_into(&mut draft.now.words);
         }
-        self.edits.insert(item.entry.id, draft);
+        self.held.fields.write().forms.insert(item.entry.id, draft);
     }
 
     /// The DM's choice between the draft and the note on disk: Overwrite saves the draft's own
@@ -2773,9 +2726,9 @@ impl Reader {
         choice: crate::design::DiskConflictChoice,
     ) -> Option<Nav> {
         let id = item.entry.id;
-        let mut draft = self.edits.remove(&id)?;
+        let mut draft = self.held.fields.write().forms.remove(&id)?;
         let Some((disk, theirs)) = draft.disk.take() else {
-            self.edits.insert(id, draft);
+            self.held.fields.write().forms.insert(id, draft);
             return None;
         };
         let overwrite = matches!(
@@ -2791,7 +2744,7 @@ impl Reader {
             let go = self.save_taken(id, draft, campaign, index)?;
             return self.settle(go);
         }
-        self.edits.insert(id, draft);
+        self.held.fields.write().forms.insert(id, draft);
         None
     }
 
@@ -2803,9 +2756,9 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<Nav> {
         let id = item.entry.id;
-        let draft = self.edits.remove(&id)?;
+        let draft = self.held.fields.write().forms.remove(&id)?;
         if draft.campaign != campaign.id {
-            self.edits.insert(id, draft);
+            self.held.fields.write().forms.insert(id, draft);
             return None;
         }
         let go = self.save_taken(id, draft, campaign, index)?;
@@ -2814,7 +2767,8 @@ impl Reader {
 
     /// `Discard` (a form with changes, which waits for its Undo) or `Cancel` (a clean form).
     pub fn discard_draft(&mut self, id: Uuid) {
-        if let Some(draft) = self.edits.remove(&id) {
+        let draft = self.held.fields.write().forms.remove(&id);
+        if let Some(draft) = draft {
             self.discard_taken(id, draft);
         }
     }
