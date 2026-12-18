@@ -73,17 +73,15 @@ impl undo::Act for DiscardAct {
     }
     fn put_back(&self, page: &mut Encounters) -> Result<(), Refusal> {
         match self.did.take() {
-            Some(Discarded::Encounter(draft)) => page.draft = Some(*draft),
-            Some(Discarded::Group(group)) => page.group_draft = Some(*group),
+            Some(Discarded::Encounter(draft)) => (page.draft, page.message) = (Some(*draft), None),
+            Some(Discarded::Group(group)) => {
+                (page.group_draft, page.message) = (Some(*group), None)
+            }
             Some(Discarded::Creature(form)) => {
-                page.creature = Some(*form);
-                page.editor_pane = EditorPane::Add;
-                page.error = None;
-                return Ok(());
+                (page.creature, page.editor_pane) = (Some(*form), EditorPane::Add)
             }
             None => {}
         }
-        page.message = None;
         page.error = None;
         Ok(())
     }
@@ -101,15 +99,27 @@ impl DiscardAct {
             .is_some_and(|draft| form.copy.as_ref().is_none_or(|copy| copy.belongs_to(draft)))
     }
 
-    /// Its footer line: `Discarded the draft of <name>.` with its Undo, pressed as `press`.
+    /// Its footer line, the same in the editors and the Session plan, pressed as `press`. When
+    /// the file has gone, it names both the removal and the discarded draft that Undo restores.
     pub(super) fn outcome<A>(&self, press: A) -> design::outcome::KeptOutcome<A> {
-        let (words, gone) = match self.did.borrow().as_ref() {
+        use design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
+        let (name, gone) = match self.did.borrow().as_ref() {
             Some(Discarded::Encounter(draft)) => (draft.name.clone(), draft.recovery.file_gone()),
             Some(Discarded::Group(group)) => (group.name(), group.file_gone()),
             Some(Discarded::Creature(form)) => (form.shown_name(), false),
             None => (String::new(), false),
         };
-        discard_outcome(words, gone, press)
+        let (words, verb) = match gone {
+            true => (
+                crate::sentence!("Removed “{}” and discarded its draft.", name),
+                Verb::Remove,
+            ),
+            false => (design::outcome::discarded_draft(&name), Verb::Discard),
+        };
+        KeptOutcome::Notice(
+            Notice::new(words),
+            UndoStep::of(verb, name).pressed_as(press),
+        )
     }
 }
 

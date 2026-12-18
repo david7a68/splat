@@ -3589,26 +3589,6 @@ impl design::results::Kept for KeptMark {
     }
 }
 
-/// The editor and the Session plan use the same result. When the file has gone,
-/// name both the removal and the discarded draft that Undo restores.
-fn discard_outcome<A>(name: String, gone: bool, undo: A) -> design::outcome::KeptOutcome<A> {
-    use design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
-    if gone {
-        KeptOutcome::Notice(
-            Notice::new(crate::sentence!(
-                "Removed “{}” and discarded its draft.",
-                name
-            )),
-            UndoStep::of(Verb::Remove, name).pressed_as(undo),
-        )
-    } else {
-        KeptOutcome::Notice(
-            Notice::new(design::outcome::discarded_draft(&name)),
-            UndoStep::of(Verb::Discard, name).pressed_as(undo),
-        )
-    }
-}
-
 /// A fault on an Encounters pane, by kind: its severity and its words in one place.
 #[derive(Clone, Debug, PartialEq)]
 enum EncounterFault {
