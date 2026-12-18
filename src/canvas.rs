@@ -729,6 +729,23 @@ mod tests {
             .unwrap()
             .ticket_for_caller_test();
         let other = Board::create(root.path(), "Vote").unwrap();
+        // A write the system refuses: the answer gives that cause and names the file, and the
+        // next press works.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| fs::set_permissions(root.path(), fs::Permissions::from_mode(mode));
+        mode(0o555).unwrap();
+        assert_eq!(
+            board.undo(&ticket),
+            Ok(None),
+            "a refused Undo changes nothing"
+        );
+        mode(0o755).unwrap();
+        let shown = board.saved.get(&ThisCanvas).unwrap();
+        let words = shown.refusal().unwrap().words().to_string();
+        assert!(
+            words.contains("no permission to") && words.contains("River.canvas"),
+            "{words}"
+        );
         board.undo(&ticket).unwrap();
         open.follow_write().unwrap();
         assert_eq!(open.card("a").unwrap().file, "Gone.md");

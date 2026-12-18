@@ -17,7 +17,7 @@ use super::{
     act_order,
 };
 use crate::design::outcome::Sentence;
-use splat_campaign::file_batch::{FileAct, FileState};
+use splat_campaign::file_batch::{self, FileAct, FileState};
 use splat_campaign::pieces::Item;
 use std::{marker::PhantomData, sync::Arc};
 
@@ -126,8 +126,9 @@ pub enum Undone<T: Act> {
 /// The one Undo press, of the act `ticket` names in `scope`. `read` follows the world first
 /// (it reads a changed file again; `Err` with the act's answer when it cannot). The store
 /// stands aside meanwhile, so the read cannot end the act before its answer is on it. Then the
-/// act's check and its Undo. A refusal stays on the act's line with an order of its own, and
-/// the acts that the read changed end. After `Done`, the page notes its own change.
+/// act's check and its Undo. A refusal stays on the act's line with an order of its own. Then
+/// every act that the read or the Undo changed ends, so `put_back` leaves the world whole
+/// (its indexes made again) for their checks.
 pub fn press<T: Act>(
     world: &mut T::World,
     store: Store<T>,
@@ -149,15 +150,16 @@ pub fn press<T: Act>(
         let answer = read(world, act)
             .and_then(|()| act.stands(world))
             .and_then(|()| act.put_back(world));
-        match answer {
+        let undone = match answer {
             Ok(done) => Undone::Done(results.remove_at(at), done),
             Err(refusal) => {
                 let order = act_order();
                 results.entries[at].refused = Some(Refused { order, refusal });
-                results.source_changed(|act| act.stands(world).is_ok());
                 Undone::Refused
             }
-        }
+        };
+        results.source_changed(|act| act.stands(world).is_ok());
+        undone
     })
 }
 
@@ -291,17 +293,28 @@ impl<W: ?Sized, O, M> FileUndo<W, O, M> {
         }
     }
 
-    /// Why its files are not as it left them; `None` while they are.
-    fn cause(&self) -> Option<Cause> {
-        if self.act.superseded() {
-            return Some(Cause::Changed(self.file));
+    /// `Nothing was put back.`, for `cause`, with the words of the write that names the file.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the words of the file batch name the file and the fault of the system"
+    )]
+    fn refusal(&self, cause: Cause, words: String) -> Refusal {
+        let refusal = nothing_put_back(cause, self.file);
+        match Sentence::outside(words) {
+            Some(words) => refusal.with_file_detail(words),
+            None => refusal,
         }
-        match self.act.file_state() {
-            FileState::Holds => None,
-            FileState::Unknown(..) => Some(Cause::Unreadable(self.file)),
-            FileState::Changed(_, why) if why.missing() => Some(Cause::Gone(self.file)),
-            FileState::Changed(..) => Some(Cause::Changed(self.file)),
-        }
+    }
+}
+
+/// The typed cause of a write that `file_batch` refused.
+fn cause(why: &file_batch::Refusal, file: File) -> Cause {
+    match why {
+        file_batch::Refusal::Changed => Cause::Changed(file),
+        file_batch::Refusal::Exists => Cause::Occupied(file),
+        why if why.missing() => Cause::Gone(file),
+        file_batch::Refusal::Unreadable(_) => Cause::Unreadable(file),
+        file_batch::Refusal::Io(_) => Cause::NotChanged(file),
     }
 }
 
@@ -313,17 +326,26 @@ impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
     fn object(&self) -> O {
         self.object.clone()
     }
+    /// A file that cannot be read now keeps the act: its Undo reads it again.
     fn stands(&self, _: &W) -> Result<(), Refusal> {
-        match self.cause() {
-            None | Some(Cause::Unreadable(_)) => Ok(()),
-            Some(cause) => Err(nothing_put_back(cause, self.file)),
+        match self.act.file_state() {
+            FileState::Changed(path, why) => {
+                Err(self.refusal(cause(&why, self.file), why.words(path)))
+            }
+            _ if self.act.superseded() => {
+                Err(nothing_put_back(Cause::Changed(self.file), self.file))
+            }
+            FileState::Holds | FileState::Unknown(..) => Ok(()),
         }
     }
+    /// A refused write gives its own cause and words: the files are not read again.
     fn put_back(&self, _: &mut W) -> Result<Option<String>, Refusal> {
-        self.act.undo().map_err(|_| {
-            let cause = self.cause().unwrap_or(Cause::NotChanged(self.file));
-            nothing_put_back(cause, self.file)
-        })
+        let mut why = Cause::NotChanged(self.file);
+        let undone = self.act.undo_with(|_, refused| {
+            why = cause(refused, self.file);
+            file_batch::Action::Write
+        });
+        undone.map_err(|words| self.refusal(why, words))
     }
 }
 

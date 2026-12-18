@@ -2,22 +2,19 @@
 use super::*;
 use splat_campaign::file_batch::{self, Change, Written};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Id(&'static str);
-
-impl Owner for Id {
+impl Owner for &'static str {
     type Scope = ();
     fn scope(&self) -> &() {
         &()
     }
 }
 
-/// Two objects, `a` (the act's) and `b` (another in the same world), and the store.
+/// Two objects, `a` and `b`, in one world with the store of their acts.
 trait World: Sized {
-    type Act: Act<World = Self, Object = Id>;
+    type Act: Act<World = Self, Object = &'static str>;
     fn store(&mut self) -> &mut Undos<Self::Act>;
-    /// The DM's act on `a`: its words become `words`.
-    fn act(&mut self, words: &str) -> Self::Act;
+    /// The DM's act on `of`: its words become `words`.
+    fn act(&mut self, of: &'static str, words: &str) -> Self::Act;
     /// The words of `of` changed by hand (an editor, a sync).
     fn change(&mut self, of: &str, words: &str);
     fn words(&self, of: &str) -> String;
@@ -25,49 +22,67 @@ trait World: Sized {
 
 #[derive(Debug)]
 enum Move {
-    Record(&'static str),
-    Change(&'static str, &'static str),
-    Changed,
+    Record(&'static str, &'static str),
+    /// A change by hand that the store is not told of.
+    Edit(&'static str, &'static str),
+    /// A change by hand, then the store's check of each act (`changed`).
+    Told(&'static str, &'static str),
     /// A press with the ticket of the act recorded `n`th (from 0), and what it did.
     Press(usize, &'static str),
     Answered,
     End,
 }
 
-/// Each move, then the act's state and the words of `a`.
+/// Each move, then the state of the acts on `a` and `b`, and their words.
 fn model<W: World>(mut world: W) {
     use Move::*;
     let table = [
-        (Record("two"), "open", "two"),
-        (Change("b", "other"), "open", "two"),
-        (Changed, "open", "two"),
-        (Press(0, "done"), "ended", "one"),
-        (Record("two"), "open", "two"),
-        (Change("a", "by hand"), "open", "by hand"),
-        (Press(1, "refused"), "refused", "by hand"),
-        // The answer outlives the change that caused it; a stale ticket reaches nothing.
-        (Changed, "refused", "by hand"),
-        (Press(0, "gone"), "refused", "by hand"),
+        (Record("a", "two"), ["open", "ended"], ["two", "one"]),
+        (Record("b", "two"), ["open", "open"], ["two", "two"]),
+        // A press also ends another act that no longer stands, and leaves its words.
+        (Edit("b", "other"), ["open", "open"], ["two", "other"]),
+        (Press(0, "done"), ["ended", "ended"], ["one", "other"]),
+        (Record("a", "two"), ["open", "ended"], ["two", "other"]),
+        (
+            Edit("a", "by hand"),
+            ["open", "ended"],
+            ["by hand", "other"],
+        ),
+        (
+            Press(2, "refused"),
+            ["refused", "ended"],
+            ["by hand", "other"],
+        ),
+        // The answer outlives a change, and a stale ticket reaches nothing.
+        (Told("b", "else"), ["refused", "ended"], ["by hand", "else"]),
+        (Press(0, "gone"), ["refused", "ended"], ["by hand", "else"]),
         // The next act on the object ends the answer, and the act that no longer stands.
-        (Answered, "ended", "by hand"),
-        (Record("three"), "open", "three"),
-        (Change("a", "by hand"), "open", "by hand"),
-        (Changed, "ended", "by hand"),
-        (Record("four"), "open", "four"),
-        (End, "ended", "four"),
-        (Press(3, "gone"), "ended", "four"),
+        (Answered, ["ended", "ended"], ["by hand", "else"]),
+        (Record("a", "three"), ["open", "ended"], ["three", "else"]),
+        // A change of another object leaves the act; a change of its own ends it.
+        (Told("b", "other"), ["open", "ended"], ["three", "other"]),
+        (
+            Told("a", "by hand"),
+            ["ended", "ended"],
+            ["by hand", "other"],
+        ),
+        (Record("a", "four"), ["open", "ended"], ["four", "other"]),
+        (End, ["ended", "ended"], ["four", "other"]),
     ];
     let mut tickets = Vec::new();
-    for (step, state, words) in table {
+    for (step, states, words) in table {
         match step {
-            Record(words) => {
-                let act = world.act(words);
+            Record(of, words) => {
+                let act = world.act(of, words);
                 tickets.push(world.store().record(act));
             }
-            Change(of, words) => world.change(of, words),
-            Changed => changed(&mut world, W::store),
-            Answered => answered(&mut world, W::store, |act| act.object() == Id("a")),
-            End => world.store().end(&Id("a")),
+            Edit(of, words) => world.change(of, words),
+            Told(of, words) => {
+                world.change(of, words);
+                changed(&mut world, W::store);
+            }
+            Answered => answered(&mut world, W::store, |act| act.object() == "a"),
+            End => world.store().end(&"a"),
             Press(n, did) => {
                 let got = match press(&mut world, W::store, &tickets[n], &(), |_, _| Ok(())) {
                     Undone::Done(..) => "done",
@@ -77,14 +92,15 @@ fn model<W: World>(mut world: W) {
                 assert_eq!(got, did, "{step:?}");
             }
         }
-        let now = match world.store().get(&Id("a")) {
+        let mut state = |of| match world.store().get(&of) {
             None => "ended",
             Some(shown) if shown.refusal().is_some() => "refused",
             Some(_) => "open",
         };
-        assert_eq!((now, world.words("a").as_str()), (state, words), "{step:?}");
+        let now = [state("a"), state("b")];
+        let said = [world.words("a"), world.words("b")];
+        assert_eq!((now, said), (states, words.map(str::to_owned)), "{step:?}");
     }
-    assert_eq!(world.words("b"), "other", "the other object's change stays");
 }
 
 /// `a` and `b` in a world of two.
@@ -107,11 +123,11 @@ struct Rows(Vec<Row>, Undos<RowAct>);
 struct RowAct(ItemAct<Row>);
 
 impl Act for RowAct {
-    type Object = Id;
+    type Object = &'static str;
     type World = Rows;
     type Done = ();
-    fn object(&self) -> Id {
-        Id(self.0.after.0)
+    fn object(&self) -> &'static str {
+        self.0.after.0
     }
     fn stands(&self, rows: &Rows) -> Result<(), Refusal> {
         let file = File::SessionNote;
@@ -129,12 +145,12 @@ impl World for Rows {
     fn store(&mut self) -> &mut Undos<RowAct> {
         &mut self.1
     }
-    fn act(&mut self, words: &str) -> RowAct {
-        let before = std::mem::replace(&mut self.0[0].1, words.to_owned());
-        let before = Row("a", before);
+    fn act(&mut self, of: &'static str, words: &str) -> RowAct {
+        let before = std::mem::replace(&mut self.0[at(of)].1, words.to_owned());
+        let after = self.0[at(of)].clone();
         RowAct(ItemAct {
-            after: self.0[0].clone(),
-            how: How::Edit(before),
+            after,
+            how: How::Edit(Row(of, before)),
         })
     }
     fn change(&mut self, of: &str, words: &str) {
@@ -146,15 +162,15 @@ impl World for Rows {
 }
 
 /// Whole files on disk.
-struct Files(tempfile::TempDir, Undos<FileUndo<Files, Id>>);
+struct Files(tempfile::TempDir, Undos<FileUndo<Files, &'static str>>);
 
 impl World for Files {
-    type Act = FileUndo<Files, Id>;
+    type Act = FileUndo<Files, &'static str>;
     fn store(&mut self) -> &mut Undos<Self::Act> {
         &mut self.1
     }
-    fn act(&mut self, words: &str) -> Self::Act {
-        let (path, after) = (self.0.path().join("a"), Some(words.as_bytes().to_vec()));
+    fn act(&mut self, of: &'static str, words: &str) -> Self::Act {
+        let (path, after) = (self.0.path().join(of), Some(words.as_bytes().to_vec()));
         let before = std::fs::read(&path).ok();
         let act = FileAct::write(vec![Change {
             path,
@@ -162,7 +178,7 @@ impl World for Files {
             after,
         }])
         .unwrap();
-        FileUndo::new(Id("a"), act, File::SessionNote, ())
+        FileUndo::new(of, act, File::SessionNote, ())
     }
     fn change(&mut self, of: &str, words: &str) {
         let path = self.0.path().join(of);
@@ -176,25 +192,25 @@ impl World for Files {
 }
 
 /// A form's values in memory.
-struct Form([String; 2], Undos<Swap<Form, Id, String>>);
+struct Form([String; 2], Undos<Swap<Form, &'static str, String>>);
 
-impl Holds<Id, String> for Form {
-    fn value(&self, object: &Id) -> &String {
-        &self.0[at(object.0)]
+impl Holds<&'static str, String> for Form {
+    fn value(&self, object: &&'static str) -> &String {
+        &self.0[at(object)]
     }
-    fn set(&mut self, object: &Id, value: String) {
-        self.0[at(object.0)] = value;
+    fn set(&mut self, object: &&'static str, value: String) {
+        self.0[at(object)] = value;
     }
 }
 
 impl World for Form {
-    type Act = Swap<Form, Id, String>;
+    type Act = Swap<Form, &'static str, String>;
     fn store(&mut self) -> &mut Undos<Self::Act> {
         &mut self.1
     }
-    fn act(&mut self, words: &str) -> Self::Act {
-        let before = std::mem::replace(&mut self.0[0], words.to_owned());
-        Swap::new(Id("a"), before, words.to_owned(), File::SessionNote)
+    fn act(&mut self, of: &'static str, words: &str) -> Self::Act {
+        let before = std::mem::replace(&mut self.0[at(of)], words.to_owned());
+        Swap::new(of, before, words.to_owned(), File::SessionNote)
     }
     fn change(&mut self, of: &str, words: &str) {
         self.0[at(of)] = words.to_owned();

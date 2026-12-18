@@ -1649,6 +1649,32 @@ fn old_undo_rules(file: &syn::File, last_line: usize) -> Vec<&'static str> {
             self.count(file_result, item.span());
             syn::visit::visit_item_impl(self, item);
         }
+        /// A macro's arguments are tokens (`matches!(kept.undo_by(t, run), Ok(_))`): a call is
+        /// `.name(…)` or `::name(…)`, with an argument for each comma at its top.
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            fn calls(tokens: proc_macro2::TokenStream, rule: &mut Old) {
+                use proc_macro2::TokenTree as Tree;
+                let tokens: Vec<Tree> = tokens.into_iter().collect();
+                for (at, token) in tokens.iter().enumerate() {
+                    if let Tree::Group(group) = token {
+                        calls(group.stream(), rule);
+                    }
+                    let before = at.checked_sub(1).map(|at| &tokens[at]);
+                    let (Tree::Ident(name), Some(Tree::Punct(before)), Some(Tree::Group(args))) =
+                        (token, before, tokens.get(at + 1))
+                    else {
+                        continue;
+                    };
+                    let comma =
+                        |token: &Tree| matches!(token, Tree::Punct(p) if p.as_char() == ',');
+                    let args = args.stream().into_iter().filter(comma).count() + 1;
+                    let path = before.as_char() == ':';
+                    let call = path || before.as_char() == '.';
+                    rule.count(call && old(name, args - usize::from(path)), name.span());
+                }
+            }
+            calls(mac.tokens.clone(), self);
+        }
     }
     let mut old = Old {
         last_line,
@@ -2544,6 +2570,8 @@ fn the_lint_finds_what_it_should() {
         "fn f() { kept.sweep_files(&event); }",
         "fn f() { self.hold = kept.record_held(value); }",
         "impl results::FileResult for Saved { fn act(&self) -> &FileAct { &self.act } }",
+        "fn f() { assert!(matches!(kept.undo_by(ticket, run), Ok(_))); }",
+        "fn f() { debug_assert!(Results::undo_in(&mut kept, &root, t, run).is_ok()); }",
     ] {
         assert_eq!(old(one), 1, "{one}");
     }
@@ -2551,6 +2579,8 @@ fn the_lint_finds_what_it_should() {
         "fn f() { undo::press(self, Self::acts, &ticket, &(), |_, _| Ok(())); }",
         "fn f() { self.acts.record(act); undo::changed(self, Self::acts); }",
         "fn f() { menu.undo_in(scope); }",
+        "fn f() { assert!(matches!(undo::press(self, s, &t, &(), r), Undone::Done(..))); }",
+        "fn f() { assert!(menu.undo_in(scope).is_some()); }",
         "fn f() { undo_by(ticket); }",
         "impl undo::Act for Saved { type Object = Note; }",
     ] {

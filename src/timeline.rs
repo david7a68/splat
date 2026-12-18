@@ -91,8 +91,12 @@ impl undo::Act for Reloaded {
     fn object(&self) -> TimelineFile {
         self.file.clone()
     }
-    /// A file that changed since the reload refuses: the DM sees the new file first.
+    /// A file that changed since the reload refuses: the DM sees the new file first. Another
+    /// campaign's reload stands: the open book is not its file.
     fn stands(&self, book: &Book) -> Result<(), Refusal> {
+        if book.path() != Some(self.file.0.as_path()) {
+            return Ok(());
+        }
         let file = File::Timeline;
         let refusal = Refusal::new(
             FailedAct::NothingPutBack,
@@ -328,8 +332,10 @@ impl undo::Act for EventAct {
             .then_some(())
             .ok_or_else(|| self.refusal())
     }
+    /// The piece goes back, and the shape is made again for the press's check of the others.
     fn put_back(&self, book: &mut Book) -> Result<(), Refusal> {
         self.item.put_back(book);
+        book.revision.advance();
         Ok(())
     }
 }
