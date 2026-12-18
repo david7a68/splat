@@ -3,7 +3,7 @@
 //! run; the final state's rows and the loot; beside them sync, Prep and the combat log.
 use super::{on_run, panel, roster};
 use crate::encounter_run::loot::{Holder, LootLine};
-use crate::encounter_run::{Panel, Run, Unend};
+use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window, div,
@@ -194,7 +194,7 @@ fn continue_fight(
     room: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    if run.undo_continues() && run.undo_blocked().is_none() {
+    if run.undo_continues() {
         return None;
     }
     Some(if let Some(reason) = run.continue_words() {
@@ -203,7 +203,7 @@ fn continue_fight(
         kit::Button::secondary("run-continue-fight", "Continue fight")
             .icon(icons::RUN)
             .density(Density::Glance)
-            .on_click(on_run(cx, |run| run.page.request_unend(Unend::Continue)))
+            .on_click(on_run(cx, |run| run.page.request_unend()))
             .into_any_element()
     })
 }
@@ -214,7 +214,7 @@ fn ended_undo(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::Undo> {
-    if run.step_count() == 0 || run.undo_blocked().is_some() {
+    if run.step_count() == 0 {
         return None;
     }
     let (words, key) = super::header::undo_words(run, room, window, cx);

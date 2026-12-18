@@ -916,7 +916,7 @@ pub(super) fn empty_undo_min_width(run: &Run, window: &Window) -> Pixels {
 }
 
 fn empty_undo_words<'a>(run: &'a Run, room: Pixels, window: &Window) -> &'a str {
-    let words = run.empty_undo_words();
+    let words = run.empty_undo_reason();
     if empty_undo_width(run, window) + theme::S + measure::width(window, Type::Small, words) <= room
     {
         words

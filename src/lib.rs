@@ -1661,8 +1661,8 @@ impl Splat {
         if let Some(run) = self.encounters.run_mut() {
             // An act that makes an ended fight live again goes by the rule, with the Timeline
             // as it is now.
-            if let Some(act) = run.page.take_unend() {
-                run.unend(act, &mut self.timeline);
+            if run.page.take_unend() {
+                run.unend(&mut self.timeline);
                 ctx.request_repaint();
             }
             if run.page.take_sign_in() {

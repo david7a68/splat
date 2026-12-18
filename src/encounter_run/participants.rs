@@ -325,7 +325,6 @@ impl Fight {
             }
         }
         let indices: Vec<_> = affected.into_iter().collect();
-        let mut saved = self.saved_steps.min(self.history.len());
         let touched: Vec<bool> = (0..self.history.len())
             .map(|at| {
                 let previous = &self.history[at].before;
@@ -344,14 +343,8 @@ impl Fight {
                 })
             })
             .collect();
-        // A step a dropped step had put back goes with it; the rest keep theirs (`Rebuilt`).
-        for (at, (mut step, touches)) in std::mem::take(&mut self.history)
-            .into_iter()
-            .zip(touched)
-            .enumerate()
-        {
+        for (mut step, touches) in std::mem::take(&mut self.history).into_iter().zip(touched) {
             if touches {
-                saved -= usize::from(at < self.saved_steps);
                 self.step_results.owner_changed(&StepOwner {
                     run: self.results_scope,
                     step: step.id,
@@ -367,7 +360,6 @@ impl Fight {
             }
             self.history.push(step);
         }
-        self.saved_steps = saved;
         if !dropped.is_empty() {
             let line = format!("Sheet update removed Undo steps: {}.", dropped.join("; "));
             self.state.log.push(line.clone());

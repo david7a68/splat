@@ -1,6 +1,6 @@
 //! Per-window presentation of one fight. Each focus request replaces the last.
 //! Selecting a target or requesting a scroll has its own lifetime.
-use super::{FocusTarget, Panel, Phase, RowFocus, Unend, view};
+use super::{FocusTarget, Panel, Phase, RowFocus, view};
 use crate::lookup::EntryFile;
 use std::collections::BTreeSet;
 
@@ -36,7 +36,7 @@ pub struct RunPage {
     /// The Log and Prep have a column independent of the selected participant's card.
     reading_column: bool,
     /// An act that makes this ended fight live again waits for the app, which has the Timeline.
-    wants_unend: Option<Unend>,
+    wants_unend: bool,
     /// Lookup is open. Letters are then the next word of a search, never a command.
     lookup_open: bool,
     /// A link the DM followed in the side panel.
@@ -73,7 +73,7 @@ impl RunPage {
             hide_panel: false,
             reading_column: false,
             lookup_open: false,
-            wants_unend: None,
+            wants_unend: false,
             lookup_request: None,
             close_lookup: false,
             wants_sign_in: false,
@@ -148,10 +148,6 @@ impl RunPage {
     pub fn reading_column(&self) -> bool {
         self.reading_column
     }
-    #[cfg(test)]
-    pub(super) fn wants_unend(&self) -> Option<Unend> {
-        self.wants_unend
-    }
     pub fn lookup_open(&self) -> bool {
         self.lookup_open
     }
@@ -209,8 +205,8 @@ impl RunPage {
     pub fn request_lookup(&mut self, file: EntryFile) {
         self.lookup_request = Some(file);
     }
-    pub fn request_unend(&mut self, act: Unend) {
-        self.wants_unend = Some(act);
+    pub fn request_unend(&mut self) {
+        self.wants_unend = true;
     }
     pub fn request_sign_in(&mut self) {
         self.wants_sign_in = true;
@@ -232,8 +228,8 @@ impl RunPage {
     pub fn take_lookup(&mut self) -> Option<EntryFile> {
         self.lookup_request.take()
     }
-    pub fn take_unend(&mut self) -> Option<Unend> {
-        self.wants_unend.take()
+    pub fn take_unend(&mut self) -> bool {
+        std::mem::take(&mut self.wants_unend)
     }
     pub fn take_group_requests(&mut self) -> (Option<String>, bool, Option<String>) {
         (
@@ -437,7 +433,7 @@ mod tests {
         };
         page.request_sign_in();
         page.request_lookup(file.clone());
-        page.request_unend(Unend::Undo);
+        page.request_unend();
         page.request_new_group("Reserves".into());
         page.request_packages();
         page.request_group_editor("Wave".into());
@@ -446,7 +442,6 @@ mod tests {
         page.make_room();
         page.beside(true, false, false);
         page.return_to_side();
-        assert_eq!(page.wants_unend(), Some(Unend::Undo), "pending Undo");
         for first in [true, false] {
             let requests = (
                 page.take_close_lookup(),
@@ -462,7 +457,7 @@ mod tests {
                 (
                     first,
                     first.then(|| file.clone()),
-                    first.then_some(Unend::Undo),
+                    first,
                     first,
                     (
                         first.then(|| "Reserves".into()),
