@@ -1,5 +1,5 @@
 //! Whole-SRD catalogue. Structural validity and execution readiness are separate.
-use super::{Entry, builtin, field, resource_key};
+use super::{Entry, builtin, resource_key};
 use include_dir::{Dir, File};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,7 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
     if let Some(report) = entry.fields.validated_conversion() {
         return report.map(Some);
     }
-    let Some(value) = field(&entry.fields, "splat_conversion") else {
+    let Some(value) = entry.fields.get("splat_conversion") else {
         return Ok(None);
     };
     let meta = Conversion::deserialize(value).map_err(|e| e.to_string())?;
@@ -105,7 +105,7 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
         return Err("Researched rules require a typed contract interface".into());
     }
     if meta.status == Status::Informational
-        && (!declarations.is_empty() || field(&entry.fields, "splat_actions").is_some())
+        && (!declarations.is_empty() || entry.fields.get("splat_actions").is_some())
     {
         return Err("Informational source cannot declare actions or implementations".into());
     }
@@ -115,7 +115,9 @@ pub fn conversion(entry: &Entry) -> Result<Option<Conversion>, String> {
             return Err("Typed specification fingerprint mismatch".into());
         }
     }
-    let required: Vec<String> = field(&entry.fields, "splat_requires_mechanics")
+    let required: Vec<String> = entry
+        .fields
+        .get("splat_requires_mechanics")
         .map(Vec::<String>::deserialize)
         .transpose()
         .map_err(|e| e.to_string())?
@@ -279,8 +281,8 @@ fn attach_reports(
         // In the same order in every build, whatever order the report file and serde_json's
         // `preserve_order` feature (which GPUI turns on) give its keys.
         metadata.sort_keys();
-        if field(&entry.fields, "splat_conversion").is_some()
-            || field(&entry.fields, "splat_contracts").is_some()
+        if entry.fields.get("splat_conversion").is_some()
+            || entry.fields.get("splat_contracts").is_some()
         {
             return Err("Note duplicates generated report metadata".into());
         }

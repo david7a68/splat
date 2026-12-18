@@ -245,7 +245,7 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
                 }
                 let pages = entry
                     .reference_metadata()
-                    .and_then(|m| super::field(m, "pages"))
+                    .and_then(|m| m.get("pages"))
                     .and_then(|v| serde_yaml_ng::from_value::<Vec<usize>>(v.clone()).ok());
                 if pages.as_ref() != Some(&record.pages) {
                     error(&record.path, "Pages differ from inventory");

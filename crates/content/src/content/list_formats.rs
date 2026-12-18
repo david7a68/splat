@@ -17,13 +17,6 @@ pub enum Column {
     Note,
 }
 
-const GROUP_COLUMNS: &[Column] = &[
-    Column::Count,
-    Column::Creature,
-    Column::Name,
-    Column::Changes,
-    Column::Note,
-];
 const ROSTER_COLUMNS: &[Column] = &[
     Column::Side,
     Column::Count,
@@ -32,6 +25,15 @@ const ROSTER_COLUMNS: &[Column] = &[
     Column::Changes,
     Column::Note,
 ];
+fn columns(group: bool) -> &'static [Column] {
+    // Members omit the Roster’s leading Side column.
+    if group {
+        &ROSTER_COLUMNS[1..]
+    } else {
+        ROSTER_COLUMNS
+    }
+}
+
 impl Column {
     fn word(self) -> &'static str {
         match self {
@@ -70,19 +72,20 @@ impl Owned {
 
 /// The header the writer writes: a group's Members (`group`) or an encounter's Roster.
 pub fn owned_header(group: bool) -> Vec<&'static str> {
-    let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
-    columns.iter().map(|c| c.word()).collect()
+    columns(group).iter().map(|c| c.word()).collect()
 }
 
 /// The table a list note owns: a group's Members (`group`) or an encounter's Roster, with the
 /// header the writer writes (`owned_header`). Any other header is not this table. A group's
 /// Members may also stand outside its section.
 pub fn owned_table(text: &str, group: bool) -> Option<Owned> {
-    let columns = if group { GROUP_COLUMNS } else { ROSTER_COLUMNS };
-    let headers: Vec<&str> = columns.iter().map(|c| c.word()).collect();
+    let headers = owned_header(group);
     table(text, member_section(group), &headers)
         .or_else(|| group.then(|| Document::new(text).table(&headers)).flatten())
-        .map(|table| Owned { table, columns })
+        .map(|table| Owned {
+            table,
+            columns: columns(group),
+        })
 }
 
 /// A Count cell, as Members and the Roster read it: empty is 1.
@@ -144,20 +147,8 @@ fn visible(text: &str) -> String {
     out.trim().to_owned()
 }
 
-fn map(items: &[(&str, Value)]) -> Value {
-    Value::Mapping(
-        items
-            .iter()
-            .map(|(k, v)| (Value::from(*k), v.clone()))
-            .collect(),
-    )
-}
-fn seq(value: &Value, key: &str) -> Vec<Value> {
-    value
-        .get(key)
-        .and_then(Value::as_sequence)
-        .cloned()
-        .unwrap_or_default()
+fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
+    Value::Mapping(items.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 fn words<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
@@ -233,7 +224,7 @@ fn read_changes(text: &str, name: &str, note: &str) -> Result<Mapping, Fault> {
             }
             out.insert(
                 (*key).into(),
-                map(&[(
+                map([(
                     if rest.trim().starts_with(['+', '-']) {
                         "add"
                     } else {
@@ -290,9 +281,9 @@ fn reference(text: &str) -> Result<Value, String> {
             return Err("Creature: invalid key".into());
         }
         if let Some(id) = machine(text, "id") {
-            return Ok(map(&[("id", id.into()), ("link", raw.into())]));
+            return Ok(map([("id", id.into()), ("link", raw.into())]));
         }
-        return Ok(map(&[("key", key.into())]));
+        return Ok(map([("key", key.into())]));
     }
     if raw.starts_with("[[") && raw.ends_with("]]") {
         let target = raw[2..raw.len() - 2].split('|').next().unwrap_or("");
@@ -319,7 +310,7 @@ fn reference(text: &str) -> Result<Value, String> {
     if value.is_mapping() {
         Ok(value)
     } else if !raw.is_empty() {
-        Ok(map(&[("link", raw.into())]))
+        Ok(map([("link", raw.into())]))
     } else {
         Err("Creature: enter a name or one link".into())
     }
@@ -525,7 +516,7 @@ fn read_packages(text: &str, flags: &mut Vec<Flag>) -> Vec<Value> {
                     Vec::new()
                 });
                 if let PreviousTask::Enabled(at) = previous {
-                    packages[at]["selection"] = map(&[
+                    packages[at]["selection"] = map([
                         ("mode", "selected".into()),
                         ("entries", Value::Sequence(entries)),
                     ]);
@@ -557,23 +548,23 @@ fn package_value(
         enabled, name, id, ..
     } = listed_task(item, seen)?;
     let reference = if id.is_empty() {
-        map(&[("link", name.into())])
+        map([("link", name.into())])
     } else {
-        map(&[("id", id.into())])
+        map([("id", id.into())])
     };
     Ok((
         enabled,
-        map(&[
+        map([
             ("name", name.into()),
             ("package", reference),
-            ("selection", map(&[("mode", "all".into())])),
+            ("selection", map([("mode", "all".into())])),
         ]),
     ))
 }
 
 /// The same relations apply to a new encounter and a note with no sides.
 pub fn default_sides() -> Mapping {
-    let hostile = |target: &str| map(&[("hostile_to", Value::Sequence(vec![target.into()]))]);
+    let hostile = |target: &str| map([("hostile_to", Value::Sequence(vec![target.into()]))]);
     Mapping::from_iter([
         ("party".into(), hostile("enemies")),
         ("enemies".into(), hostile("party")),
@@ -597,7 +588,7 @@ fn encounter_defaults(model: &mut Mapping) {
         .or_insert_with(|| Value::Sequence(Vec::new()));
     model
         .entry(Value::from("completion"))
-        .or_insert_with(|| map(&[("mode", "manual".into())]));
+        .or_insert_with(|| map([("mode", "manual".into())]));
 }
 
 pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
@@ -619,7 +610,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             ("splat_session_folder", "splat_session_storage"),
         ] {
             if let Some(value) = fields.remove(flat) {
-                fields.insert(old.into(), map(&[("directory", value)]));
+                fields.insert(old.into(), map([("directory", value)]));
             }
         }
         let packages = read_packages(text, flags);
@@ -648,7 +639,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if choices.contains_key(slot.as_str()) {
                         return Err(Flag::new(line, "Duplicate rule choice".into()));
                     }
-                    choices.insert(slot.into(), map(&[("id", id.into())]));
+                    choices.insert(slot.into(), map([("id", id.into())]));
                     Ok(())
                 })();
                 if let Err(flag) = parsed {
@@ -782,7 +773,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                             overrides.entry(key.clone()).or_insert(value.clone());
                         }
                     }
-                    let mut member = map(&[("creature", creature), ("count", count.into())]);
+                    let mut member = map([("creature", creature), ("count", count.into())]);
                     if !overrides.is_empty() {
                         member["overrides"] = overrides.into();
                     }
@@ -850,7 +841,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     if let Some(hp) = start_hp {
                         let initial = extra
                             .entry(Value::from("initial"))
-                            .or_insert_with(|| map(&[]));
+                            .or_insert_with(|| map([]));
                         initial
                             .as_mapping_mut()
                             .ok_or("Invalid starting values")?
@@ -860,7 +851,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                     extra.insert("side".into(), side.into());
                     let controller = extra
                         .entry(Value::from("controller"))
-                        .or_insert_with(|| map(&[("kind", "manual".into()), ("role", role.into())]))
+                        .or_insert_with(|| map([("kind", "manual".into()), ("role", role.into())]))
                         .as_mapping_mut()
                         .ok_or("Invalid controller")?;
                     if explicit_role {
@@ -943,7 +934,7 @@ fn only_line(package: &Value) -> String {
     if words(&package["selection"], "mode") != "selected" {
         return String::new();
     }
-    let entries = seq(&package["selection"], "entries");
+    let entries = super::sequence(&package["selection"], "entries");
     let links = entries.iter().map(show_reference).collect::<Vec<_>>();
     format!("  - Only: {}\n", links.join(", "))
 }
@@ -1168,7 +1159,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
             }
         }
         // Defaults have no separate source in schema 2.
-        if model.get("completion") == Some(&map(&[("mode", "manual".into())])) {
+        if model.get("completion") == Some(&map([("mode", "manual".into())])) {
             model.remove("completion");
         }
         if model
@@ -1342,10 +1333,13 @@ fn patch_lists(
                     .table
                     .rows
                     .iter()
-                    .zip(seq(&original.fields["splat_encounter"], "roster"))
+                    .zip(super::sequence(
+                        &original.fields["splat_encounter"],
+                        "roster",
+                    ))
                     .any(|(row, slot)| {
                         machine(owned.value(row, Column::Note), "slot").as_deref()
-                            != Some(words(&slot, "key"))
+                            != Some(words(slot, "key"))
                             || (slot
                                 .get("initial")
                                 .and_then(|initial| initial.get("hp"))
@@ -1629,7 +1623,7 @@ fn patch_lists(
         &["fields"],
         Value::Mapping(canonical(&expected)),
         |raw| {
-            Ok(map(&[(
+            Ok(map([(
                 "fields",
                 Value::Mapping(canonical(&Entry::parse("note.md", raw)?.fields)),
             )]))
@@ -1868,10 +1862,8 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                         _ => true,
                     })
                 {
-                    if m.contains_key("id") {
-                        m.remove("key");
-                        m.insert("id".into(), id.to_string().into());
-                    } else if let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
+                    if !m.contains_key("id")
+                        && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
                         m.remove("link");
                         m.insert("key".into(), key.clone().into());
@@ -1949,7 +1941,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
                 {
                     match resolved {
                         Ok(id) => {
-                            choices.insert(slot.into(), map(&[("id", id.to_string().into())]));
+                            choices.insert(slot.into(), map([("id", id.to_string().into())]));
                         }
                         Err(_) => {
                             choices.remove(slot.as_str());

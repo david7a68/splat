@@ -112,7 +112,7 @@ fn preserves_unknown_properties_and_body_without_writes() {
     let (entries, errors) = read_directory(temp.path()).unwrap();
     assert!(errors.is_empty());
     assert_eq!(entries.len(), 1);
-    assert!(field(&entries[0].fields, "splat_future").is_some());
+    assert!(entries[0].fields.get("splat_future").is_some());
     assert_eq!(validate(&entries).warnings.len(), 1);
     assert!(entries[0].body.contains("`splat:use x`"));
     assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
@@ -396,7 +396,9 @@ fn unmarked_examples_are_not_interpreted_as_data() {
     let body = "```markdown\n<!-- splat:yaml path=splat_item -->\n```\n\n```yaml\nsplat_item: {changed: true}\n```\n\n| Field | Value |\n|---|---|\n| ignored | true |\n";
     let entry = parse("example", "item", "splat_item: {}", body);
     assert!(
-        field(&entry.fields, "splat_item")
+        entry
+            .fields
+            .get("splat_item")
             .unwrap()
             .as_mapping()
             .unwrap()
@@ -437,7 +439,7 @@ requires: held
 fn mapped_tables_preserve_nested_values_and_stable_rows() {
     let body = mapped_sample();
     let entry = parse("mapped", "rule", "", &body);
-    let rule = field(&entry.fields, "splat_rule").unwrap();
+    let rule = entry.fields.get("splat_rule").unwrap();
     let expected: Value = serde_yaml_ng::from_str(
         r#"
 parameters:
@@ -511,7 +513,7 @@ columns:
 | second | 21 | 2d6 |
 "#;
     let e = parse("range", "rule", "", body);
-    assert_eq!(field(&e.fields,"splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {results: [{start: 1, end: 20, damage: {count: 1, sides: 6, modifier: -2}}, {start: 21, end: 21, damage: {count: 2, sides: 6, modifier: 0}}]}").unwrap());
+    assert_eq!(e.fields.get("splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {results: [{start: 1, end: 20, damage: {count: 1, sides: 6, modifier: -2}}, {start: 21, end: 21, damage: {count: 2, sides: 6, modifier: 0}}]}").unwrap());
     assert!(
         Entry::parse(
             "bad",
@@ -552,7 +554,7 @@ mode: next_turn
 ```
 "#;
     let entry = parse("nullable", "rule", "", body);
-    assert_eq!(field(&entry.fields,"splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {rows: [{value: null, rule: {mode: immediate}}, {value: 0.0}, {rule: {mode: next_turn}}]}").unwrap());
+    assert_eq!(entry.fields.get("splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {rows: [{value: null, rule: {mode: immediate}}, {value: 0.0}, {rule: {mode: next_turn}}]}").unwrap());
     let actual = crate::content::contracts::specification(&entry).unwrap();
     assert_eq!(
         actual["splat_rule"]["parameters"]["rows"][1]["value"].to_string(),
@@ -597,7 +599,7 @@ columns:
 | Winter |
 "#;
     let e = parse("nested", "rule", "", body);
-    assert_eq!(field(&e.fields,"splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {groups: [{name: winter, spells: [{spell: {key: 'test:spells/ice'}}]}, {name: summer}]}").unwrap());
+    assert_eq!(e.fields.get("splat_rule").unwrap(),&serde_yaml_ng::from_str::<Value>("parameters: {groups: [{name: winter, spells: [{spell: {key: 'test:spells/ice'}}]}, {name: summer}]}").unwrap());
 }
 
 #[test]

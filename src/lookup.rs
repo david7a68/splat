@@ -1694,28 +1694,6 @@ fn note_items(
         Role::Transcript => "Transcript",
     };
     let (body, lines) = world::lines::indexed_note(&note, images, session_names);
-    let item = |entry: Entry, subtitle: String, lower_body: String, source: Source| Item {
-        lower: entry.name.to_lowercase(),
-        subtitle,
-        owner: owner.to_owned(),
-        private: true,
-        section: presentation::Section::World,
-        builtin: None,
-        from_sheet: false,
-        source,
-        duplicate_identity: false,
-        mention_end: lower_body.len(),
-        lower_body,
-        lines: Vec::new(),
-        source_text: None,
-        reminders: Vec::new(),
-        revision: design::memo::Revised::new(()).revision(),
-        reading: std::sync::OnceLock::new(),
-        card: std::sync::OnceLock::new(),
-        properties: None,
-        outline: Default::default(),
-        entry,
-    };
     let headings = world::headings(&body);
     let mut entry = world::note_entry(&note.path, &note.name, body);
     // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
@@ -1733,7 +1711,8 @@ fn note_items(
         }
     }
     lower_body.push_str(&splat::content::uses::without_comments(&note.body));
-    let mut main = item(
+    let mut main = Item::plain(
+        owner,
         entry,
         subtitle.to_owned(),
         lower_body.to_lowercase(),
@@ -1750,7 +1729,8 @@ fn note_items(
         }
         let name = heading.clone();
         let path = format!("{}#{heading}", note.path);
-        items.push(item(
+        items.push(Item::plain(
+            owner,
             world::note_entry(&path, &name, String::new()),
             format!("Heading in {}", note.name),
             String::new(),
@@ -1762,6 +1742,37 @@ fn note_items(
 }
 
 impl Item {
+    fn plain(
+        owner: &str,
+        entry: Entry,
+        subtitle: String,
+        lower_body: String,
+        source: Source,
+    ) -> Self {
+        Self {
+            lower: entry.name.to_lowercase(),
+            subtitle,
+            owner: owner.to_owned(),
+            private: true,
+            section: presentation::Section::World,
+            builtin: None,
+            from_sheet: false,
+            source,
+            duplicate_identity: false,
+            mention_end: lower_body.len(),
+            lower_body,
+            lines: Vec::new(),
+            source_text: None,
+            reminders: Vec::new(),
+            revision: design::memo::Revised::new(()).revision(),
+            reading: std::sync::OnceLock::new(),
+            card: std::sync::OnceLock::new(),
+            properties: None,
+            outline: Default::default(),
+            entry,
+        }
+    }
+
     /// Is this a note of the campaign's own, read from its folder, not a package's entry?
     pub fn is_campaign_note(&self) -> bool {
         self.private
@@ -2544,134 +2555,72 @@ impl ContentIndex {
     /// Start a snapshot with shared items and persistent maps. Only the branches a patch
     /// changes are copied. Name every field so a new table must say how it follows a change.
     fn copy_for_change(&self) -> Self {
-        let Self {
-            campaign,
-            timeline_folder,
-            modules,
-            items,
-            locations,
-            link_generation: _,
-            changed_links: _,
-            usable,
-            package_owners,
-            spelling,
-            by_id,
-            by_key,
-            key_files,
-            id_files,
-            spells,
-            creatures,
-            files,
-            link_names,
-            by_lower,
-            generation: _,
-            change: _,
-            world_checks,
-            stories,
-            world_lists,
-            spell_cache: _,
-            images,
-            world,
-            mentions,
-            mention_matcher,
-            appended,
-            groups,
-            members,
-            inside,
-            residents,
-            relationships,
-            history,
-            place_loop,
-            place_loops,
-            files_seen,
-            errors,
-            loot: _,
-            link_problems,
-            note_faults,
-            broken_world,
-            duplicate_world,
-            shared_world_names,
-            session_names,
-            words,
-            short_names,
-            letters,
-            body_letters,
-            link_words,
-            bodies,
-            sections,
-            world_words,
-            world_facets,
-            world_facts,
-            world_counts,
-            world_choices,
-            exact_names,
-        } = self;
         Self {
-            campaign: campaign.clone(),
-            timeline_folder: timeline_folder.clone(),
-            modules: modules.clone(),
-            items: items.clone(),
-            locations: Arc::clone(locations),
+            campaign: self.campaign.clone(),
+            timeline_folder: self.timeline_folder.clone(),
+            modules: self.modules.clone(),
+            items: self.items.clone(),
+            locations: Arc::clone(&self.locations),
             link_generation: self.link_generation,
             changed_links: self.changed_links.clone(),
-            usable: usable.clone(),
-            package_owners: package_owners.clone(),
-            spelling: spelling.clone(),
-            by_id: by_id.clone(),
-            by_key: by_key.clone(),
-            key_files: key_files.clone(),
-            id_files: id_files.clone(),
-            spells: spells.clone(),
-            creatures: creatures.clone(),
-            files: files.clone(),
-            link_names: link_names.clone(),
-            by_lower: by_lower.clone(),
+            usable: self.usable.clone(),
+            package_owners: self.package_owners.clone(),
+            spelling: self.spelling.clone(),
+            by_id: self.by_id.clone(),
+            by_key: self.by_key.clone(),
+            key_files: self.key_files.clone(),
+            id_files: self.id_files.clone(),
+            spells: self.spells.clone(),
+            creatures: self.creatures.clone(),
+            files: self.files.clone(),
+            link_names: self.link_names.clone(),
+            by_lower: self.by_lower.clone(),
             generation: next_generation(),
             // The batch records its changed World positions after applying every edit.
             change: IndexChange::Everything,
-            world_checks: Arc::clone(world_checks),
-            stories: stories.clone(),
+            world_checks: Arc::clone(&self.world_checks),
+            stories: self.stories.clone(),
             // Made from the notes' names, paths and types and the creatures' owners, which a
             // patch keeps (`identity`).
-            world_lists: Arc::clone(world_lists),
+            world_lists: Arc::clone(&self.world_lists),
             // A changed creature or spell may affect any cached resolution.
             spell_cache: crate::library::spells::SpellCache::default(),
-            images: images.clone(),
-            world: world.clone(),
-            mentions: mentions.clone(),
-            mention_matcher: Arc::clone(mention_matcher),
-            appended: appended.clone(),
-            groups: groups.clone(),
-            members: members.clone(),
-            inside: inside.clone(),
-            residents: residents.clone(),
-            relationships: relationships.clone(),
-            history: history.clone(),
-            place_loop: place_loop.clone(),
-            place_loops: place_loops.clone(),
-            files_seen: files_seen.clone(),
-            errors: errors.clone(),
+            images: self.images.clone(),
+            world: self.world.clone(),
+            mentions: self.mentions.clone(),
+            mention_matcher: Arc::clone(&self.mention_matcher),
+            appended: self.appended.clone(),
+            groups: self.groups.clone(),
+            members: self.members.clone(),
+            inside: self.inside.clone(),
+            residents: self.residents.clone(),
+            relationships: self.relationships.clone(),
+            history: self.history.clone(),
+            place_loop: self.place_loop.clone(),
+            place_loops: self.place_loops.clone(),
+            files_seen: self.files_seen.clone(),
+            errors: self.errors.clone(),
             // A roll table may be in the changed note: read again on the next ask.
             loot: std::sync::OnceLock::new(),
-            link_problems: link_problems.clone(),
-            note_faults: note_faults.clone(),
-            broken_world: broken_world.clone(),
-            duplicate_world: duplicate_world.clone(),
-            shared_world_names: shared_world_names.clone(),
-            session_names: session_names.clone(),
-            words: words.clone(),
-            short_names: short_names.clone(),
-            letters: letters.clone(),
-            body_letters: body_letters.clone(),
-            link_words: link_words.clone(),
-            bodies: bodies.clone(),
-            sections: sections.clone(),
-            world_words: world_words.clone(),
-            world_facets: world_facets.clone(),
-            world_facts: world_facts.clone(),
-            world_counts: world_counts.clone(),
-            world_choices: Arc::clone(world_choices),
-            exact_names: exact_names.clone(),
+            link_problems: self.link_problems.clone(),
+            note_faults: self.note_faults.clone(),
+            broken_world: self.broken_world.clone(),
+            duplicate_world: self.duplicate_world.clone(),
+            shared_world_names: self.shared_world_names.clone(),
+            session_names: self.session_names.clone(),
+            words: self.words.clone(),
+            short_names: self.short_names.clone(),
+            letters: self.letters.clone(),
+            body_letters: self.body_letters.clone(),
+            link_words: self.link_words.clone(),
+            bodies: self.bodies.clone(),
+            sections: self.sections.clone(),
+            world_words: self.world_words.clone(),
+            world_facets: self.world_facets.clone(),
+            world_facts: self.world_facts.clone(),
+            world_counts: self.world_counts.clone(),
+            world_choices: Arc::clone(&self.world_choices),
+            exact_names: self.exact_names.clone(),
         }
     }
 
@@ -4200,12 +4149,6 @@ impl ContentIndex {
                 });
         }
         Item::entry_match_line(&item.entry, item.reading(), terms).map(|words| (words, None))
-    }
-
-    /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
-    pub fn world_match(&self, position: usize, terms: &[String], kept: &str) -> Option<String> {
-        self.world_excerpt(position, terms, kept)
-            .map(|(words, _)| words)
     }
 
     /// Keep the exact source of the displayed excerpt, including repeated paragraphs.
@@ -7269,10 +7212,6 @@ mod tests {
     /// index made them, the maps in order, the word and fact postings as what they find. What
     /// belongs to one index alone (its generation, its caches, an item's revision) is left out.
     fn tables(index: &ContentIndex) -> Vec<(&'static str, Vec<String>)> {
-        tables_whole(index)
-    }
-
-    fn tables_whole(index: &ContentIndex) -> Vec<(&'static str, Vec<String>)> {
         fn sorted<K: Ord + std::fmt::Debug, V: std::fmt::Debug>(
             map: impl IntoIterator<Item = (K, V)>,
         ) -> Vec<String> {
@@ -7500,6 +7439,30 @@ mod tests {
         ]
     }
 
+    fn fen_book() -> (tempfile::TempDir, [Module; 1]) {
+        let shelf = tempfile::tempdir().unwrap();
+        let book = Uuid::new_v4();
+        std::fs::write(
+            shelf.path().join("Package.md"),
+            splat::content::formats::fixture(
+                "Package.md",
+                &format!(
+                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
+                ),
+                "\n# Fen Book\n",
+            )
+            .expect("schema-2 fixture"),
+        )
+        .unwrap();
+        std::fs::create_dir(shelf.path().join("Creatures")).unwrap();
+        let modules = [Module {
+            id: book,
+            name: "Fen Book".into(),
+            path: shelf.path().to_owned(),
+        }];
+        (shelf, modules)
+    }
+
     /// A Splat World note's file.
     fn world_file(id: Uuid, name: &str, world: &str, body: &str) -> String {
         splat::content::formats::fixture(
@@ -7565,20 +7528,8 @@ mod tests {
         };
         // A package's keyed creature that the campaign has not chosen: a stat block that names
         // it makes it usable (`usable`).
-        let shelf = tempfile::tempdir().unwrap();
-        let book = Uuid::new_v4();
-        std::fs::write(
-            shelf.path().join("Package.md"),
-            splat::content::formats::fixture(
-                "Package.md",
-                &format!(
-                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
-                ),
-                "\n# Fen Book\n",
-            )
-            .expect("schema-2 fixture"),
-        )
-        .unwrap();
+        let (shelf, modules) = fen_book();
+        let book = modules[0].id;
         std::fs::write(
             shelf.path().join("Gazette.md"),
             splat::content::formats::fixture(
@@ -7588,7 +7539,6 @@ mod tests {
             ).unwrap(),
         ).unwrap();
         let creature_key = "fen_book:creatures/bog-beast";
-        std::fs::create_dir(shelf.path().join("Creatures")).unwrap();
         std::fs::write(
             shelf.path().join("Creatures/Bog Beast.md"),
             splat::content::formats::fixture(
@@ -7602,11 +7552,6 @@ mod tests {
             .expect("schema-2 fixture"),
         )
         .unwrap();
-        let modules = [Module {
-            id: book,
-            name: "Fen Book".into(),
-            path: shelf.path().to_owned(),
-        }];
         let encounter = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Ford\n---\n\n# Ford\n",
             Uuid::new_v4()
@@ -8617,14 +8562,7 @@ mod tests {
     }
 
     fn entry_note(id: Uuid, name: &str, world: &str) -> String {
-        splat::content::formats::fixture(
-            "Fixture.md",
-            &format!(
-                "splat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_world:\n{world}\n"
-            ),
-            "",
-        )
-        .expect("schema-2 fixture")
+        world_file(id, name, &format!("{world}\n"), "")
     }
 
     #[test]
@@ -9969,21 +9907,7 @@ mod tests {
         ]);
         // A package that the campaign does not use, for `unused_creatures`: five names that hold
         // `fenstalker` sort before the exact name.
-        let fens = tempfile::tempdir().unwrap();
-        let book = Uuid::new_v4();
-        std::fs::write(
-            fens.path().join("Package.md"),
-            splat::content::formats::fixture(
-                "Package.md",
-                &format!(
-                    "splat_id: {book}\nsplat_kind: package\nsplat_name: Fen Book\nsplat_namespace: fen_book\n"
-                ),
-                "\n# Fen Book\n",
-            )
-            .expect("schema-2 fixture"),
-        )
-        .unwrap();
-        std::fs::create_dir(fens.path().join("Creatures")).unwrap();
+        let (fens, modules) = fen_book();
         for name in [
             "Ancient Fenstalker",
             "Bog Fenstalker",
@@ -9998,11 +9922,6 @@ mod tests {
             )
             .unwrap();
         }
-        let modules = [Module {
-            id: book,
-            name: "Fen Book".into(),
-            path: fens.path().to_owned(),
-        }];
         let index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
         let kinds: Vec<(&str, &str)> = index
             .search("wolf")
@@ -10238,30 +10157,13 @@ mod tests {
 
     /// A World note in memory, as the index keeps one: for a library of any size without files.
     fn note_item(name: &str, body: &str) -> Item {
-        let lower = name.to_lowercase();
-        let lower_body = body.to_lowercase();
-        Item {
-            entry: world::note_entry(&format!("{name}.md"), name, body.to_owned()),
-            lower,
-            subtitle: String::new(),
-            owner: String::new(),
-            private: true,
-            section: presentation::Section::World,
-            builtin: None,
-            from_sheet: false,
-            source: Source::Note(Role::World, None),
-            duplicate_identity: false,
-            mention_end: lower_body.len(),
-            lower_body,
-            lines: Vec::new(),
-            source_text: None,
-            reminders: Vec::new(),
-            revision: design::memo::Revised::new(()).revision(),
-            reading: std::sync::OnceLock::new(),
-            card: std::sync::OnceLock::new(),
-            properties: None,
-            outline: Default::default(),
-        }
+        Item::plain(
+            "",
+            world::note_entry(&format!("{name}.md"), name, body.to_owned()),
+            String::new(),
+            body.to_lowercase(),
+            Source::Note(Role::World, None),
+        )
     }
 
     /// A package's entry in memory: an item of Lookup, not of the World list.
