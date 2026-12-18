@@ -1435,12 +1435,14 @@ fn the_switcher_changes_the_campaign() {
     let settings = shell.home().join("gpui-switcher/settings/settings.json");
     let mut data: crate::persistence::UserData =
         serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-    let destination = data
-        .campaigns
-        .iter()
-        .find(|c| c.name == "The Emberfall Marches")
-        .unwrap()
-        .id;
+    let destination = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.name == "The Emberfall Marches")
+            .unwrap()
+            .id
+    });
     data.campaigns.reverse();
     let outside = serde_json::to_vec(&data).unwrap();
     std::fs::write(&settings, &outside).unwrap();

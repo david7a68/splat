@@ -1,17 +1,13 @@
 //! The identity and location of a local campaign.
-use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Campaign {
     pub id: Uuid,
     pub name: String,
     pub path: PathBuf,
-    #[serde(default)]
     pub dndbeyond_campaign_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dndbeyond_campaign_name: Option<String>,
 }
 
@@ -32,6 +28,14 @@ impl Campaign {
             dndbeyond_campaign_id: None,
             dndbeyond_campaign_name: None,
         }
+    }
+
+    /// The values the campaign carries with it when the folder moves.
+    pub fn same_metadata(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.dndbeyond_campaign_id == other.dndbeyond_campaign_id
+            && self.dndbeyond_campaign_name == other.dndbeyond_campaign_name
     }
 
     /// Resolve a storage setting relative to the campaign, or use its full path as given.
