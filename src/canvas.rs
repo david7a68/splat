@@ -732,7 +732,8 @@ mod tests {
         // A write the system refuses: the answer gives that cause and names the file, and the
         // next press works.
         use std::os::unix::fs::PermissionsExt;
-        let mode = |mode| fs::set_permissions(root.path(), fs::Permissions::from_mode(mode));
+        let folder = board.path.parent().unwrap().to_owned();
+        let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
         mode(0o555).unwrap();
         assert_eq!(
             board.undo(&ticket),
