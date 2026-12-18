@@ -1744,9 +1744,9 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
 pub struct Shown {
     campaign: Uuid,
     path: String,
-    id: Uuid,
+    pub(super) id: Uuid,
     kind: &'static str,
-    name: String,
+    pub(super) name: String,
     print: Option<Print>,
 }
 
@@ -1790,45 +1790,27 @@ impl Shown {
     }
 }
 
-/// A removed note stays in memory until its Undo, a reload of the campaign, or until its id or
-/// its path is in the campaign again (`Encounters::end_reused_removals`). A saved group and an
-/// encounter are removed alike.
-pub(super) struct RemovedNote {
-    pub(super) act: splat_campaign::file_batch::FileAct,
-    /// Reusing the note's ID in a different file also ends this result.
-    pub(super) id: Uuid,
-    /// A group (`encounter_group`) or an encounter, for its result's words.
-    group: bool,
-    pub(super) name: String,
-}
-impl RemovedNote {
-    /// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`.
-    /// The file goes only while it holds the text the list read (`file_batch::remove_seen`).
-    pub(super) fn remove(campaign: &Campaign, shown: &Shown, kind: &str) -> Result<Self, String> {
-        let path = note_path(&campaign.path, &shown.path)?;
-        if shown.kind != kind {
-            return Err(if kind == "encounter" {
-                "This note is not an encounter.".to_owned()
-            } else {
-                "This note is not a group.".to_owned()
-            });
-        }
-        use splat_campaign::file_batch::{Action, FileAct, Refusal};
-        let print = shown
-            .print(campaign)
-            .ok_or_else(|| Refusal::Changed.explain(&path, Action::RemoveNote))?;
-        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
-        Ok(Self {
-            act,
-            id: shown.id,
-            group: kind == "encounter_group",
-            name: shown.name.clone(),
-        })
+/// Remove the note the list shows, when it is of `kind`: `encounter_group` or `encounter`. The
+/// file goes only while it holds the text the list read (`file_batch::remove_seen`). A saved
+/// group and an encounter are removed alike.
+pub(super) fn remove_note(
+    campaign: &Campaign,
+    shown: &Shown,
+    kind: &str,
+) -> Result<splat_campaign::file_batch::FileAct, String> {
+    let path = note_path(&campaign.path, &shown.path)?;
+    if shown.kind != kind {
+        return Err(if kind == "encounter" {
+            "This note is not an encounter.".to_owned()
+        } else {
+            "This note is not a group.".to_owned()
+        });
     }
-    /// `group` or `encounter`, as the result and its Undo name it.
-    pub(super) fn noun(&self) -> &'static str {
-        if self.group { "group" } else { "encounter" }
-    }
+    use splat_campaign::file_batch::{Action, FileAct, Refusal};
+    let print = shown
+        .print(campaign)
+        .ok_or_else(|| Refusal::Changed.explain(&path, Action::RemoveNote))?;
+    FileAct::delete_seen(&path, &print, Action::RemoveNote)
 }
 
 impl Encounters {
@@ -2594,7 +2576,10 @@ mod tests {
                 root.join(encounters).join("Ambush copy.md").is_file(),
                 "duplicates use the configured folder"
             );
-            let duplicate = *editor.duplicated.keys().next().unwrap();
+            let ticket = |editor: &Encounters| {
+                let mut notes = editor.notes.newest_first(campaign.path.as_path());
+                notes.next().unwrap().ticket_for_caller_test()
+            };
             let copied = root.join(encounters).join("Ambush copy.md");
             let hidden = root.join("aside");
             fs::rename(&copied, &hidden).unwrap();
@@ -2602,20 +2587,23 @@ mod tests {
             editor.refresh_now(&campaign, &[]);
             splat_campaign::file_batch::fail_read(None);
             fs::rename(&hidden, &copied).unwrap();
-            assert!(
-                !editor.undo_duplicate(duplicate, Some((&campaign, &[])))
-                    && editor
-                        .error_text()
-                        .is_some_and(|why| why.contains("Ambush copy.md"))
-                    && editor.duplicated.contains_key(&duplicate),
-                "a partial listing keeps Undo duplicate"
+            editor.undo_note(ticket(&editor), &campaign, &[]);
+            let refusal = (editor.notes.newest_first(campaign.path.as_path()).next())
+                .and_then(|shown| shown.refusal().map(|why| why.words()));
+            assert_eq!(
+                refusal,
+                Some(crate::sentence!(
+                    "Nothing was put back. Splat cannot read the note. Check the note first."
+                )),
+                "a partial listing keeps Undo duplicate, with its reason"
             );
             let kind = super::super::CombatFolder::Groups;
             editor.set_folder(kind, "New groups");
             editor.save_folder(kind, &campaign);
             editor.refresh_now(&campaign, &[]);
+            editor.undo_note(ticket(&editor), &campaign, &[]);
             assert!(
-                editor.undo_duplicate(duplicate, Some((&campaign, &[]))),
+                editor.notes.is_empty(),
                 "saving a different folder keeps Undo for the copy"
             );
             assert!(!root.join(encounters).join("Ambush copy.md").exists());
@@ -2963,24 +2951,24 @@ mod tests {
         let snapshot = Snapshot::load(&active, &[]).unwrap();
         let group_shown = Shown::group(&snapshot, snapshot.groups.by_id(group.id).unwrap());
         // A group is not an encounter, so an encounter's Remove leaves it.
-        assert!(RemovedNote::remove(&active, &group_shown, "encounter").is_err());
+        assert!(remove_note(&active, &group_shown, "encounter").is_err());
         assert!(path.exists());
         // A sync after the list's read: Remove refuses and the synced words stay, although a
         // read at the click would hold the same bytes as the file (#1007, R1).
         let synced = text.replace("Scout", "Scout and a synced line");
         fs::write(&path, &synced).unwrap();
         assert_eq!(
-            RemovedNote::remove(&active, &group_shown, "encounter_group").err(),
+            remove_note(&active, &group_shown, "encounter_group").err(),
             Some("The note changed on disk. Nothing was removed.".to_owned())
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), synced);
         fs::write(&path, &text).unwrap();
-        let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
+        let removed = remove_note(&active, &group_shown, "encounter_group").unwrap();
         assert!(!path.exists());
-        removed.act.undo().unwrap();
+        removed.undo().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         fs::write(&path, "A new note").unwrap();
-        assert!(removed.act.undo().is_err());
+        assert!(removed.undo().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "A new note");
 
         // An encounter is removed and comes back the same way (T12.12).
@@ -2995,11 +2983,10 @@ mod tests {
             &snapshot,
             snapshot.templates.first_with_id(fight.id).unwrap(),
         );
-        assert!(RemovedNote::remove(&active, &fight_shown, "encounter_group").is_err());
-        let removed = RemovedNote::remove(&active, &fight_shown, "encounter").unwrap();
-        assert_eq!(removed.name, "Fight with Scout");
+        assert!(remove_note(&active, &fight_shown, "encounter_group").is_err());
+        let removed = remove_note(&active, &fight_shown, "encounter").unwrap();
         assert!(!fight_path.exists());
-        removed.act.undo().unwrap();
+        removed.undo().unwrap();
         assert_eq!(fs::read_to_string(&fight_path).unwrap(), fight_text);
     }
 

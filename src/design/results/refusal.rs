@@ -339,6 +339,8 @@ pub enum File {
     Canvas,
     /// The recording and processing settings.
     RecordingSettings,
+    /// A note of the campaign: an encounter, a group, a creature.
+    Note,
 }
 
 struct FileWords {
@@ -388,6 +390,7 @@ impl File {
                 "the Characters folder",
             ),
             Self::Canvas => ("The canvas file", "the canvas file", "the canvas"),
+            Self::Note => ("The note", "the note", "the note"),
             Self::RecordingSettings => (
                 "The recording settings",
                 "the recording settings",
@@ -764,6 +767,10 @@ pub enum Cause {
     EditedSince(Name),
     /// `That notice is no longer due.` A warning.
     NoLongerDue,
+    /// `Cinder Wolf has changes that are not saved.` A warning.
+    Unsaved(Name),
+    /// `Its saved fights keep it.` A warning: History reads the encounter through them.
+    KeptByRuns,
     /// A fault in the tracker rules: `Rivals has no line for Party.` A warning.
     NoLine {
         tracker: Name,
@@ -849,6 +856,12 @@ pub enum Step {
     /// `Choose how to keep this run`: Save as a new run, or Replace the file with this fight, in
     /// the run's footer, after its file changed on disk.
     KeepRun,
+    /// `Save or discard them`, for changes that are not saved.
+    SaveOrDiscard,
+    /// `Delete them`, for the saved fights that keep an encounter.
+    DeleteRuns,
+    /// `Remove the Cinder Wolf row`
+    RemoveRows(Rows),
 }
 
 impl Step {
@@ -901,6 +914,9 @@ impl Step {
             ),
             Self::TypeAmount => "Type the amount in the action’s field".to_owned(),
             Self::KeepRun => "Choose how to keep this run".to_owned(),
+            Self::SaveOrDiscard => "Save or discard them".to_owned(),
+            Self::DeleteRuns => "Delete them".to_owned(),
+            Self::RemoveRows(rows) => format!("Remove {}", rows.words()),
         }
     }
 }
@@ -1072,6 +1088,8 @@ impl Refusal {
             | Cause::Ambiguous(_)
             | Cause::EditedSince(_)
             | Cause::NoLongerDue
+            | Cause::Unsaved(_)
+            | Cause::KeptByRuns
             | Cause::NoLine { .. }
             | Cause::UnknownTracker(_)
             | Cause::NoAmount(_)
@@ -1383,6 +1401,10 @@ impl Cause {
                 crate::sentence!("{} changed after its links were updated.", note.as_str())
             }
             Cause::NoLongerDue => crate::sentence!("That notice is no longer due."),
+            Cause::Unsaved(name) => {
+                crate::sentence!("{} has changes that are not saved.", name.as_str())
+            }
+            Cause::KeptByRuns => crate::sentence!("Its saved fights keep it."),
             Cause::NoLine { tracker, line } => {
                 crate::sentence!("{} has no line for {}.", tracker.as_str(), line.as_str())
             }

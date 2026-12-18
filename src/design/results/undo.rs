@@ -17,7 +17,7 @@ use super::{
     act_order,
 };
 use crate::design::outcome::Sentence;
-use splat_campaign::file_batch::{self, FileAct, FileState};
+use splat_campaign::file_batch::{self, FileAct, FileBytes, FileState};
 use splat_campaign::pieces::Item;
 use std::{marker::PhantomData, sync::Arc};
 
@@ -292,18 +292,31 @@ impl<W: ?Sized, O, M> FileUndo<W, O, M> {
             world: PhantomData,
         }
     }
+}
 
-    /// `Nothing was put back.`, for `cause`, with the words of the write that names the file.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the words of the file batch name the file and the fault of the system"
-    )]
-    fn refusal(&self, cause: Cause, words: String) -> Refusal {
-        let refusal = nothing_put_back(cause, self.file);
-        match Sentence::outside(words) {
-            Some(words) => refusal.with_file_detail(words),
-            None => refusal,
-        }
+/// `Nothing was put back.`, for `cause`, with the words of the write that name `file`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the words of the file batch name the file and the fault of the system"
+)]
+pub fn refused(cause: Cause, file: File, words: String) -> Refusal {
+    let refusal = nothing_put_back(cause, file);
+    match Sentence::outside(words) {
+        Some(words) => refusal.with_file_detail(words),
+        None => refusal,
+    }
+}
+
+/// Does each file of `act` hold what it wrote? A file that cannot be read now passes: the Undo
+/// reads it again. The one check of an act on whole files, of any kind of bytes.
+pub fn files_hold<B: FileBytes, A: FileBytes>(
+    act: &FileAct<B, A>,
+    file: File,
+) -> Result<(), Refusal> {
+    match act.file_state() {
+        FileState::Changed(path, why) => Err(refused(cause(&why, file), file, why.words(path))),
+        _ if act.superseded() => Err(nothing_put_back(Cause::Changed(file), file)),
+        FileState::Holds | FileState::Unknown(..) => Ok(()),
     }
 }
 
@@ -328,15 +341,7 @@ impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
     }
     /// A file that cannot be read now keeps the act: its Undo reads it again.
     fn stands(&self, _: &W) -> Result<(), Refusal> {
-        match self.act.file_state() {
-            FileState::Changed(path, why) => {
-                Err(self.refusal(cause(&why, self.file), why.words(path)))
-            }
-            _ if self.act.superseded() => {
-                Err(nothing_put_back(Cause::Changed(self.file), self.file))
-            }
-            FileState::Holds | FileState::Unknown(..) => Ok(()),
-        }
+        files_hold(&self.act, self.file)
     }
     /// A refused write gives its own cause and words: the files are not read again.
     fn put_back(&self, _: &mut W) -> Result<Option<String>, Refusal> {
@@ -345,7 +350,7 @@ impl<W: ?Sized, O: Owner, M> Act for FileUndo<W, O, M> {
             why = cause(refused, self.file);
             file_batch::Action::Write
         });
-        undone.map_err(|words| self.refusal(why, words))
+        undone.map_err(|words| refused(why, self.file, words))
     }
 }
 

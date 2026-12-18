@@ -328,6 +328,9 @@ mod history;
 /// The page as plain data and its acts, for the GPUI page (`src/gui/pages/encounters/`).
 #[path = "encounters/model.rs"]
 pub mod model;
+#[path = "encounters/note_acts.rs"]
+mod note_acts;
+use note_acts::{NoteAct, NoteDid};
 #[path = "encounters/reading.rs"]
 mod reading;
 #[path = "encounters/recovery.rs"]
@@ -3854,25 +3857,13 @@ impl design::results::Kept for EditorMark {
 }
 
 /// A kept result with its own Undo, on the Encounters page or in an editor's footer. Each is
-/// owned by the state that holds its data (`discarded`, `discarded_group`,
-/// `removed`) and ends with it (FI1, FJ4). Its footer order is issued when its action is done
+/// owned by the state that holds its data (`discarded`, `discarded_group`) and ends with it
+/// (FI1, FJ4). Its footer order is issued when its action is done
 /// (`stamp_kept`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeptResult {
     Discarded,
     GroupDiscarded,
-    /// One removed group or encounter: each removed note is its own object, with its own Undo,
-    /// so a removal of another note never ends this one's (AGENTS.md: one Undo per object).
-    Removed(Removal),
-    /// One encounter made by Duplicate, by the new note's id: its Undo removes that note while
-    /// it holds the bytes Duplicate wrote (`Encounters::duplicated`).
-    Duplicated(Removal),
-    Ready(Removal),
-    /// One creature the creature form made (`New creature`), by its id: its Undo takes it off
-    /// the open roster and removes its note while it holds the bytes the Save wrote
-    /// (`Encounters::made_creatures`). It shows in the list too, so a discarded encounter
-    /// draft does not hide that the note is there.
-    CreatureMade(Removal),
     /// `<name> draft discarded.` for the creature form (`discarded_creature`), with its Undo.
     CreatureDiscarded,
     /// `Encounter saved.` or `Group saved.` (`message`), with no Undo.
@@ -3887,42 +3878,7 @@ pub enum KeptResult {
     HouseRuleMade,
 }
 
-/// An immediate change in History. Undo is valid only while the new words still match.
-struct KeptReady {
-    name: String,
-    path: String,
-    act: crate::file_batch::FileAct,
-}
-
-/// A note Duplicate wrote. Undo removes it only while its bytes still match.
-struct Duplicated {
-    group: bool,
-    path: String,
-    made: splat_campaign::file_batch::FileAct<Option<String>, String>,
-    name: String,
-    from: String,
-    groups_left: usize,
-}
-
-impl Duplicated {
-    fn undo(&self, root: &std::path::Path) -> Result<Option<String>, String> {
-        let file = note_path(root, &self.path)?;
-        if self
-            .made
-            .files()
-            .last()
-            .is_none_or(|change| change.path != file)
-        {
-            return Err("The campaign changed. Nothing was undone.".into());
-        }
-        self.made
-            .undo_with(|_, _| splat_campaign::file_batch::Action::RemoveEncounter(&self.name))
-    }
-}
-
-/// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
-/// new removal of that note replaces its result; its path is held with it, and the result ends
-/// when the id or the path is in the campaign again (`end_reused_removals`).
+/// A note's id, as the owner of its last act (`NoteAct`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Removal(Uuid);
 
@@ -4516,23 +4472,10 @@ pub struct Encounters {
     /// Where the party stands after the last fight of the session being played.
     pub carry: Option<crate::encounter_run::Carry>,
     pub deleted_run: RunDeletions,
-    /// Each group and encounter `Remove` took away this visit, by the note's id, with its own
-    /// Undo (`Undo remove encounter <name>`). An entry leaves when its Undo works, at a reload,
-    /// and when its note's id or path is in the campaign again (`end_reused_removals`). Only a
-    /// removal of the same note replaces one. Its result in `removals` ends with it
-    /// (`end_gone_removals`).
-    removed: std::collections::BTreeMap<Removal, groups::RemovedNote>,
-    /// Each encounter Duplicate made, by its new id, until its Undo, a reload of the campaign,
-    /// or a new read that no longer finds it. Its result is in `removals` with the others of
-    /// one note (`end_gone_removals`).
-    duplicated: std::collections::BTreeMap<Removal, Duplicated>,
-    kept_ready: BTreeMap<Removal, KeptReady>,
-    /// Each creature the creature form made this visit, by its id, as `duplicated` holds an
-    /// encounter: until its Undo, a reload, or a read that no longer finds it.
-    made_creatures: std::collections::BTreeMap<Removal, Duplicated>,
-    /// The list shows all removals. Each editor shows only its duplicate
-    /// and the encounter editor also shows creatures made this visit.
-    removals: design::Results<KeptOwner, KeptMark>,
+    /// The last act on each note's file (Delete, Duplicate, Keep in Ready, a creature made),
+    /// with its Undo. The list shows all of them; an editor shows its copy's, and the encounter
+    /// editor also each creature made.
+    notes: design::results::undo::Undos<NoteAct>,
     removal_index: design::results::FooterIndex<(std::path::PathBuf, RemovalView)>,
     separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
@@ -4788,11 +4731,7 @@ impl Encounters {
             run_folder_focus: false,
             carry: None,
             deleted_run: RunDeletions::default(),
-            removed: BTreeMap::new(),
-            duplicated: BTreeMap::new(),
-            kept_ready: BTreeMap::new(),
-            made_creatures: BTreeMap::new(),
-            removals: Default::default(),
+            notes: Default::default(),
             removal_index: Default::default(),
             separation_names: Default::default(),
             kept_seen: None,
@@ -6282,11 +6221,6 @@ impl Encounters {
         {
             self.deleted_run = RunDeletions::default();
         }
-        self.removed.clear();
-        self.duplicated.clear();
-        self.kept_ready.clear();
-        self.made_creatures.clear();
-        self.end_gone_removals();
         self.active = Some(campaign.clone());
         self.draft = None;
         self.group_draft = None;
@@ -6656,7 +6590,7 @@ impl Encounters {
                 snapshot.basis = Some(basis);
                 self.note_run_folder(&mut snapshot);
                 self.snapshot = Some(snapshot);
-                self.end_reused_removals();
+                design::results::undo::changed(self, Self::notes);
                 // A run saved after the read listed the folder (the read's other folders had no
                 // change): the runs are read again before any frame draws the list.
                 self.follow_run_folder();
@@ -6747,7 +6681,7 @@ impl Encounters {
         // Every new snapshot, however it was read, says the same about the run folder.
         self.note_run_folder(&mut snapshot);
         self.snapshot = Some(snapshot);
-        self.end_reused_removals();
+        design::results::undo::changed(self, Self::notes);
         self.note_run_facts();
     }
     /// The DM did what the message asked, so it goes.
@@ -6779,19 +6713,12 @@ impl Encounters {
         match editor.save(&active.path) {
             Ok(made) => {
                 let warning = made.warning().map(str::to_owned);
-                let made = Duplicated {
-                    group: false,
-                    path: editor.path.clone(),
-                    made,
-                    name: editor.fields.name.trim().to_owned(),
-                    from: String::new(),
-                    groups_left: 0,
-                };
+                let (name, path) = (editor.fields.name.trim().to_owned(), editor.path.clone());
                 if let Some((draft, target, id)) = copy {
                     if let Some(at) = target {
                         draft.setup.roster[at].creature = Some(EntryRef::id(id));
                     } else {
-                        draft.add_rows(Addition::Named(made.name.clone()), |draft| {
+                        draft.add_rows(Addition::Named(name.clone()), |draft| {
                             draft.add(id, false);
                         });
                     }
@@ -6803,13 +6730,13 @@ impl Encounters {
                 // result whose Undo takes it back.
                 if let Some(id) = made_up {
                     self.add_made_creature(id);
-                    let id = Removal(id);
-                    self.made_creatures.insert(id, made);
-                    Self::record_kept(
-                        &mut self.removals,
-                        self.active.as_ref(),
-                        KeptResult::CreatureMade(id),
-                    );
+                    let row = (self
+                        .draft
+                        .as_ref()
+                        .and_then(|draft| draft.setup.roster.last()))
+                    .filter(|slot| slot.creature.as_ref().is_some_and(|c| c.id == Some(id)));
+                    let row = row.cloned();
+                    self.record_note(id, name, path, NoteDid::Made { made, row });
                 }
             }
             Err(e) => editor.error = Some(e),
@@ -7250,29 +7177,17 @@ impl Encounters {
         root: &std::path::Path,
         view: RemovalView,
     ) {
-        let rows =
-            self.removal_index
-                .get(self.removals.revision(), (root.to_owned(), view), || {
-                    self.removals
-                        .positions(root)
-                        .filter_map(|(at, shown)| {
-                            let kind = shown.value().0.kind;
-                            let here = match view {
-                                RemovalView::List => true,
-                                RemovalView::Editor(id) | RemovalView::Group(id) => {
-                                    id.is_some_and(|id| kind == KeptResult::Duplicated(id))
-                                        || matches!(
-                                            (view, kind),
-                                            (RemovalView::Editor(_), KeptResult::CreatureMade(_))
-                                        )
-                                }
-                            };
-                            here.then_some(at)
-                        })
-                        .collect()
-                });
-        for shown in self.removals.visible(frame, &rows) {
-            messages.kept(shown.outcome(frame, |mark| self.kept_outcome(mark.0.kind)));
+        let rows = self
+            .removal_index
+            .get(self.notes.revision(), (root.to_owned(), view), || {
+                let mut here = self.notes.positions(root);
+                let shows = |(at, shown): (_, design::results::Shown<'_, NoteAct>)| {
+                    shown.value().shows_in(view).then_some(at)
+                };
+                here.by_ref().filter_map(shows).collect()
+            });
+        for shown in self.notes.visible(frame, &rows) {
+            messages.kept(shown.outcome(frame, NoteAct::outcome));
         }
     }
 
@@ -7284,7 +7199,7 @@ impl Encounters {
         reason = "the run’s and the save’s words are kept as words"
     )]
     fn kept_outcome(&self, kind: KeptResult) -> design::outcome::KeptOutcome<FooterPress> {
-        use design::outcome::{Said, Sentence, UndoStep, Verb};
+        use design::outcome::{Said, Sentence};
         let discard = |name, gone| discard_outcome(name, gone, FooterPress::Undo);
         match kind {
             KeptResult::Discarded => self.discarded.as_ref().map_or_else(
@@ -7295,71 +7210,12 @@ impl Encounters {
                 || discard(String::new(), false),
                 |draft| discard(draft.name(), draft.file_gone()),
             ),
-            // V6: a finished change has the success tone. Its name tells two removals' Undos
-            // apart.
-            KeptResult::Ready(id) => {
-                let name = self
-                    .kept_ready
-                    .get(&id)
-                    .map_or("", |kept| kept.name.as_str());
-                Said::new(crate::sentence!("Kept “{}” in Ready.", name))
-                    .undo(
-                        UndoStep::of(Verb::Change, format!("Ready status for {name}"))
-                            .pressed_as(FooterPress::UndoRemoval),
-                    )
-                    .into()
-            }
-            KeptResult::Duplicated(id) => {
-                let noun = if self.duplicated.get(&id).is_some_and(|made| made.group) {
-                    "group"
-                } else {
-                    "encounter"
-                };
-                let (name, from, groups) = self.duplicated.get(&id).map_or(("", "", 0), |made| {
-                    (made.name.as_str(), made.from.as_str(), made.groups_left)
-                });
-                let made = crate::sentence!("Made “{}” from “{}”.", name, from);
-                let words = match groups {
-                    0 => made,
-                    1 => made.then(crate::sentence!("One group stayed with the original.")),
-                    n => made.then(crate::sentence!("{} groups stayed with the original.", n)),
-                };
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(Verb::Copy, format!("{noun} {name}"))
-                            .pressed_as(FooterPress::UndoRemoval),
-                    )
-                    .into()
-            }
-            KeptResult::CreatureMade(id) => {
-                let name = self
-                    .made_creatures
-                    .get(&id)
-                    .map_or("", |made| made.name.as_str());
-                Said::new(crate::sentence!("Made creature “{}”.", name))
-                    .undo(
-                        UndoStep::of(Verb::Make, format!("creature {name}"))
-                            .pressed_as(FooterPress::UndoRemoval),
-                    )
-                    .into()
-            }
             KeptResult::CreatureDiscarded => discard(
                 self.discarded_creature
                     .as_ref()
                     .map_or_else(String::new, CreatureEditor::shown_name),
                 false,
             ),
-            KeptResult::Removed(id) => {
-                let (noun, name) = self.removed.get(&id).map_or(("encounter", ""), |removed| {
-                    (removed.noun(), removed.name.as_str())
-                });
-                Said::new(crate::sentence!("Deleted {} “{}”.", noun, name))
-                    .undo(
-                        UndoStep::of(Verb::Delete, format!("{noun} {name}"))
-                            .pressed_as(FooterPress::UndoRemoval),
-                    )
-                    .into()
-            }
             KeptResult::Saved => Said::new(
                 self.message
                     .as_deref()
@@ -7453,85 +7309,6 @@ impl Encounters {
             }
         });
         self.kept = kept;
-    }
-
-    /// The Undo of a removal its line names by its ticket (`removals`).
-    fn undo_removal(
-        &mut self,
-        ticket: design::results::Ticket,
-        campaign: Option<(&Campaign, &[Module])>,
-    ) {
-        let Some((active, _)) = campaign else { return };
-        let mut removals = std::mem::take(&mut self.removals);
-        let _ = removals.undo_in(&active.path, ticket, |mark| {
-            if self.undo_kept(mark.0.kind, campaign) {
-                Ok(())
-            } else {
-                Err(())
-            }
-        });
-        self.removals = removals;
-        // The Undo reads the campaign again, which can end other removals.
-        self.end_gone_removals();
-    }
-
-    /// End each removal whose note is in the campaign again: a note with its id (a sync put
-    /// it back, or at another path), or a file at its path. Its Undo would put a second note
-    /// with that id, or old words over newer ones. Runs when a read of the notes lands.
-    fn end_reused_removals(&mut self) {
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return;
-        };
-        // A partial list can omit a note. A second claim on its ID is positive evidence,
-        // even if the original still has exactly the words we wrote.
-        let catalogue = &snapshot.catalogue;
-        let reused = |id, path: &str| {
-            catalogue
-                .unreadable
-                .get(&id)
-                .is_some_and(|note| note.duplicate)
-                || catalogue
-                    .entries
-                    .get(&id)
-                    .is_some_and(|entry| entry.entry.path != path)
-        };
-        self.kept_ready.retain(|id, kept| {
-            !reused(id.0, &kept.path)
-                && snapshot
-                    .templates
-                    .first_with_id(id.0)
-                    .is_none_or(|row| row.path == kept.path && row.repeatable)
-                && kept.act.file_state().changed_file().is_none()
-        });
-        let keep_copy = |id: &Removal, copy: &mut Duplicated| {
-            !reused(id.0, &copy.path) && copy.made.file_state().changed_file().is_none()
-        };
-        self.duplicated.retain(keep_copy);
-        self.made_creatures.retain(keep_copy);
-        let listed = |id| {
-            snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
-        };
-        self.removed.retain(|_, removed| {
-            !listed(removed.id) && removed.act.file_state().changed_file().is_none()
-        });
-        self.end_gone_removals();
-    }
-
-    /// End the result of each removal that `removed` no longer holds, in every campaign's
-    /// scope: its Undo worked, a reload dropped it, or its note is back. Runs where `removed`
-    /// changes, never on a frame.
-    fn end_gone_removals(&mut self) {
-        let removed = &self.removed;
-        let duplicated = &self.duplicated;
-        let kept_ready = &self.kept_ready;
-        let made_creatures = &self.made_creatures;
-        self.removals.end_unreachable(|mark| match mark.0.kind {
-            KeptResult::Removed(id) => removed.contains_key(&id),
-            KeptResult::Duplicated(id) => duplicated.contains_key(&id),
-            KeptResult::Ready(id) => kept_ready.contains_key(&id),
-            KeptResult::CreatureMade(id) => made_creatures.contains_key(&id),
-            _ => true,
-        });
     }
 
     /// Move the encounter draft's new results into the store, with their data (the order is
@@ -7726,7 +7503,7 @@ impl Encounters {
                 }
                 Err(design::results::ByTicket::Gone) => {}
             },
-            FooterPress::UndoRemoval => self.undo_removal(ticket, Some((active, modules))),
+            FooterPress::UndoRemoval => self.undo_note(ticket, active, modules),
             FooterPress::UndoSeparation => self.undo_separation(ctx, ticket, active),
             FooterPress::UndoPackageChoice => self.undo_package_choice(active, campaigns, ticket),
             FooterPress::UndoMember => self.undo_member(ticket),
@@ -7910,12 +7687,7 @@ impl Encounters {
 
     pub fn end_superseded(&mut self) {
         self.sweep_file_results(&design::results::FileEvent::Superseded);
-        self.kept_ready.retain(|_, kept| !kept.act.superseded());
-        self.duplicated.retain(|_, copy| !copy.made.superseded());
-        self.made_creatures
-            .retain(|_, copy| !copy.made.superseded());
-        self.removed.retain(|_, removed| !removed.act.superseded());
-        self.end_gone_removals();
+        design::results::undo::changed(self, Self::notes);
     }
 
     fn sweep_file_results(&mut self, event: &design::results::FileEvent<'_>) {
@@ -8027,28 +7799,6 @@ impl Encounters {
                 self.error = None;
                 true
             }
-            KeptResult::Ready(id) => {
-                let (Some(kept), Some((active, modules))) = (self.kept_ready.get(&id), campaign)
-                else {
-                    return false;
-                };
-                use splat_content_ui::file_act::Restore;
-                match Restore::Ready(&kept.act, &active.path, &kept.path)
-                    .put_back(|error| error.note_words(&kept.path))
-                {
-                    Ok(warning) => {
-                        self.kept_ready.remove(&id);
-                        self.refresh_after_write(active, modules, warning);
-                        true
-                    }
-                    Err(error) => {
-                        self.fail(error);
-                        false
-                    }
-                }
-            }
-            KeptResult::Duplicated(id) => self.undo_duplicate(id, campaign),
-            KeptResult::CreatureMade(id) => self.undo_made_creature(id, campaign),
             KeptResult::CreatureDiscarded => {
                 if !self.creature_undo_ready() {
                     return false;
@@ -8064,39 +7814,6 @@ impl Encounters {
                 self.editor_pane = EditorPane::Add;
                 self.error = None;
                 true
-            }
-            KeptResult::Removed(id) => {
-                let Some(noun) = self.removed.get(&id).map(groups::RemovedNote::noun) else {
-                    return false;
-                };
-                // The note must still be the one removed: read the campaign now, and refuse
-                // when a note with its id or a file at its path is there.
-                if let Some((active, modules)) = campaign {
-                    self.reload_snapshot(active, modules);
-                }
-                let Some(removed) = self.removed.get(&id) else {
-                    self.fail(format!(
-                        "The {noun} did not come back: a note with its id or its path is in \
-                         the campaign now."
-                    ));
-                    return false;
-                };
-                match removed.act.undo() {
-                    Ok(warning) => {
-                        self.removed.remove(&id);
-                        self.error = None;
-                        self.write_warning = warning;
-                        if let Some((active, modules)) = campaign {
-                            self.reload_snapshot(active, modules);
-                        }
-                        self.saved = true;
-                        true
-                    }
-                    Err(error) => {
-                        self.fail(format!("The {} did not come back: {error}", removed.noun()));
-                        false
-                    }
-                }
             }
         }
     }
@@ -8147,19 +7864,7 @@ impl Encounters {
             .save_with(active, modules, self.snapshot.as_ref())
             .map_err(ActFault::into_text)?;
         let warning = act.warning().map(str::to_owned);
-        let id = Removal(id);
-        let kept = KeptReady {
-            name: draft.name,
-            path: draft.path,
-            act,
-        };
-        self.duplicated.remove(&id);
-        self.kept_ready.insert(id, kept);
-        Self::record_kept(
-            &mut self.removals,
-            self.active.as_ref(),
-            KeptResult::Ready(id),
-        );
+        self.record_note(id, draft.name, draft.path, NoteDid::Ready(act));
         self.refresh_after_write(active, modules, warning);
         Ok(())
     }
@@ -8172,7 +7877,7 @@ impl Encounters {
             self.fail(BLOCKED_BY_DRAFT.to_owned());
             return;
         }
-        let made = (|| -> Result<(Removal, Duplicated), String> {
+        let made = (|| -> Result<(Uuid, String, String, NoteDid), String> {
             let path = shown.path();
             let snapshot = self
                 .snapshot
@@ -8228,17 +7933,16 @@ impl Encounters {
                 )]
                 match splat_content_ui::file_act::save_entry(&active.path, &new_path, None, &copy) {
                     Ok((_, wrote)) => {
-                        return Ok((
-                            Removal(id),
-                            Duplicated {
-                                group,
-                                path: new_path,
-                                made: wrote.into_act(),
-                                name,
-                                from: source.name.clone(),
-                                groups_left: snapshot.groups.for_encounter(source.id).count(),
-                            },
-                        ));
+                        let groups_left = snapshot.groups.for_encounter(source.id).count();
+                        let made = wrote.into_act();
+                        let from = source.name.clone();
+                        let did = NoteDid::Copied {
+                            made,
+                            group,
+                            from,
+                            groups_left,
+                        };
+                        return Ok((id, name, new_path, did));
                     }
                     Err(_) if note_path(&active.path, &new_path)?.exists() => continue,
                     Err(error) => return Err(error),
@@ -8247,16 +7951,12 @@ impl Encounters {
             Err("Splat could not name the copy.".into())
         })();
         match made {
-            Ok((id, made)) => {
-                let warning = made.made.warning().map(str::to_owned);
-                let path = made.path.clone();
-                let group = made.group;
-                self.duplicated.insert(id, made);
-                Self::record_kept(
-                    &mut self.removals,
-                    self.active.as_ref(),
-                    KeptResult::Duplicated(id),
-                );
+            Ok((id, name, path, did)) => {
+                let NoteDid::Copied { made, group, .. } = &did else {
+                    unreachable!("Duplicate makes a copy");
+                };
+                let (warning, group) = (made.warning().map(str::to_owned), *group);
+                self.record_note(id, name, path.clone(), did);
                 self.refresh_after_write(active, campaigns.modules(), warning);
                 self.list_act(
                     if group {
@@ -8272,129 +7972,6 @@ impl Encounters {
         }
     }
 
-    /// The Undo of a Duplicate: the new note goes while it holds the bytes Duplicate wrote, and
-    /// its editor closes when it is open with no changes. A changed note, or an open editor
-    /// with changes, stays, and the result says why.
-    /// `Undo make creature`: the creature leaves the open roster and its note goes, only while
-    /// the note holds the bytes its Save wrote, its form has no changes, and the open
-    /// encounter's saved roster does not name it; otherwise it says why and removes nothing.
-    fn undo_made_creature(
-        &mut self,
-        id: Removal,
-        campaign: Option<(&Campaign, &[Module])>,
-    ) -> bool {
-        let (Some(made), Some((active, modules))) = (self.made_creatures.get(&id), campaign) else {
-            return false;
-        };
-        let name = made.name.clone();
-        let open = self
-            .creature
-            .as_ref()
-            .is_some_and(|editor| editor.path == made.path);
-        if open && self.creature_dirty() {
-            self.fail(format!(
-                "{name} has changes that are not saved. Save or discard them first."
-            ));
-            return false;
-        }
-        let named = |roster: &[Slot]| {
-            roster
-                .iter()
-                .any(|slot| slot.creature.as_ref().is_some_and(|c| c.id == Some(id.0)))
-        };
-        if self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| named(&draft.saved_setup.roster))
-        {
-            self.fail(format!(
-                "{name} stays. The saved encounter uses it. Remove its row and save first."
-            ));
-            return false;
-        }
-        match made.undo(&active.path) {
-            Ok(warning) => {
-                self.made_creatures.remove(&id);
-                if open {
-                    self.creature = None;
-                }
-                if let Some(draft) = self.draft.as_mut() {
-                    draft
-                        .setup
-                        .roster
-                        .retain(|slot| slot.creature.as_ref().is_none_or(|c| c.id != Some(id.0)));
-                }
-                self.refresh_after_write(active, modules, warning);
-                true
-            }
-            Err(error) => {
-                self.fail(error);
-                false
-            }
-        }
-    }
-
-    fn undo_duplicate(&mut self, id: Removal, campaign: Option<(&Campaign, &[Module])>) -> bool {
-        let Some(made) = self.duplicated.get(&id) else {
-            return false;
-        };
-        let (Some((active, modules)), Some(name)) = (campaign, Some(made.name.clone())) else {
-            return false;
-        };
-        let open = self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.path == made.path)
-            || self
-                .group_draft
-                .as_ref()
-                .is_some_and(|draft| draft.path() == made.path);
-        if open && self.draft_dirty() {
-            self.fail(format!(
-                "{name} has changes that are not saved. Save or discard them first."
-            ));
-            return false;
-        }
-        // The one test of whether an encounter's file may go (`list::removal_blocked`), as
-        // Remove asks it: a saved run of the copy keeps it, or History loses its encounter.
-        if !made.group {
-            let Some((snapshot, template)) = self.snapshot.as_ref().and_then(|snapshot| {
-                snapshot
-                    .templates
-                    .first_with_id(id.0)
-                    .filter(|template| template.path == made.path)
-                    .map(|template| (snapshot, template))
-            }) else {
-                self.fail(format!(
-                    "Reload {} to check its saved runs first.",
-                    made.path
-                ));
-                return false;
-            };
-            if let Some(reason) =
-                list::removal_blocked(&snapshot.templates, &self.runs_now(), template)
-            {
-                self.fail(format!("{name} stays. {reason}"));
-                return false;
-            }
-        }
-        match made.undo(&active.path) {
-            Ok(warning) => {
-                self.duplicated.remove(&id);
-                if open {
-                    self.draft = None;
-                    self.group_draft = None;
-                }
-                self.refresh_after_write(active, modules, warning);
-                true
-            }
-            Err(error) => {
-                self.fail(error);
-                false
-            }
-        }
-    }
-
     /// Remove a group or an encounter the list shows: a new removal with its own Undo. An
     /// earlier removal keeps its own.
     fn remove_note(
@@ -8404,17 +7981,13 @@ impl Encounters {
         shown: &groups::Shown,
         kind: &str,
     ) {
-        match groups::RemovedNote::remove(active, shown, kind) {
-            Ok(removed) => {
-                let unsynced = removed.act.warning().map(str::to_owned);
-                // The note owns its result: a new removal of it replaces the old one.
-                let id = Removal(removed.id);
-                self.removed.insert(id, removed);
-                Self::record_kept(
-                    &mut self.removals,
-                    self.active.as_ref(),
-                    KeptResult::Removed(id),
-                );
+        match groups::remove_note(active, shown, kind) {
+            Ok(act) => {
+                let unsynced = act.warning().map(str::to_owned);
+                let group = kind == "encounter_group";
+                let did = NoteDid::Removed { act, group };
+                let path = shown.path().to_owned();
+                self.record_note(shown.id, shown.name.clone(), path, did);
                 self.refresh_after_write(active, campaigns.modules(), unsynced);
             }
             Err(error) => self.fail(error),
