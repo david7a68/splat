@@ -2,9 +2,8 @@
 //! notes. Only a checked write installs a new layout, with one Undo per canvas.
 use crate::design::memo::{Revised, Revision};
 use crate::design::outcome::{Done, KeptLine, PaneFrame, Verb};
-use crate::design::results::{
-    ByTicket, Ends, FileEvent, FileResult, Kept, Results, Ticket, result_scope,
-};
+use crate::design::results::undo::{self, FileUndo, Undone, Undos};
+use crate::design::results::{File, Ticket, result_scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use splat_campaign::changes::Receipt;
@@ -298,31 +297,18 @@ impl Layout {
 struct ThisCanvas;
 result_scope!(ThisCanvas, ());
 
-struct Saved {
-    act: Arc<FileAct>,
+/// The board's last write, with its Undo.
+type Saved = FileUndo<Board, ThisCanvas, Did>;
+
+/// What the write did, for its words.
+struct Did {
     verb: Verb,
     object: &'static str,
 }
 
-impl Saved {
+impl Did {
     fn added_card(&self) -> bool {
         self.verb == Verb::Add && self.object == "card"
-    }
-}
-
-impl Kept for Saved {
-    type Owner = ThisCanvas;
-    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
-    fn owner(&self) -> ThisCanvas {
-        ThisCanvas
-    }
-}
-
-impl FileResult for Saved {
-    type Before = Option<Vec<u8>>;
-    type After = Option<Vec<u8>>;
-    fn act(&self) -> &FileAct {
-        &self.act
     }
 }
 
@@ -332,7 +318,7 @@ pub struct Board {
     bytes: Vec<u8>,
     receipt: Arc<Receipt>,
     layout: Revised<Layout>,
-    saved: Results<ThisCanvas, Saved>,
+    saved: Undos<Saved>,
     warning: Option<String>,
 }
 
@@ -368,7 +354,7 @@ impl Board {
             path,
             bytes: Vec::new(),
             layout: Revised::default(),
-            saved: Results::new(),
+            saved: Undos::default(),
             warning: None,
         })
     }
@@ -377,14 +363,13 @@ impl Board {
     /// place. Its bytes still guard any subsequent edit.
     pub fn refresh(&mut self) -> Result<bool, String> {
         self.receipt = Receipt::watch(&self.path);
-        let bytes = fs::read(&self.path)
-            .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))
-            .map_err(|error| FileFault::read(&self.path, &error).message())?;
+        // An act whose files changed ends; a file that cannot be read keeps it.
+        undo::changed(self, Self::saved);
+        let bytes =
+            fs::read(&self.path).map_err(|error| FileFault::read(&self.path, &error).message())?;
         if bytes == self.bytes && !bytes.is_empty() {
-            self.saved.sweep_files(&FileEvent::Superseded);
             return Ok(false);
         }
-        self.saved.owner_changed(&ThisCanvas);
         self.layout = Revised::new(Layout::read(&self.name, &bytes)?);
         self.bytes = bytes;
         self.warning = None;
@@ -405,11 +390,15 @@ impl Board {
     }
 
     pub fn placement_undo(&self) -> Option<Placement> {
-        let saved = self.saved.get(&ThisCanvas)?;
+        let saved = self.saved.get(&ThisCanvas)?.value();
         saved
-            .value()
+            .about
             .added_card()
-            .then(|| Placement(Arc::downgrade(&saved.value().act)))
+            .then(|| Placement(Arc::downgrade(&saved.act)))
+    }
+
+    fn saved(&mut self) -> &mut Undos<Saved> {
+        &mut self.saved
     }
 
     pub fn revision(&self) -> Revision {
@@ -461,13 +450,14 @@ impl Board {
     pub fn result<'f>(&self, frame: &'f PaneFrame) -> Option<KeptLine<'f, ()>> {
         self.saved.get(&ThisCanvas).map(|shown| {
             shown.outcome(frame, |saved| {
-                let done = if saved.object == "canvas" && saved.verb != Verb::Create {
-                    Done::named(saved.verb, &self.name)
+                let did = &saved.about;
+                let done = if did.object == "canvas" && did.verb != Verb::Create {
+                    Done::named(did.verb, &self.name)
                 } else {
-                    Done::new(saved.verb, saved.object)
+                    Done::new(did.verb, did.object)
                 }
                 .undo(());
-                if saved.added_card() {
+                if did.added_card() {
                     done.more(crate::sentence!("Undo keeps the note.")).into()
                 } else {
                     done.into()
@@ -476,16 +466,13 @@ impl Board {
         })
     }
 
-    /// True when undoing creation removed this file. A stale press never
-    /// reaches a different tab or a more recent action.
-    pub fn undo(&mut self, ticket: Ticket) -> Result<bool, String> {
-        let (saved, warning) = match self.saved.undo_by(ticket, |saved| saved.act.undo()) {
-            Ok(undone) => undone,
-            Err(ByTicket::Gone) => return Err("This canvas action has ended.".into()),
-            Err(ByTicket::Failed(why)) => {
-                self.saved.sweep_files(&FileEvent::Reload);
-                return Err(why);
-            }
+    /// `Some(true)` when undoing creation removed this file. `None` when nothing changed: the
+    /// result's line says why, or the press was stale and reaches no other tab or newer act.
+    pub fn undo(&mut self, ticket: &Ticket) -> Result<Option<bool>, String> {
+        let Undone::Done(saved, warning) =
+            undo::press(self, Self::saved, ticket, &(), |_, _| Ok(()))
+        else {
+            return Ok(None);
         };
         self.warning = warning;
         // Rename creates the destination before retiring the original. Undo
@@ -496,7 +483,7 @@ impl Board {
             .iter()
             .find_map(|change| change.before.as_ref().map(|bytes| (&change.path, bytes)))
         else {
-            return Ok(true);
+            return Ok(Some(true));
         };
         if path != &self.path {
             self.path.clone_from(path);
@@ -510,17 +497,15 @@ impl Board {
         self.receipt = Receipt::watch(&self.path);
         self.layout = Revised::new(Layout::read(&self.name, bytes)?);
         self.bytes.clone_from(bytes);
-        Ok(false)
+        Ok(Some(false))
     }
 
     fn record(&mut self, act: FileAct, verb: Verb, object: &'static str) {
         self.warning = act.warning().map(str::to_owned);
         self.receipt = Receipt::watch(&self.path);
-        self.saved.record(Saved {
-            act: Arc::new(act),
-            verb,
-            object,
-        });
+        let did = Did { verb, object };
+        self.saved
+            .record(FileUndo::new(ThisCanvas, act, File::Canvas, did));
     }
 
     /// Move the exact bytes, including fields that Splat does not display.
@@ -571,7 +556,7 @@ impl Board {
             before,
             after: Some(bytes.clone()),
         }])
-        .inspect_err(|_| self.saved.sweep_files(&FileEvent::Reload))?;
+        .inspect_err(|_| undo::changed(self, Self::saved))?;
         self.record(act, verb, object);
         self.layout = Revised::new(layout);
         self.bytes = bytes;
@@ -744,7 +729,7 @@ mod tests {
             .unwrap()
             .ticket_for_caller_test();
         let other = Board::create(root.path(), "Vote").unwrap();
-        board.undo(ticket).unwrap();
+        board.undo(&ticket).unwrap();
         open.follow_write().unwrap();
         assert_eq!(open.card("a").unwrap().file, "Gone.md");
         assert_eq!(
@@ -785,7 +770,7 @@ mod tests {
                 before,
                 "blank label is unchanged, omitted = {omitted}"
             );
-            board.undo(ticket).unwrap();
+            board.undo(&ticket).unwrap();
             assert_eq!(
                 board.card(&a).unwrap().x,
                 0,

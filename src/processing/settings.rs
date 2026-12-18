@@ -4,6 +4,7 @@ use super::{
     ANTHROPIC_MODEL, ANTHROPIC_URL, CODEX_MODEL, Config, KeyService, OPENAI_SPEECH_MODEL,
     OPENAI_URL, Provider,
 };
+use crate::design::results::undo::Undos;
 use crate::state_context::{StateContext, Waker};
 use crate::{
     credentials::{self, KeySlot, Keyring, Listing, ProcessingKey, Stamp, UnboundKey},
@@ -652,10 +653,10 @@ pub struct ProcessingSettings {
     /// `Reset` of an instruction: the DM's words it replaced, with Undo
     /// (`view::PromptReset`). It ends with the DM's next edit of that instruction, its next
     /// Reset, its Undo, Discard, and a read of the file that replaces the instruction.
-    prompt_resets: crate::design::Results<view::Prompt, view::PromptReset>,
+    prompt_resets: Undos<view::PromptReset>,
     /// `Discard` of the form: the draft it dropped, with Undo (`view::FormDiscard`). It ends at
     /// the form's next edit, Save, Discard, and any read of the file.
-    discards: crate::design::Results<view::RecordingForm, view::FormDiscard>,
+    discards: Undos<view::FormDiscard>,
 }
 
 impl ProcessingSettings {
@@ -1175,7 +1176,7 @@ impl ProcessingSettings {
                 return;
             }
         };
-        self.discards.owner_changed(&view::RecordingForm);
+        self.discards.end(&view::RecordingForm);
         self.choices.clear();
         let edits = self.edits();
         self.saved = file;
@@ -1189,7 +1190,7 @@ impl ProcessingSettings {
             if !edits.contains_key(prompt.field())
                 && merged[prompt.field()].as_str() != Some(self.prompt(prompt))
             {
-                self.prompt_resets.owner_changed(&prompt);
+                self.prompt_resets.end(&prompt);
             }
         }
         let mut conflicts = Vec::new();
@@ -1259,7 +1260,7 @@ impl ProcessingSettings {
                     for (field, theirs) in conflicts {
                         for prompt in [view::Prompt::Clean, view::Prompt::Review] {
                             if field == prompt.field() {
-                                self.prompt_resets.owner_changed(&prompt);
+                                self.prompt_resets.end(&prompt);
                             }
                         }
                         fields.insert(field, theirs);
@@ -1300,11 +1301,11 @@ impl ProcessingSettings {
         use crate::design::outcome::{Choice, MessageChoice};
         let mut messages = Messages::new();
         if let Some(shown) = self.discards.get(&view::RecordingForm) {
-            messages.kept(shown.outcome(frame, |_| view::FormDiscard::outcome()));
+            messages.kept(shown.outcome(frame, |_| view::discard_outcome()));
         }
         for prompt in [view::Prompt::Clean, view::Prompt::Review] {
             if let Some(shown) = self.prompt_resets.get(&prompt) {
-                messages.kept(shown.outcome(frame, |reset| reset.outcome()));
+                messages.kept(shown.outcome(frame, |reset| view::reset_outcome(reset.object)));
             }
         }
         let name = self.store.name();

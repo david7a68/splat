@@ -1721,12 +1721,6 @@ impl<A> Typed<A> {
     pub(in crate::design) fn words(&self) -> &str {
         self.body.words.as_str()
     }
-
-    /// Whether its Undo's lock holds, for a test of a retained projection.
-    #[cfg(test)]
-    pub(in crate::design) fn undo_locked(&self) -> bool {
-        self.body.undo_lock.reason().is_some()
-    }
 }
 
 impl<A> Typed<A> {

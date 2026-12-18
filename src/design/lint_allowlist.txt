@@ -186,3 +186,36 @@ src/gui/pages/encounters/loot/items.rs list-row-by-hand 1
 src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 4
+# The old entry points of the kept-results store (`old-undo-path`): each act moves to
+# `design::results::undo`, and its count goes when the file's last caller moves.
+src/campaign_content.rs old-undo-path 2
+src/campaigns.rs old-undo-path 3
+src/content_ui/src/file_act.rs old-undo-path 1
+src/copy_dialog.rs old-undo-path 1
+src/dndbeyond/view.rs old-undo-path 1
+src/encounters.rs old-undo-path 9
+src/encounters/forms.rs old-undo-path 3
+src/gui/draft_review.rs old-undo-path 1
+src/gui/pages/canvas/controls.rs old-undo-path 1
+src/gui/pages/screen/tiles/test_rows.rs old-undo-path 1
+src/gui/pages/world/threads.rs old-undo-path 1
+src/library.rs old-undo-path 9
+src/library/kept.rs old-undo-path 8
+src/party_support/members.rs old-undo-path 2
+src/rests.rs old-undo-path 2
+src/screen/write.rs old-undo-path 1
+src/session_records/src/encounter_run.rs old-undo-path 1
+src/sessions/carry.rs old-undo-path 1
+src/sessions/kept.rs old-undo-path 1
+src/sessions/page.rs old-undo-path 12
+src/sessions/plan.rs old-undo-path 3
+src/sessions/plan_order.rs old-undo-path 1
+src/sessions/threads.rs old-undo-path 1
+src/trackers/history.rs old-undo-path 1
+src/world.rs old-undo-path 1
+src/world/creation.rs old-undo-path 2
+src/world/edit.rs old-undo-path 1
+src/world/files.rs old-undo-path 2
+src/world/kept.rs old-undo-path 2
+src/world/page.rs old-undo-path 4
+src/world/repair.rs old-undo-path 1

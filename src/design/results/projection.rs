@@ -114,14 +114,6 @@ impl<O, A, I> Projection<O, A, I> {
     pub(crate) fn words(&self) -> Option<&str> {
         self.line.as_ref().map(|line| line.typed.words())
     }
-
-    /// Whether its line's Undo is locked, for a test.
-    #[cfg(test)]
-    pub(crate) fn undo_locked(&self) -> bool {
-        self.line
-            .as_ref()
-            .is_some_and(|line| line.typed.undo_locked())
-    }
 }
 
 /// Why [`Results::present`] refused a projection. Nothing is drawn, and no ticket is made.

@@ -851,7 +851,9 @@ fn undo(
         let Some(tab) = state.active.removed.last_mut() else {
             return Ok(());
         };
-        tab.board.undo(ticket)?;
+        if tab.board.undo(&ticket)?.is_none() {
+            return Ok(());
+        }
         if let Some(mut tab) = state.active.removed.pop() {
             let name = tab.board.name().to_owned();
             if let Some(token) = tab.removed_name.take() {
@@ -874,7 +876,10 @@ fn undo(
         .selection
         .as_deref()
         .and_then(|id| super::viewport::neighbour(&tab.board, id, None));
-    if tab.board.undo(ticket)? {
+    let Some(created) = tab.board.undo(&ticket)? else {
+        return Ok(());
+    };
+    if created {
         state.park_name(&before);
         state.reload();
     } else if before != tab.board.name() {

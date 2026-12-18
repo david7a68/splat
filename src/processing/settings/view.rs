@@ -8,6 +8,10 @@ use super::{
 };
 use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
+use crate::design::results::{
+    File,
+    undo::{self, Holds, Swap},
+};
 use crate::recording::Probe;
 use zeroize::Zeroize as _;
 
@@ -55,74 +59,68 @@ pub struct RecordingForm;
 
 crate::design::results::result_scope!(RecordingForm, ());
 
-/// `Discard` of the form: the draft it dropped.
-pub struct FormDiscard {
-    draft: Config,
-}
+/// `Discard` of the form: the draft it dropped, back while the form is as Discard left it. It
+/// ends at the form's next edit, Save or Discard, and any read of the file (`read_file`).
+pub type FormDiscard = Swap<ProcessingSettings, RecordingForm, Config>;
 
-impl crate::design::results::Kept for FormDiscard {
-    type Owner = RecordingForm;
-    // The form's next edit, Save or Discard, and any read of the file (`read_file`).
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> RecordingForm {
-        RecordingForm
+impl Holds<RecordingForm, Config> for ProcessingSettings {
+    fn value(&self, _: &RecordingForm) -> &Config {
+        &self.draft
+    }
+    fn set(&mut self, _: &RecordingForm, draft: Config) {
+        self.edit(|now| *now = draft);
     }
 }
 
-impl FormDiscard {
-    /// `Recording and processing changes discarded.` with `Undo discard of recording and
-    /// processing changes`.
-    pub(super) fn outcome() -> crate::design::outcome::KeptOutcome<Press> {
-        use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
-        KeptOutcome::Notice(
-            Notice::new(crate::sentence!(
-                "Discarded the recording and processing changes."
-            )),
-            UndoStep::of(Verb::Discard, "recording and processing changes")
-                .pressed_as(Press::UndoDiscard),
-        )
-    }
+/// `Recording and processing changes discarded.` with `Undo discard of recording and processing
+/// changes`.
+pub(super) fn discard_outcome() -> crate::design::outcome::KeptOutcome<Press> {
+    use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
+    KeptOutcome::Notice(
+        Notice::new(crate::sentence!(
+            "Discarded the recording and processing changes."
+        )),
+        UndoStep::of(Verb::Discard, "recording and processing changes")
+            .pressed_as(Press::UndoDiscard),
+    )
 }
 
 crate::design::results::result_scope!(Prompt, ());
 
-/// A `Reset` of an instruction: the DM's words it replaced.
-pub struct PromptReset {
-    prompt: Prompt,
-    words: String,
-}
+/// A `Reset` of an instruction: the DM's words it replaced, back while the instruction is
+/// Splat's own. It ends at the DM's edit of the same instruction (`set_prompt`).
+pub type PromptReset = Swap<ProcessingSettings, Prompt, String>;
 
-impl crate::design::results::Kept for PromptReset {
-    type Owner = Prompt;
-    // The DM's edit of the same instruction (`set_prompt`).
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Prompt {
-        self.prompt
+impl Holds<Prompt, String> for ProcessingSettings {
+    fn value(&self, prompt: &Prompt) -> &String {
+        match prompt {
+            Prompt::Clean => &self.draft.clean_prompt,
+            Prompt::Review => &self.draft.review_prompt,
+        }
+    }
+    fn set(&mut self, prompt: &Prompt, words: String) {
+        self.write_prompt(*prompt, &words);
     }
 }
 
-impl PromptReset {
-    /// `First pass instructions are Splat’s own again.` with `Undo change to first pass
-    /// instructions`.
-    pub(super) fn outcome(&self) -> crate::design::outcome::KeptOutcome<Press> {
-        use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
-        let (said, object) = match self.prompt {
-            Prompt::Clean => (
-                crate::sentence!("First pass instructions are Splat’s own again."),
-                "first pass instructions",
-            ),
-            Prompt::Review => (
-                crate::sentence!("Second pass instructions are Splat’s own again."),
-                "second pass instructions",
-            ),
-        };
-        KeptOutcome::Notice(
-            Notice::new(said),
-            UndoStep::of(Verb::Change, object).pressed_as(Press::UndoReset(self.prompt)),
-        )
-    }
+/// `First pass instructions are Splat’s own again.` with `Undo change to first pass
+/// instructions`.
+pub(super) fn reset_outcome(prompt: Prompt) -> crate::design::outcome::KeptOutcome<Press> {
+    use crate::design::outcome::{KeptOutcome, Notice, UndoStep, Verb};
+    let (said, object) = match prompt {
+        Prompt::Clean => (
+            crate::sentence!("First pass instructions are Splat’s own again."),
+            "first pass instructions",
+        ),
+        Prompt::Review => (
+            crate::sentence!("Second pass instructions are Splat’s own again."),
+            "second pass instructions",
+        ),
+    };
+    KeptOutcome::Notice(
+        Notice::new(said),
+        UndoStep::of(Verb::Change, object).pressed_as(Press::UndoReset(prompt)),
+    )
 }
 
 /// What the recorder search found, as the Recording group says it.
@@ -350,7 +348,7 @@ impl ProcessingSettings {
         }
         self.replace_draft(draft);
         self.just_saved = false;
-        self.discards.owner_changed(&RecordingForm);
+        self.discards.end(&RecordingForm);
         true
     }
 
@@ -518,7 +516,7 @@ impl ProcessingSettings {
     /// Reset result (its Undo would write over the edit).
     pub fn set_prompt(&mut self, prompt: Prompt, words: &str) {
         if self.write_prompt(prompt, words) {
-            self.prompt_resets.owner_changed(&prompt);
+            self.prompt_resets.end(&prompt);
         }
     }
 
@@ -535,39 +533,28 @@ impl ProcessingSettings {
     /// `Reset`: Splat's own instruction comes back in the draft, and the DM's words wait in a
     /// result with Undo.
     pub fn reset_prompt(&mut self, prompt: Prompt) {
-        let words = self.prompt(prompt).to_owned();
-        if self.write_prompt(prompt, &Self::default_prompt(prompt)) {
-            self.prompt_resets.record(PromptReset { prompt, words });
+        let (words, own) = (self.prompt(prompt).to_owned(), Self::default_prompt(prompt));
+        if self.write_prompt(prompt, &own) {
+            let reset = Swap::new(prompt, words, own, File::RecordingSettings);
+            self.prompt_resets.record(reset);
         }
     }
 
     /// A press in the tab's footer: an Undo puts the words it kept back in the draft; a
     /// choice about the settings file is a move of its state (`file_choice`).
     pub fn footer_press(&mut self, press: crate::design::outcome::Press<Press>) {
-        match press.id {
-            Press::UndoReset(_) => {
-                let Some(ticket) = press.ticket else {
-                    return;
-                };
-                let mut resets = std::mem::take(&mut self.prompt_resets);
-                let _ = resets.undo_by(ticket, |reset| {
-                    self.write_prompt(reset.prompt, &reset.words);
-                    Ok::<(), ()>(())
-                });
-                self.prompt_resets = resets;
+        let ticket = press.ticket.as_ref();
+        match (press.id, ticket) {
+            (Press::UndoReset(_), Some(ticket)) => {
+                let resets: undo::Store<PromptReset> = |settings| &mut settings.prompt_resets;
+                undo::press(self, resets, ticket, &(), |_, _| Ok(()));
             }
-            Press::UndoDiscard => {
-                let Some(ticket) = press.ticket else {
-                    return;
-                };
-                let mut discards = std::mem::take(&mut self.discards);
-                let _ = discards.undo_by(ticket, |discard| {
-                    self.edit(|draft| *draft = discard.draft.clone());
-                    Ok::<(), ()>(())
-                });
-                self.discards = discards;
+            (Press::UndoDiscard, Some(ticket)) => {
+                let discards: undo::Store<FormDiscard> = |settings| &mut settings.discards;
+                undo::press(self, discards, ticket, &(), |_, _| Ok(()));
             }
-            other => self.file_choice(other),
+            (Press::UndoReset(_) | Press::UndoDiscard, None) => {}
+            (other, _) => self.file_choice(other),
         }
     }
 
@@ -695,7 +682,7 @@ impl ProcessingSettings {
         self.clear_focus();
         self.swap_draft(config);
         self.just_saved = true;
-        self.discards.owner_changed(&RecordingForm);
+        self.discards.end(&RecordingForm);
         for slot in [KeySlot::Speech, KeySlot::Llm] {
             self.field(slot).submitted = None;
             if self.key(slot).pasted()
@@ -728,11 +715,17 @@ impl ProcessingSettings {
         self.just_saved = false;
         self.save_error = None;
         for prompt in [Prompt::Clean, Prompt::Review] {
-            self.prompt_resets.owner_changed(&prompt);
+            self.prompt_resets.end(&prompt);
         }
-        self.discards.owner_changed(&RecordingForm);
+        self.discards.end(&RecordingForm);
         if draft != self.saved {
-            self.discards.record(FormDiscard { draft });
+            let discard = Swap::new(
+                RecordingForm,
+                draft,
+                self.draft.clone(),
+                File::RecordingSettings,
+            );
+            self.discards.record(discard);
         }
     }
 
@@ -935,7 +928,7 @@ impl ProcessingSettings {
         field.typing = words.to_owned();
         field.edits += 1;
         self.just_saved = false;
-        self.discards.owner_changed(&RecordingForm);
+        self.discards.end(&RecordingForm);
         true
     }
 
