@@ -765,14 +765,12 @@ pub(super) struct Carries {
     /// How often a frame asked for previews, and how often they were made.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
-    /// `preparing`'s answer, for the session, the current session, the open run's and the live
-    /// recording's sessions, and the Timeline's revision it was worked out for.
+    /// `preparing`'s answer for the selected, current and recording sessions and the Timeline.
     preparing: Option<(PreparingKey, bool)>,
 }
 
 type PreparingKey = (
     Uuid,
-    Option<Uuid>,
     Option<Uuid>,
     Option<Uuid>,
     crate::design::memo::Revision,
@@ -844,7 +842,6 @@ impl Sessions {
         let key = (
             session,
             self.current(),
-            self.open_run.as_ref().map(|(_, run)| *run),
             self.live.as_ref().map(|live| live.session),
             book.revision(),
         );
@@ -855,11 +852,11 @@ impl Sessions {
         }
         let answer = key.1 == Some(session)
             && key.2 != Some(session)
-            && key.3 != Some(session)
             && !book
-                .events()
+                .shape()
+                .of_session(Some(session))
                 .iter()
-                .any(|event| event.run.is_some() && event.is_in(Some(session)));
+                .any(|&at| book.events()[at].run.is_some());
         self.carries.preparing = Some((key, answer));
         answer
     }

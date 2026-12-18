@@ -398,8 +398,6 @@ pub struct Plan<'a> {
     /// Why no fight can start now.
     pub blocked: Option<&'a str>,
     pub run_directory: Option<PathBuf>,
-    pub open_run: Option<Uuid>,
-    pub open_state: String,
     pub open_encounter: Option<Uuid>,
     /// The party's identities in the party bar's order.
     pub party: &'a [Uuid],
@@ -428,8 +426,6 @@ impl Plan<'_> {
             arrivals_source: None,
             blocked: None,
             run_directory: None,
-            open_run: None,
-            open_state: String::new(),
             open_encounter: None,
             party: &[],
             tables: &[],
@@ -1267,7 +1263,7 @@ pub struct Sessions {
     /// The party has members, and the bar does not show, so the header offers it.
     pub party_hidden: bool,
     /// Only running combat locks the session. Setup and History leave it alone.
-    pub run_open: bool,
+    pub running: Option<Uuid>,
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
     /// Why the folder cannot be used, or why the last write to it failed.
@@ -1468,11 +1464,6 @@ pub struct Sessions {
     refocus_note: bool,
     focus_form: Option<gpui_facade::FormField>,
     agenda: Agenda,
-    /// The open run's name, and the session its event is in.
-    pub open_run: Option<(String, Uuid)>,
-    /// The open run's id, set with `open_run`: a delete refuses each session the run's event is
-    /// in (`Event::is_in`), not only the one it started in.
-    pub open_run_id: Option<Uuid>,
     /// Words typed in the run's Amount that go on in the note shown then (`words_for_note`).
     waiting_words: Option<WaitingWords>,
     /// A step of the run came between, in this session's note at this revision of its words:
@@ -3294,7 +3285,7 @@ impl Sessions {
         let inputs = PlayedInputs {
             notes: self.notes.revision(),
             events_to: self.events_to,
-            run_open: self.run_open,
+            run_open: self.running.is_some(),
         };
         if let Some((seen, played, dated)) = &self.played
             && *seen == inputs
@@ -3311,7 +3302,7 @@ impl Sessions {
             .map(|words| words.as_str().to_owned());
         let played = match self.events_to {
             EventTarget::Playing(_) => current.map_or(Played::NoNote, Played::Session),
-            EventTarget::Unassigned | EventTarget::Interrupted(_) if self.run_open => {
+            EventTarget::Unassigned | EventTarget::Interrupted(_) if self.running.is_some() => {
                 Played::NoNote
             }
             _ => Played::No,
@@ -3534,12 +3525,13 @@ impl Sessions {
                 group
             ));
         }
-        (self.explicit_play().is_some() || self.run_open || self.recording()).then_some(words)
+        (self.explicit_play().is_some() || self.running.is_some() || self.recording())
+            .then_some(words)
     }
 
     /// A fight can be open even when its event has no session.
     pub fn play_lock(&self) -> Option<&'static str> {
-        match (self.run_open, self.recording()) {
+        match (self.running.is_some(), self.recording()) {
             (false, false) => None,
             (true, false) => Some("Pause or close the fight first."),
             (false, true) => Some("Stop recording first."),
@@ -4710,7 +4702,7 @@ impl Sessions {
 
     /// Retry the failed files. Only submit details if the prompt included
     /// that form. Other work may already be safe as a local draft.
-    pub fn save_for_close(&mut self, save_details: bool) -> bool {
+    pub fn save_for_close(&mut self, save_details: bool, book: &Book) -> bool {
         self.flush();
         if self.busy_with_edit() {
             return false;
@@ -4719,7 +4711,7 @@ impl Sessions {
             if !self.can_save_on_close(CloseWork::Form(self.selected)) {
                 return false;
             }
-            self.gv_form_create();
+            self.gv_form_create(book);
             return self.form.is_none();
         }
         true
@@ -5327,7 +5319,7 @@ impl Sessions {
 
     /// The form's Create (or Save): made when nothing blocks it, else the form stays
     /// with its reason or its fault. Returns the form that stays open. Both UIs call it.
-    fn press_create(&mut self, mut form: Form) -> Option<Form> {
+    fn press_create(&mut self, mut form: Form, book: &Book) -> Option<Form> {
         // A press reads the templates as the folder holds them now: one changed or removed
         // outside Splat since the form opened is never made from the listing's copy. The press
         // is judged on that and on the form after this frame's typing; a refused press leaves
@@ -5345,7 +5337,7 @@ impl Sessions {
                 self.refresh();
                 self.select(Some(id));
                 if form.editing.is_none() {
-                    self.say_where_the_run_stays(id);
+                    self.say_where_the_run_stays(id, book);
                     if self.selected == Some(id) {
                         self.gv_cancel_note_jump();
                         self.focus_notes = self
@@ -5370,17 +5362,19 @@ impl Sessions {
     }
 
     /// The warning about an old session has gone, and the open run's event has not moved.
-    fn say_where_the_run_stays(&mut self, new: Uuid) {
+    fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
         self.moves.remove(&self.page());
-        let Some((name, session)) = self.open_run.clone().filter(|(_, session)| *session != new)
-        else {
+        let Some(fight) = &book.open_fight else {
             return;
         };
-        let Some(note) = self.notes.iter().find(|note| note.id == session) else {
+        let Some(session) = book.run_session(fight.id).filter(|session| *session != new) else {
             return;
         };
-        let words = format!("{name} stays in {}.", note.label());
-        self.move_run_here = self.open_run_id.map(|run| (run, new, words.clone()));
+        let Some(note) = self.gv_note_of(session) else {
+            return;
+        };
+        let words = format!("{} stays in {}.", fight.name, note.label());
+        self.move_run_here = Some((fight.id, new, words.clone()));
         self.say(Tone::Info, words, Some(new));
     }
 
@@ -5389,10 +5383,10 @@ impl Sessions {
         let Some(ticket) = book.move_run_to_session(run, session) else {
             return;
         };
-        let name = self
-            .open_run
+        let name = book
+            .open_fight
             .as_ref()
-            .map_or("Fight", |(name, _)| name.as_str());
+            .map_or("Fight", |fight| fight.name.as_str());
         let number = self
             .notes
             .iter()
@@ -5404,7 +5398,6 @@ impl Sessions {
         let moved = kept::Moved {
             ticket,
             session,
-            run,
             body: design::memo::Revised::new(
                 self.draft
                     .as_ref()
@@ -5415,7 +5408,6 @@ impl Sessions {
             name,
             number,
         };
-        self.open_run = self.open_run.take().map(|(name, _)| (name, session));
         self.move_run_here = None;
         self.moves.insert(self.page(), moved);
     }
@@ -5549,7 +5541,7 @@ impl Sessions {
             },
         )?;
         if self.notes.is_empty()
-            && self.run_open
+            && self.running.is_some()
             && self.run_destination().is_none()
             && self.resume_offer().is_none()
             && note.date == self.today()
@@ -6150,7 +6142,7 @@ impl Sessions {
                 .filter(|(run, session, notice)| {
                     Some(*session) == self.selected
                         && notice == words
-                        && plan.open_run == Some(*run)
+                        && book.open_id() == Some(*run)
                 })
                 .map(|&(run, session, _)| SessionAct::MoveRunHere { run, session });
             let sentence = notice_sentence(words);
@@ -6366,15 +6358,8 @@ impl Sessions {
                     && let Some(moved) = self.moves.get(&page)
                     && moved.ticket == ticket
                     && Some(moved.session) == self.selected
-                    && let Some(id) = book.undo(&ticket)
+                    && book.undo(&ticket).is_some()
                 {
-                    if self.open_run_id == Some(moved.run)
-                        && let Some((_, session)) = &mut self.open_run
-                        && let Some(at) = book.position(&id)
-                        && let Some(previous) = book.events()[at].own_session()
-                    {
-                        *session = previous;
-                    }
                     self.moves.remove(&page);
                 }
             }
@@ -6451,7 +6436,7 @@ impl Sessions {
         };
         match press.id {
             SessionAct::MoveRunHere { run, session } => {
-                if plan.open_run == Some(run)
+                if book.open_id() == Some(run)
                     && self.selected == Some(session)
                     && self
                         .move_run_here
@@ -6674,11 +6659,10 @@ impl Sessions {
     /// Why the session cannot be deleted now: a fight of it is open (one that started in it or
     /// went on in it, `Event::is_in`), it is recording, or a recording of it is processing.
     pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
-        let open_fight = self.open_run_id.is_some_and(|run| {
-            book.shape()
-                .of_session(Some(id))
-                .iter()
-                .any(|&at| book.events()[at].run == Some(run))
+        let open_fight = book.open_id().is_some_and(|run| {
+            book.run_events()
+                .of_run(run)
+                .any(|(_, event)| event.is_in(Some(id)))
         });
         if open_fight {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
@@ -7640,7 +7624,7 @@ mod tests {
         book.remove("a");
         assert_eq!(
             removed_event_words(book.removals().next().unwrap()),
-            "Deleted “Bridge Ambush” (Round 2 · Paused)."
+            "Deleted “Bridge Ambush” (Round 2)."
         );
         // A fight with no result names none.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
@@ -9094,6 +9078,17 @@ mod tests {
         assert_eq!(updated_event_links(&updated, &book).1, 0);
     }
 
+    fn bridge_fight(run: Uuid) -> timeline::RunFact {
+        timeline::RunFact {
+            id: run,
+            copied_from: None,
+            name: "Bridge Ambush".into(),
+            round: 2,
+            state: timeline::RunState::Running,
+            steps: 1,
+        }
+    }
+
     #[test]
     fn recap_uses_prose_and_skips_link_only_lines() {
         // The recap's list of recorded events keeps a fight that went on in the session.
@@ -9113,10 +9108,8 @@ mod tests {
         );
         // While the fight is open, a delete refuses each session its event is in: the one it
         // started in and the one it went on in (the same `Event::is_in` as the recap's).
-        let sessions = Sessions {
-            open_run_id: Some(run),
-            ..Sessions::default()
-        };
+        let sessions = Sessions::default();
+        book.open_fight = Some(bridge_fight(run));
         for session in [first, later] {
             assert!(
                 sessions.delete_blocked(&book, session).is_some(),
@@ -9431,7 +9424,7 @@ mod tests {
             let mut sessions = Sessions {
                 today: Some("2026-05-10".to_owned()),
                 notes: crate::design::memo::Revised::new(date.map(note).into_iter().collect()),
-                run_open: fight,
+                running: fight.then(Uuid::new_v4),
                 ..Sessions::default()
             };
             let current = sessions.current();
@@ -9479,7 +9472,7 @@ mod tests {
                     1,
                     "{case}: repeated Log stamps share one session index"
                 );
-                sessions.run_open = false;
+                sessions.running = None;
                 sessions.follow_fight(&Book::default());
                 sessions.gv_stop_recording(&StateContext::new());
                 assert_eq!(sessions.current_link(), link, "{case}: between activities");
@@ -9640,7 +9633,7 @@ mod tests {
         assert_eq!(template.body.as_str(), "My template");
         template.reload().unwrap();
 
-        assert!(sessions.save_for_close(false));
+        assert!(sessions.save_for_close(false, &Book::default()));
         assert_eq!(sessions.gv_form().unwrap().title, "New session");
         assert_eq!(sessions.gv_new_template_name(), None);
         assert_eq!(fs::read_to_string(note).unwrap(), outside);
@@ -9742,7 +9735,7 @@ mod tests {
         sessions.scene_drafts.set_words("Meet the guide".into());
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Second");
-        sessions.gv_form_create();
+        sessions.gv_form_create(&Book::default());
         let second = sessions.gv_selected_note().unwrap().clone();
         assert_ne!(first.id, second.id);
         sessions.scene_drafts.open(second.id);
@@ -9792,7 +9785,7 @@ mod tests {
         );
         assert_eq!(sessions.gv_form().unwrap().date, "2026-");
         sessions.gv_form_set(FormField::Date, "2026-12-12");
-        sessions.gv_form_create();
+        sessions.gv_form_create(&Book::default());
         assert!(sessions.gv_form().unwrap().error.is_some());
         assert_eq!(fs::read(&second.path).unwrap(), outside);
 
@@ -9856,7 +9849,7 @@ mod tests {
         sessions.gv_edit_details();
         assert!(sessions.gv_editing_details());
         assert!(sessions.gv_form().unwrap().focus_title);
-        sessions.gv_form_create();
+        sessions.gv_form_create(&Book::default());
         assert!(!sessions.gv_editing_details());
         assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
         assert!(
@@ -9951,7 +9944,7 @@ mod tests {
         let preview = sessions.gv_form().unwrap().creation.preview().unwrap();
         assert_eq!(preview, "Session 2 - Unsent.md");
         sessions.gv_choose_panel(Panel::List);
-        sessions.gv_form_create();
+        sessions.gv_form_create(&Book::default());
         assert!(sessions.form.is_none(), "the session is made");
         sessions.recover(&mut drafts);
         assert!(drafts.is_empty(), "the submitted form is gone");
@@ -10022,7 +10015,7 @@ mod tests {
         open(&mut sessions, "Second");
         let before = sessions.notes.len();
         fs::remove_file(&mine).unwrap();
-        sessions.gv_form_create();
+        sessions.gv_form_create(&Book::default());
         assert_eq!(
             sessions.notes.len(),
             before,
@@ -10272,13 +10265,12 @@ mod tests {
         let mut page = Sessions {
             folder: Some(folder.path().into()),
             draft: Some(Draft::without_id(&path).unwrap()),
-            open_run: Some(("Bridge Ambush".into(), old)),
-            open_run_id: Some(run),
             selected: Some(new),
             ..Default::default()
         };
         let mut book = Book::default();
         book.open(Some(folder.path()));
+        book.open_fight = Some(bridge_fight(run));
         let fight = book.add(Kind::Encounter, Some(old));
         book.events_mut()[0].run = Some(run);
         book.events_mut()[0].record_play(Some(new), 1);
@@ -10308,7 +10300,7 @@ mod tests {
         let undo = press(&page, &book);
         let _ = page.kept_press(undo, &mut book);
         assert_eq!(book.events(), before);
-        assert_eq!(page.open_run.as_ref().unwrap().1, old);
+        assert_eq!(book.run_session(run), Some(old));
         assert!(page.moves.is_empty());
         // An edit of the note ends a kept move.
         page.move_run_to_session(&mut book, run, new);
@@ -10349,7 +10341,7 @@ mod tests {
         let moved = &page.moves[&page.page()];
         assert!(book.act_view(&moved.ticket).unwrap().refusal().is_some());
         assert_eq!(book.events()[0].own_session(), Some(new));
-        assert_eq!(page.open_run.as_ref().unwrap().1, new);
+        assert_eq!(book.run_session(run), Some(new));
         assert_eq!(fs::read_to_string(&file).unwrap(), changed);
 
         // A retry after the DM settles the sync puts back only the fight's memberships.
@@ -10358,7 +10350,7 @@ mod tests {
         let retry = press(&page, &book);
         let _ = page.kept_press(retry, &mut book);
         assert!(page.moves.is_empty());
-        assert_eq!(page.open_run.as_ref().unwrap().1, old);
+        assert_eq!(book.run_session(run), Some(old));
         book.save();
         let disk = book.on_disk().unwrap();
         assert_eq!(disk[0].own_session(), Some(old));

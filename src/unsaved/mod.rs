@@ -490,7 +490,6 @@ fn register(editor: Editor) -> Registration {
             recover: checkpoint!(Campaign(|app, _, d, _| app.timeline.recover(d))),
             flush: Some((Flush::Timeline, |app| {
                 crate::timeline::checks::settle_length(&mut app.timeline, None);
-                app.timeline.run_open = app.encounters.has_run();
                 app.timeline.save();
             })),
             lock: |app, switching| {
@@ -523,7 +522,8 @@ fn register(editor: Editor) -> Registration {
                     ));
                 }
                 let filing = app
-                    .run_fact
+                    .timeline
+                    .open_fight
                     .as_ref()
                     .is_some_and(|fact| !matches!(fact.state, timeline::RunState::Ended(_)));
                 if filing && app.old_session {
@@ -967,7 +967,7 @@ pub(crate) fn session(item: Session) -> CloseWork {
                 .filter(|(_, draft)| draft.unsaved())
                 .map(|(_, draft)| draft.path.clone())
                 .collect();
-            let saved = app.sessions.save_for_close(details);
+            let saved = app.sessions.save_for_close(details, &app.timeline);
             for (_, draft) in app.sessions.edited_files() {
                 if !draft.unsaved() && pending.contains(&draft.path) {
                     receipts.push(

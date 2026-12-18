@@ -2453,9 +2453,7 @@ fn data_integrity() {
             .map(|day| format!("Day {day}: The party followed the river."))
             .collect::<Vec<_>>()
             .join("\n");
-        timeline.run_open = true;
         timeline.save();
-        timeline.run_open = false;
     });
     let text = format!(
         "{}DM's paragraph.\n",

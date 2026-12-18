@@ -504,8 +504,6 @@ pub struct TimelinePage {
     pub opened: bool,
     /// One column: the detail hides the list, so the open event's results end its form.
     pub narrow: bool,
-    /// The run open now, whose event must stay while it runs.
-    pub open_run: Option<Uuid>,
     /// The DM followed an open fight's status back to the run.
     pub wants_back_to_run: bool,
     /// Filters and the selection belong to one campaign.
@@ -1169,6 +1167,7 @@ impl TimelinePage {
     /// flag of a day heading written out of order, and its accessible name.
     pub fn row_words(
         &self,
+        book: &Book,
         event: &Event,
         day: u64,
         session: Option<SessionLabel<'_>>,
@@ -1176,8 +1175,9 @@ impl TimelinePage {
         on_road: Option<&str>,
     ) -> RowWords {
         let title = event.label(day);
-        let open = event.run.is_some() && event.run == self.open_run;
-        let summary = super::played_fight_summary(event, open);
+        let status = book.fight_status(event, &self.plan_names.saved_runs);
+        let open = matches!(status, super::FightStatus::Live(_));
+        let summary = status.summary(false);
         let mut detail = event.summary_with_result(
             match session {
                 Some(SessionLabel::Shown(label)) => Some(label),
@@ -1801,6 +1801,7 @@ mod tests {
         );
         let group = filtered.session_group(book.events(), 2);
         let words = page.row_words(
+            &book,
             &book.events()[3],
             1,
             group.label(Some("Session 1")),
@@ -1870,23 +1871,23 @@ mod tests {
         book.remove(&paused);
         assert_eq!(
             removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 2 · Paused)."
+            "Deleted “Bridge Ambush” (Round 2)."
         );
         // The notes that still link to it stay last.
         assert_eq!(
             removed_words(&book, 2),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). 2 session notes still link to it."
+            "Deleted “Bridge Ambush” (Round 2). 2 session notes still link to it."
         );
         assert_eq!(
             removed_words(&book, 1),
-            "Deleted “Bridge Ambush” (Round 2 · Paused). 1 session note still links to it."
+            "Deleted “Bridge Ambush” (Round 2). 1 session note still links to it."
         );
         // The result's words come from the removed event's own session.
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove);
         book.remove(&other);
         assert_eq!(
             removed_words(&book, 0),
-            "Deleted “Bridge Ambush” (Round 3 · Paused)."
+            "Deleted “Bridge Ambush” (Round 3)."
         );
     }
 
@@ -2101,7 +2102,7 @@ mod tests {
             } else {
                 icons::LONG_REST
             };
-            let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+            let words = TimelinePage::default().row_words(&book, &event, 0, None, None, None);
             assert_eq!(words.name, format!("{} · {icon} {word}", event.label(0)));
             assert!(
                 words
@@ -2114,7 +2115,7 @@ mod tests {
             );
             if restores {
                 event.set_own_session(None);
-                let words = TimelinePage::default().row_words(&event, 0, None, None, None);
+                let words = TimelinePage::default().row_words(&book, &event, 0, None, None, None);
                 assert!(words.name.contains("Starting HP unchanged"));
             }
         }
@@ -2124,7 +2125,8 @@ mod tests {
     #[test]
     fn a_dated_row_names_its_day() {
         let event = Event::new("t-rest".into(), Kind::ShortRest, None);
-        let words = TimelinePage::default().row_words(&event, 1, None, None, None);
+        let words =
+            TimelinePage::default().row_words(&Book::default(), &event, 1, None, None, None);
         assert_eq!(words.name, "Short rest · Day 1");
     }
 

@@ -199,6 +199,7 @@ pub(crate) fn render(
                     };
                     let group = view.session_group(root.app.timeline.events(), row);
                     let words = root.app.timeline_page.row_words(
+                        &root.app.timeline,
                         event,
                         view.days[index],
                         group.label(session.as_deref()),
@@ -308,7 +309,7 @@ pub(super) fn delete_event(
         return;
     };
     let event = &book.events()[at];
-    if book.file() != owner.file || (event.run.is_some() && event.run == page.open_run) {
+    if book.file() != owner.file || (event.run.is_some() && event.run == book.open_id()) {
         return;
     }
     let row = page.view(book).rows.binary_search(&at).ok();
@@ -347,7 +348,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     };
     let event = &book.events()[index];
     let link = crate::timeline::reference(event, view.days[index]);
-    let open_run = event.run.is_some() && event.run == root.app.timeline_page.open_run;
+    let open_run = event.run.is_some() && event.run == book.open_id();
     let removed = book.of_event(id);
     let copied = removed.clone();
     let shown = event.clone();

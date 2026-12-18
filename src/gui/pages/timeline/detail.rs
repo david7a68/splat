@@ -109,7 +109,7 @@ pub(crate) fn render(
     let event = &book.events()[index];
     let title = event.label(days[index]);
     let link = reference(event, days[index]);
-    let open_run = event.run.is_some() && event.run == page.open_run;
+    let open_run = event.run.is_some() && event.run == book.open_id();
     let saving = saving_states();
     let now = kit::Status::of(&saving[saving_now(book, id)]);
     let owner = book.of_event(id);
@@ -681,13 +681,15 @@ fn form(
     } else {
         form.child(pair(session, after))
     };
-    if !event.result.is_empty() {
-        let open = event.run.is_some() && event.run == root.app.timeline_page.open_run;
+    let result = book
+        .fight_status(event, &root.app.timeline_page.plan_names.saved_runs)
+        .summary(false);
+    if !result.is_empty() {
         form = form.child(kit::field(
             "From the run",
             None,
             None,
-            kit::body_text(crate::timeline::played_fight_summary(event, open)),
+            kit::body_text(result),
         ));
     }
     let aside = if let Some(width) = side {

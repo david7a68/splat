@@ -269,20 +269,6 @@ fn unlink(body: &str, link: &crate::sessions::PlanLink) -> String {
     out
 }
 
-/// Prefer an unfinished save for Resume. Keep the ended row for rewards in
-/// the same pass. Both actions check for duplicates before using the file.
-pub(super) fn planned_event_run<'a>(
-    event: &crate::timeline::Event,
-    plan: &Plan<'a>,
-    running: bool,
-) -> Option<&'a crate::encounter_run::SavedRunInfo> {
-    event.run.filter(|_| !running).and_then(|run| {
-        plan.saved_runs
-            .with_id(run)
-            .min_by_key(|row| row.standing == crate::encounter_run::Standing::Ended)
-    })
-}
-
 /// Why a played fight's summary cannot show: its run folder's cause (R41, in Encounters' words
 /// and tone), or another cause in words.
 #[derive(Debug)]
@@ -6607,7 +6593,7 @@ mod tests {
         // The app's frame: the owner update, then the plan's footer.
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
             page.settle_timed(&ctx);
-            with_bare_plan(runs, runs.revision(), None, |plan| {
+            with_bare_plan(runs, runs.revision(), |plan| {
                 page.gv_plan_footer(&PaneFrame::new(), book, plan)
             })
         };
@@ -6685,7 +6671,7 @@ mod tests {
             .expect("the rest")
             .id
             .clone();
-        with_bare_plan(&runs, runs.revision(), None, |plan| {
+        with_bare_plan(&runs, runs.revision(), |plan| {
             page.gv_plan_act(
                 PlanAct::RestRuling(rest, false),
                 &mut book,
@@ -6712,7 +6698,7 @@ mod tests {
         let mut book = Book::default();
         book.add(Kind::Encounter, Some(session));
         book.events_mut()[0].title = "Bridge Ambush".into();
-        book.events_mut()[0].result = "Round 2".into();
+        book.events_mut()[0].result = "Round 1".into();
         book.events_mut()[0].run = Some(run);
         let saved = SavedRunInfo {
             id: Some(run),
@@ -6735,26 +6721,38 @@ mod tests {
         let mut runs = vec![other, saved.clone()];
         let ctx = crate::state_context::StateContext::new();
         let mut revisions = crate::design::memo::Revised::new(());
-        let resume = |page: &mut Sessions,
-                      book: &mut Book,
-                      runs: &[SavedRunInfo],
-                      open: Option<Uuid>,
-                      revision| {
-            with_bare_plan(runs, revision, open, |plan| {
+        let fight = |page: &mut Sessions,
+                     book: &mut Book,
+                     runs: &[SavedRunInfo],
+                     open: Option<Uuid>,
+                     revision| {
+            book.open_fight = open.map(|id| crate::timeline::RunFact {
+                id,
+                copied_from: None,
+                name: "Bridge Ambush".into(),
+                round: 3,
+                state: crate::timeline::RunState::Running,
+                steps: 1,
+            });
+            with_bare_plan(runs, revision, |plan| {
                 page.gv_plan(book, plan, None)
                     .rows
                     .into_iter()
                     .find_map(|(row, _)| match row {
-                        PlanRow::Event(event) if event.label == "Bridge Ambush" => event.saved,
+                        PlanRow::Event(event) if event.label == "Bridge Ambush" => Some(event),
                         _ => None,
                     })
-                    .map(|saved| saved.path)
+                    .expect("the fight stays in the plan")
             })
         };
-        let path = resume(&mut page, &mut book, &runs, None, revisions.revision())
-            .expect("the row offers its paused run");
-        assert_eq!(path, saved.path, "the run by its ID, not the other run");
-        with_bare_plan(&runs, revisions.revision(), None, |plan| {
+        let paused = fight(&mut page, &mut book, &runs, None, revisions.revision());
+        assert_eq!(paused.summary, "Round 2 · Paused");
+        assert_eq!(
+            paused.saved.unwrap().path,
+            saved.path,
+            "the run by its ID, not the other run"
+        );
+        with_bare_plan(&runs, revisions.revision(), |plan| {
             page.gv_plan_act(PlanAct::Resume(saved.target()), &mut book, plan, None, &ctx);
         });
         assert_eq!(
@@ -6765,17 +6763,24 @@ mod tests {
         runs[1].standing = Standing::Ended;
         revisions.revise(|_| crate::design::memo::Changed::Yes);
         let revision = revisions.revision();
-        assert_eq!(
-            resume(&mut page, &mut book, &runs, None, revision),
-            None,
-            "an ended run"
+        let ended = fight(&mut page, &mut book, &runs, None, revision);
+        assert!(ended.saved.is_none());
+        assert_eq!(ended.ended, Some(run));
+        let other_id = runs[0].id.replace(run);
+        revisions.revise(|_| crate::design::memo::Changed::Yes);
+        let duplicate = fight(&mut page, &mut book, &runs, None, revisions.revision());
+        assert_eq!(duplicate.summary, "Round 1");
+        assert!(
+            duplicate.saved.is_none() && duplicate.ended.is_none() && duplicate.offer.is_none()
         );
+        runs[0].id = other_id;
         runs[1].standing = Standing::Unfinished;
         revisions.revise(|_| crate::design::memo::Changed::Yes);
         let revision = revisions.revision();
-        assert_eq!(
-            resume(&mut page, &mut book, &runs, Some(run), revision),
-            None,
+        let live = fight(&mut page, &mut book, &runs, Some(run), revision);
+        assert_eq!(live.summary, "Round 3");
+        assert!(
+            live.running && live.saved.is_none(),
             "the open run is not resumed"
         );
 
@@ -6797,7 +6802,7 @@ mod tests {
             event.result = result.into();
         }
         let rows: Vec<(String, String, String)> =
-            with_bare_plan(&runs, revisions.revision(), None, |plan| {
+            with_bare_plan(&runs, revisions.revision(), |plan| {
                 page.gv_plan(&mut book, plan, None)
                     .rows
                     .into_iter()
@@ -7128,9 +7133,13 @@ mod tests {
                     run_directory: Some(runs.clone()),
                     ..Plan::empty(still)
                 };
-                let row =
-                    planned_event_run(&book.events()[book.position(&a).unwrap()], &plan, false)
-                        .unwrap();
+                // No row supplies state for these two files, even when one is paused.
+                // A press that was shown before the second copy arrived must still be checked.
+                assert!(matches!(
+                    book.fight_status(&book.events()[book.position(&a).unwrap()], &saved),
+                    crate::timeline::FightStatus::History(_)
+                ));
+                let row = rows.iter().find(|row| row.path == twin).unwrap();
                 page.gv_plan_act(
                     PlanAct::DeleteRun(row.target()),
                     &mut book,
@@ -7892,14 +7901,11 @@ mod tests {
     fn with_bare_plan<R>(
         saved_runs: &[crate::encounter_run::SavedRunInfo],
         revision: crate::design::memo::Revision,
-        open_run: Option<Uuid>,
         act: impl FnOnce(&Plan<'_>) -> R,
     ) -> R {
         let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
         let plan = Plan {
             saved_runs,
-            open_run,
-            open_state: "Round 2".into(),
             ..Plan::empty(revision)
         };
         act(&plan)

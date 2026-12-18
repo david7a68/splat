@@ -5766,12 +5766,7 @@ fn sections_file(tiles: &[(&str, u16, u32, u16, u32, &str)]) -> String {
 /// A new session note, made as the DM makes one (the form, then Create), the one being played
 /// now; then back to the DM screen.
 fn new_session(shell: &mut Shell) {
-    shell.update_app(|app| {
-        app.sessions.gv_start_new_session();
-        app.sessions.gv_form_create();
-        let id = app.sessions.selected().unwrap();
-        assert!(app.sessions.gv_start_play(id));
-    });
+    shell.update_app(crate::gui::pages::sessions::tests::play_new_session);
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),
         "the session was made"

@@ -187,12 +187,15 @@ impl SavedRuns {
         self.files.get(path).map(Arc::as_ref)
     }
 
-    pub fn party(&self, id: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+    /// An ambiguous ID cannot supply status, actions or party values.
+    pub fn unique(&self, id: Uuid) -> Option<&SavedRunInfo> {
         let mut rows = self.with_id(id);
         let row = rows.next()?;
-        if rows.next().is_some() {
-            return None;
-        }
+        rows.next().is_none().then_some(row)
+    }
+
+    pub fn party(&self, id: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
+        let row = self.unique(id)?;
         Some(
             &self
                 .files

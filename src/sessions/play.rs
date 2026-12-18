@@ -94,7 +94,7 @@ impl Sessions {
     /// the destination of its own event while new work waits for Resume.
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
         let reopened = self.reopened_run.take();
-        if !self.run_open {
+        if self.running.is_none() {
             if matches!(
                 self.events_to,
                 EventTarget::Interrupted(_) | EventTarget::Unassigned
@@ -106,11 +106,7 @@ impl Sessions {
         if let Some(run) = reopened {
             let owner = match run {
                 ReopenedRun::Saved(session) => session,
-                ReopenedRun::FromEvent(id) => book
-                    .events()
-                    .iter()
-                    .find(|event| event.run == Some(id))
-                    .and_then(|event| event.own_session()),
+                ReopenedRun::FromEvent(id) => book.run_session(id),
             };
             if let Some(id) = owner
                 && self.resume_offer().is_none_or(|place| place.session != id)

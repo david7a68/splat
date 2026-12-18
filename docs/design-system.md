@@ -6393,8 +6393,11 @@ planned encounters with a saved run. Open fights use a status link. Planned, pla
 summaries use space below actions up to the menu. Keep summary parts and Ended · Round 1 whole.
 A line never ends with a separator: the `·` moves to the next line with the part after it. Group summaries wrap between members, never inside a
 name, to at most three lines, then shorten with full hover text. A flagged group's summary wraps the same way and
-shows every fact, however many lines it takes. Plan and Timeline share fight summaries: open fights show round as a run status link
-without Paused; ended, named and custom results keep stored words. Played fights show result and last round
+shows every fact, however many lines it takes. Plan and Timeline take the round and outcome from the open
+fight first, then from the one saved fight with that run ID. An open fight shows its round as a status
+link without Paused. If there is no unique readable save and the fight is closed, show the Timeline
+result as written. Its words never determine whether a fight can resume or offer rewards.
+Played fights show result and last round
 once on line two, then final party HP in a grid of two or three first-name cells in the party bar's order
 (players the party no longer has come last), a Log fold and links to Whole run and Timeline. Under them is `Where`, the Timeline detail's own field on the same event: typed here
 or on Timeline, it is one value, saved as any event edit is. Hover keeps full names and conditions; Remove stays
@@ -6816,7 +6819,8 @@ own file line; a flagged day keeps its Day icon and adds a muted `Small` word af
 use error Timeline not saved. Run updates change only the Result line and never convert Timeline.
 Undo of Start round 1 removes an untouched automatic event. For an edited event it clears
 the result and keeps the title, other edits and block ID. Redo updates the same event.
-The plan and the Timeline count a fight once in each session where it was played. Opening a fight
+The Timeline event records which sessions a fight belongs to. The plan and the Timeline count a
+fight once in each session where it was played. Opening a fight
 to read it leaves those sessions unchanged. **Move it here** moves the whole fight to one session.
 Bind the offer to the original fight and destination. Undo restores only its previous sessions.
 A note edit, a change to the fight or a change to the order, timing or session membership ends

@@ -38,6 +38,18 @@ fn create_session(shell: &mut Shell, title: &str, enter: fn(&mut Shell, &str)) {
     shell.click("Create session");
 }
 
+/// Create a session with the form defaults in one app update.
+pub(crate) fn create_default_session(app: &mut crate::Splat) {
+    app.sessions.gv_start_new_session();
+    app.sessions.gv_form_create(&app.timeline);
+}
+
+pub(crate) fn play_new_session(app: &mut crate::Splat) {
+    create_default_session(app);
+    let id = app.sessions.selected().unwrap();
+    assert!(app.sessions.gv_start_play(id));
+}
+
 /// Open Sessions and create a session through the form.
 pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
     shell.click("Session");

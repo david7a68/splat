@@ -59,7 +59,7 @@ fn input(
             root.app.sessions.gv_form_set(field, words)
         }))
         .on_enter(kit::on_act(cx, |root| {
-            root.app.sessions.gv_form_create();
+            root.app.sessions.gv_form_create(&root.app.timeline);
         }))
 }
 
@@ -173,7 +173,9 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
     let commit = kit::Button::primary("session-create", word)
         .when(form.editing.is_some(), |button| button.compact())
         .key_when("Ctrl+S", owns_save(root))
-        .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create()));
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_form_create(&root.app.timeline)
+        }));
     let reason = form.creation.reason();
     let kept = reason.map(kit::secondary_text);
     let buttons = if form.editing.is_some() {
