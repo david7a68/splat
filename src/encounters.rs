@@ -9417,7 +9417,8 @@ mod tests {
         encounters.keep_discard(Discarded::Encounter(Box::new(Draft::new())));
         // A repeated Discard from the closed editor cannot close the other editor or lose Undo.
         assert!(!encounters.editor_head_act(&ctx, &active, &[], model::HeadAct::Discard));
-        assert_eq!(discard_kinds(&encounters), [(Encounter, true)]);
+        let behind = "the Undo waits behind the other editor";
+        assert_eq!(discard_kinds(&encounters), [(Encounter, true)], "{behind}");
         encounters.group_draft = None;
         assert_eq!(
             discard_kinds(&encounters),
@@ -9432,7 +9433,7 @@ mod tests {
         };
         encounters.keep_discard(Discarded::Group(Box::new(GroupDraft::new())));
         assert!(!encounters.group_head_act(&ctx, &active, &[], model::HeadAct::Discard));
-        assert_eq!(discard_kinds(&encounters), [(Group, true)]);
+        assert_eq!(discard_kinds(&encounters), [(Group, true)], "{behind}");
         encounters.draft = None;
         assert_eq!(
             discard_kinds(&encounters),
