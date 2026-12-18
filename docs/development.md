@@ -482,7 +482,8 @@ devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filte
 
 `--separate` writes one file per capture in place of sheets, after any box and scale. The files go
 in `captures/` in the output directory, so no capture name can replace a pair, a clip or a report.
-The tool prints the path of each capture file and each pair, but not of clips or reports.
+The tool prints the path of each capture file and each pair, then the paths of the reports
+(`report.tsv`, and `layout.tsv` when the folder has `captures.jsonl`). It does not print clip paths.
 
 ```sh
 devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --box 0,0,480,240 --scale 2 --separate --out /tmp/library-crops
