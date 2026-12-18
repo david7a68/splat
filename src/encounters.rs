@@ -8968,7 +8968,7 @@ mod tests {
         fn on(active: &Campaign) -> Self {
             let settings = tempfile::tempdir().unwrap();
             let mut campaigns =
-                crate::campaigns::Campaigns::open_at(settings.path().join("settings.json"));
+                crate::campaigns::Campaigns::at(settings.path().join("settings.json"));
             campaigns.open_for_test(active);
             let mut held = Self {
                 page: Encounters::default(),

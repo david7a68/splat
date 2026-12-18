@@ -589,11 +589,11 @@ fn remove_campaign_and_undo() {
     std::fs::remove_file(&manifest).unwrap();
     // Ctrl+Z does what the Undo does: it refuses, and says why.
     shell.press("ctrl-z");
-    let why = format!("Undo cannot put {} back", second.name);
+    let why = "Undo cannot put Renamed By Hand back";
     assert!(
         crate::gui::kit::probe::names()
             .iter()
-            .any(|name| name.starts_with(&why)),
+            .any(|name| name.starts_with(why)),
         "the refusal says why: {:?}",
         crate::gui::kit::probe::names()
     );
@@ -602,10 +602,7 @@ fn remove_campaign_and_undo() {
         "a removed campaign whose Campaign.md is gone stays removed"
     );
     assert!(!manifest.exists(), "Undo makes no Campaign.md");
-    shell.expect_bounds(
-        &format!("Undo remove {}", second.name),
-        "a refused Undo stays",
-    );
+    shell.expect_bounds("Undo remove Renamed By Hand", "a refused Undo stays");
     // The window's title names the open campaign and the page.
     assert_eq!(
         shell.read(|root| root.title.clone()),

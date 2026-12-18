@@ -53,7 +53,7 @@ does not cross into a nested registered owner. Changing defaults moves nothing.
 Missing defaults are reported on creation with another destination choice;
 ordinary scanning does not create folders or rewrite configuration.
 
-The app registry retains absolute owner roots, UUIDs and cached display names.
+The app registry retains absolute owner roots and UUIDs. Only packages have cached display names in the registry.
 Manifest/registry mismatch is a repairable error, not an ID regeneration.
 If a root disappears, its owner remains registered and unavailable; do not remove
 its selections or dependencies. Duplicate root registrations, identical manifest
@@ -81,9 +81,11 @@ an individual binding.
 External IDs are mappings, not character-sheet snapshots. D&D Beyond campaign
 link and campaign-name cache live in the campaign manifest as
 `splat_dndbeyond_campaign_id` and `splat_dndbeyond_campaign_name` (nullable strings).
-`splat_name` supplies the local display name. App configuration retains the folder
-registration and cached metadata; startup and reload read the manifest. Existing
-registrations gain these fields without replacing custom paths, selections, or notes.
+`splat_name` supplies the local display name. Each local campaign registration
+holds only its folder and expected UUID. Startup and reload read the manifest.
+An absent or null link ID disconnects the campaign. A display name alone cannot
+restore a link. When the manifest is unreadable, the folder identifies the
+registration for repair and Splat leaves the campaign disconnected.
 Credentials remain in the existing session/keyring handling, never frontmatter,
 logs, source metadata or fingerprints. No new writes to D&D Beyond are authorized.
 

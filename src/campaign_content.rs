@@ -2539,7 +2539,7 @@ impl CampaignContent {
     fn press_result(
         &mut self,
         ctx: &StateContext,
-        campaigns: &Campaigns,
+        campaigns: &mut Campaigns,
         pressed: Option<design::outcome::Press<ContentPress>>,
     ) {
         let Some(press) = pressed else {
@@ -2586,14 +2586,20 @@ impl CampaignContent {
     fn undo_result(
         &mut self,
         ctx: &StateContext,
-        campaigns: &Campaigns,
+        campaigns: &mut Campaigns,
         payload: &Payload,
         ticket: design::outcome::Ticket,
     ) -> Result<(), ()> {
         match payload {
             Payload::CampaignWrite(write) | Payload::ManifestWrite { write, .. } => {
-                match write.undo() {
-                    Ok(_) => {
+                let result = if matches!(payload, Payload::CampaignWrite(_)) {
+                    let active = campaigns.active_campaign().ok_or(())?;
+                    campaigns.undo_campaign_write(&active, write)
+                } else {
+                    write.undo().map(|_| ())
+                };
+                match result {
+                    Ok(()) => {
                         self.manifest_changed();
                         return Ok(());
                     }
@@ -2709,7 +2715,7 @@ impl CampaignContent {
     }
 
     /// Write Campaign.md again from the copy Splat last read.
-    pub fn write_campaign_now(&mut self, campaigns: &Campaigns, active: &Campaign) {
+    pub fn write_campaign_now(&mut self, campaigns: &mut Campaigns, active: &Campaign) {
         match campaigns.write_campaign_again(active) {
             Ok(write) => {
                 new_result!(self, Payload::CampaignWrite(write));

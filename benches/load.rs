@@ -13,11 +13,7 @@
 //! computer, run the benchmark under `perf stat -e instructions:u` with
 //! `RAYON_NUM_THREADS=1`, so idle worker threads add nothing.
 use splat_campaign_packages::campaign_content;
-use splat_content_ui::{
-    campaigns, content_workspace, lookup,
-    persistence::{self, UserData},
-    requests,
-};
+use splat_content_ui::{campaigns, content_workspace, lookup, persistence, requests};
 use splat_design::state_context;
 use splat_encounters_ui::encounters;
 use splat_library_page::library::{self, presentation::Section};
@@ -97,7 +93,7 @@ fn library_load(module: Option<&persistence::Module>, expected: usize) {
 }
 
 fn campaign(path: &Path) {
-    let data: UserData = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let data = persistence::Store::at(path.to_owned()).load().unwrap();
     let campaign = data
         .campaigns
         .iter()
@@ -105,6 +101,9 @@ fn campaign(path: &Path) {
         .or(data.campaigns.first())
         .cloned()
         .expect("The settings name a campaign");
+    let campaign = content_workspace::CampaignDocument::load(&campaign)
+        .unwrap()
+        .campaign;
     let modules = data.modules.clone();
     let phase = std::env::var("SPLAT_BENCH_PHASE").unwrap_or_else(|_| "app".into());
     let mut parts = phase.split('+');

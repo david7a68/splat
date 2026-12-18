@@ -301,7 +301,7 @@ fn packages_choose_and_discard() {
             "the first window wrote its ui state"
         );
         let app = crate::Splat {
-            campaigns: crate::campaigns::Campaigns::open_at(settings.clone()),
+            campaigns: crate::campaigns::Campaigns::at(settings.clone()),
             ui_store: crate::ui_state::Store::at(settings.with_file_name("ui-state.json")),
             ..Default::default()
         };

@@ -17,16 +17,58 @@ pub use splat_campaign::campaign::Campaign;
 pub struct UserData {
     pub version: u32,
     pub active_campaign_id: Option<Uuid>,
+    #[serde(with = "registrations")]
     pub campaigns: Vec<Campaign>,
     pub modules: Vec<Module>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unregistered_modules: Vec<Module>,
 }
 
+/// A computer registers a folder and the identity it expects there. Until the
+/// manifest is read, the folder label identifies it for repair and it has no link.
+mod registrations {
+    use super::*;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Registration {
+        id: Uuid,
+        path: PathBuf,
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        campaigns: &[Campaign],
+        out: S,
+    ) -> Result<S::Ok, S::Error> {
+        out.collect_seq(campaigns.iter().map(|c| Registration {
+            id: c.id,
+            path: c.path.clone(),
+        }))
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<Vec<Campaign>, D::Error> {
+        Ok(Vec::<Registration>::deserialize(input)?
+            .into_iter()
+            .map(|Registration { id, path }| registration(id, path))
+            .collect())
+    }
+}
+
+pub(crate) fn registration(id: Uuid, path: PathBuf) -> Campaign {
+    let label = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned();
+    Campaign::local(id, label, path)
+}
+
 impl Default for UserData {
     fn default() -> Self {
         Self {
-            version: 3,
+            version: 4,
             active_campaign_id: None,
             campaigns: Vec::new(),
             modules: Vec::new(),
@@ -63,6 +105,19 @@ fn resolve_folder(path: &std::path::Path) -> Result<PathBuf, String> {
 }
 
 impl UserData {
+    /// Name and link changes belong to the manifest alone. A save of either
+    /// leaves even the hand formatting of the local settings file alone.
+    pub(crate) fn same_settings(&self, other: &Self) -> bool {
+        self.active_campaign_id == other.active_campaign_id
+            && self.modules == other.modules
+            && self.unregistered_modules == other.unregistered_modules
+            && self
+                .campaigns
+                .iter()
+                .map(|c| (c.id, &c.path))
+                .eq(other.campaigns.iter().map(|c| (c.id, &c.path)))
+    }
+
     /// Creation, registration and reading settings compare the same roots. Sort
     /// by path components so the first descendant immediately follows its parent.
     pub(crate) fn check_folders(
@@ -95,7 +150,7 @@ impl UserData {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.version != 3 {
+        if self.version != 4 {
             return Err(
                 "This settings version is not supported. The file has not been changed.".into(),
             );
@@ -186,6 +241,7 @@ impl Store {
         }
     }
 
+    /// Read local registrations only. Campaigns reads their names and links from the manifests.
     pub fn load(&mut self) -> Result<UserData, String> {
         self.loaded = false;
         let bytes = self.read()?;
@@ -218,15 +274,13 @@ impl Store {
     /// Undo of Splat's own last write: while the file still holds `written`, the bytes that
     /// write made, it gets `before` back byte for byte (hand formatting stays). Other bytes in
     /// the file are an outside change: they stay, and the Undo refuses with that reason.
-    pub(crate) fn put_back(&mut self, written: &[u8], before: &[u8]) -> Result<UserData, String> {
+    pub(crate) fn put_back(&mut self, written: &[u8], before: &[u8]) -> Result<(), String> {
         if !self.loaded || self.baseline.as_deref() != Some(written) {
             return Err("Settings changed since then. Reload them first.".into());
         }
         if self.read()?.as_deref() != Some(written) {
             return Err("Settings changed outside this window. Reload them before saving.".into());
         }
-        let data = decode(before)?;
-        data.validate()?;
         let change = crate::file_batch::Change {
             path: self.path.clone(),
             before: Some(written.to_vec()),
@@ -234,7 +288,7 @@ impl Store {
         };
         crate::file_batch::apply(&[change]).done()?;
         self.baseline = Some(before.to_vec());
-        Ok(data)
+        Ok(())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -286,8 +340,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for content in [
             "broken",
-            r#"{"version":4,"active_campaign_id":null,"campaigns":[],"modules":[]}"#,
-            r#"{"version":3,"active_campaign_id":null,"campaigns":[],"modules":[],"future":true}"#,
+            r#"{"version":5,"active_campaign_id":null,"campaigns":[],"modules":[]}"#,
+            r#"{"version":4,"active_campaign_id":null,"campaigns":[],"modules":[],"future":true}"#,
         ] {
             let path = dir.path().join("settings.json");
             fs::write(&path, content).unwrap();
@@ -329,11 +383,19 @@ mod tests {
             path: temp.path().join("module"),
         });
         store.save(&data).unwrap();
-        assert_eq!(store.load().unwrap(), data);
+        let saved: serde_json::Value = serde_json::from_slice(store.baseline().unwrap()).unwrap();
+        assert_eq!(
+            saved["campaigns"][0],
+            serde_json::json!({"id": campaign.id, "path": campaign.path})
+        );
+        let registration = Campaign::local(campaign.id, "campaign", campaign.path.clone());
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.modules, data.modules);
+        assert_eq!(loaded.campaigns, std::slice::from_ref(&registration));
         data.modules.clear();
         store.save(&data).unwrap();
         let loaded = store.load().unwrap();
-        assert_eq!(loaded.campaigns, vec![campaign.clone()]);
+        assert_eq!(loaded.campaigns, [registration]);
         assert_eq!(loaded.active_campaign_id, Some(campaign.id));
     }
 

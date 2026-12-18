@@ -1145,36 +1145,36 @@ fn undo_discard_stays_in_its_campaign() {
     new_result!(content, repair_discard(1, "other.md", "more"));
     {
         // The page's footer as the GPUI page builds it, and a press of an Undo in it.
-        let undo_of = |content: &CampaignContent, label: &str| {
+        let undo_of = |content: &CampaignContent, campaigns: &Campaigns, label: &str| {
             content
-                .footer_lines(&campaigns, &first)
+                .footer_lines(campaigns, &first)
                 .iter()
                 .find(|line| line.undo.as_ref().is_some_and(|undo| undo.label == label))
                 .and_then(|line| line.press_undo())
         };
-        assert!(undo_of(&content, "Undo discard of other.md").is_some());
-        let press = undo_of(&content, "Undo discard of note.md").expect("A's Undo");
+        assert!(undo_of(&content, &campaigns, "Undo discard of other.md").is_some());
+        let press = undo_of(&content, &campaigns, "Undo discard of note.md").expect("A's Undo");
         splat_content_ui::file_batch::fail_read(Some(&first.path.join("note.md")));
-        content.footer_press(&ctx, &campaigns, &first, press);
+        content.footer_press(&ctx, &mut campaigns, &first, press);
         splat_content_ui::file_batch::fail_read(None);
         assert!(
             content
                 .answer
                 .as_ref()
                 .is_some_and(|answer| answer.words.contains("note.md"))
-                && undo_of(&content, "Undo discard of note.md").is_some(),
+                && undo_of(&content, &campaigns, "Undo discard of note.md").is_some(),
             "an unreadable repair names the note and keeps Undo"
         );
-        let press = undo_of(&content, "Undo discard of note.md").unwrap();
-        content.footer_press(&ctx, &campaigns, &first, press);
+        let press = undo_of(&content, &campaigns, "Undo discard of note.md").unwrap();
+        content.footer_press(&ctx, &mut campaigns, &first, press);
         assert_eq!(
             repair_discards(&content, first.id),
             ["other.md"],
             "Undo of A ends A only"
         );
         assert!(
-            undo_of(&content, "Undo discard of note.md").is_none()
-                && undo_of(&content, "Undo discard of other.md").is_some(),
+            undo_of(&content, &campaigns, "Undo discard of note.md").is_none()
+                && undo_of(&content, &campaigns, "Undo discard of other.md").is_some(),
             "B keeps its result and its Undo"
         );
     }
@@ -1293,7 +1293,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         fn press(&mut self, press: design::outcome::Press<ContentPress>) {
             let active = self.campaigns.active_campaign().unwrap();
             self.content
-                .footer_press(&self.ctx, &self.campaigns, &active, press);
+                .footer_press(&self.ctx, &mut self.campaigns, &active, press);
         }
         fn press_undo(&mut self, label: &str) {
             let at = self.undo(label).unwrap_or_else(|| panic!("no {label}"));
@@ -2108,7 +2108,7 @@ fn removal_of_a_moved_package_names_its_users() {
         ..Default::default()
     };
     load(&mut content);
-    let campaigns = Campaigns::at(temp.path().join("settings.json"));
+    let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
     let mut many = CampaignContent {
         active: Some(active.clone()),
         ..Default::default()
@@ -2129,8 +2129,8 @@ fn removal_of_a_moved_package_names_its_users() {
         .lock()
         .unwrap()
         .push((EntryRef::id(package.id), generation, users.clone()));
-    let action = |page: &CampaignContent, label: &str| {
-        page.footer_lines(&campaigns, &active)
+    let action = |page: &CampaignContent, campaigns: &Campaigns, label: &str| {
+        page.footer_lines(campaigns, &active)
             .into_iter()
             .find_map(|line| {
                 line.press_choice(
@@ -2163,8 +2163,8 @@ fn removal_of_a_moved_package_names_its_users() {
     assert_eq!(controls, 80, "only four note actions per draw");
     let ctx = StateContext::new();
     for label in ["Last notes", "Open Note 10000"] {
-        let press = action(&many, label);
-        many.footer_press(&ctx, &campaigns, &active, press);
+        let press = action(&many, &campaigns, label);
+        many.footer_press(&ctx, &mut campaigns, &active, press);
     }
     assert_eq!(
         many.open_lookup,

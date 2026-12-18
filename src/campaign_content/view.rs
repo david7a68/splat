@@ -318,7 +318,7 @@ impl CampaignContent {
     pub fn footer_press(
         &mut self,
         ctx: &StateContext,
-        campaigns: &Campaigns,
+        campaigns: &mut Campaigns,
         active: &Campaign,
         press: crate::design::outcome::Press<ContentPress>,
     ) {

@@ -71,7 +71,7 @@ pub(super) fn render(
         kit::messages::handler(cx, move |root, press, _, cx| {
             let crate::gui::SplatRoot { app, ctx, .. } = root;
             app.campaign_content
-                .footer_press(ctx, &app.campaigns, &footer_active, press);
+                .footer_press(ctx, &mut app.campaigns, &footer_active, press);
             cx.notify();
         }),
     );
@@ -99,7 +99,7 @@ pub(super) fn render(
                         move |root| {
                             let app = &mut root.app;
                             app.campaign_content
-                                .write_campaign_now(&app.campaigns, &write);
+                                .write_campaign_now(&mut app.campaigns, &write);
                         },
                     )),
                 );

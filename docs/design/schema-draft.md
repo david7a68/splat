@@ -24,8 +24,8 @@ Files under `examples/` remain documentation artifacts and reader fixtures.
 
 | Layer | Contains | Lifetime |
 | --- | --- | --- |
-| User settings | Existing session preferences, UUID-to-folder registry, D&D Beyond mapping/cache | Existing app settings |
-| Authored content | Owner manifests, definitions, starting inventories, encounters, strategies, assumptions | Markdown with YAML frontmatter |
+| User settings | Session preferences, UUID-to-folder registry, active campaign ID | Existing app settings |
+| Authored content | Owner manifests, D&D Beyond campaign link, definitions, starting inventories, encounters, strategies, assumptions | Markdown with YAML frontmatter |
 | Resolved inputs | Exact definitions, selected rules, live character data, starting state | In memory for one run |
 | Run state | Participants, controllers, item instances, pools, effects, choices, rolls, pending resolutions | In memory for one run |
 | Seed record | Seed, engine identity, setup reference, input fingerprints | Authored metadata; no state snapshot |

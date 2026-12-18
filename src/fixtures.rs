@@ -137,7 +137,7 @@ impl World {
 
     pub fn app(&self) -> Splat {
         Splat {
-            campaigns: Campaigns::open_at(self.settings.clone()),
+            campaigns: Campaigns::at(self.settings.clone()),
             ui_store: crate::ui_state::Store::at(self.settings.with_file_name("ui-state.json")),
             ..Default::default()
         }
@@ -223,11 +223,10 @@ fn seed_campaigns(
 
     let modules = vec![module];
     let data = UserData {
-        version: 3,
         active_campaign_id: Some(active.id),
         campaigns: vec![active, quiet, unlinked],
         modules,
-        unregistered_modules: Vec::new(),
+        ..UserData::default()
     };
     let mut store = Store::at(settings.to_path_buf());
     store.load()?;

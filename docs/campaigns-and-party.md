@@ -189,8 +189,12 @@ Splat stores local settings in `$XDG_CONFIG_HOME/splat/settings.json`, or
 `~/.config/splat/settings.json` on Linux when that variable is unset.
 Credentials stay in the keyring and memory.
 
-Splat reads settings version 3. It leaves invalid files and files with a
-different version untouched. If you edit the settings file outside Splat,
-reload before saving from the app.
+Splat reads settings version 4. Each campaign registration stores its folder
+and expected ID. The settings file also records which campaign is open.
+Splat reads the campaign name and D&D Beyond link from the campaign manifest.
+Removing the link ID there disconnects the campaign on reload.
+
+Splat leaves invalid files and files with a different version untouched.
+If you edit the settings file outside Splat, reload before saving from the app.
 
 [Back to the user guide](user-guide.md).

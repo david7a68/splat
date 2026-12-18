@@ -612,7 +612,11 @@ impl Campaigns {
             if campaign.id != id {
                 return Err("This folder belongs to another campaign.".into());
             }
-            campaign.name = self.name.trim().into();
+            // A missing registration shows the folder label until we find
+            // its manifest. Moving the folder alone must not rename it.
+            if self.details_edits().is_some_and(|(name, _)| name.is_some()) {
+                campaign.name = self.name.trim().into();
+            }
         }
         if self.conflicting_link(&campaign) {
             return Err(OTHER_LINK.into());
@@ -950,9 +954,9 @@ impl Campaigns {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn at(path: PathBuf) -> Self {
-        let mut store = Store::at(path);
-        let data = store.load().unwrap();
-        Self::from_data(Some(store), data, true)
+        let mut campaigns = Self::from_data(Some(Store::at(path)), UserData::default(), false);
+        campaigns.reload();
+        campaigns
     }
 
     /// Add `campaign` if it is new, and make it the active campaign, as the switcher does.
@@ -964,14 +968,6 @@ impl Campaigns {
         }
         data.active_campaign_id = Some(campaign.id);
         self.persist(data).unwrap();
-    }
-
-    /// The same startup load as `default`, from a temporary settings file.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn open_at(path: PathBuf) -> Self {
-        let mut campaigns = Self::at(path);
-        campaigns.reload();
-        campaigns
     }
 
     pub fn unregister_module(&mut self, module: &crate::persistence::Module) -> Result<(), String> {
@@ -1014,16 +1010,7 @@ impl Campaigns {
                 Ok(mut data) => {
                     self.manifest_errors.clear();
                     for campaign in &mut data.campaigns {
-                        if let Err(error) = CampaignDocument::reload_metadata(campaign) {
-                            self.manifest_errors.insert(
-                                campaign.id,
-                                format!("{}: {error}", campaign.path.display()),
-                            );
-                        } else if let Ok(document) = CampaignDocument::load(campaign) {
-                            self.held_manifests
-                                .get_mut()
-                                .insert(campaign.id, (document.path, document.text));
-                        }
+                        self.read_registration(campaign);
                     }
                     if let Err(error) = data.validate() {
                         self.list_result(Some(error));
@@ -1038,14 +1025,7 @@ impl Campaigns {
                     }
                     self.replace_data(data);
                     self.results.reconcile(&FormEvent::Reload);
-                    let error = (!self.manifest_errors.is_empty()).then(|| {
-                        self.manifest_errors
-                            .values()
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    });
-                    self.list_result(error);
+                    self.show_manifest_errors();
                     self.writable = true;
                 }
                 Err(error) => {
@@ -1054,6 +1034,36 @@ impl Campaigns {
                 }
             }
         }
+    }
+
+    /// A missing file leaves the last good copy available for repair. Only a
+    /// readable manifest supplies a name and link.
+    fn read_registration(&mut self, campaign: &mut Campaign) {
+        match CampaignDocument::load(campaign) {
+            Ok(document) => {
+                *campaign = document.campaign;
+                self.manifest_errors.remove(&campaign.id);
+                self.held_manifests
+                    .get_mut()
+                    .insert(campaign.id, (document.path, document.text));
+            }
+            Err(error) => {
+                self.manifest_errors
+                    .insert(campaign.id, format!("{}: {error}", campaign.path.display()));
+                *campaign = crate::persistence::registration(campaign.id, campaign.path.clone());
+            }
+        }
+    }
+
+    fn show_manifest_errors(&mut self) {
+        let error = (!self.manifest_errors.is_empty()).then(|| {
+            self.manifest_errors
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        self.list_result(error);
     }
 
     fn persist(&mut self, data: UserData) -> Result<(), String> {
@@ -1079,10 +1089,14 @@ impl Campaigns {
                 }
             }
         }
-        self.store
-            .as_mut()
-            .ok_or("Settings are unavailable.")?
-            .save_with(&data, changes)?;
+        if self.data.same_settings(&data) {
+            crate::file_batch::apply(&changes).done()?;
+        } else {
+            self.store
+                .as_mut()
+                .ok_or("Settings are unavailable.")?
+                .save_with(&data, changes)?;
+        }
         self.saved(data);
         Ok(())
     }
@@ -1098,6 +1112,7 @@ impl Campaigns {
     fn hold_manifests(&mut self) {
         for campaign in &self.data.campaigns {
             if let Ok(document) = CampaignDocument::load(campaign) {
+                self.manifest_errors.remove(&campaign.id);
                 self.held_manifests
                     .get_mut()
                     .insert(campaign.id, (document.path, document.text));
@@ -1151,20 +1166,73 @@ impl Campaigns {
         }
     }
 
+    fn check_manifest_target(&self, campaign: &Campaign) -> Result<(), String> {
+        if self.active_campaign().as_ref() != Some(campaign) {
+            return Err("The campaign changed. Check the folder again.".into());
+        }
+        self.check_registration()
+    }
+
+    fn refresh_manifest(&mut self, id: Uuid) {
+        let mut data = self.data.clone();
+        let Some(campaign) = data.campaigns.iter_mut().find(|c| c.id == id) else {
+            return;
+        };
+        self.read_registration(campaign);
+        if self.editing() == Some(id) {
+            self.start_edit(campaign, false);
+        }
+        self.replace_data(data);
+        self.show_manifest_errors();
+    }
+
     pub fn write_campaign_again(
-        &self,
+        &mut self,
         campaign: &Campaign,
     ) -> Result<crate::content_workspace::ManifestWrite, String> {
-        if let Some((path, text)) = self.held_manifests.borrow().get(&campaign.id) {
-            crate::content_workspace::ManifestWrite::restore_campaign(campaign, path, text)
-        } else {
-            let document = CampaignDocument::new(campaign)?;
-            crate::content_workspace::ManifestWrite::restore_campaign(
-                campaign,
-                &document.path,
-                &document.text,
-            )
+        self.check_manifest_target(campaign)?;
+        if CampaignDocument::discover(&campaign.path)?.is_some() {
+            return Err("The campaign already has a manifest. Reload before writing.".into());
         }
+        let (path, text) = match self.held_manifests.get_mut().get(&campaign.id) {
+            Some(held) => held.clone(),
+            None => {
+                let document = CampaignDocument::new(campaign)?;
+                (document.path, document.text)
+            }
+        };
+        // The missing campaign's link may have been assigned to another
+        // campaign since the last good read.
+        let entry = splat::content::Entry::parse(&path, &text)?;
+        let restored = crate::content_workspace::campaign_metadata(&entry, &campaign.path)?;
+        if restored.id != campaign.id {
+            return Err("The saved manifest belongs to another campaign.".into());
+        }
+        if let Some(id) = &restored.dndbeyond_campaign_id
+            && self
+                .linked_campaign(id)
+                .is_some_and(|other| other.id != campaign.id)
+        {
+            return Err(OTHER_LINK.into());
+        }
+        let write =
+            crate::content_workspace::ManifestWrite::restore_campaign(campaign, &path, &text)?;
+        self.refresh_manifest(campaign.id);
+        Ok(write)
+    }
+
+    pub fn undo_campaign_write(
+        &mut self,
+        campaign: &Campaign,
+        write: &crate::content_workspace::ManifestWrite,
+    ) -> Result<(), String> {
+        self.check_manifest_target(campaign)?;
+        if !write.in_folder(&campaign.path) {
+            return Err("The campaign folder changed. Reload before undoing.".into());
+        }
+        write.undo()?;
+        self.refresh_manifest(campaign.id);
+        Ok(())
     }
 
     pub fn link(&mut self, remote_id: Option<String>) -> Result<(), String> {
@@ -1446,29 +1514,27 @@ impl Campaigns {
                 campaign.name
             ));
         }
-        if let Err(error) = CampaignDocument::load(campaign) {
-            return Err(format!("Undo cannot put {} back: {error}", campaign.name));
-        }
+        let restored = CampaignDocument::load(campaign)
+            .map_err(|error| format!("Undo cannot put {} back: {error}", campaign.name))?;
         if !self.writable {
             return Err("Reload valid campaign settings before saving.".into());
         }
+        let mut data = self.data.clone();
+        data.campaigns
+            .insert(removal.at.min(data.campaigns.len()), restored.campaign);
+        if removal
+            .opened
+            .is_some_and(|opened| opened == data.active_campaign_id)
+        {
+            data.active_campaign_id = Some(campaign.id);
+        }
         let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
-        let data = if store.baseline() == Some(removal.written.as_slice()) {
-            store.put_back(&removal.written, &removal.before)?
+        if store.baseline() == Some(removal.written.as_slice()) {
+            data.validate()?;
+            store.put_back(&removal.written, &removal.before)?;
         } else {
-            let mut data = self.data.clone();
-            data.campaigns
-                .insert(removal.at.min(data.campaigns.len()), campaign.clone());
-            if removal
-                .opened
-                .is_some_and(|opened| opened == data.active_campaign_id)
-            {
-                data.active_campaign_id = Some(campaign.id);
-            }
-            // The registration only: no campaign file changes.
             store.save_with(&data, Vec::new())?;
-            data
-        };
+        }
         Ok(data)
     }
 
@@ -2141,7 +2207,7 @@ mod tests {
         assert!(format!("{:?}", campaigns.error).contains("Campaign.md"));
         std::fs::write(&path, &valid).unwrap();
         std::fs::write(path.with_file_name("Campaign copy.md"), &valid).unwrap();
-        let reopened = Campaigns::open_at(settings);
+        let reopened = Campaigns::at(settings);
         assert_eq!(reopened.active_campaign(), Some(healthy));
         assert!(format!("{:?}", reopened.error).contains("Campaign copy.md"));
     }
@@ -2153,6 +2219,7 @@ mod tests {
         campaigns.name = "Home".into();
         campaigns.path = temp.path().to_string_lossy().into_owned();
         campaigns.save_form().unwrap();
+        campaigns.link(Some("12".into())).unwrap();
         let campaign = campaigns.active_campaign().unwrap();
         let path = campaign.path.join("Campaign.md");
         let text = std::fs::read_to_string(&path).unwrap().replace(
@@ -2177,14 +2244,25 @@ mod tests {
             fresh.campaign_write_preview(&campaign),
             (NO_CAMPAIGN_COPY.into(), "Write a new Campaign.md")
         );
-        let write = campaigns.write_campaign_again(&campaign).unwrap();
+        let missing = campaigns.active_campaign().unwrap();
+        assert_eq!(missing.dndbeyond_campaign_id, None);
+        assert!(
+            campaigns.write_campaign_again(&campaign).is_err(),
+            "an old press"
+        );
+        let write = campaigns.write_campaign_again(&missing).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-        write.undo().unwrap();
+        assert_eq!(campaigns.active_campaign().as_ref(), Some(&campaign));
+        assert!(campaigns.manifest_error(campaign.id).is_none());
+        campaigns.undo_campaign_write(&campaign, &write).unwrap();
         assert!(!path.exists());
-        let write = campaigns.write_campaign_again(&campaign).unwrap();
+        assert_eq!(campaigns.active_campaign().as_ref(), Some(&missing));
+        assert!(campaigns.manifest_error(campaign.id).is_some());
+        let write = campaigns.write_campaign_again(&missing).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         let outside = format!("{text}\nOutside notes.\n");
         std::fs::write(&path, &outside).unwrap();
-        assert!(write.undo().is_err());
+        assert!(campaigns.undo_campaign_write(&campaign, &write).is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
     }
 
@@ -2296,7 +2374,7 @@ mod tests {
             ("An unfinished Add", suggested.as_str())
         );
         campaigns.cancel_form();
-        let fresh = Campaigns::open_at(settings);
+        let fresh = Campaigns::at(settings.clone());
         assert_eq!(fresh.form_words(), ("", ""));
         assert_eq!(fresh.active_campaign(), Some(campaign.clone()));
         let file = folder.join("Campaign.md");
@@ -2344,6 +2422,24 @@ mod tests {
             reopened.path,
             folder.to_string_lossy(),
             "a manual path stays fixed"
+        );
+
+        // Only the folder survives in settings while the campaign is away.
+        let moved = temp.path().join("moved");
+        std::fs::rename(&folder, &moved).unwrap();
+        let mut fresh = Campaigns::at(settings);
+        let missing = fresh.active_campaign().unwrap();
+        assert!(fresh.manifest_error(missing.id).is_some());
+        fresh.start_edit(&missing, false);
+        fresh.set_form_path(&moved.to_string_lossy());
+        fresh.save_form().unwrap();
+        assert!(fresh.manifest_error(missing.id).is_none());
+        let mut expected = reopened.active_campaign().unwrap();
+        expected.path = moved.clone();
+        assert_eq!(fresh.active_campaign(), Some(expected));
+        assert_eq!(
+            std::fs::read_to_string(moved.join("Campaign.md")).unwrap(),
+            text
         );
     }
 
@@ -2413,6 +2509,11 @@ mod tests {
                 .dndbeyond_campaign_id
                 .is_none()
         );
+        // A link change writes the manifest alone. Any edit to local settings
+        // would also replace this hand formatting.
+        let settings = format!("{}\n", std::fs::read_to_string(&path).unwrap());
+        std::fs::write(&path, &settings).unwrap();
+        campaigns.reload();
         campaigns.link(Some("34".into())).unwrap();
         let manifest = dir.path().join(second.to_string()).join("Campaign.md");
         let before = std::fs::read(&manifest).unwrap();
@@ -2441,11 +2542,31 @@ mod tests {
             .cache_remote_name(second, "34", "Cached name")
             .unwrap();
         assert_eq!(
-            Store::at(path.clone()).load().unwrap().campaigns[1]
+            Campaigns::at(path.clone()).all()[1]
                 .dndbeyond_campaign_name
                 .as_deref(),
             Some("Cached name")
         );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), settings);
+        // Delete only the link in Obsidian. The leftover display name cannot
+        // sustain the old connection, including during a late name refresh.
+        let unlinked = crate::content::formats::patch_model(
+            &std::fs::read_to_string(&manifest).unwrap(),
+            &[("splat_dndbeyond_campaign_id", None)],
+        )
+        .unwrap();
+        std::fs::write(&manifest, &unlinked).unwrap();
+        assert!(
+            campaigns
+                .cache_remote_name(second, "34", "Late refresh")
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), unlinked);
+        campaigns.reload();
+        let local = campaigns.active_campaign().unwrap();
+        assert_eq!(local.dndbeyond_campaign_id, None);
+        assert_eq!(local.dndbeyond_campaign_name, None);
+        campaigns.link(Some("34".into())).unwrap();
         campaigns.link(Some("56".into())).unwrap();
         // A response for the replaced link must not repopulate its old name.
         campaigns
@@ -2461,18 +2582,12 @@ mod tests {
         campaigns
             .cache_remote_name(second, "56", "New name")
             .unwrap();
-        let saved = Store::at(path.clone()).load().unwrap();
-        assert_eq!(
-            saved.campaigns[0].dndbeyond_campaign_id.as_deref(),
-            Some("12")
-        );
-        assert_eq!(
-            saved.campaigns[1].dndbeyond_campaign_id.as_deref(),
-            Some("56")
-        );
+        let saved = Campaigns::at(path.clone());
+        assert_eq!(saved.all()[0].dndbeyond_campaign_id.as_deref(), Some("12"));
+        assert_eq!(saved.all()[1].dndbeyond_campaign_id.as_deref(), Some("56"));
         campaigns.link(None).unwrap();
         assert!(
-            Store::at(path.clone()).load().unwrap().campaigns[1]
+            Campaigns::at(path.clone()).all()[1]
                 .dndbeyond_campaign_name
                 .is_none()
         );
@@ -2481,7 +2596,7 @@ mod tests {
         campaigns.select(Some(second));
         campaigns.link(Some("12".into())).unwrap();
         assert_eq!(
-            Store::at(path.clone()).load().unwrap().campaigns[1]
+            Campaigns::at(path.clone()).all()[1]
                 .dndbeyond_campaign_id
                 .as_deref(),
             Some("12")
@@ -2589,18 +2704,18 @@ mod tests {
         );
         campaigns.discard_details();
         assert!(shows(&campaigns, &dndbeyond, UNDO));
-        // A link attempt fails (the settings cannot be written): the failure is the newest
+        // A link attempt fails (the manifest cannot be written): the failure is the newest
         // answer, and the older success ends.
         use std::os::unix::fs::PermissionsExt;
-        let settings = path.parent().unwrap().to_path_buf();
+        let folder = manifest.parent().unwrap();
         let mode = |path: &std::path::Path, mode| {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
         };
-        mode(&path, 0o444);
-        mode(&settings, 0o555);
+        mode(&manifest, 0o444);
+        mode(folder, 0o555);
         dndbeyond.choose_link(&mut campaigns, Some("12".into()));
-        mode(&settings, 0o755);
-        mode(&path, 0o644);
+        mode(folder, 0o755);
+        mode(&manifest, 0o644);
         assert!(
             dndbeyond.error_for_test().is_some() && !shows(&campaigns, &dndbeyond, SAVED),
             "a failed link left its older success beside the error ({:?})",
@@ -2664,7 +2779,7 @@ mod tests {
             Some("Ashen Marches")
         );
         assert!(campaigns.modules().is_empty());
-        let reopened = Campaigns::open_at(temp.path().join("settings.json"));
+        let reopened = Campaigns::at(temp.path().join("settings.json"));
         assert_eq!(reopened.unregistered_module(package.id), Some(&package));
         campaigns.restore_module(package.clone(), None).unwrap();
         assert!(campaigns.unregistered_module(package.id).is_none());

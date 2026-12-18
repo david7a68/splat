@@ -753,6 +753,10 @@ impl ManifestWrite {
     pub fn on_disk(&self) -> bool {
         !self.path_changed() && self.write.act().file_state().changed_file().is_none()
     }
+    pub(crate) fn in_folder(&self, folder: &Path) -> bool {
+        self.root == folder
+    }
+
     pub fn path_changed(&self) -> bool {
         crate::library::note_path_changed(&self.root, &self.path)
     }
@@ -2520,8 +2524,8 @@ fn campaign_manifest_in(
     Ok(manifests.pop())
 }
 
-fn campaign_metadata(entry: &Entry, mut campaign: Campaign) -> Result<Campaign, String> {
-    campaign.name = entry.name.clone();
+pub(crate) fn campaign_metadata(entry: &Entry, root: &Path) -> Result<Campaign, String> {
+    let mut campaign = Campaign::local(entry.id, entry.name.clone(), root);
     for (field, target) in [
         (
             "splat_dndbeyond_campaign_id",
@@ -2544,6 +2548,8 @@ fn campaign_metadata(entry: &Entry, mut campaign: Campaign) -> Result<Campaign, 
             .filter(|id| *id > 0)
             .ok_or("Invalid D&D Beyond campaign ID.")?
             .to_string();
+    } else {
+        campaign.dndbeyond_campaign_name = None;
     }
     Ok(campaign)
 }
@@ -2661,20 +2667,8 @@ impl CampaignDocument {
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
         campaign_manifest(&root, None)?
-            .map(|entry| {
-                campaign_metadata(&entry, Campaign::local(entry.id, entry.name.clone(), root))
-            })
+            .map(|entry| campaign_metadata(&entry, &root))
             .transpose()
-    }
-
-    pub fn reload_metadata(campaign: &mut Campaign) -> Result<(), String> {
-        if !campaign.path.exists() {
-            return Ok(());
-        }
-        let document = Self::load(campaign)?;
-        let entry = Entry::parse(&document.path, &document.text)?;
-        *campaign = campaign_metadata(&entry, campaign.clone())?;
-        Ok(())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2693,26 +2687,28 @@ impl CampaignDocument {
         } else {
             Self::load(campaign)?
         };
-        let entry = Entry::parse(&document.path, &document.text)?;
-        if document.baseline.is_some()
-            && entry.fields.contains_key("splat_dndbeyond_campaign_id")
-            && entry.fields.contains_key("splat_dndbeyond_campaign_name")
-            && campaign_metadata(&entry, campaign.clone())? == *campaign
-        {
-            return Ok(crate::file_batch::Change::text(
-                note_path(&campaign.path, &document.path)?,
-                document.baseline.as_deref(),
-                Some(&document.text),
-            ));
-        }
-        if let Some(previous) = previous
-            && entry.fields.contains_key("splat_dndbeyond_campaign_id")
-            && campaign_metadata(&entry, previous.clone())? != *previous
-        {
-            return Err("Campaign settings changed on disk. Reload before saving.".into());
-        }
-        let text = content::formats::patch_model(
-            &document.text,
+        let text = if document.campaign == *campaign {
+            document.text
+        } else {
+            // The DM may be correcting the registration after moving the folder.
+            // Only the metadata in the manifest must still match the original.
+            if let Some(previous) = previous
+                && !document.campaign.same_metadata(previous)
+            {
+                return Err("Campaign settings changed on disk. Reload before saving.".into());
+            }
+            Self::with_metadata(&document.text, campaign)?
+        };
+        Ok(crate::file_batch::Change::text(
+            note_path(&campaign.path, &document.path)?,
+            document.baseline.as_deref(),
+            Some(&text),
+        ))
+    }
+
+    fn with_metadata(text: &str, campaign: &Campaign) -> Result<String, String> {
+        content::formats::patch_model(
+            text,
             &[
                 ("splat_name", Some(campaign.name.clone().into())),
                 (
@@ -2730,12 +2726,7 @@ impl CampaignDocument {
                     ),
                 ),
             ],
-        )?;
-        Ok(crate::file_batch::Change::text(
-            note_path(&campaign.path, &document.path)?,
-            document.baseline.as_deref(),
-            Some(&text),
-        ))
+        )
     }
 
     /// Only a new campaign or an explicit repair may start with defaults.
@@ -2761,6 +2752,7 @@ impl CampaignDocument {
                 ),
             ],
         )?;
+        let text = Self::with_metadata(&text, campaign)?;
         let selections = serde_yaml_ng::from_value(
             Entry::parse("Campaign.md", &text)?.fields["splat_packages"].clone(),
         )
@@ -2810,7 +2802,9 @@ impl CampaignDocument {
                     .into(),
             );
         };
-        let selections = selections_in(&path, &text)?;
+        let entry = Entry::parse(&path, &text)?;
+        let metadata = campaign_metadata(&entry, &campaign.path)?;
+        let selections = selections_of(&entry)?;
         let mut seen = BTreeSet::new();
         for selection in &selections {
             if selection.package.link.is_none() {
@@ -2828,7 +2822,7 @@ impl CampaignDocument {
             }
         }
         Ok(Self {
-            campaign: campaign.clone(),
+            campaign: metadata,
             path,
             baseline,
             text,
