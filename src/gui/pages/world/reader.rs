@@ -4060,7 +4060,6 @@ mod both_readers {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
     use crate::gui::kit::probe;
-    use crate::gui::pages::lookup::tests::world_entry;
 
     /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
     fn in_both(shell: &mut Shell) -> Vec<String> {
@@ -4087,7 +4086,7 @@ mod both_readers {
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
         shell.expect_index();
-        let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
+        let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "");
         shell.reload_index(Some(rook));
         shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
         shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
