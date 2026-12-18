@@ -82,3 +82,59 @@
      /// Runs all pending tasks until parked.
      pub fn run_until_parked(&self) {
          self.dispatcher.run_until_parked();
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,5 +13,5 @@
+ edition = "2024"
+ name = "gpui"
+-version = "0.3.0"
++version = "0.3.0+splat.1"
+ build = "build.rs"
+ publish = true
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -92,4 +92,18 @@
+
+ impl TestWindow {
++    pub(crate) fn ensure_renderer(
++        &self,
++        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn PlatformHeadlessRenderer>>>,
++    ) -> anyhow::Result<Option<Arc<dyn PlatformAtlas>>> {
++        let mut state = self.0.lock();
++        if state.renderer.is_some() {
++            return Ok(None);
++        }
++        let renderer = create()?.ok_or_else(|| anyhow::anyhow!("no headless renderer"))?;
++        state.sprite_atlas = renderer.sprite_atlas();
++        state.renderer = Some(renderer);
++        Ok(Some(state.sprite_atlas.clone()))
++    }
++
+     #[cfg(feature = "bench-support")]
+     pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3548,4 +3548,23 @@
+     }
+
++    /// Attach a renderer to a test window on first use. Returns true when attached.
++    /// Draw the refreshed frame before reading its pixels.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn ensure_headless_renderer(
++        &mut self,
++        create: impl FnOnce() -> anyhow::Result<Option<Box<dyn crate::PlatformHeadlessRenderer>>>,
++    ) -> anyhow::Result<bool> {
++        let window = self.platform_window.as_test().expect("a test window");
++        let Some(atlas) = window.ensure_renderer(create)? else {
++            return Ok(false);
++        };
++        // Cached tiles and retained paint commands refer to the old atlas.
++        self.sprite_atlas = atlas;
++        self.glyph_cache.clear();
++        self.image_atlas_cache = WindowImageAtlasCache::new(self.image_atlas_cache.max_inactive_bytes);
++        self.refresh();
++        Ok(true)
++    }
++
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
