@@ -64,12 +64,7 @@ impl Kept {
     pub fn shown(&self, campaign: Uuid, screen: &Screen) -> usize {
         self.shown
             .get(&campaign)
-            .and_then(|id| {
-                screen
-                    .grids()
-                    .iter()
-                    .position(|grid| grid.id == GridId(id.clone()))
-            })
+            .and_then(|id| screen.grids().iter().position(|grid| grid.id.0 == *id))
             .unwrap_or(0)
     }
 

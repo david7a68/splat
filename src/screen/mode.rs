@@ -155,12 +155,7 @@ impl Dragging {
         self.to = screen
             .screen()
             .ok()
-            .and_then(|screen| {
-                screen
-                    .grids()
-                    .iter()
-                    .find(|grid| grid.id == *self.key().grid())
-            })
+            .and_then(|screen| screen.grid(self.key().grid()))
             .and_then(|grid| {
                 grid.reach(
                     self.key().tile(),

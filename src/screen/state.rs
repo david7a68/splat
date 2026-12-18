@@ -5,7 +5,7 @@
 //!
 //! Every write goes through one commit (`screen::hold`), which replaces the file only while it
 //! holds the bytes Splat read (`DmScreen::bytes`).
-use super::{Grid, file};
+use super::{Grid, GridId, file};
 use crate::state_context::StateContext;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -189,6 +189,10 @@ impl Screen {
         &self.grids
     }
 
+    pub(super) fn grid(&self, id: &GridId) -> Option<&Grid> {
+        self.grids.iter().find(|grid| grid.id == *id)
+    }
+
     /// Its grids, to change before a write (`screen::write`); never left empty.
     pub(super) fn grids_mut(&mut self) -> &mut Vec<Grid> {
         &mut self.grids
@@ -217,7 +221,7 @@ impl Unreadable {
             .rsplit_once(" at line ")
             .map_or(words.as_str(), |(words, _)| words);
         Self {
-            reason: sentence(words),
+            reason: parser_sentence(words),
             line: (error.line() > 0).then_some(error.line()),
         }
     }
@@ -272,7 +276,7 @@ impl crate::design::outcome::Fault for Unreadable {
 
 /// Words from outside the app, with a capital, curly quotes for the parser's backticks, and an
 /// end mark.
-fn sentence(words: &str) -> String {
+fn parser_sentence(words: &str) -> String {
     let mut open = true;
     let words: String = words
         .trim()
@@ -285,8 +289,12 @@ fn sentence(words: &str) -> String {
             letter => letter,
         })
         .collect();
-    let words = words.as_str();
-    let mut letters = words.chars();
+    sentence(&words)
+}
+
+/// A capital and an end mark for a file or tile error.
+pub(super) fn sentence(words: &str) -> String {
+    let mut letters = words.trim().chars();
     let mut sentence: String = letters
         .next()
         .map(|first| first.to_uppercase().chain(letters).collect())
@@ -367,8 +375,9 @@ impl DmScreen {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
-                if self.read.as_ref().err() != Some(&Unreadable::io(&error)) {
-                    self.read = Err(Unreadable::io(&error));
+                let unreadable = Unreadable::io(&error);
+                if self.read.as_ref().err() != Some(&unreadable) {
+                    self.read = Err(unreadable);
                     self.bytes = None;
                     self.changed();
                 }

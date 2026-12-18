@@ -266,11 +266,6 @@ impl DmScreen {
         if self.file().as_ref() != Some(&key.file) {
             return None;
         }
-        let screen = self.displayed().ok()?;
-        screen
-            .grids()
-            .iter()
-            .find(|grid| grid.id == key.grid)?
-            .tile(&key.tile)
+        self.displayed().ok()?.grid(&key.grid)?.tile(&key.tile)
     }
 }

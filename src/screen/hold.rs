@@ -337,12 +337,7 @@ impl Target for TileKey {
     }
 
     fn find(&self, screen: &Screen) -> Option<Tile> {
-        screen
-            .grids()
-            .iter()
-            .find(|grid| grid.id == *self.grid())?
-            .tile(self.tile())
-            .cloned()
+        screen.grid(self.grid())?.tile(self.tile()).cloned()
     }
 
     fn apply(&self, screen: &mut Screen, act: OnTile) -> Result<Told, Why> {
@@ -485,11 +480,7 @@ impl Target for GridKey {
     }
 
     fn find(&self, screen: &Screen) -> Option<Grid> {
-        screen
-            .grids()
-            .iter()
-            .find(|grid| grid.id == *self.grid())
-            .cloned()
+        screen.grid(self.grid()).cloned()
     }
 
     fn apply(&self, screen: &mut Screen, act: OnGrid) -> Result<Told, Why> {

@@ -240,9 +240,16 @@ impl Grid {
         tiles
     }
 
+    fn index(&self, id: &TileId) -> Result<usize, Refused> {
+        self.tiles
+            .iter()
+            .position(|tile| &tile.id == id)
+            .ok_or(Refused::NoSuchTile)
+    }
+
     /// The tile with this id.
     pub fn tile(&self, id: &TileId) -> Option<&Tile> {
-        self.tiles.iter().find(|tile| tile.id == *id)
+        self.index(id).ok().map(|at| &self.tiles[at])
     }
 
     /// Whether it has the Lookup tile. Lookup is then drawn in it, and the side panel does not
@@ -256,11 +263,7 @@ impl Grid {
         id: &TileId,
         edit: impl FnOnce(&mut Tabs) -> Result<R, super::Why>,
     ) -> Result<R, super::Why> {
-        let at = self
-            .tiles
-            .iter()
-            .position(|tile| &tile.id == id)
-            .ok_or(super::Why::Grid(Refused::NoSuchTile))?;
+        let at = self.index(id).map_err(super::Why::Grid)?;
         let mut tabs = self.tiles[at].tabs.clone();
         let result = edit(&mut tabs)?;
         if tabs.has_lookup()
@@ -379,13 +382,7 @@ impl Grid {
     pub fn apply(&mut self, change: Change) -> Result<(), Refused> {
         match change {
             Change::Swap(a, b) => {
-                let index = |id: &TileId| {
-                    self.tiles
-                        .iter()
-                        .position(|tile| &tile.id == id)
-                        .ok_or(Refused::NoSuchTile)
-                };
-                let (a, b) = (index(&a)?, index(&b)?);
+                let (a, b) = (self.index(&a)?, self.index(&b)?);
                 let (left, right) = (&self.tiles[a], &self.tiles[b]);
                 if !left.fits(right.place) || !right.fits(left.place) {
                     return Err(Refused::UnderLeast);
@@ -408,11 +405,7 @@ impl Grid {
                 self.tiles.push(tile);
             }
             Change::Place { tile, to } => {
-                let at = self
-                    .tiles
-                    .iter()
-                    .position(|t| t.id == tile)
-                    .ok_or(Refused::NoSuchTile)?;
+                let at = self.index(&tile)?;
                 Self::check_least(self.tiles[at].tabs.least(), to)?;
                 if !self.is_free(to, Some(&tile)) {
                     return Err(Refused::Taken);
@@ -420,11 +413,7 @@ impl Grid {
                 self.tiles[at].place = to;
             }
             Change::Remove(tile) => {
-                let at = self
-                    .tiles
-                    .iter()
-                    .position(|t| t.id == tile)
-                    .ok_or(Refused::NoSuchTile)?;
+                let at = self.index(&tile)?;
                 self.tiles.remove(at);
             }
         }
