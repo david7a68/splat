@@ -788,7 +788,7 @@ impl GroupDraft {
             None => (How::Add, Says::Added(super::Addition::Named(name))),
         };
         let item = ItemAct { after, how };
-        self.member_new.push(super::RowDid::Member { item, said });
+        self.member_new.push(super::RowDid::member(item, said));
     }
 
     pub(super) fn add(&mut self, id: Uuid) {
@@ -2028,7 +2028,7 @@ fn remove_member(draft: &mut GroupDraft, index: usize, snapshot: &Snapshot) {
     let said = Says::Removed(shown_name(&after.overrides, base));
     let how = How::Remove(place);
     let item = ItemAct { after, how };
-    draft.member_new.push(super::RowDid::Member { item, said });
+    draft.member_new.push(super::RowDid::member(item, said));
 }
 
 /// How many creatures will arrive, and what they are worth, as the list and the panel say it.
@@ -2678,7 +2678,7 @@ mod tests {
             acts.find_map(|shown| shown.refusal().map(|why| why.words()))
         };
         let changed = crate::sentence!("Nothing was put back. That row changed since.");
-        assert_eq!(why(&page), Some(changed));
+        assert_eq!(why(&page), Some(changed.clone()), "a refused Undo says why");
         page.group_draft.as_mut().unwrap().setup = before.clone();
         page.record_rows();
         assert_eq!(why(&page), Some(changed), "the answer outlasts the change");

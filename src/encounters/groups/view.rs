@@ -1135,7 +1135,7 @@ impl Encounters {
                     after: member.clone(),
                     how: How::Move(place),
                 };
-                group.member_new.push(RowDid::Member { item, said });
+                group.member_new.push(RowDid::member(item, said));
                 self.row_focus = Some(member_key(member));
             }
             MemberAct::Duplicate => {
@@ -1158,7 +1158,7 @@ impl Encounters {
                     after: member.clone(),
                     how: How::Add,
                 };
-                group.member_new.push(RowDid::Member { item, said });
+                group.member_new.push(RowDid::member(item, said));
                 group.setup.members.insert(index + 1, member);
             }
             MemberAct::Remove => {
@@ -1281,7 +1281,7 @@ impl Encounters {
             how: How::Edit(before),
         };
         let said = Says::Replaced { words, name };
-        group.member_new.push(RowDid::Member { item, said });
+        group.member_new.push(RowDid::member(item, said));
         group.members_saved = None;
         group.touch();
         self.expanded = None;

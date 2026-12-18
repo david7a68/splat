@@ -6308,7 +6308,7 @@ impl Encounters {
                         .as_ref()
                         .and_then(|draft| draft.setup.roster.last()))
                     .filter(|slot| slot.creature.as_ref().is_some_and(|c| c.id == Some(id)));
-                    let row = row.cloned();
+                    let row = row.cloned().map(Box::new);
                     self.record_note(id, name, path, NoteDid::Made { made, row });
                 }
             }

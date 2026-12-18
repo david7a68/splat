@@ -39,7 +39,7 @@ pub(super) enum NoteDid {
     /// A made-up creature's first Save, with the roster row it added.
     Made {
         made: FileAct<Option<String>, String>,
-        row: Option<Slot>,
+        row: Option<Box<Slot>>,
     },
 }
 
@@ -232,7 +232,7 @@ impl undo::Act for NoteAct {
                 if let Some(draft) = &page.draft {
                     let saved = draft.saved_setup.roster.iter().filter(names).count();
                     let rows = draft.setup.roster.iter().filter(names);
-                    let chosen = rows.filter(|slot| Some(*slot) != row.as_ref()).count();
+                    let chosen = rows.filter(|slot| Some(*slot) != row.as_deref()).count();
                     if let Some(rows) = Rows::new(vec![name(&self.name); saved.max(chosen)]) {
                         let cause = Cause::DependsOn(name(&draft.name));
                         return Err(refused(cause, Step::RemoveRows(rows)));

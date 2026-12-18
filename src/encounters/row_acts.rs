@@ -44,7 +44,7 @@ pub(super) enum RowDid {
     },
     /// A member of a group draft.
     Member {
-        item: ItemAct<groups::MemberDraft>,
+        item: Box<ItemAct<groups::MemberDraft>>,
         said: Says,
     },
     /// One of the encounter's groups.
@@ -101,6 +101,11 @@ impl RowDid {
     pub(super) fn roster(said: Says, items: Vec<ItemAct<Slot>>) -> Self {
         let sides = Mapping::new();
         Self::Roster { items, sides, said }
+    }
+
+    pub(super) fn member(item: ItemAct<groups::MemberDraft>, said: Says) -> Self {
+        let item = Box::new(item);
+        Self::Member { item, said }
     }
 
     /// The row it acted on: a batch by its first row.
