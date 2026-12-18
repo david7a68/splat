@@ -40,8 +40,8 @@
 in {
   imports = [./nix/rust-toolchain.nix];
   # GPUI builds against fontconfig, FreeType, xkbcommon, Wayland and xcb through pkg-config.
-  # The scripts and capture reviews use Python with Pillow, numpy and PyYAML, ImageMagick,
-  # ffmpeg and tokei, so no script depends on what a machine has installed.
+  # For scripts and capture reviews: Python with Pillow, numpy and PyYAML, ImageMagick, ffmpeg
+  # and tokei. The SRD scripts still need pdftohtml from the machine.
   packages = with pkgs;
     [
       git

@@ -21,8 +21,15 @@ except ModuleNotFoundError:
     raise SystemExit("GPUI capture review needs Pillow: run it with devenv shell -- python3.") from None
 
 STATUSES = ("added", "changed", "resized", "unchanged", "missing")
-# An image viewer shrinks a larger sheet anyway, and it costs memory.
-SHEET_LIMIT = 8192
+BACKGROUND = "#333333"
+# An image viewer shrinks a larger image anyway, and it costs memory.
+LIMIT = 8192
+
+
+def fits(size, what, advice="a smaller --box or --scale"):
+    """Refuse an image, a pair or a sheet before it is made."""
+    if max(size) > LIMIT:
+        raise ValueError(f"{what} would be {size[0]}x{size[1]} px, over {LIMIT}: use {advice}")
 
 
 def captures(folder, *, require_manifest=False):
@@ -55,6 +62,11 @@ class View:
         # Either one keeps each image at its own size on a sheet, in place of a thumbnail.
         self.fixed = box is not None or scale is not None
 
+    def check(self, path, name):
+        if self.box is not None:
+            with Image.open(path) as image:
+                self.area(image.size, name)
+
     def area(self, size, name):
         width, height = size
         if self.box is None:
@@ -66,7 +78,11 @@ class View:
         return area
 
     def scaled(self, size):
-        return size if self.scale is None else tuple(max(1, round(n * self.scale)) for n in size)
+        if self.scale is None:
+            return size
+        size = tuple(max(1, round(n * self.scale)) for n in size)
+        fits(size, "an image")
+        return size
 
     def size(self, size, name):
         left, top, right, bottom = self.area(size, name)
@@ -85,16 +101,21 @@ class View:
         return self.zoom(image)
 
 
+def flat(image):
+    """The image as it looks on the sheet background, without alpha."""
+    if image.mode == "RGB":
+        return image
+    rgba = image.convert("RGBA")
+    board = Image.new("RGB", image.size, BACKGROUND)
+    board.paste(rgba, mask=rgba)
+    return board
+
+
 def save(image, path):
-    if path.suffix != ".jpg":
+    if path.suffix == ".jpg":
+        flat(image).save(path, quality=85)
+    else:
         image.save(path)
-        return
-    if image.mode != "RGB":
-        # JPEG has no alpha: show the image on the sheet background, as a pair does.
-        rgba = image.convert("RGBA")
-        image = Image.new("RGB", image.size, "#333333")
-        image.paste(rgba, mask=rgba)
-    image.save(path, quality=85)
 
 
 def crop_key(crop):
@@ -155,16 +176,18 @@ def compare(before, after, view, name):
         context = (max(0, x - 48), max(0, y - 48),
                    min(left.width, end_x + 48), min(left.height, end_y + 48))
         crops = [left.crop(context), right.crop(context)]
+    fits(pair_size(*view.scaled(crops[0].size)), "a pair")
     return "changed", [view.zoom(crop) for crop in crops], details
 
 
 def comparisons(before, after, names, previous, current, view):
-    if before is None:
-        for name in names:
-            yield name, "capture", None, ""
-        return
-
     def read(name):
+        # Every capture must hold the box, whatever its result.
+        for folder, run in ((before, previous), (after, current)):
+            if folder is not None and name in run:
+                view.check(folder / name, name)
+        if before is None:
+            return name, "capture", None, ""
         if name not in previous:
             return name, "added", None, ""
         if name not in current:
@@ -179,13 +202,17 @@ def comparisons(before, after, names, previous, current, view):
             yield from pool.map(read, names[start:start + workers * 2])
 
 
+def pair_size(width, height):
+    return 2 * max(64, width) + 12, height + 24
+
+
 def save_pair(crops, output):
     width = max(64, crops[0].width)
-    board = Image.new("RGB", (2 * width + 12, crops[0].height + 24), "#333333")
+    board = Image.new("RGB", pair_size(*crops[0].size), BACKGROUND)
     draw = ImageDraw.Draw(board)
     for offset, title, crop in zip((4, width + 8), ("Before", "After"), crops):
         draw.text((offset, 4), title, fill="white")
-        board.paste(crop, (offset, 20), crop)
+        board.paste(flat(crop), (offset, 20))
     save(board, output)
 
 
@@ -221,10 +248,8 @@ def sheets(entries, out, columns, view, suffix, *, changes=False):
 
         height = preview_height + max(offset for *_, offset in labels) + (12 if changes else 4)
         size = (min(columns, len(page)) * width, count * height)
-        if max(size) > SHEET_LIMIT:
-            raise ValueError(f"a sheet would be {size[0]}x{size[1]} px: use fewer --columns, "
-                             "a smaller --box or --scale, or --separate")
-        board = Image.new("RGB", size, "#333333")
+        fits(size, "a sheet", "fewer --columns, a smaller --box or --scale, or --separate")
+        board = Image.new("RGB", size, BACKGROUND)
         draw = ImageDraw.Draw(board)
         y = bottom = 0
         for i, (path, row, lines, offset) in enumerate(labels):
@@ -238,7 +263,8 @@ def sheets(entries, out, columns, view, suffix, *, changes=False):
                 else:
                     image.thumbnail((width - 8, preview_height))
                 top = y + offset
-                board.paste(image, (x + (width - image.width) // 2, top))
+                # A transparent pixel shows the background, as on a pair, not its colour.
+                board.paste(flat(image), (x + (width - image.width) // 2, top))
                 bottom = max(bottom, top + image.height + 12) if changes else y + height
         if changes:
             board = board.crop((0, 0, board.width, bottom))
@@ -309,11 +335,14 @@ def review(after, out, before=None, filters=(), layout_only=False, columns=6, vi
             previews.append((folder / name, row))
 
     if separate:
+        # A capture of any name cannot replace a pair, a clip or a report.
+        singles = out / "captures"
+        singles.mkdir()
         for path, row in previews:
-            single = out / (path.stem + suffix)
+            single = singles / (path.stem + suffix)
             with Image.open(path) as image:
                 save(view.apply(image, row["capture"]), single)
-            row["view"] = single.name
+            row["view"] = single.relative_to(out).as_posix()
         for name in dict.fromkeys(row["view"] for row in rows if row["view"]):
             print(out / name)
     else:

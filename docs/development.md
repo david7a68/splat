@@ -464,8 +464,9 @@ devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filte
 ```
 
 `--scale F` makes each image or crop larger or smaller, from 0.25 to 4. A larger image keeps whole
-pixels. With `--scale` the sheet also shows each image at that size. If a sheet would be wider or
-taller than 8,192 px, the tool stops. Then use fewer columns, a smaller box or scale, or `--separate`.
+pixels. With `--scale` the sheet also shows each image at that size. If an image, a pair or a sheet
+would be wider or taller than 8,192 px, the tool stops before it makes it. Then use a smaller box or
+scale, and for a sheet fewer columns or `--separate`.
 
 ```sh
 devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --scale 0.5 --columns 3 --out /tmp/library-half
@@ -479,8 +480,9 @@ be larger.
 devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --jpeg --out /tmp/plan-jpeg
 ```
 
-`--separate` writes one file per capture in place of sheets, after any box and scale, and prints the
-path of each file.
+`--separate` writes one file per capture in place of sheets, after any box and scale. The files go
+in `captures/` in the output directory, so no capture name can replace a pair, a clip or a report.
+The tool prints the path of each capture file and each pair, but not of clips or reports.
 
 ```sh
 devenv shell -- python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --box 0,0,480,240 --scale 2 --separate --out /tmp/library-crops
