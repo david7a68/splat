@@ -1633,9 +1633,9 @@ impl Fight {
         }
         Some(effect)
     }
-    /// The newest step leaves the run in memory, with no look at the run file. Only the one Undo (`travelled`) and the merge
-    /// of typed initiative digits into one step call it. It gives the step's bytes from
-    /// before it, which a merged step keeps.
+    /// The newest step leaves the run in memory, with no look at the run file. Only the one
+    /// Undo (`travelled`) and the merge of typed initiative digits into one step call it. It
+    /// gives the step's bytes from before it, which a merged step keeps.
     fn take_back(&mut self) -> Option<(Travelled, Before)> {
         let state = self.with_confirmations(&self.history.last()?.before);
         let step = self.history.pop()?;

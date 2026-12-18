@@ -1143,7 +1143,8 @@ struct UndoStep {
 /// Redo takes the top step off. `at` is the run as the last move left it (its step count and
 /// its Log's length): a step, a roll or any new Log line since ends it. A new step
 /// (`push_step`), a sheet's change of the steps, and an Undo that also touched another file
-/// (an ending, a planned group's add) make it `None`. Never saved: Redo lasts the session.
+/// (an ending, a planned group's add) make it `None`. Never saved: Redo lasts while the run is
+/// open, as the steps do.
 #[derive(Clone, Default)]
 pub enum Redo {
     #[default]
