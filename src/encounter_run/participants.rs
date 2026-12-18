@@ -4,6 +4,7 @@ use crate::rolls::{self, Mode};
 use splat::content::dice_text::When;
 
 pub(in crate::encounter_run) struct SheetChanges {
+    pub(in crate::encounter_run) reads: Vec<Arc<splat::character::EntitySnapshot>>,
     pub(in crate::encounter_run) changed: bool,
     pub(in crate::encounter_run) clear_notice: bool,
     pub(in crate::encounter_run) before: Option<State>,
@@ -138,6 +139,7 @@ impl Fight {
         linked: Option<&str>,
     ) -> SheetChanges {
         let ended = matches!(self.state.phase, Phase::Ended { .. });
+        let mut reads = Vec::new();
         let mut changed_participants = Vec::new();
         let mut sheet_indices = Vec::new();
         let mut identities = std::collections::BTreeSet::new();
@@ -211,7 +213,9 @@ impl Fight {
                     sync.set_group(group.key(), conditions);
                 }
             }
-            sync.tick(ctx, session.clone(), &campaign, &id);
+            if let Some(record) = sync.tick(ctx, session.clone(), &campaign, &id).sheet {
+                reads.push(record);
+            }
             let first_read = sync.take_first_read();
             if first_read {
                 hold_local_changes(p, sync);
@@ -259,6 +263,7 @@ impl Fight {
             before
         });
         SheetChanges {
+            reads,
             changed,
             clear_notice,
             before,

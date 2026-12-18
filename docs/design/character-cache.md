@@ -19,8 +19,9 @@ Simulation execution remains separate work.
   Two identical items remain separate instances.
 - `character`: level, species, classes, checks and proficiency/advantage flags,
   attacks, casting values, senses, defenses, features, and spells.
-- `source`: provider IDs, separate retrieval times, provider modification time
-  when supplied, a source fingerprint, and complete raw-v5 and SCDS records.
+- `source`: provider IDs, separate retrieval times, a source fingerprint and the
+  complete raw-v5 and SCDS records. The raw record holds the modification time
+  when the provider supplies it.
 - `coverage`: what was supplied, what was normalized locally, and remaining gaps.
 
 The creature UUID derives from the provider and character ID, not the name,
@@ -69,9 +70,15 @@ Application-owned records live at:
 $XDG_DATA_HOME/splat/characters/<local-campaign-uuid>/<remote-campaign-id>/<character-id>.json
 ```
 
-On Linux, the default root is `~/.local/share/splat/characters`. Each JSON file is
-a versioned snapshot envelope containing the shared creature definition and its
-current state, details, and source records. The envelope's `version` must be 2.
+On Linux, the default root is `~/.local/share/splat/characters`. Each version 3
+JSON file contains only the two service responses and their source information.
+This includes both IDs, both read times and the fingerprint. Every read takes
+current HP, temporary HP and death saves from the raw sheet when available.
+The calculated totals supply missing groups and maximum HP. A roster refresh
+therefore keeps a combat correction while the calculated service catches up.
+Splat derives the creature, inventory and sheet again on load through the same
+code as a fresh read.
+
 Party names each unreadable, unsupported or misplaced record, keeps the file and
 loads the other sheets. Move the file aside and sync again to fetch a fresh copy.
 Package moves need all the cached sheets, so a bad record stops the move.
@@ -94,6 +101,13 @@ An account/campaign change discards active requests and subscriptions; it does n
 delete the local campaign's saved records.
 
 ## Live updates
+
+Party holds the accepted sheet for each character. The roster, rest and fight
+readers deliver confirmed sheets to that store. The editor keeps pending values
+and the baseline for its own request. The run owns the current fight.
+One publisher checks the writer for every automatic update, including reads
+from the offline cache. A manual refresh can save on any computer. Only the
+reviewed replacement action can archive a local edit and replace it.
 
 While D&D Beyond is connected and the active campaign is linked, Splat reads
 the party on every page. A character update event triggers a read, then a

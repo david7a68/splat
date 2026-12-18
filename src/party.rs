@@ -65,7 +65,7 @@ impl PartyHeader {
         let state = sync.map(|s| s.state());
         let ready = sync.is_some_and(|s| s.ready());
         let fetched = selected
-            .and_then(|id| most_recent_sheet(party, id))
+            .and_then(|id| party.sheet(id))
             .map(|record| format!(" · Last read {}", record_age(record)))
             .unwrap_or_default();
         let refresh_reason = reader.refresh_wait();
@@ -382,10 +382,6 @@ impl design::outcome::Fault for PartyFault<'_> {
             }
         }
     }
-}
-
-pub fn most_recent_sheet<'a>(party: &'a PartyState, id: &str) -> Option<&'a EntitySnapshot> {
-    party.most_recent_sheet(id)
 }
 
 /// The way to connect, wherever the party asks the DM to.

@@ -1177,7 +1177,9 @@ impl Splat {
                 room - stat_block < design::RUN_COMPACT.max_width,
             );
             run.content = self.lookup.index();
-            let sheet = run.wanted_sheet().and_then(|id| party.sheet(&id));
+            let sheet = run
+                .wanted_sheet()
+                .and_then(|id| party.reader.sheets.get(&id));
             run.set_sheet(sheet);
         }
         true
@@ -1226,7 +1228,7 @@ impl Splat {
     /// when two members have the same name and rolled the same attack.
     fn sheet_preview(&self, ctx: &StateContext) -> Option<rolls::NumberPreview> {
         let id = self.party.selected_sheet()?;
-        let record = splat_party_page::most_recent_sheet(&self.party, id)?;
+        let record = self.party.sheet(id)?;
         rolls::RollSource::sheet_preview(ctx, record)
     }
 
@@ -1956,7 +1958,7 @@ impl Splat {
         }
         self.follow_rests();
         self.encounters
-            .tick_sync(ctx, self.settings.login(), active.as_ref());
+            .tick_sync(ctx, self.settings.login(), active.as_ref(), &mut self.party);
     }
 
     /// What follows a change of page: a length typed on the page left is settled, notices end,

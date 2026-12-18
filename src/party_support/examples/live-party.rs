@@ -1,6 +1,6 @@
 //! Check the active D&D Beyond party against live data. Keep the cache in a temporary folder.
 use splat_character::character::Cache;
-use splat_content_ui::{auth, persistence::UserData};
+use splat_content_ui::{auth, campaigns::Campaigns};
 use splat_party::{
     party, party_stream,
     party_sync::{client, fetch, fetch_roster},
@@ -12,14 +12,8 @@ fn main() {
     if cfg!(feature = "test-support") {
         panic!("Run without test-support for a real event stream");
     }
-    let dirs = directories::ProjectDirs::from("", "", "splat").unwrap();
-    let config: UserData =
-        serde_json::from_slice(&std::fs::read(dirs.config_dir().join("settings.json")).unwrap())
-            .unwrap();
-    let campaign = config
-        .campaigns
-        .iter()
-        .find(|c| Some(c.id) == config.active_campaign_id)
+    let campaign = Campaigns::default()
+        .active_campaign()
         .expect("Select a campaign in Splat");
     let remote = campaign
         .dndbeyond_campaign_id

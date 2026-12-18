@@ -6926,13 +6926,16 @@ impl Encounters {
         ctx: &StateContext,
         login: Option<&crate::auth::Login>,
         active: Option<&Campaign>,
+        party: &mut crate::party::Party,
     ) {
         if let Some(run) = &mut self.run {
-            run.tick_sync(
+            for record in run.tick_sync(
                 ctx,
                 login,
                 active.and_then(|c| c.dndbeyond_campaign_id.as_deref()),
-            );
+            ) {
+                party.take_read(record);
+            }
             run.autosave();
         }
     }

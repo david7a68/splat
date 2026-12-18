@@ -125,7 +125,7 @@ fn children(path: &Path) -> std::io::Result<Option<std::fs::ReadDir>> {
 /// Print a review for each cached character. An incomplete directory scan, an unreadable
 /// record or a run that checks nothing all count as failures.
 fn check_characters(directory: &Path) {
-    use splat_character::character::{EntitySnapshot, check};
+    use splat_character::character::{Cache, check};
     let mut failures = 0;
     let mut reviewed = 0;
     let mut report = |path: &Path, result: Result<check::Review, String>| {
@@ -165,15 +165,10 @@ fn check_characters(directory: &Path) {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        let result = std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                serde_json::from_slice::<EntitySnapshot>(&bytes).map_err(|e| e.to_string())
-            })
-            .and_then(|record| {
-                let entry = record.entry()?;
-                check::review(&record, &entry)
-            });
+        let result = Cache::read_file(&path).and_then(|record| {
+            let entry = record.entry()?;
+            check::review(&record, &entry)
+        });
         report(&path, result);
     }
     if reviewed == 0 {

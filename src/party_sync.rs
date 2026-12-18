@@ -294,16 +294,13 @@ struct Scope {
     path: std::path::PathBuf,
 }
 enum Event {
-    Cache(Result<Vec<(Member, StoredSheet)>, String>),
+    Cache(Result<Vec<EntitySnapshot>, String>),
     Roster(Result<Vec<Member>, Failure>),
     Sheet(String, Box<Result<EntitySnapshot, Failure>>),
     /// A newer sheet arrived before the requested replacement had written anything.
     RetryReplacement(String),
-    CampaignCopy(String, Result<Vec<PathBuf>, CampaignCopyError>),
+    Published(String, Publication),
     Stored(Stored, Result<(), String>),
-    Writer(crate::sheet_writer::Turn),
-    /// Cached sheets waited for this computer's new claim to settle. Save them after it.
-    CacheSavesLater,
 }
 /// What a local storage warning is about. The next success for the same thing clears it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -316,13 +313,6 @@ pub enum Stored {
     /// The note that says which computer saves the sheets. See `sheet_writer`.
     Writer,
 }
-fn save_campaign_copy(
-    record: &EntitySnapshot,
-    path: &std::path::Path,
-    force: bool,
-) -> Result<Vec<PathBuf>, CampaignCopyError> {
-    save_campaign_copy_to(record, path, &destinations(path), force)
-}
 /// Where a campaign's new definitions go. Settings that cannot be read list no packages, so
 /// new definitions go to the campaign package.
 fn destinations(path: &std::path::Path) -> Destinations {
@@ -332,41 +322,73 @@ fn destinations(path: &std::path::Path) -> Destinations {
         .unwrap_or_default();
     crate::content_workspace::destinations(path, &modules)
 }
-fn save_campaign_copy_to(
-    record: &EntitySnapshot,
-    path: &std::path::Path,
-    destinations: &Destinations,
-    force: bool,
-) -> Result<Vec<PathBuf>, CampaignCopyError> {
-    if force {
-        record.overwrite_campaign_copy_to(path, destinations)
-    } else {
-        record
-            .save_campaign_copy_to(path, destinations)
-            .map(|_| Vec::new())
+/// A manual refresh may publish on any computer. Only a reviewed replacement
+/// may archive local edits. Reading a cached character never writes it back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SheetRead {
+    Cached,
+    Automatic,
+    Refresh,
+    Replace,
+}
+
+#[derive(Default)]
+struct Publication {
+    cache: Option<Result<(), String>>,
+    turn: Option<crate::sheet_writer::Turn>,
+    copy: Option<Result<Vec<PathBuf>, CampaignCopyError>>,
+}
+
+impl Scope {
+    /// The same policy applies on the roster worker and to a confirmed combat
+    /// or rest read. Check the writer immediately before each automatic write.
+    fn publish(
+        &self,
+        record: &EntitySnapshot,
+        read: SheetRead,
+        routes: &mut Option<Destinations>,
+    ) -> Publication {
+        use crate::sheet_writer::{self, Turn};
+        let mut report = Publication::default();
+        if read != SheetRead::Cached {
+            report.cache = Some(
+                crate::hermetic::character_cache()
+                    .and_then(|cache| cache.save(self.local, record))
+                    .map(|_| ()),
+            );
+        }
+        let automatic = matches!(read, SheetRead::Automatic | SheetRead::Cached);
+        if automatic {
+            let (device, name) = crate::hermetic::device();
+            report.turn = Some(sheet_writer::take(
+                &self.path,
+                device,
+                &name,
+                crate::hermetic::now(),
+            ));
+            if report.turn != Some(Turn::Mine) {
+                return report;
+            }
+        }
+        let routes = routes.get_or_insert_with(|| destinations(&self.path));
+        let result = if read == SheetRead::Replace {
+            record.overwrite_campaign_copy_to(&self.path, routes)
+        } else {
+            record
+                .save_campaign_copy_to(&self.path, routes)
+                .map(|_| Vec::new())
+        };
+        // Local edits need the DM's decision. A failed write lets a different
+        // computer take over.
+        if automatic && matches!(result, Err(CampaignCopyError::Failed(_))) {
+            let (device, _) = crate::hermetic::device();
+            sheet_writer::release(&self.path, device, crate::hermetic::now());
+        }
+        report.copy = Some(result);
+        report
     }
 }
-/// Whether this computer saves the sheets from automatic reads. See `sheet_writer`.
-fn writer_turn(path: &std::path::Path) -> crate::sheet_writer::Turn {
-    let (device, name) = crate::hermetic::device();
-    crate::sheet_writer::take(path, device, &name, crate::hermetic::now())
-}
-/// A save that failed gives up this computer's turn, so that a computer that can save takes
-/// over. A note with local edits is not a failure: the DM decides about it.
-fn release_after(path: &std::path::Path, saved: &Result<Vec<PathBuf>, CampaignCopyError>) {
-    if matches!(saved, Err(CampaignCopyError::Failed(_))) {
-        let (device, _) = crate::hermetic::device();
-        crate::sheet_writer::release(path, device, crate::hermetic::now());
-    }
-}
-/// Whether an automatic save may write now. It asks the note right before each save, because
-/// a read can take long enough for another computer to take the turn, and a failed save gives
-/// the turn up. The answer also goes to the page.
-fn may_save(path: &std::path::Path, tx: &mpsc::Sender<Event>) -> crate::sheet_writer::Turn {
-    let turn = writer_turn(path);
-    let _ = tx.send(Event::Writer(turn.clone()));
-    turn
-}
+
 fn cached_records(scope: &Scope, tx: &mpsc::Sender<Event>) -> Result<Vec<EntitySnapshot>, String> {
     crate::hermetic::character_cache()?.load_with(scope.local, &scope.remote, |id, error| {
         let _ = tx.send(Event::Stored(Stored::Sheet(id.to_owned()), Err(error)));
@@ -375,9 +397,9 @@ fn cached_records(scope: &Scope, tx: &mpsc::Sender<Event>) -> Result<Vec<EntityS
 }
 /// Saves the campaign copies of cached sheets, each only while this computer has the turn.
 /// A claim that has not settled asks for the saves again later.
-fn save_cached(
-    records: &[EntitySnapshot],
-    path: &std::path::Path,
+fn save_cached<'a>(
+    records: impl IntoIterator<Item = &'a EntitySnapshot>,
+    scope: &Scope,
     gate: &Arc<Mutex<Gate>>,
     tx: &mpsc::Sender<Event>,
 ) {
@@ -394,21 +416,12 @@ fn save_cached(
         if active.superseded.contains(&record.source.character_id) {
             continue;
         }
-        match may_save(path, tx) {
-            crate::sheet_writer::Turn::Mine => {}
-            crate::sheet_writer::Turn::Settling => {
-                let _ = tx.send(Event::CacheSavesLater);
-                break;
-            }
-            _ => break,
+        let report = scope.publish(record, SheetRead::Cached, &mut destinations);
+        let waiting = report.copy.is_none();
+        let _ = tx.send(Event::Published(record.source.character_id.clone(), report));
+        if waiting {
+            break;
         }
-        let destinations = destinations.get_or_insert_with(|| self::destinations(path));
-        let saved = save_campaign_copy_to(record, path, destinations, false);
-        release_after(path, &saved);
-        let _ = tx.send(Event::CampaignCopy(
-            record.source.character_id.clone(),
-            saved,
-        ));
         drop(active);
     }
 }
@@ -438,33 +451,6 @@ impl crate::design::results::Kept for Archived {
     };
     fn owner(&self) -> ArchivedSheet {
         ArchivedSheet(self.path.to_path_buf())
-    }
-}
-
-/// Keep the offline snapshot as compact JSON until a page needs its details.
-/// The loader has already checked its version, identities, source hash and generated note.
-pub struct StoredSheet(
-    std::sync::LazyLock<EntitySnapshot, Box<dyn FnOnce() -> EntitySnapshot + Send + Sync>>,
-);
-
-impl StoredSheet {
-    fn cached(record: &EntitySnapshot) -> Result<Self, String> {
-        let bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
-        Ok(Self(std::sync::LazyLock::new(Box::new(move || {
-            serde_json::from_slice(&bytes).expect("JSON written from the validated sheet")
-        }))))
-    }
-
-    pub(crate) fn live(record: EntitySnapshot) -> Self {
-        Self(std::sync::LazyLock::new(Box::new(move || record)))
-    }
-}
-
-impl std::ops::Deref for StoredSheet {
-    type Target = EntitySnapshot;
-
-    fn deref(&self) -> &EntitySnapshot {
-        &self.0
     }
 }
 
@@ -512,7 +498,7 @@ pub struct Reader {
     held_roster: std::sync::Weak<()>,
     pub(crate) gate: Arc<Mutex<Gate>>,
     pub members: Vec<Member>,
-    pub sheets: BTreeMap<String, StoredSheet>,
+    pub sheets: BTreeMap<String, Arc<EntitySnapshot>>,
     pub errors: BTreeMap<String, String>,
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
@@ -591,14 +577,14 @@ impl Reader {
         self.tick(login.and_then(Login::session), ctx);
     }
     /// A live read from any source can establish permission to edit the inventory.
-    pub(crate) fn accept_live(&mut self, record: EntitySnapshot) {
+    fn accept_live(&mut self, record: Arc<EntitySnapshot>) {
         let id = record.source.character_id.clone();
         self.errors.remove(&id);
         if let Some(row) = self.members.iter_mut().find(|m| m.id == id) {
             *row = member(&record);
         }
         self.online_ids.insert(id.clone());
-        self.sheets.insert(id, StoredSheet::live(record));
+        self.sheets.insert(id, record);
         self.glances_changed();
     }
 
@@ -698,14 +684,8 @@ impl Reader {
         thread::spawn(move || {
             let result = cached_records(&scope, &tx);
             if let Ok(records) = &result {
-                save_cached(records, &scope.path, &gate, &tx);
+                save_cached(records, &scope, &gate, &tx);
             }
-            let result = result.and_then(|records| {
-                records
-                    .into_iter()
-                    .map(|record| Ok((member(&record), StoredSheet::cached(&record)?)))
-                    .collect()
-            });
             let _ = tx.send(Event::Cache(result));
             ctx.request_repaint();
         });
@@ -720,13 +700,10 @@ impl Reader {
         self.pending = Some(rx);
         let ctx = ctx.waker();
         let gate = self.gate.clone();
+        // Retry the accepted sheets. An older disk cache can outlive a failed save.
+        let sheets = self.sheets.clone();
         thread::spawn(move || {
-            match cached_records(&scope, &tx) {
-                Ok(records) => save_cached(&records, &scope.path, &gate, &tx),
-                Err(error) => {
-                    let _ = tx.send(Event::Stored(Stored::SavedSheets, Err(error)));
-                }
-            }
+            save_cached(sheets.values().map(Arc::as_ref), &scope, &gate, &tx);
             ctx.request_repaint();
         });
     }
@@ -842,10 +819,10 @@ impl Reader {
             self.next = Some(Instant::now() + INTERVAL);
             for id in std::mem::take(&mut self.force) {
                 if let Some(record) = self.sheet(&id).cloned()
-                    && let Some(path) = self.campaign_path()
+                    && let Some(scope) = &self.scope
                 {
-                    let saved = save_campaign_copy(&record, path, true);
-                    self.campaign_copy_saved(id, saved);
+                    let report = scope.publish(&record, SheetRead::Replace, &mut None);
+                    self.published(id, report);
                 }
             }
             return;
@@ -921,29 +898,15 @@ impl Reader {
                             continue;
                         }
                         if let Ok(record) = &result {
-                            let saved = crate::hermetic::character_cache()
-                                .and_then(|c| c.save(scope.local, record))
-                                .map(|_| ());
-                            let _ = tx.send(Event::Stored(Stored::Sheet(id.clone()), saved));
-                            let allowed = by_hand
-                                || forced
-                                || match may_save(&scope.path, &tx) {
-                                    crate::sheet_writer::Turn::Mine => true,
-                                    crate::sheet_writer::Turn::Settling => {
-                                        // The read is cached. Save it once the claim settles,
-                                        // even if the next reads fail.
-                                        let _ = tx.send(Event::CacheSavesLater);
-                                        false
-                                    }
-                                    _ => false,
-                                };
-                            if allowed {
-                                let saved = save_campaign_copy(record, &scope.path, forced);
-                                if !by_hand && !forced {
-                                    release_after(&scope.path, &saved);
-                                }
-                                let _ = tx.send(Event::CampaignCopy(id.clone(), saved));
-                            }
+                            let read = if forced {
+                                SheetRead::Replace
+                            } else if by_hand {
+                                SheetRead::Refresh
+                            } else {
+                                SheetRead::Automatic
+                            };
+                            let report = scope.publish(record, read, &mut None);
+                            let _ = tx.send(Event::Published(id.clone(), report));
                         }
                     }
                     if let Ok(record) = &result
@@ -1008,8 +971,11 @@ impl Reader {
                     match result {
                         Ok(records) => {
                             let mut members = Vec::with_capacity(records.len());
-                            for (row, sheet) in records {
-                                self.sheets.entry(row.id.clone()).or_insert(sheet);
+                            for sheet in records {
+                                let row = member(&sheet);
+                                self.sheets
+                                    .entry(row.id.clone())
+                                    .or_insert_with(|| Arc::new(sheet));
                                 members.push(row);
                             }
                             self.install_members(members);
@@ -1054,7 +1020,7 @@ impl Reader {
                 Ok(Event::Sheet(id, _)) if self.superseded(&id) => {}
                 Ok(Event::Sheet(id, result)) => match *result {
                     Ok(record) => {
-                        self.accept_live(record);
+                        self.accept_live(Arc::new(record));
                         self.backoff = 0;
                     }
                     Err(e) => {
@@ -1068,18 +1034,13 @@ impl Reader {
                         self.errors.insert(id, e.message);
                     }
                 },
-                Ok(Event::CampaignCopy(id, result)) => self.campaign_copy_saved(id, result),
+                Ok(Event::Published(id, report)) => self.published(id, report),
                 Ok(Event::Stored(what, result)) => {
                     // A portrait saved now shows in what is worked out from the sheets.
                     if matches!(what, Stored::Portrait(_)) && result.is_ok() {
                         self.glances_changed();
                     }
                     self.stored(what, result)
-                }
-                Ok(Event::Writer(turn)) => self.note_turn(turn),
-                Ok(Event::CacheSavesLater) => {
-                    self.cache_saves_at =
-                        Some(Instant::now() + Duration::from_secs(crate::sheet_writer::SETTLE + 1));
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -1122,20 +1083,52 @@ impl Reader {
         self.inventory.invalidate();
         self.read_sheets(session, ctx, ReadSheets::ByHand);
     }
-    /// Saves a sheet that came from elsewhere, such as combat sync, and records the result.
-    /// Combat sync reads on its own, so only the computer that saves the sheets saves it.
-    pub fn save_campaign_copy(&mut self, id: &str, record: &EntitySnapshot) {
-        let Some(path) = self.campaign_path().map(std::path::Path::to_path_buf) else {
+    /// A confirmed read outside the roster worker supersedes this character
+    /// in its batch. If the worker already wrote, restore both copies too.
+    pub(crate) fn take_read(&mut self, record: Arc<EntitySnapshot>) {
+        let id = &record.source.character_id;
+        if self
+            .remote_campaign()
+            .is_some_and(|remote| remote != record.source.campaign_id)
+        {
             return;
-        };
-        // Ask the note now: an answer from an earlier read can be out of date.
-        let turn = writer_turn(&path);
-        let mine = turn == crate::sheet_writer::Turn::Mine;
-        self.note_turn(turn);
-        if mine {
-            let saved = save_campaign_copy(record, &path, false);
-            release_after(&path, &saved);
-            self.campaign_copy_saved(id.to_owned(), saved);
+        }
+        // A dialog can delay a combat reply while another live read finishes.
+        // Two reads within one second can still carry different corrections.
+        if self.online_ids.contains(id)
+            && self
+                .sheet(id)
+                .is_some_and(|current| current.source.raw_fetched_at > record.source.raw_fetched_at)
+        {
+            return;
+        }
+        let raced = self.supersede(id);
+        if (raced
+            || self
+                .sheet(id)
+                .is_none_or(|before| !before.same_sheet(&record)))
+            && let Some(scope) = &self.scope
+        {
+            let report = scope.publish(&record, SheetRead::Automatic, &mut None);
+            self.published(id.clone(), report);
+        }
+        self.accept_live(record);
+    }
+
+    fn published(&mut self, id: String, report: Publication) {
+        if let Some(saved) = report.cache {
+            self.stored(Stored::Sheet(id.clone()), saved);
+        }
+        if let Some(turn) = report.turn {
+            if turn == crate::sheet_writer::Turn::Settling {
+                self.cache_saves_at.get_or_insert_with(|| {
+                    Instant::now() + Duration::from_secs(crate::sheet_writer::SETTLE + 1)
+                });
+            }
+            self.note_turn(turn);
+        }
+        if let Some(copy) = report.copy {
+            self.campaign_copy_saved(id, copy);
         }
     }
     /// Shows who saves the sheets, and a warning when the note stops every automatic save.
@@ -1406,10 +1399,10 @@ mod tests {
         party
             .reader
             .sheets
-            .insert(a.source.character_id.clone(), StoredSheet::live(a.clone()));
+            .insert(a.source.character_id.clone(), Arc::new(a.clone()));
         party.take_read(corrected.clone());
         let old = member(&a);
-        let cached = StoredSheet::cached(&a).unwrap();
+        let cached = a.clone();
         for sheet in [a, b] {
             tx.send(Event::Sheet(
                 sheet.source.character_id.clone(),
@@ -1436,7 +1429,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         party.reader.pending = Some(rx);
         party.take_read(corrected.clone());
-        tx.send(Event::Roster(Ok(vec![old.clone()]))).unwrap();
+        tx.send(Event::Roster(Ok(vec![old]))).unwrap();
         party.reader.poll();
         assert_eq!(
             (
@@ -1451,7 +1444,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         loading.reader.pending = Some(rx);
         loading.take_read(corrected);
-        tx.send(Event::Cache(Ok(vec![(old, cached)]))).unwrap();
+        tx.send(Event::Cache(Ok(vec![cached]))).unwrap();
         loading.reader.poll();
         assert_eq!(
             (
@@ -1472,10 +1465,11 @@ mod tests {
     fn only_the_computer_with_the_turn_saves_automatic_reads() {
         let campaign = tempfile::tempdir().unwrap();
         let mut reader = Reader::default();
+        let record = Arc::new(crate::test_support::sheets::sample_sheet());
         reader.scope = Some(Scope {
             epoch: Some(1),
             local: Uuid::new_v4(),
-            remote: "12".into(),
+            remote: record.source.campaign_id.clone(),
             path: campaign.path().into(),
         });
         let saved = |root: &std::path::Path| {
@@ -1486,7 +1480,6 @@ mod tests {
                     .count()
             })
         };
-        let record = crate::test_support::sheets::sample_sheet();
         let id = record.source.character_id.clone();
         let now = crate::hermetic::now();
         let turn = |device: u128, name: &str| crate::sheet_writer::Holder {
@@ -1499,13 +1492,61 @@ mod tests {
         // saves does not count: the save asks the note.
         crate::sheet_writer::hold(campaign.path(), &turn(7, "Desk"));
         reader.writer_elsewhere = None;
-        reader.save_campaign_copy(&id, &record);
+        reader.take_read(record.clone());
         assert_eq!(saved(campaign.path()), 0);
         assert_eq!(reader.writer_elsewhere.as_deref(), Some("Desk"));
-        // With the turn, the same save writes the sheet.
+        assert!(reader.sheet(&id).unwrap().same_sheet(&record));
+        // A manual refresh may publish even while Desk holds the turn.
+        let scope = reader.scope.clone().unwrap();
+        let report = scope.publish(&record, SheetRead::Refresh, &mut None);
+        reader.published(id.clone(), report);
+        assert_eq!(saved(campaign.path()), 1);
+        let path = record.campaign_path(campaign.path());
+        let first = std::fs::read_to_string(&path).unwrap();
+        // With our turn, a new confirmation publishes. Never treat a local
+        // edit as consent to replace, even on a manual refresh.
         let (device, _) = crate::hermetic::device();
         crate::sheet_writer::hold(campaign.path(), &turn(device.as_u128(), "This computer"));
-        reader.save_campaign_copy(&id, &record);
+        let mut source = record.source.clone();
+        source.raw["removedHitPoints"] = 1.into();
+        source.raw["temporaryHitPoints"] = 3.into();
+        let confirmed = EntitySnapshot::from_beyond(
+            source.raw,
+            source.computed,
+            &scope.remote,
+            &id,
+            source.raw_fetched_at + 1,
+            source.fetched_at + 1,
+        )
+        .unwrap();
+        reader.take_read(Arc::new(confirmed));
+        let published = std::fs::read_to_string(&path).unwrap();
+        assert_ne!(
+            first, published,
+            "the confirmed change must reach the campaign"
+        );
+        reader.take_read(record.clone());
+        assert_eq!(
+            reader.sheet(&id).unwrap().initial.temporary_hp,
+            3,
+            "a delayed reply cannot roll back the store"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            published,
+            "or its published file"
+        );
+        let edited = format!("my own text\n{published}");
+        assert!(matches!(
+            splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
+            splat_campaign::file_batch::Written::Done(())
+        ));
+        reader.published(
+            id.clone(),
+            scope.publish(&record, SheetRead::Refresh, &mut None),
+        );
+        assert!(reader.conflicts.contains_key(&id));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
         assert_eq!(saved(campaign.path()), 1);
         assert_eq!(reader.writer_elsewhere, None);
     }
@@ -1516,7 +1557,13 @@ mod tests {
         let gate = Arc::new(Mutex::new(Gate::opened()));
         let (tx, rx) = mpsc::channel();
         // No note yet: this computer claims the turn, and the claim has not settled.
-        save_cached(std::slice::from_ref(&record), campaign.path(), &gate, &tx);
+        let scope = Scope {
+            epoch: None,
+            local: Uuid::new_v4(),
+            remote: record.source.campaign_id.clone(),
+            path: campaign.path().into(),
+        };
+        save_cached(std::slice::from_ref(&record), &scope, &gate, &tx);
         drop(tx);
         let mut reader = Reader::default();
         reader.pending = Some(rx);
@@ -1524,6 +1571,26 @@ mod tests {
         assert!(reader.cache_saves_at.is_some());
         assert!(!campaign.path().join("Characters/D&D Beyond").exists());
         assert!(campaign.path().join(crate::sheet_writer::FILE).exists());
+        // The turn settles with no disk cache. The accepted sheet still publishes.
+        let now = crate::hermetic::now();
+        crate::sheet_writer::hold(
+            campaign.path(),
+            &crate::sheet_writer::Holder {
+                device: crate::hermetic::device().0,
+                name: "Here".into(),
+                since: now - 120,
+                until: now + 300,
+            },
+        );
+        let path = record.campaign_path(campaign.path());
+        reader.scope = Some(scope);
+        reader.gate = gate;
+        reader.accept_live(Arc::new(record));
+        reader.cache_saves_at = Some(Instant::now());
+        reader.tick(None, &StateContext::new());
+        reader.wait_for_load();
+        reader.poll();
+        assert!(path.is_file());
     }
     #[test]
     fn a_closed_gate_stops_cached_saves_before_they_claim_or_write() {
@@ -1531,7 +1598,13 @@ mod tests {
         let record = crate::test_support::sheets::sample_sheet();
         let gate = Arc::new(Mutex::new(Gate::default()));
         let (tx, rx) = mpsc::channel();
-        save_cached(std::slice::from_ref(&record), campaign.path(), &gate, &tx);
+        let scope = Scope {
+            epoch: None,
+            local: Uuid::new_v4(),
+            remote: record.source.campaign_id.clone(),
+            path: campaign.path().into(),
+        };
+        save_cached(std::slice::from_ref(&record), &scope, &gate, &tx);
         drop(tx);
         assert_eq!(rx.try_iter().count(), 0);
         assert!(!campaign.path().join(crate::sheet_writer::FILE).exists());

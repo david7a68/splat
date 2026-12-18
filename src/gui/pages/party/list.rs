@@ -232,7 +232,7 @@ fn member(root: &SplatRoot, at: usize) -> RowData {
     let connected = root.app.settings.campaign_session().1.is_some();
     if let Some(member) = reader.members.get(at) {
         use splat_party::combat_sync::SyncState;
-        let record = splat_party_page::most_recent_sheet(party, &member.id);
+        let record = party.sheet(&member.id);
         let sync = party.combat_for(&member.id);
         let state = sync.map_or(SyncState::Off, |sync| sync.state());
         let stale = |word: &str| {
