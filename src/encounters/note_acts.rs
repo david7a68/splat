@@ -99,6 +99,14 @@ impl NoteAct {
             .into()
     }
 
+    /// A later write of Splat's to one of its files: the DM's next act on the note.
+    pub(super) fn superseded(&self) -> bool {
+        match &self.did {
+            NoteDid::Removed { act, .. } | NoteDid::Ready(act) => act.superseded(),
+            NoteDid::Copied { made, .. } | NoteDid::Made { made, .. } => made.superseded(),
+        }
+    }
+
     /// Whether `view` shows its line: the list shows every act, an editor the copy that it
     /// holds, and the encounter editor also each creature made.
     pub(super) fn shows_in(&self, view: RemovalView) -> bool {
@@ -248,11 +256,13 @@ impl Encounters {
         &mut self.notes
     }
 
-    /// Keep the act just done on a note, in place of its last one.
+    /// Keep the act just done on a note, in place of its last one. The DM acted again in the
+    /// campaign: a refused Undo's answer there ends.
     pub(super) fn record_note(&mut self, id: Uuid, name: String, path: String, did: NoteDid) {
-        if let Some(active) = &self.active {
+        if let Some(root) = self.active.as_ref().map(|active| active.path.clone()) {
+            undo::answered(self, Self::notes, |act| act.of.root == root);
             let of = OfNote {
-                root: active.path.clone(),
+                root,
                 id: Removal(id),
             };
             self.notes.record(NoteAct {

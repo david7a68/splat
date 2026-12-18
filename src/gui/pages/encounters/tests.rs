@@ -1500,7 +1500,8 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert!(shown(
         &mut shell,
-        "Shrine of Cinders copy stays. Its saved fights keep it. Delete them first."
+        "Nothing was put back. Its saved fights keep it. Delete them first. \
+         Made “Shrine of Cinders copy” from “Shrine of Cinders”."
     ));
     shell.update_app(|app| {
         app.encounters
@@ -1546,16 +1547,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
         changed,
         "a copy changed since keeps its words"
     );
-    assert!(shown(
-        &mut shell,
-        "Shrine of Cinders copy 2 changed since it was made. Nothing was removed."
-    ));
+    let refused = "Nothing was put back. Shrine of Cinders copy 2.md changed on disk. No outside \
+                   edit was replaced. Check the note first. \
+                   Made “Shrine of Cinders copy 2” from “Shrine of Cinders”.";
+    assert!(shown(&mut shell, refused));
     reload(&mut shell);
     assert!(
-        !shown(
-            &mut shell,
-            "Made “Shrine of Cinders copy 2” from “Shrine of Cinders”."
-        ),
+        !shown(&mut shell, refused),
         "Reload ends the changed copy’s result"
     );
     std::fs::remove_file(&second).unwrap();
@@ -4882,9 +4880,25 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(file.exists(), "a creature changed since it was made stays");
     assert!(shown(
         &mut shell,
-        "Ash Wight changed since it was made. Nothing was removed."
+        "Nothing was put back. Ash Wight.md changed on disk. No outside edit was replaced. \
+         Check the note first. Made creature “Ash Wight”."
     ));
     std::fs::write(&file, original_file).unwrap();
+    // Its Undo takes away only the row its Save added: a row the DM added keeps the creature.
+    let key = shell.read_app(|app| app.encounters.roster_slots().last().unwrap().0.clone());
+    shell.click(&format!("id:roster-menu:{key}-button"));
+    shell.click("Duplicate");
+    shell.click("Undo make creature Ash Wight");
+    assert!(
+        file.exists(),
+        "a creature that a row of the DM's names stays"
+    );
+    assert!(shown(
+        &mut shell,
+        "Nothing was put back. Shrine of Cinders depends on it. Remove the Ash Wight row \
+         first. Made creature “Ash Wight”."
+    ));
+    shell.click("Undo add Ash Wight");
     shell.click("Set the CR of Ash Wight");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
     // A focused unchanged creature cannot hand Ctrl+S to the changed encounter.

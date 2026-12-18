@@ -7687,7 +7687,7 @@ impl Encounters {
 
     pub fn end_superseded(&mut self) {
         self.sweep_file_results(&design::results::FileEvent::Superseded);
-        design::results::undo::changed(self, Self::notes);
+        design::results::undo::answered(self, Self::notes, NoteAct::superseded);
     }
 
     fn sweep_file_results(&mut self, event: &design::results::FileEvent<'_>) {

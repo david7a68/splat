@@ -781,6 +781,8 @@ impl Encounters {
         active: &Campaign,
         campaigns: &Campaigns,
     ) {
+        // The DM acted on the whole list: a refused Undo's answer there ends.
+        design::results::undo::answered(self, Self::notes, |act| act.of.root == active.path);
         if self.has_run() {
             self.error = None;
             self.refresh_content(ctx, campaigns, &active.path);
