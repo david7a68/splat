@@ -276,7 +276,6 @@ pub(crate) fn with_plan<R>(
     let group_open = encounters.group_open_in_plan();
     let arrivals_open = encounters.run_takes_arrivals();
     let run_directory = encounters.run_directory(&campaign);
-    let open_state = live.map(|run| run.state_words(false)).unwrap_or_default();
     // The group editor in the plan is the Encounters page area's view; the GPUI plan draws its
     // own place for it (`plan::group_editor`), so this one draws nothing.
     let group_discard: &crate::sessions::page::GroupDiscardLine<'_> =
@@ -300,9 +299,7 @@ pub(crate) fn with_plan<R>(
         arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
         blocked,
         run_directory,
-        open_run: app.run_fact.as_ref().map(|fact| fact.id),
-        open_state,
-        open_encounter: app.run_fact.as_ref().and_then(|_| {
+        open_encounter: app.timeline.open_id().and_then(|_| {
             let source = encounters.run()?.source();
             kept.names.run_fight(source).map(|at| fights[at].id)
         }),
@@ -536,7 +533,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             templates::create_template(root);
         }
     } else if focused && sessions.gv_form_open() {
-        sessions.gv_form_create();
+        sessions.gv_form_create(&root.app.timeline);
     } else if !sessions.gv_form_open() || group_focused {
         if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan()) {
             super::encounters::save_key(root, cx);

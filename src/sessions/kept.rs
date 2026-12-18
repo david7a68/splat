@@ -185,7 +185,6 @@ pub(super) struct Moved {
     pub ticket: crate::design::results::Ticket,
     /// The session the run moved to: its footer shows the result.
     pub session: Uuid,
-    pub run: Uuid,
     /// The note's words when the run moved, with their revision (layout PR 9b-C).
     pub body: crate::design::memo::Revised<String>,
     pub shape: std::sync::Arc<crate::timeline::Shape>,

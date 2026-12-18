@@ -1436,7 +1436,7 @@ fn event_details(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut column = kit::v_flex().gap(XS);
-    if details.fight.is_some() {
+    if details.fight {
         // How the fight ended (`fight_block`), or, while it runs, where its HP will show.
         column = if details.running {
             column.child(kit::secondary_text(
@@ -1482,7 +1482,7 @@ fn event_details(
         }
     }
     // A played fight's block has its own `Timeline` among its links.
-    let timeline = (details.fight.is_none()).then(|| {
+    let timeline = (!details.fight).then(|| {
         // A link under the open row that goes to another page.
         kit::Link::new(id(format!("plan-event-timeline-{event}")), "Timeline")
             .on_click(on(cx, PlanAct::OpenEventOnTimeline(event.to_owned())))

@@ -2960,10 +2960,7 @@ fn party_sheet_review() {
             })
         });
         shell.update_app(|app| {
-            app.sessions.gv_start_new_session();
-            app.sessions.gv_form_create();
-            let id = app.sessions.selected().unwrap();
-            assert!(app.sessions.gv_start_play(id));
+            crate::gui::pages::sessions::tests::play_new_session(app);
             app.sessions.party_bar = Some(true);
         });
         shell.click("Party");

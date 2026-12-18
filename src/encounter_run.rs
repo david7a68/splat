@@ -3865,13 +3865,12 @@ impl Run {
         Some(self.info(path, saved_at, false))
     }
     pub fn info(&self, path: PathBuf, saved_at: Option<u64>, paused: bool) -> SavedRunInfo {
-        let standing = if matches!(self.fight.state().phase, Phase::Ended { .. }) {
-            Standing::Ended
-        } else {
-            Standing::Unfinished
+        let (standing, outcome) = match &self.fight.state().phase {
+            Phase::Ended { outcome } => (Standing::Ended, outcome.clone()),
+            _ => (Standing::Unfinished, String::new()),
         };
         let mut label = self.state_words(paused);
-        if let Phase::Ended { outcome } = &self.fight.state().phase {
+        if standing == Standing::Ended {
             if !outcome.trim().is_empty() {
                 label = format!("{outcome} · {label}");
             }
@@ -3897,6 +3896,7 @@ impl Run {
             encounter: self.name.clone(),
             label,
             standing,
+            outcome,
             round: self.fight.state().round,
             saved_at,
             unsent: self.unsent_in_save(),
@@ -9465,7 +9465,7 @@ mod tests {
     /// the fight played last at every step, so the next fight takes B's HP, and the Timeline,
     /// the plan row and the Encounters lists say how B stands.
     fn the_fight_played_last_goes_on(walk: Walk) {
-        use crate::timeline::{Book, FILE, party_state, played_fight_summary};
+        use crate::timeline::{Book, FILE, FightStatus, party_state};
         const HERO: Uuid = Uuid::from_u128(42);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("Runs");
@@ -9556,7 +9556,14 @@ mod tests {
         let b_is_last = |book: &Book, b: &Run, result: &str, plan: &str, open: bool| {
             let said = event(book, b.id);
             assert_eq!(said.result, result);
-            assert_eq!(played_fight_summary(&said, open), plan);
+            let fact = b.timeline_fact();
+            let row = b.info(PathBuf::new(), None, true);
+            let status = if open {
+                FightStatus::Live(&fact)
+            } else {
+                FightStatus::Saved(&row)
+            };
+            assert_eq!(status.summary(false), plan);
             assert_eq!(said.played_order, place, "B keeps its place");
             assert_eq!(
                 carried(book),

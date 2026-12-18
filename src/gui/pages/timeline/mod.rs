@@ -299,8 +299,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     if came_back {
         app.timeline_page.reopen();
     }
-    app.timeline_page.open_run = app.run_fact.as_ref().map(|fact| fact.id);
-    app.timeline.run_open = app.encounters.has_run();
     let encounters = &app.encounters;
     app.timeline_page
         .set_saved_runs(encounters.saved_runs_revision(), || encounters.saved_runs());

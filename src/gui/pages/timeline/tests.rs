@@ -2435,10 +2435,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     // letter typed in the event's notes makes no events' name index (`LinkSource::prepare`).
     let given = || crate::gui::links::SOURCES_GIVEN.with(std::cell::Cell::get);
     let names_made = || crate::timeline::EVENT_NAMES_MADE.with(std::cell::Cell::get);
-    shell.update_app(|app| {
-        app.sessions.gv_start_new_session();
-        app.sessions.gv_form_create();
-    });
+    shell.update_app(crate::gui::pages::sessions::tests::create_default_session);
     shell.click("Timeline");
     let (given_before, names_before) = (given(), names_made());
     shell.press("ctrl-j");
@@ -2614,7 +2611,7 @@ fn an_open_fights_result_links_back_to_its_run() {
     crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
     let event = shell.read_app(|app| {
-        let run = app.timeline_page.open_run.expect("the open run");
+        let run = app.timeline.open_id().expect("the open run");
         app.timeline
             .events()
             .iter()

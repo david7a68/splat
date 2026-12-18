@@ -423,7 +423,7 @@ static REMOVAL_ACTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 pub fn removed_event_words(removed: &EventAct) -> String {
     let event = removed.event();
     let detail = if event.run.is_some() {
-        played_fight_summary(event, false)
+        event.result.clone()
     } else {
         event.facts()
     };
@@ -433,31 +433,35 @@ pub fn removed_event_words(removed: &EventAct) -> String {
     }
 }
 
-/// A played fight names its result and last round once, on the row's second line.
-pub fn played_fight_summary(event: &Event, open: bool) -> String {
-    played_fight_line(event, open, false)
+/// A linked fight's status comes from play, then from a unique save. The
+/// Timeline's readable result is history and is never parsed as a command or state.
+#[derive(Clone, Copy)]
+pub enum FightStatus<'a> {
+    Live(&'a RunFact),
+    Saved(&'a crate::encounter_run::SavedRunInfo),
+    History(&'a str),
 }
 
-/// A played fight's line, as `played_fight_summary`; the fight played last that may continue
-/// (`continues`) says its outcome and round, not `Ended`, since it can go on.
-pub fn played_fight_line(event: &Event, open: bool, continues: bool) -> String {
-    let state = |round: &str, paused, ended: bool| {
-        let ended = ended && !continues;
-        round
-            .parse()
-            .ok()
-            .map(|round| crate::encounter_run::state_words(round, paused, ended))
-    };
-    if let Some((outcome, round)) = event.result.rsplit_once(", round ") {
-        state(round, false, false).map(|words| format!("{outcome} · {words}"))
-    } else if let Some(round) = event.result.strip_prefix("Ended in round ") {
-        state(round, false, true)
-    } else if let Some(round) = event.result.strip_prefix("Round ") {
-        state(round, !open, false)
-    } else {
-        None
+impl FightStatus<'_> {
+    pub fn summary(self, continues: bool) -> String {
+        use crate::encounter_run::{Standing, state_words};
+        let (round, outcome) = match self {
+            Self::Live(fact) => match &fact.state {
+                RunState::Ended(outcome) => (fact.round, outcome),
+                _ => return state_words(fact.round, false, false),
+            },
+            Self::Saved(saved) if saved.standing == Standing::Ended => {
+                (saved.round, &saved.outcome)
+            }
+            Self::Saved(saved) => return saved.state_words(true),
+            Self::History(words) => return words.to_owned(),
+        };
+        if outcome.trim().is_empty() {
+            state_words(round, false, !continues)
+        } else {
+            format!("{outcome} · {}", state_words(round, false, false))
+        }
     }
-    .unwrap_or_else(|| event.result.clone())
 }
 
 #[cfg(test)]
@@ -624,7 +628,8 @@ pub struct Book {
     /// a file that changed, so it never asks the DM.
     run: Option<RunUpdate>,
     pub error: Option<SaveError>,
-    pub run_open: bool,
+    /// The latest update received from the open fight, including before its first save.
+    pub open_fight: Option<RunFact>,
     /// Another timeline file in the Timeline's folder: the page warns, with its file line.
     pub duplicate: Option<PathBuf>,
     /// Each settled note beside the Timeline, and whether it holds a second Timeline.
@@ -1443,9 +1448,46 @@ impl Book {
         self.with_act_index(|index| index.sessions.get(&session).cloned())
     }
 
+    pub fn open_id(&self) -> Option<Uuid> {
+        self.open_fight.as_ref().map(|fact| fact.id)
+    }
+
+    pub fn fight_status<'a>(
+        &'a self,
+        event: &'a Event,
+        runs: &'a crate::saved_runs::SavedRuns,
+    ) -> FightStatus<'a> {
+        if let Some(id) = event.run {
+            if let Some(fact) = self.open_fight.as_ref().filter(|fact| fact.id == id) {
+                return FightStatus::Live(fact);
+            }
+            if let Some(file) = runs.unique(id) {
+                return FightStatus::Saved(file);
+            }
+        }
+        FightStatus::History(&event.result)
+    }
+
+    /// The session that owns the event, independent of later sessions of play.
+    pub fn run_session(&self, run: Uuid) -> Option<Uuid> {
+        self.events[self.run_position(run)?].own_session()
+    }
+
+    fn run_position(&self, run: Uuid) -> Option<usize> {
+        self.run_events().of_run(run).next().map(|(at, _)| at)
+    }
+
+    /// A copy takes the original fight's place until it has its own event.
+    pub fn knows_run(&self, fact: &RunFact) -> bool {
+        self.run_position(fact.id).is_some()
+            || fact
+                .copied_from
+                .is_some_and(|id| self.run_position(id).is_some())
+    }
+
     /// Move it here changes the fight's sessions. The session's footer borrows the result.
     pub fn move_run_to_session(&mut self, run: Uuid, session: Uuid) -> Option<Ticket> {
-        let at = self.events.iter().position(|e| e.run == Some(run))?;
+        let at = self.run_position(run)?;
         Some(self.act(at, Act::RunMoved, |event| event.move_run_to(session)))
     }
 
@@ -2050,7 +2092,7 @@ impl Book {
     /// A run's fight that was placed in a journey goes after its session's last event, as any
     /// fight does, and is saved: its check changed in the merge of the save that placed it.
     pub fn leave_journey(&mut self, run: Uuid) {
-        let Some(from) = self.events.iter().position(|event| event.run == Some(run)) else {
+        let Some(from) = self.run_position(run) else {
             return;
         };
         let mut event = self.events.remove(from);
@@ -2277,17 +2319,12 @@ impl Book {
         session: Option<Uuid>,
         road: Option<&Within>,
     ) {
-        // A new ID with a run already open is that run's copy, which keeps its place in the story.
-        let known = self.events.iter().any(|event| {
-            event.run == Some(fact.id)
-                || (fact.copied_from.is_some() && event.run == fact.copied_from)
-        });
         // A loot roll or Undo in History is a step, but it cannot move the
         // old fight to today's session or add it to today's party history.
         let history = matches!(fact.state, RunState::Ended(_))
             && before
                 .is_none_or(|old| old.id == fact.id && matches!(old.state, RunState::Ended(_)));
-        if history && !known {
+        if history && !self.knows_run(fact) {
             return;
         }
         let played = !history && before.is_some_and(|old| fact.played_since(old));
@@ -2307,20 +2344,12 @@ impl Book {
             road,
         } = update;
         let session = *session;
-        if !self.events.iter().any(|event| event.run == Some(fact.id))
-            && let Some(original) = fact.copied_from
-            && let Some(event) = self
-                .events
-                .iter_mut()
-                .find(|event| event.run == Some(original))
-        {
-            event.run = Some(fact.id);
+        let index = self.run_position(fact.id).or_else(|| {
+            let at = self.run_position(fact.copied_from?)?;
+            self.events[at].run = Some(fact.id);
             self.touch();
-        }
-        let index = self
-            .events
-            .iter()
-            .position(|event| event.run == Some(fact.id));
+            Some(at)
+        });
         // Undo may remove only the automatic row Begin combat creates. Keep the
         // comparison here so any new editable field is protected by default.
         // The result, order and journey position come from play itself.
@@ -2638,34 +2667,53 @@ mod tests {
     #[test]
     fn fight_summary_uses_run_state_words_without_changing_stored_result() {
         let mut event = event(Kind::Encounter, "");
-        for (stored, open, shown) in [
-            ("Round 2", true, "Round 2"),
-            ("Round 2", false, "Round 2 · Paused"),
-            ("Ended in round 3", false, "Ended · Round 3"),
-            ("Ended in round 3", true, "Ended · Round 3"),
-            (
-                "Held the bridge, round 1",
-                false,
-                "Held the bridge · Round 1",
-            ),
-            (
-                "Held the bridge, round 1",
-                true,
-                "Held the bridge · Round 1",
-            ),
-            ("A custom result", false, "A custom result"),
-            ("A custom result", true, "A custom result"),
-        ] {
-            event.result = stored.into();
-            assert_eq!(played_fight_summary(&event, open), shown);
-            assert!(
-                event
-                    .summary_with_result(None, &played_fight_summary(&event, open))
-                    .contains(shown)
-            );
-            assert!(event.summary(None).contains(stored));
-            assert!(formats::render(&[event.clone()], &BTreeMap::new()).contains(stored));
-        }
+        use crate::encounter_run::{SavedRunInfo, Standing};
+        use crate::saved_runs::SavedRuns;
+
+        let live = fact(RunState::Running);
+        event.run = Some(live.id);
+        event.result = "Round 1".into();
+        let mut book = Book::default();
+        let paused = SavedRunInfo {
+            id: event.run,
+            round: 5,
+            ..SavedRunInfo::fixture("bridge.json", "Bridge", Standing::Unfinished)
+        };
+        let ended = SavedRunInfo {
+            path: "other.json".into(),
+            standing: Standing::Ended,
+            outcome: "Held the bridge, round 1".into(),
+            ..paused.clone()
+        };
+        let saved = SavedRuns::new(vec![paused.clone()]);
+        let copies = SavedRuns::new(vec![ended.clone(), paused]);
+        let summary =
+            |book: &Book, runs: &SavedRuns| book.fight_status(&event, runs).summary(false);
+        assert_eq!(summary(&book, &saved), "Round 5 · Paused");
+        assert_eq!(summary(&book, &copies), "Round 1");
+        assert_eq!(summary(&book, SavedRuns::none()), "Round 1");
+        let result = summary(&book, &SavedRuns::new(vec![ended.clone()]));
+        assert_eq!(result, "Held the bridge, round 1 · Round 5");
+        assert!(event.summary_with_result(None, &result).contains(&result));
+        let unnamed = SavedRuns::new(vec![SavedRunInfo {
+            outcome: String::new(),
+            ..ended
+        }]);
+        assert_eq!(summary(&book, &unnamed), "Ended · Round 5");
+        assert_eq!(book.fight_status(&event, &unnamed).summary(true), "Round 5");
+        book.open_fight = Some(RunFact { round: 6, ..live });
+        assert_eq!(summary(&book, &saved), "Round 6");
+        assert_eq!(summary(&book, &copies), "Round 6");
+        assert!(event.summary(None).contains("Round 1"));
+        assert!(
+            formats::render(std::slice::from_ref(&event), &BTreeMap::new()).contains("Round 1")
+        );
+        book.open_fight = None;
+        event.result = "A custom result".into();
+        assert_eq!(
+            book.fight_status(&event, SavedRuns::none()).summary(false),
+            "A custom result"
+        );
     }
 
     fn book(folder: &Path) -> Book {
@@ -3024,7 +3072,6 @@ mod tests {
             ..Default::default()
         };
         book.open(Some(dir.path()));
-        book.run_open = true;
         book.events[0].move_run_to(second);
         book.touch();
         book.record_run(

@@ -193,8 +193,6 @@ struct Splat {
     world_notes: world::texts::WorldNotes,
     world_page: world::page::WorldPage,
     processing: processing::settings::ProcessingSettings,
-    /// What the open run last told the timeline.
-    run_fact: Option<timeline::RunFact>,
     /// Where Close fight goes: the page the run was opened from.
     run_origin: Page,
     /// What the party's carried state was last read for.
@@ -257,7 +255,6 @@ impl Default for Splat {
             world_page: world::page::WorldPage::with_world_notes(&world_notes),
             world_notes,
             processing: Default::default(),
-            run_fact: None,
             run_origin: Page::Encounters,
             carry_key: None,
             old_session: false,
@@ -585,11 +582,7 @@ impl Splat {
         &mut self,
         fact: &timeline::RunFact,
     ) -> Option<(timeline::checks::RoadMark, timeline::Within)> {
-        let entering = fact.state == timeline::RunState::Running
-            && !self.timeline.events().iter().any(|event| {
-                event.run == Some(fact.id)
-                    || (fact.copied_from.is_some() && event.run == fact.copied_from)
-            });
+        let entering = fact.state == timeline::RunState::Running && !self.timeline.knows_run(fact);
         if !entering {
             return None;
         }
@@ -635,7 +628,7 @@ impl Splat {
         let key = (
             session,
             self.timeline.revision(),
-            self.run_fact.is_some(),
+            self.timeline.open_fight.is_some(),
             self.encounters.saved_runs_revision(),
             directory.is_some(),
         );
@@ -1862,12 +1855,13 @@ impl Splat {
         let running = self
             .encounters
             .run()
-            .is_some_and(|run| run.state().phase == encounter_run::Phase::Running);
+            .filter(|run| run.state().phase == encounter_run::Phase::Running)
+            .map(encounter_run::Run::id);
         // The final step belongs to the outgoing fight. The session poll can
         // release its interrupted or unassigned destination before we write it.
-        let closing_owner =
-            (self.sessions.run_open && !running).then(|| self.sessions.run_destination());
-        self.sessions.run_open = running;
+        let closing_owner = (self.sessions.running.is_some() && running.is_none())
+            .then(|| self.sessions.run_destination());
+        self.sessions.running = running;
         // Remove's Undo in the Library belongs to the campaign that was open: a switch ends it at
         // once, on whichever page.
         self.library
@@ -1875,7 +1869,6 @@ impl Splat {
         self.processing.poll(ctx);
         self.processing.recording_now = self.sessions.recording();
         let open = self.campaigns.active_campaign();
-        self.timeline.run_open = self.encounters.has_run();
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
         let playing = self.sessions.played_session();
         if self.roll_session != playing {
@@ -1895,20 +1888,21 @@ impl Splat {
         );
         self.old_session = self.sessions.current_dated().is_some();
         let fact = self.encounters.run().map(encounter_run::Run::timeline_fact);
-        if fact != self.run_fact {
+        if fact != self.timeline.open_fight {
             // A failed first write may be the only record of this run’s event.
             // Restore it before record_change decides whether to add a new one.
-            if self.run_fact.is_none()
+            if self.timeline.open_fight.is_none()
                 && let Some(drafts) = self.recovery.drafts_mut()
                 && drafts.campaign() == self.campaigns.active_id()
             {
                 self.timeline.recover(drafts);
             }
+            let before = self.timeline.open_fight.take();
             match &fact {
                 Some(fact) => {
                     let road = self.road_of_entering_fight(fact);
                     self.timeline.record_change(
-                        self.run_fact.as_ref(),
+                        before.as_ref(),
                         fact,
                         closing_owner.unwrap_or_else(|| self.sessions.run_destination()),
                         road.as_ref().map(|(_, within)| within),
@@ -1921,21 +1915,12 @@ impl Splat {
                 // pause.
                 None => self.timeline.save(),
             }
-            self.run_fact = fact;
+            self.timeline.open_fight = fact;
         }
         // Continue fight is for the fight that was played last. An ended fight on screen is
         // told whether it is that fight, when the Timeline or that fight changed.
         self.encounters.follow_continue_rule(&self.timeline);
         self.update_carry();
-        self.sessions.open_run = self.run_fact.as_ref().and_then(|fact| {
-            let event = self
-                .timeline
-                .events()
-                .iter()
-                .find(|e| e.run == Some(fact.id))?;
-            Some((fact.name.clone(), event.own_session()?))
-        });
-        self.sessions.open_run_id = self.run_fact.as_ref().map(|fact| fact.id);
     }
 
     /// Party sync and the run's D&D Beyond sync, for the account's session.

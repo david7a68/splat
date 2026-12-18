@@ -517,9 +517,9 @@ impl Sessions {
         words.clone_into(slot);
     }
 
-    pub fn gv_form_create(&mut self) {
+    pub fn gv_form_create(&mut self, book: &Book) {
         if let Some(form) = self.form.take() {
-            self.form = self.press_create(form);
+            self.form = self.press_create(form, book);
         }
     }
 
@@ -1027,7 +1027,7 @@ impl Sessions {
             return None;
         }
         let session = self.selected?;
-        let owner = if self.run_open {
+        let owner = if self.running.is_some() {
             self.run_destination()
         } else {
             self.explicit_play()
@@ -1035,7 +1035,7 @@ impl Sessions {
         Some(RecordRequest {
             session,
             switch_from: owner.filter(|id| *id != session),
-            fight: self.open_run_id.filter(|_| self.run_open),
+            fight: self.running,
             input: settings.input().map(str::to_owned),
         })
     }
@@ -2254,11 +2254,8 @@ pub struct EventRow {
 pub struct EventDetails {
     pub title: String,
     pub place: String,
-    /// A played fight's lines, as the Timeline says them.
-    pub fight: Option<String>,
-    /// A played fight's run: its block (`gv_fight_block`) shows how it ended. `None` while it
-    /// runs (then `fight` says so).
-    pub run: Option<Uuid>,
+    /// A linked fight uses the fight block in place of the event editor.
+    pub fight: bool,
     /// The fight runs now: its final HP show when it ends.
     pub running: bool,
     /// A long rest's ruling can be set here.
@@ -2706,12 +2703,18 @@ impl Sessions {
             let day = days.get(at).copied().unwrap_or(0);
             let label = event.label(day);
             let open = self.open_event.as_ref() == Some(&event.id);
-            let running = event.run.is_some() && event.run == plan.open_run;
-            let file = super::plan::planned_event_run(event, plan, running);
+            let status = book.fight_status(event, plan.saved_runs);
+            let running = matches!(status, crate::timeline::FightStatus::Live(_));
+            let file = match status {
+                crate::timeline::FightStatus::Saved(row) => Some(row),
+                _ => None,
+            };
             let saved = file
                 .filter(|row| row.standing == crate::encounter_run::Standing::Unfinished)
                 .cloned();
-            let ended = event.run.filter(|_| !running && saved.is_none());
+            let ended = file
+                .filter(|row| row.standing == crate::encounter_run::Standing::Ended)
+                .and_then(|row| row.id);
             let saved_fight = event
                 .run
                 .and_then(|run| plan.fight_of_run.get(&run))
@@ -2728,12 +2731,8 @@ impl Sessions {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-            let summary = if running {
-                plan.open_state.clone()
-            } else if let Some(saved) = &saved {
-                saved.state_words(true)
-            } else if event.run.is_some() {
-                crate::timeline::played_fight_line(event, running, projection.continues == Some(at))
+            let summary = if event.run.is_some() {
+                status.summary(projection.continues == Some(at))
             } else {
                 event.result.trim().to_owned()
             };
@@ -2746,10 +2745,7 @@ impl Sessions {
             let details = open.then(|| EventDetails {
                 title: event.title.clone(),
                 place: event.place.clone(),
-                fight: event
-                    .run
-                    .map(|_| crate::timeline::played_fight_summary(event, running)),
-                run: event.run.filter(|_| !running),
+                fight: event.run.is_some(),
                 running,
                 rest: (event.kind == crate::timeline::Kind::LongRest).then_some(event.restores),
                 journey: event.run.is_none() && crate::timeline::checks::shown(event),
@@ -2823,7 +2819,7 @@ impl Sessions {
                         fights: scene
                             .fights
                             .iter()
-                            .filter(|_| plan.open_run.is_none())
+                            .filter(|_| book.open_id().is_none())
                             .map(|(_, label)| label.clone())
                             .collect(),
                         logs: scene
@@ -2900,7 +2896,7 @@ impl Sessions {
             scene_link_error: self.scenes.link_error.clone(),
             scene_focus: std::mem::take(&mut self.scenes.focus_now),
             primary_free: self.consent == Consent::Closed,
-            open_run: plan.open_run.is_some(),
+            open_run: book.open_id().is_some(),
             fold: fold_line.then_some((projection.scene_count, folded)),
             folded,
             reveal,
@@ -2950,7 +2946,7 @@ impl Sessions {
         day: Option<String>,
         session: Option<Uuid>,
     ) -> FightRow {
-        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
+        let running = plan.open_encounter == Some(fight.id);
         let saved = fight.saved.clone();
         let open = self
             .expanded_row(session)
@@ -3126,7 +3122,7 @@ impl Sessions {
                 .and_then(Option::as_ref)
                 .map(|plan| plan.revision),
             saved_runs: plan.saved_runs_revision,
-            open_run: plan.open_run,
+            open_run: book.open_id(),
             arrivals_open: plan.arrivals_open,
             open_planned: self.expanded_row(session).cloned(),
             refused: self.plan_group_refused.filter(|(at, _)| *at == session),
@@ -3157,7 +3153,7 @@ impl Sessions {
         // has ended.
         if let Some(event) = projection.continues.and_then(|at| book.events().get(at))
             && let Some(run) = event.run
-            && event.run != plan.open_run
+            && event.run != book.open_id()
         {
             let saved = Resolved::from_matches(plan.saved_runs.with_id(run));
             let row = match saved {
@@ -3165,7 +3161,7 @@ impl Sessions {
                     .then(|| {
                         ComingRow::Continue(ContinueRow {
                             name: event.title.clone(),
-                            second: crate::timeline::played_fight_line(event, false, true),
+                            second: crate::timeline::FightStatus::Saved(saved).summary(true),
                             run: saved.target(),
                             id: run,
                             encounter: Some(saved.source).filter(|source| {
@@ -3283,7 +3279,7 @@ impl Sessions {
         let open = self.open_event.clone()?;
         let event = book.events().get(book.position(&open)?)?;
         let run = event.run?;
-        if plan.open_run == Some(run) {
+        if book.open_id() == Some(run) {
             return None;
         }
         self.keep_fight(run, plan);
@@ -3461,7 +3457,7 @@ impl Sessions {
             PlanAct::Resume(target) => self.wants_resume = Some(target),
             PlanAct::ContinueFight(target) => self.wants_continue = Some(target),
             PlanAct::DeleteRun(target) => {
-                if target.id.is_some() && target.id == plan.open_run {
+                if target.id.is_some() && target.id == book.open_id() {
                     self.rename_problem = Some("Close this fight first.".into());
                 } else if let Some(campaign) = &self.campaign {
                     match target.verify(plan.saved_runs, plan.run_directory.as_deref(), campaign.id)

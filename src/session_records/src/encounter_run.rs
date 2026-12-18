@@ -209,6 +209,8 @@ pub struct SavedRunInfo {
     pub standing: Standing,
     /// Zero in Setup. Outcome text and warnings can contain a round of their own.
     pub round: u64,
+    /// The outcome as recorded in the fight, before formatting or warnings.
+    pub outcome: String,
     pub saved_at: Option<u64>,
     /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
@@ -233,6 +235,7 @@ impl SavedRunInfo {
             source: Uuid::new_v4(),
             label: String::new(),
             round: 1,
+            outcome: String::new(),
             saved_at: None,
             unsent: Vec::new(),
             seen: None,
