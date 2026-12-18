@@ -13,8 +13,9 @@ so the app can start on other Linux distributions.
 
 Enter the shell before running Cargo, including `cargo metadata`. Nix checks the official
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
-under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
-exposes the headless platform callbacks below. The [GPUI Kit patch](../nix/gpui-base.patch)
+under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family,
+exposes the headless platform callbacks below and lets a test window attach a renderer
+before its first screenshot. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
 text area on whole character boundaries. It passes a field’s warning to the accessible description
@@ -22,7 +23,7 @@ of its input. The patch also resolves the icon directory
 to its Nix store path so a copied build can find it after the seed worktree is gone.
 Remove each change when a release includes it.
 
-When you change a patched Kit crate, increment its `+splat.N` suffix in the patch and in
+When you change a patched GPUI or Kit crate, increment its `+splat.N` suffix in the patch and in
 `Cargo.lock`. Cargo can reuse the old build because the Nix store gives both copies the same
 file times and the path under `.devenv/` stays the same.
 
@@ -340,9 +341,11 @@ take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
 ## GUI tests
 
 `devenv shell -- gui-test` runs the GPUI page tests (`cargo test --locked --package splat --lib
--- gui::`). Each test builds the app headless with Splat's own fonts and Mesa's Vulkan renderer
-(an Intel or AMD GPU when there is one, otherwise the software rasterizer), and writes its
-captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
+-- gui::`). Each test window starts with Splat's own fonts and a CPU atlas for layout and
+paint. The first pixel read attaches Mesa's Vulkan renderer (an Intel or AMD GPU when there
+is one, otherwise the software rasterizer). GPUI clears the old tile references and repaints
+the window with the new atlas. The window keeps its renderer for later reads.
+The harness writes captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
 at the captures your change can affect. `gui-test <filter> [-- <test args>]` runs a subset, for
 example `devenv shell -- gui-test gui::pages::run -- --nocapture`. To check several pages
 in one process, give all their filters together. For example,
