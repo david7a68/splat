@@ -55,7 +55,9 @@ fn model<W: World>(mut world: W) {
         (Told("b", "other"), "open ended", "three other"),
         (Told("a", "hand"), "ended ended", "hand other"),
         (Record("a", "four"), "open ended", "four other"),
+        // The next act of another kind ends the act: its ticket reaches nothing.
         (End, "ended ended", "four other"),
+        (Press(4, "gone"), "ended ended", "four other"),
     ];
     let mut tickets = Vec::new();
     for (step, states, words) in table {
