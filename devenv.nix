@@ -40,7 +40,20 @@
 in {
   imports = [./nix/rust-toolchain.nix];
   # GPUI builds against fontconfig, FreeType, xkbcommon, Wayland and xcb through pkg-config.
-  packages = with pkgs; [git pkg-config alejandra dbus] ++ lib.optionals stdenv.isLinux [util-linux fontconfig freetype libxkbcommon wayland libxcb vulkan-loader];
+  # For scripts and capture reviews: Python with Pillow, numpy and PyYAML, ImageMagick, ffmpeg
+  # and tokei. The SRD scripts still need pdftohtml from the machine.
+  packages = with pkgs;
+    [
+      git
+      pkg-config
+      alejandra
+      dbus
+      (python3.withPackages (ps: with ps; [pillow numpy pyyaml]))
+      imagemagick
+      ffmpeg
+      tokei
+    ]
+    ++ lib.optionals stdenv.isLinux [util-linux fontconfig freetype libxkbcommon wayland libxcb vulkan-loader];
   languages.c.enable = false;
 
   env.LD_LIBRARY_PATH = lib.makeLibraryPath (with pkgs; [
