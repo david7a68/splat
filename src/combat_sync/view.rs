@@ -56,11 +56,6 @@ impl CombatSync {
         self.next = None;
     }
 
-    /// A live sheet has been read.
-    pub fn has_remote(&self) -> bool {
-        self.remote.is_some()
-    }
-
     /// The sign-in can edit the live sheet.
     pub fn remote_writable(&self) -> Option<bool> {
         self.remote.as_ref().map(|remote| remote.can_edit)

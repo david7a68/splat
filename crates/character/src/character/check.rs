@@ -923,6 +923,18 @@ mod tests {
             .collect()
     }
 
+    impl Review {
+        fn mentions(&self, kind: FindingKind, text: &str) -> bool {
+            self.findings
+                .iter()
+                .any(|f| f.kind == kind && f.message.contains(text))
+        }
+
+        fn matched(&self, what: &str) -> bool {
+            self.matched.iter().any(|m| m == what)
+        }
+    }
+
     #[test]
     fn a_correct_sheet_matches_and_has_no_findings() {
         let review = run(&record(1, &[61, 62], &[71, 72]));
@@ -936,7 +948,7 @@ mod tests {
             "Barbarian skill choices",
             "Barbarian Weapon Mastery weapon choices",
         ] {
-            assert!(review.matched.iter().any(|m| m == what), "{what}");
+            assert!(review.matched(what), "{what}");
         }
     }
 
@@ -999,7 +1011,7 @@ mod tests {
         assert!(unchecked.iter().any(|m| m.contains("Rage changed")));
         // D&D Beyond still shows Rage, so the changed text is not a difference.
         assert_eq!(messages(&review, FindingKind::Differs), Vec::<&str>::new());
-        assert!(!review.matched.contains(&"Barbarian features".to_owned()));
+        assert!(!review.matched("Barbarian features"));
     }
 
     #[test]
@@ -1014,16 +1026,8 @@ mod tests {
             .unwrap()
             .push(json!({"id": "6-2", "options": [option(61, "Athletics")]}));
         let review = run_with(&changed, &links);
-        assert!(
-            messages(&review, FindingKind::NotChecked)
-                .iter()
-                .any(|m| m.contains("skill Athletics"))
-        );
-        assert!(
-            !review
-                .matched
-                .contains(&"Barbarian skill choices".to_owned())
-        );
+        assert!(review.mentions(FindingKind::NotChecked, "skill Athletics"));
+        assert!(!review.matched("Barbarian skill choices"));
     }
 
     #[test]
@@ -1073,21 +1077,13 @@ mod tests {
             messages(&review, FindingKind::InvalidChoice),
             vec!["Barbarian: Athletics is not an option this skill choice offers."]
         );
-        assert!(
-            !review
-                .matched
-                .contains(&"Barbarian skill choices".to_owned())
-        );
+        assert!(!review.matched("Barbarian skill choices"));
         let review = run(&record(1, &[61, 61], &[71, 72]));
         assert_eq!(
             messages(&review, FindingKind::InvalidChoice),
             vec!["Barbarian: Athletics is chosen twice as a skill."]
         );
-        assert!(
-            !review
-                .matched
-                .contains(&"Barbarian skill choices".to_owned())
-        );
+        assert!(!review.matched("Barbarian skill choices"));
     }
 
     #[test]
@@ -1155,16 +1151,10 @@ mod tests {
             &[(8, 81), (9, 81)],
         ));
         assert!(
-            !messages(&both, FindingKind::MissingChoice)
-                .iter()
-                .any(|m| m.contains("feat")),
+            !both.mentions(FindingKind::MissingChoice, "feat"),
             "{both:?}"
         );
-        assert!(
-            !messages(&both, FindingKind::Differs)
-                .iter()
-                .any(|m| m.contains(feat))
-        );
+        assert!(!both.mentions(FindingKind::Differs, feat));
         assert_eq!(both.matched.iter().filter(|m| m.ends_with(feat)).count(), 2);
         // A row at level 8 that is unset is missing, and level 4's answer does not fill it.
         let mut one = with_feats(record(8, &[61, 62], &[71, 72]), &[(8, 81)]);
@@ -1173,11 +1163,10 @@ mod tests {
             .unwrap()
             .push(json!({"id": "feat-9", "componentId": 9, "optionValue": null, "optionIds": []}));
         let one = run(&one);
-        assert!(
-            messages(&one, FindingKind::MissingChoice)
-                .iter()
-                .any(|m| m.contains("needs 1 feat choices; 0 are set"))
-        );
+        assert!(one.mentions(
+            FindingKind::MissingChoice,
+            "needs 1 feat choices; 0 are set"
+        ));
     }
 
     #[test]
@@ -1223,21 +1212,13 @@ mod tests {
         let rule = "dnd2024:class_features/path_of_the_berserker_level_3_frenzy";
         class.features.get_mut("201").unwrap().rule = Some(rule.into());
         let review = run_with(&source, &pinned);
-        assert!(review.matched.contains(&"Barbarian subclass".to_owned()));
+        assert!(review.matched("Barbarian subclass"));
         // Frenzy is shown, so only the table's Primal Knowledge is missing from this short sheet.
-        assert!(
-            !messages(&review, FindingKind::Differs)
-                .iter()
-                .any(|m| m.contains("Frenzy"))
-        );
+        assert!(!review.mentions(FindingKind::Differs, "Frenzy"));
         source.source.raw["classes"][0]["subclassDefinition"]["name"] = json!("Changed");
         let changed = run_with(&source, &pinned);
-        assert!(!changed.matched.contains(&"Barbarian subclass".to_owned()));
-        assert!(
-            messages(&changed, FindingKind::NotChecked)
-                .iter()
-                .any(|m| m.contains("subclass Changed"))
-        );
+        assert!(!changed.matched("Barbarian subclass"));
+        assert!(changed.mentions(FindingKind::NotChecked, "subclass Changed"));
     }
 
     fn built(selections: &[Selection]) -> Build {
@@ -1298,8 +1279,8 @@ mod tests {
         let mut review = Review::default();
         compare_spell_slots(&source, &built(&[class("warlock", 5)]), &mut review);
         assert_eq!(review.findings, vec![]);
-        assert!(review.matched.contains(&"Pact slots".to_owned()));
-        assert!(review.matched.contains(&"Spell slots".to_owned()));
+        assert!(review.matched("Pact slots"));
+        assert!(review.matched("Spell slots"));
         source
             .definition
             .splat_resources
@@ -1324,7 +1305,7 @@ mod tests {
                 "Barbarian: no reviewed link to an SRD class, so its class rules were not compared."
             ]
         );
-        assert!(review.matched.contains(&"Character level".to_owned()));
+        assert!(review.matched("Character level"));
 
         for (classes, error) in [
             (json!([class_source(1), class_source(0), {}]), None),
@@ -1350,11 +1331,7 @@ mod tests {
             vec!["Barbarian needs a subclass at level 3."]
         );
         // Primal Knowledge is granted by the table and is not on this short provider sheet.
-        assert!(
-            messages(&review, FindingKind::Differs)
-                .iter()
-                .any(|m| m.contains("Primal Knowledge"))
-        );
+        assert!(review.mentions(FindingKind::Differs, "Primal Knowledge"));
     }
 
     #[test]

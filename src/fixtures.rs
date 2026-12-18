@@ -1200,7 +1200,7 @@ fn party(active: &Campaign, cache: &Path) -> Result<&'static Party, String> {
     // sheet need not scan the whole campaign to find its id again.
     let destinations = Destinations::new(active.id, Vec::new());
     for (_, record) in &party.sheets {
-        record.seed_campaign_copy(&active.path, &destinations)?;
+        record.save_campaign_copy_to(&active.path, &destinations)?;
     }
     Ok(party)
 }

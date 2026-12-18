@@ -165,15 +165,33 @@ pub enum Field {
     Investigation,
 }
 
-/// The stats the form writes, each with its key in `splat_stats`.
-const STATS: [(&str, Field); 6] = [
-    ("armor_class", Field::ArmorClass),
-    ("max_hp", Field::MaxHp),
-    ("initiative", Field::Initiative),
-    ("passive_perception", Field::Perception),
-    ("passive_insight", Field::Insight),
-    ("passive_investigation", Field::Investigation),
-];
+impl Values {
+    /// New notes and changes to existing ones use the same checked numbers.
+    fn stats(&self) -> [(&'static str, Field, Option<i64>); 6] {
+        [
+            ("armor_class", Field::ArmorClass, Some(self.armor_class)),
+            ("max_hp", Field::MaxHp, Some(self.max_hp)),
+            ("initiative", Field::Initiative, self.initiative),
+            ("passive_perception", Field::Perception, self.perception),
+            ("passive_insight", Field::Insight, self.insight),
+            (
+                "passive_investigation",
+                Field::Investigation,
+                self.investigation,
+            ),
+        ]
+    }
+
+    fn classes(&self) -> Value {
+        if self.class.is_empty() {
+            return Value::Sequence(Vec::new());
+        }
+        let mut row = Mapping::new();
+        row.insert("name".into(), self.class.as_str().into());
+        row.insert("level".into(), self.level.into());
+        Value::Sequence(vec![row.into()])
+    }
+}
 
 impl Form {
     /// The form of a member's note, as it is saved: each value as the note writes it, so the
@@ -264,77 +282,22 @@ impl Form {
         if name.is_empty() {
             return Err((Field::Name, "Enter a name.".into()));
         }
-        let level = number(Field::Level, &self.level)
-            .map_err(|reason| (Field::Level, reason))?
-            .ok_or_else(|| {
-                (
-                    Field::Level,
-                    "Level must be a whole number from 1 to 20.".into(),
-                )
-            })?;
-        let mut stats = [None; 6];
-        for (at, (_, field)) in STATS.into_iter().enumerate() {
-            stats[at] = number(field, self.value(field)).map_err(|reason| (field, reason))?;
-            // Armor class and hit points are what a fight needs; the rest may wait.
-            if stats[at].is_none() && matches!(field, Field::ArmorClass | Field::MaxHp) {
-                return Err((field, format!("Enter {}.", field_words(field))));
-            }
-        }
-        let [
-            armor_class,
-            max_hp,
-            initiative,
-            perception,
-            insight,
-            investigation,
-        ] = stats;
+        let optional = |field| number(field, self.value(field)).map_err(|reason| (field, reason));
+        let required = |field| {
+            optional(field)?.ok_or_else(|| (field, format!("Enter {}.", field_words(field))))
+        };
         Ok(Values {
             name: name.to_owned(),
-            level: level.unsigned_abs(),
+            level: required(Field::Level)?.unsigned_abs(),
             class: self.class.trim().to_owned(),
-            armor_class: armor_class.unwrap_or_default(),
-            max_hp: max_hp.unwrap_or_default(),
-            initiative,
-            perception,
-            insight,
-            investigation,
+            armor_class: required(Field::ArmorClass)?,
+            max_hp: required(Field::MaxHp)?,
+            initiative: optional(Field::Initiative)?,
+            perception: optional(Field::Perception)?,
+            insight: optional(Field::Insight)?,
+            investigation: optional(Field::Investigation)?,
             guest: self.guest,
         })
-    }
-
-    /// The fields this form writes, or why it cannot.
-    fn fields(&self) -> Result<Vec<(&'static str, Value)>, String> {
-        let values = self.check()?;
-        let mut stats = Mapping::new();
-        for (key, value) in [
-            ("armor_class", Some(values.armor_class)),
-            ("max_hp", Some(values.max_hp)),
-            ("initiative", values.initiative),
-            ("passive_perception", values.perception),
-            ("passive_insight", values.insight),
-            ("passive_investigation", values.investigation),
-        ] {
-            if let Some(value) = value {
-                let mut stat = Mapping::new();
-                stat.insert("value".into(), value.into());
-                stats.insert(key.into(), stat.into());
-            }
-        }
-        let mut classes = Vec::new();
-        if !values.class.is_empty() {
-            let mut row = Mapping::new();
-            row.insert("name".into(), values.class.as_str().into());
-            row.insert("level".into(), values.level.into());
-            classes.push(Value::Mapping(row));
-        }
-        let mut party = Mapping::new();
-        party.insert("guest".into(), values.guest.into());
-        Ok(vec![
-            ("splat_name", values.name.as_str().into()),
-            ("splat_character", sheet(values.level, classes)),
-            ("splat_stats", stats.into()),
-            ("splat_party", party.into()),
-        ])
     }
 
     /// Why Save waits, or `None` when the form can save.
@@ -355,9 +318,9 @@ fn limits(field: Field) -> std::ops::RangeInclusive<i64> {
     }
 }
 
-/// The number typed for `field`, `None` when it is empty, or why it is wrong.
+/// An empty stat has no value. An empty level gets the same advice as an invalid one.
 fn number(field: Field, typed: &str) -> Result<Option<i64>, String> {
-    if typed.trim().is_empty() {
+    if field != Field::Level && typed.trim().is_empty() {
         return Ok(None);
     }
     let range = limits(field);
@@ -402,11 +365,11 @@ fn capitalized(words: &str) -> String {
 
 /// The sheet of a by-hand member: the level and class, and the sheet's other parts empty, as a
 /// linked copy has them when its sheet holds none.
-fn sheet(level: u64, classes: Vec<Value>) -> Value {
+fn sheet(values: &Values) -> Value {
     let mut sheet = Mapping::new();
-    sheet.insert("level".into(), level.into());
+    sheet.insert("level".into(), values.level.into());
     sheet.insert("species".into(), "".into());
-    sheet.insert("classes".into(), Value::Sequence(classes));
+    sheet.insert("classes".into(), values.classes());
     for list in ["checks", "senses"] {
         sheet.insert(list.into(), Value::Sequence(Vec::new()));
     }
@@ -418,16 +381,27 @@ fn sheet(level: u64, classes: Vec<Value>) -> Value {
 
 /// A new member's note: its path in the campaign and its text.
 pub fn new_note(form: &Form) -> Result<(String, String), String> {
-    let fields = form.fields()?;
-    let path = character_path(form.name.trim());
+    let values = form.check()?;
+    let path = character_path(&values.name);
     let mut mapping = Mapping::new();
     mapping.insert("splat_id".into(), Uuid::new_v4().to_string().into());
     mapping.insert("splat_kind".into(), "creature".into());
     // A linked copy with no creature details has this empty too.
     mapping.insert("splat_creature".into(), Mapping::new().into());
-    for (key, value) in fields {
-        mapping.insert(key.into(), value);
+    mapping.insert("splat_name".into(), values.name.as_str().into());
+    mapping.insert("splat_character".into(), sheet(&values));
+    let mut stats = Mapping::new();
+    for (key, _, value) in values.stats() {
+        if let Some(value) = value {
+            let mut stat = Mapping::new();
+            stat.insert("value".into(), value.into());
+            stats.insert(key.into(), stat.into());
+        }
     }
+    mapping.insert("splat_stats".into(), stats.into());
+    let mut party = Mapping::new();
+    party.insert("guest".into(), values.guest.into());
+    mapping.insert("splat_party".into(), party.into());
     let text = formats::write(&path, &mapping, "")?;
     Ok((path, text))
 }
@@ -505,26 +479,21 @@ fn edit_plan(
     }
     if class_changed {
         let path = vec![Key("splat_character"), Key("classes")];
-        changes.push(match (rows, values.class.is_empty()) {
-            (1, false) => (
+        changes.push(if rows == 1 && !values.class.is_empty() {
+            (
                 vec![Key("splat_character"), Key("classes"), First, Key("name")],
                 Some(values.class.as_str().into()),
-            ),
-            (_, true) => (path, Some(Value::Sequence(Vec::new()))),
-            (_, false) => {
-                let mut row = Mapping::new();
-                row.insert("name".into(), values.class.as_str().into());
-                row.insert("level".into(), values.level.into());
-                (path, Some(Value::Sequence(vec![row.into()])))
-            }
+            )
+        } else {
+            (path, Some(values.classes()))
         });
     }
-    for (key, field) in STATS {
+    for (key, field, value) in values.stats() {
         if saved.value(field).trim() == form.value(field).trim() {
             continue;
         }
         let path = vec![Key("splat_stats"), Key(key)];
-        changes.push(match number(field, form.value(field))? {
+        changes.push(match value {
             Some(n) => ([path, vec![Key("value")]].concat(), Some(n.into())),
             None => (path, None),
         });
@@ -1260,10 +1229,17 @@ impl Draft {
     /// Carry only the DM's edits to the reloaded form. If the same field changed
     /// outside Splat, keep the old baseline so Save cannot replace that change.
     fn restore(&mut self, mut prior: Draft) {
-        let fields = [Field::Name, Field::Level, Field::Class]
-            .into_iter()
-            .chain(STATS.map(|(_, field)| field));
-        for field in fields {
+        for field in [
+            Field::Name,
+            Field::Level,
+            Field::Class,
+            Field::ArmorClass,
+            Field::MaxHp,
+            Field::Initiative,
+            Field::Perception,
+            Field::Insight,
+            Field::Investigation,
+        ] {
             if prior.form.value(field) != prior.saved.value(field) {
                 self.form.set(field, prior.form.value(field));
             }

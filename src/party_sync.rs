@@ -960,6 +960,13 @@ impl Reader {
         self.select_available();
     }
 
+    fn retry_after(&mut self, delay: Duration) {
+        let backoff = INTERVAL * 2u32.pow(self.backoff.min(5));
+        self.next = Some(Instant::now() + delay.max(backoff));
+        self.cooldown = self.next;
+        self.backoff = self.backoff.saturating_add(1);
+    }
+
     fn poll(&mut self) {
         while let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -986,17 +993,14 @@ impl Reader {
                 Ok(Event::Roster(Ok(members))) => {
                     self.error = None;
                     self.glances_changed();
-                    self.sheets
-                        .retain(|id, _| members.iter().any(|m| &m.id == id));
-                    self.errors
-                        .retain(|id, _| members.iter().any(|m| &m.id == id));
-                    self.online_ids
-                        .retain(|id| members.iter().any(|m| &m.id == id));
-                    self.conflicts
-                        .retain(|id, _| members.iter().any(|m| &m.id == id));
+                    let ids: BTreeSet<_> = members.iter().map(|m| &m.id).collect();
+                    self.sheets.retain(|id, _| ids.contains(id));
+                    self.errors.retain(|id, _| ids.contains(id));
+                    self.online_ids.retain(|id| ids.contains(id));
+                    self.conflicts.retain(|id, _| ids.contains(id));
                     self.warnings.retain(|what, _| match what {
                         Stored::Sheet(id) | Stored::CampaignCopy(id) | Stored::Portrait(id) => {
-                            members.iter().any(|m| &m.id == id)
+                            ids.contains(id)
                         }
                         Stored::SavedSheets | Stored::Roster | Stored::Writer => true,
                     });
@@ -1006,13 +1010,7 @@ impl Reader {
                     self.last_roster = Some(Instant::now());
                 }
                 Ok(Event::Roster(Err(e))) => {
-                    self.next = Some(
-                        Instant::now()
-                            + e.retry_after
-                                .max(Duration::from_secs(15 * 2u64.pow(self.backoff.min(5)))),
-                    );
-                    self.backoff = self.backoff.saturating_add(1);
-                    self.cooldown = self.next;
+                    self.retry_after(e.retry_after);
                     self.error = Some(e.message);
                     self.loaded = true;
                 }
@@ -1024,13 +1022,7 @@ impl Reader {
                         self.backoff = 0;
                     }
                     Err(e) => {
-                        self.next = Some(
-                            Instant::now()
-                                + e.retry_after
-                                    .max(Duration::from_secs(15 * 2u64.pow(self.backoff.min(5)))),
-                        );
-                        self.backoff = self.backoff.saturating_add(1);
-                        self.cooldown = self.next;
+                        self.retry_after(e.retry_after);
                         self.errors.insert(id, e.message);
                     }
                 },

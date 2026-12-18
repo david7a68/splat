@@ -90,20 +90,8 @@ impl EntitySnapshot {
         campaign: &Path,
         destinations: &Destinations,
     ) -> Result<PathBuf, CampaignCopyError> {
-        self.publish(campaign, destinations, OnEdits::Stop)?;
-        self.current_campaign_path(campaign, &[])
-    }
-
-    /// A fixture needs the files but never uses the return path. Keep every save
-    /// check and write. Only the walk to locate the published copy is unnecessary.
-    #[cfg(feature = "test-support")]
-    pub fn seed_campaign_copy(
-        &self,
-        campaign: &Path,
-        destinations: &Destinations,
-    ) -> Result<(), CampaignCopyError> {
-        self.publish(campaign, destinations, OnEdits::Stop)
-            .map(drop)
+        self.publish(campaign, destinations, OnEdits::Stop, Scope::Refresh)
+            .map(|(path, _)| path)
     }
 
     fn current_campaign_path(
@@ -121,7 +109,6 @@ impl EntitySnapshot {
         // dependency from its sheet. A replacement at the same path has its own checks.
         let mut required = BTreeSet::new();
         if !errors.is_empty()
-            && !planned.is_empty()
             && let Some(sheet) = entries
                 .iter()
                 .find(|entry| entry.id == self.definition.splat_id)
@@ -231,15 +218,8 @@ impl EntitySnapshot {
         campaign: &Path,
         destinations: &Destinations,
     ) -> Result<Vec<PathBuf>, CampaignCopyError> {
-        self.publish(campaign, destinations, OnEdits::Archive)
-    }
-    fn publish(
-        &self,
-        campaign: &Path,
-        destinations: &Destinations,
-        on_edits: OnEdits,
-    ) -> Result<Vec<PathBuf>, CampaignCopyError> {
-        self.publish_in(campaign, destinations, on_edits, Scope::Refresh)
+        self.publish(campaign, destinations, OnEdits::Archive, Scope::Refresh)
+            .map(|(_, archived)| archived)
     }
     /// Apply writes only the package notes that its moves target.
     pub(super) fn save_for_apply(
@@ -248,7 +228,7 @@ impl EntitySnapshot {
         destinations: &Destinations,
         shared: &BTreeSet<PathBuf>,
     ) -> Result<(), CampaignCopyError> {
-        self.publish_in(
+        self.publish(
             campaign,
             destinations,
             OnEdits::Stop,
@@ -271,13 +251,13 @@ impl EntitySnapshot {
         plan.staged.pop(); // The sheet itself comes last.
         Ok(plan.staged)
     }
-    fn publish_in(
+    fn publish(
         &self,
         campaign: &Path,
         destinations: &Destinations,
         on_edits: OnEdits,
         scope: Scope<'_>,
-    ) -> Result<Vec<PathBuf>, CampaignCopyError> {
+    ) -> Result<(PathBuf, Vec<PathBuf>), CampaignCopyError> {
         self.validate()?;
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
@@ -290,8 +270,8 @@ impl EntitySnapshot {
             let saving = campaign_package::saving();
             let manifest = campaign_package::Manifest::read(&saving, campaign)?;
             let plan = self.plan(campaign, destinations, on_edits, manifest)?;
-            if self.write(&saving, campaign, plan, scope, &mut archived)? {
-                return Ok(archived);
+            if let Some(path) = self.write(&saving, campaign, plan, scope, &mut archived)? {
+                return Ok((path, archived));
             }
         }
         Err("A campaign character copy kept changing during the save. The next refresh tries again.".into())
@@ -370,8 +350,8 @@ impl EntitySnapshot {
             character_path,
         })
     }
-    /// The guarded writes of a plan. False means that a file changed since it was read, so
-    /// nothing the plan read still holds.
+    /// Return the path saved in the sheet's path record. A changed file invalidates
+    /// the plan and returns None for a fresh read.
     fn write(
         &self,
         saving: &campaign_package::Saving,
@@ -379,7 +359,7 @@ impl EntitySnapshot {
         plan: Plan,
         scope: Scope<'_>,
         archived: &mut Vec<PathBuf>,
-    ) -> Result<bool, CampaignCopyError> {
+    ) -> Result<Option<PathBuf>, CampaignCopyError> {
         let Plan {
             routed,
             staged,
@@ -397,37 +377,29 @@ impl EntitySnapshot {
                 write.publish(saving)?,
                 "Could not update a package note.",
             )? {
-                return Ok(false);
+                return Ok(None);
             }
         }
         if let Some((previous, text)) = &routed.manifest {
             let path = campaign.join(campaign_package::FOLDER).join("Package.md");
             let words = "Could not save the campaign package.";
             if !put(&path, previous.as_deref(), text, words)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
         // Dependencies precede the creature. A filesystem failure may leave updated dependencies,
         // but never a new creature whose dependency files have not yet been published.
         for note in staged {
-            // Rewriting the same words costs an fsync per note, and changes the file's time.
-            // A later read of the same sheet differs only in when it was read.
-            if note
-                .previous
-                .as_deref()
-                .is_some_and(|previous| same_but_read_time(previous, &note.text))
-            {
-                if fs::read_to_string(&note.path).ok() != note.previous {
-                    return Ok(false);
-                }
-                continue;
-            }
             let mut words = "Could not save campaign copy.";
             if let Some(previous) = &note.previous {
                 // An early look, so no archive is made for a file that already changed. The
                 // write checks again, at the swap.
                 if fs::read_to_string(&note.path).ok().as_ref() != Some(previous) {
-                    return Ok(false);
+                    return Ok(None);
+                }
+                // A later read of the same sheet needs no write.
+                if same_but_read_time(previous, &note.text) {
+                    continue;
                 }
                 if note.edited {
                     report(archived, archive_copy(&note.path, previous)?.into_path());
@@ -435,7 +407,7 @@ impl EntitySnapshot {
                 words = "Could not replace campaign copy.";
             }
             if !put(&note.path, note.previous.as_deref(), &note.text, words)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let relative = character_path
@@ -444,7 +416,7 @@ impl EntitySnapshot {
             .to_string_lossy();
         disk::owned(self.path_record_file(campaign), relative.as_bytes())
             .map_err(|e| e.to_string())?;
-        Ok(true)
+        Ok(Some(character_path))
     }
 }
 

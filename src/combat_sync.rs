@@ -4,7 +4,7 @@ use crate::auth::Session;
 use crate::state_context::StateContext;
 use reqwest::{Method, blocking::Client, redirect::Policy};
 use serde_json::{Value, json};
-use splat::character::EntitySnapshot;
+use splat::character::{EntitySnapshot, combat_counter, list};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -203,13 +203,6 @@ impl Remote {
             return Err("Character identity or maximum HP is invalid.".into());
         }
         let mut groups = splat::character::combat_health(raw)?;
-        let counter = |v: &Value, field: &str| {
-            if v.is_null() {
-                Ok(0)
-            } else {
-                integer(v, field)
-            }
-        };
         if let Some(conditions) = raw["conditions"].as_array() {
             let mut values = serde_json::Map::new();
             for c in conditions {
@@ -324,17 +317,17 @@ impl Remote {
         if let Some(purse) = raw.get("currencies").filter(|v| !v.is_null()) {
             let mut coins = serde_json::Map::new();
             for (field, _, name) in COINS {
-                coins.insert(field.into(), counter(&purse[field], name)?.into());
+                coins.insert(field.into(), combat_counter(&purse[field], name)?.into());
             }
             groups.insert("currency".into(), coins.into());
         }
-        for item in raw["inventory"].as_array().into_iter().flatten() {
+        for item in list(&raw["inventory"]) {
             let id = item["id"].as_u64().ok_or("An item has no source ID.")?;
             let key = format!("item/{id}");
             let mut group =
                 json!({"id":id,"quantity":integer(&item["quantity"], "item quantity")?});
             if let Some(used) = item["limitedUse"].get("numberUsed") {
-                group["charges"] = counter(used, "item charges")?.into();
+                group["charges"] = combat_counter(used, "item charges")?.into();
                 if let Some(max) = item["limitedUse"]["maxUses"].as_i64() {
                     limits.insert(key.clone(), max);
                 }
@@ -347,15 +340,15 @@ impl Remote {
                 item["definition"]["name"].as_str().unwrap_or("Item").into(),
             );
         }
-        for creature in raw["creatures"].as_array().into_iter().flatten() {
+        for creature in list(&raw["creatures"]) {
             let id = creature["id"]
                 .as_u64()
                 .ok_or("A companion has no source ID.")?;
             let key = format!("creature/{id}");
             let group = json!({
                 "id": id,
-                "removedHitPoints": counter(&creature["removedHitPoints"], "companion HP")?,
-                "temporaryHitPoints": counter(&creature["temporaryHitPoints"], "companion temporary HP")?,
+                "removedHitPoints": combat_counter(&creature["removedHitPoints"], "companion HP")?,
+                "temporaryHitPoints": combat_counter(&creature["temporaryHitPoints"], "companion temporary HP")?,
             });
             if groups.insert(key.clone(), group).is_some() {
                 return Err("Duplicate companion ID.".into());
@@ -374,7 +367,7 @@ impl Remote {
             );
         }
         let mut hit_dice = Vec::new();
-        for class in raw["classes"].as_array().into_iter().flatten() {
+        for class in list(&raw["classes"]) {
             let (Some(class_id), Some(level)) = (class["id"].as_u64(), class["level"].as_i64())
             else {
                 continue;
@@ -387,7 +380,7 @@ impl Remote {
                     .into(),
                 die: class["definition"]["hitDice"].as_i64().unwrap_or(0),
                 level,
-                used: counter(&class["hitDiceUsed"], "hit dice used")?,
+                used: combat_counter(&class["hitDiceUsed"], "hit dice used")?,
             });
         }
         Ok(Self {
@@ -503,7 +496,7 @@ fn mutations(remote: &Remote, key: &str, target: &Value) -> Result<Vec<Mutation>
     }
     // Only accept the exact group shape supplied by the provider.
     let old = current.as_object().ok_or("Invalid baseline.")?;
-    if body.keys().collect::<Vec<_>>() != old.keys().collect::<Vec<_>>() {
+    if !body.keys().eq(old.keys()) {
         return Err("Combat stat fields do not match the sheet.".into());
     }
     for (field, value) in &body {
@@ -755,17 +748,37 @@ fn act(
         })),
     ))
 }
-/// The one lock of each character's sheet: a sync's exchange and a sheet action sent outside a
-/// sync ([`send_once`]) never talk to one sheet at the same time.
-fn character_lock(id: &str) -> Result<Arc<Mutex<()>>, String> {
+/// Serialize sync and one-off actions through the final read-back for this character.
+fn with_sheet<T>(
+    session: Session,
+    campaign: String,
+    id: String,
+    active: Arc<AtomicBool>,
+    send: impl FnOnce(&mut Live) -> Result<T, String>,
+) -> Result<T, String> {
     static LOCKS: OnceLock<Mutex<BTreeMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    Ok(LOCKS
+    let lock = LOCKS
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| "Sync lock unavailable.")?
-        .entry(id.to_owned())
+        .entry(id.clone())
         .or_default()
-        .clone())
+        .clone();
+    let _guard = lock
+        .lock()
+        .map_err(|_| "Character sync lock unavailable.")?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(Policy::none())
+        .build()
+        .map_err(|_| "Could not create the sync client.")?;
+    send(&mut Live {
+        session,
+        client,
+        id,
+        campaign,
+        active,
+    })
 }
 
 /// What a sheet action sent outside a sync did ([`send_once`]): whether D&D Beyond took it, in
@@ -819,7 +832,7 @@ impl Sending {
 
 /// Send `action` once to character `id` of `campaign`, outside a running sync (a rest for the
 /// party, or for one player from the DM screen): read the sheet, send the action, read the sheet
-/// again ([`act`]), under the character's lock ([`character_lock`]). It is never sent again by
+/// again ([`act`]), under the character's lock ([`with_sheet`]). It is never sent again by
 /// itself. `waker` asks for a frame when the answer comes. Test builds send nothing.
 pub fn send_once(
     session: Session,
@@ -841,25 +854,10 @@ pub fn send_once(
     #[cfg(not(any(test, feature = "test-support")))]
     {
         std::thread::spawn(move || {
-            let sent = (|| {
-                let lock = character_lock(&id)?;
-                let _guard = lock
-                    .lock()
-                    .map_err(|_| "Character sync lock unavailable.")?;
-                let client = Client::builder()
-                    .timeout(Duration::from_secs(20))
-                    .redirect(Policy::none())
-                    .build()
-                    .map_err(|_| "Could not create the sync client.")?;
-                let mut live = Live {
-                    session,
-                    client,
-                    id,
-                    campaign,
-                    active: Arc::new(AtomicBool::new(true)),
-                };
-                Ok::<_, String>(send_with(&mut live, &action))
-            })()
+            let active = Arc::new(AtomicBool::new(true));
+            let sent = with_sheet(session, campaign, id, active, |live| {
+                Ok(send_with(live, &action))
+            })
             .unwrap_or_else(|error| SentOnce {
                 taken: Err(format!("Splat did not send the {}. {error}", action.name())),
                 record: None,
@@ -1676,23 +1674,7 @@ impl CombatSync {
             self.gate = Some(gate.clone());
             self.dispatch(|request| {
                 ctx.background(move || {
-                    let lock = character_lock(&id)?;
-                    let _guard = lock
-                        .lock()
-                        .map_err(|_| "Character sync lock unavailable.")?;
-                    let client = Client::builder()
-                        .timeout(Duration::from_secs(20))
-                        .redirect(Policy::none())
-                        .build()
-                        .map_err(|_| "Could not create the sync client.")?;
-                    let mut live = Live {
-                        session,
-                        client,
-                        id,
-                        campaign,
-                        active: gate,
-                    };
-                    request.send(&mut live)
+                    with_sheet(session, campaign, id, gate, |live| request.send(live))
                 })
             });
         }
@@ -2171,7 +2153,7 @@ fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String {
         }
         "hp_bonus" => format!(
             "{} maximum HP",
-            signed(value["bonusHitPoints"].as_i64().unwrap_or(0))
+            crate::design::signed(value["bonusHitPoints"].as_i64().unwrap_or(0))
         ),
         "currency" => COINS
             .iter()
@@ -2187,14 +2169,6 @@ fn describe(key: &str, value: Option<&Value>, max_hp: i64) -> String {
             value["removedHitPoints"], value["temporaryHitPoints"]
         ),
         _ => format!("{} uses spent", value["uses"]),
-    }
-}
-/// A whole number with its sign, with a true minus.
-fn signed(n: i64) -> String {
-    if n < 0 {
-        format!("−{}", n.unsigned_abs())
-    } else {
-        format!("+{n}")
     }
 }
 /// Keep a single changed value prominent even when its wire group contains many fields.
