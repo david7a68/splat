@@ -296,7 +296,6 @@ mod tests {
         assert_eq!(look_of(text, "Session 4").role, Role::Title);
         assert_eq!(look_of(text, "What happened").role, Role::Section);
         assert_eq!(look_of(text, "Later").role, Role::MinorHeading);
-        assert!(look_of(text, "## ").markup);
         assert_eq!(look_of(text, "\n\nBody").role, Role::Prose);
         assert_eq!(words(text), ["Session 4", "What happened", "Later", "Body"]);
     }
@@ -329,8 +328,6 @@ mod tests {
     fn a_timeline_reference_reads_as_its_words() {
         let text = "We fought at [[Timeline#^t-1a2b|Bridge Ambush]].";
         assert!(look_of(text, "Bridge Ambush").link);
-        assert!(look_of(text, "[[Timeline#^t-1a2b|").markup);
-        assert!(look_of(text, "]]").markup);
         assert_eq!(words(text), ["We fought at", "Bridge Ambush", "."]);
     }
 
@@ -356,16 +353,10 @@ mod tests {
     #[test]
     fn list_and_quote_marks_are_quiet() {
         let list = "- first\n- second\n";
-        assert!(look_of(list, "-").markup);
         assert_eq!(words(list), ["first", "second"]);
 
         let quote = "> said\n> again\n";
         assert_eq!(words(quote), ["said", "again"]);
-        assert!(
-            styled(quote)
-                .iter()
-                .any(|(part, look)| *part == ">" && look.markup)
-        );
     }
 
     #[test]

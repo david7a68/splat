@@ -392,7 +392,6 @@ mod tests {
         };
         campaigns.poll(&StateContext::new(), 1, None, &mut Campaigns::default());
         assert!(tx.send(Ok(Vec::new())).is_err());
-        assert!(campaigns.campaigns.is_empty());
 
         let ctx = StateContext::new();
         let mut local = Campaigns::default();

@@ -3164,101 +3164,120 @@ mod tests {
             assert_ne!(before, after);
         }
     }
-    use crate::encounter_run::{SavedRunInfo, Standing};
+    #[test]
+    fn fights_that_keep_hp_after_a_rest_follow_phase_and_session() {
+        use crate::encounter_run::{SavedRunInfo, Standing};
+        use crate::saved_runs::{RunsNow, SavedRuns};
 
-    fn hp_fight(label: &str, standing: Standing) -> (Event, SavedRunInfo) {
+        let owner = Some(Uuid::from_u128(1));
+        let continued = Some(Uuid::from_u128(2));
+        let elsewhere = Some(Uuid::from_u128(3));
+        let id = Uuid::from_u128(4);
         let mut fight = event(Kind::Encounter, "");
         fight.title = "Bridge Ambush".into();
-        fight.set_own_session(Some(Uuid::new_v4()));
-        fight.run = Some(Uuid::new_v4());
-        let run = SavedRunInfo {
-            id: fight.run,
+        fight.set_own_session(owner);
+        fight.run = Some(id);
+        fight.record_play(continued, 1);
+
+        let run = |standing, setup, label: &str| SavedRunInfo {
+            id: Some(id),
             label: label.into(),
-            // The fixture's phase, as `Run::info` sets it from the run's state.
-            setup: label.split(" · ").any(|part| part == "Setup"),
-            ..SavedRunInfo::fixture(PathBuf::new(), fight.title.clone(), standing)
+            setup,
+            ..SavedRunInfo::fixture("bridge.json", "Bridge Ambush", standing)
         };
-        (fight, run)
-    }
-
-    #[test]
-    fn fights_that_keep_hp_with_no_saved_runs() {
-        let (fight, _) = hp_fight("Round 2 · Paused", Standing::Unfinished);
-        assert!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                crate::saved_runs::SavedRuns::none()
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_excludes_setup() {
-        // A recovery copy's or a changed run's label starts with its mark, not its state: the
-        // filter reads the typed phase, never the label's first word.
-        for label in [
-            "Setup · Paused",
-            "Copy 2 · Setup · Paused",
-            "Changed on disk · Setup · Paused",
-        ] {
-            let (fight, run) = hp_fight(label, Standing::Unfinished);
-            assert!(
-                fights_that_keep_hp(
-                    std::slice::from_ref(&fight),
-                    fight.own_session(),
-                    &crate::saved_runs::SavedRuns::new(vec![run])
-                )
-                .is_empty(),
-                "{label}"
-            );
-        }
-    }
-
-    #[test]
-    fn fights_that_keep_hp_includes_paused_round_two_in_its_session() {
-        let (fight, run) = hp_fight("Round 2 · Paused", Standing::Unfinished);
-        let events = std::slice::from_ref(&fight);
-        let runs = &crate::saved_runs::SavedRuns::new(vec![run]);
-        assert_eq!(
-            fights_that_keep_hp(events, fight.own_session(), runs),
-            ["Bridge Ambush"]
-        );
-        assert!(fights_that_keep_hp(events, Some(Uuid::new_v4()), runs).is_empty());
-        let continued = Uuid::new_v4();
-        let mut fight = fight.clone();
-        fight.record_play(Some(continued), 1);
-        assert_eq!(
-            fights_that_keep_hp(&[fight], Some(continued), runs),
-            ["Bridge Ambush"]
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_excludes_ended() {
-        let (fight, run) = hp_fight("Ended · Round 1", Standing::Ended);
-        assert!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                &crate::saved_runs::SavedRuns::new(vec![run])
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_includes_the_open_run() {
-        let (fight, run) = hp_fight("Round 2", Standing::Unfinished);
-        assert_eq!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                &crate::saved_runs::SavedRuns::new(vec![run])
+        let paused = run(Standing::Unfinished, false, "Round 2 · Paused");
+        let running = run(Standing::Unfinished, false, "Round 3");
+        let ended = run(Standing::Ended, false, "Ended · Round 1");
+        let wrong_id = SavedRunInfo {
+            id: Some(Uuid::from_u128(5)),
+            ..paused.clone()
+        };
+        let other_copy = SavedRunInfo {
+            path: "bridge-copy.json".into(),
+            ..paused.clone()
+        };
+        let keeps_hp: &[&str] = &["Bridge Ambush"];
+        let no_fights: &[&str] = &[];
+        let cases = [
+            ("no saved run", owner, vec![], None, no_fights),
+            ("wrong run ID", owner, vec![wrong_id], None, no_fights),
+            (
+                "Setup",
+                owner,
+                vec![run(Standing::Unfinished, true, "Setup · Paused")],
+                None,
+                no_fights,
             ),
-            ["Bridge Ambush"]
-        );
+            (
+                "copy in Setup",
+                owner,
+                vec![run(Standing::Unfinished, true, "Copy 2 · Setup · Paused")],
+                None,
+                no_fights,
+            ),
+            (
+                "outside change in Setup",
+                owner,
+                vec![run(
+                    Standing::Unfinished,
+                    true,
+                    "Changed on disk · Setup · Paused",
+                )],
+                None,
+                no_fights,
+            ),
+            (
+                "paused in owner",
+                owner,
+                vec![paused.clone()],
+                None,
+                keeps_hp,
+            ),
+            (
+                "paused in continued session",
+                continued,
+                vec![paused.clone()],
+                None,
+                keeps_hp,
+            ),
+            (
+                "paused elsewhere",
+                elsewhere,
+                vec![paused.clone()],
+                None,
+                no_fights,
+            ),
+            ("ended", owner, vec![ended.clone()], None, no_fights),
+            ("live only", owner, vec![], Some(running.clone()), keeps_hp),
+            (
+                "live did end",
+                owner,
+                vec![paused],
+                Some(ended.clone()),
+                no_fights,
+            ),
+            (
+                "live resumed",
+                owner,
+                vec![ended.clone()],
+                Some(running),
+                keeps_hp,
+            ),
+            (
+                "live ended with a paused copy",
+                owner,
+                vec![other_copy],
+                Some(ended),
+                keeps_hp,
+            ),
+        ];
+        for (name, session, disk, live, expected) in cases {
+            let disk = SavedRuns::new(disk);
+            let runs = RunsNow::new(live, &disk).as_they_stand();
+            let names = fights_that_keep_hp(std::slice::from_ref(&fight), session, &runs);
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            assert_eq!(names.as_slice(), expected, "{name}");
+        }
     }
 
     #[test]
@@ -3287,18 +3306,57 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_counts_only_minutes_after_the_first_day() {
+        let chunks = [0_u64, 1, 60, 1439, 1440, 1441, 2885];
+        let travel = |minutes| event(Kind::Travel, &format!("{minutes} minutes"));
+        for before in [0, 61, 1441] {
+            for first in chunks {
+                for second in chunks {
+                    let mut events = vec![
+                        travel(before),
+                        event(Kind::Day, ""),
+                        travel(first),
+                        travel(second),
+                        event(Kind::Event, ""),
+                    ];
+                    let total = first + second;
+                    let starts = vec![None, Some(0), Some(0), Some(first), Some(total)];
+                    let context = format!("{before} before Day, then {first} + {second}");
+                    assert_eq!(
+                        clock_and_now(&events),
+                        (starts.clone(), Some(total)),
+                        "{context}"
+                    );
+                    assert_eq!(
+                        clock_now(&[event(Kind::Day, ""), travel(total)]),
+                        Some(total),
+                        "one journey with the same duration: {context}"
+                    );
+
+                    // Day 1 starts at minute zero. The next Day always starts at a
+                    // strictly later midnight, even when the journey ends at midnight.
+                    let midnight = (total / 1440 + 1) * 1440;
+                    events.push(event(Kind::Day, ""));
+                    events.push(travel(1));
+                    let mut starts = starts;
+                    starts.extend([Some(midnight), Some(midnight)]);
+                    assert_eq!(
+                        clock_and_now(&events),
+                        (starts, Some(midnight + 1)),
+                        "{context}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_clock_adds_exact_durations_and_a_day_moves_to_the_next_boundary() {
         use Kind::*;
         let days = |list: &[(Kind, &str)]| {
             let events: Vec<_> = list.iter().map(|(k, d)| event(*k, d)).collect();
             (day_numbers(&events), clock_now(&events))
         };
-        // Before the first day there is no clock, and its durations do not count.
-        assert_eq!(
-            days(&[(Travel, "3 days"), (Day, "")]),
-            (vec![0, 1], Some(0))
-        );
-        assert_eq!(days(&[(Day, ""), (Day, "")]).0, [1, 2]);
         let far = [
             event(Day, ""),
             event(Travel, "4294967295 days"),
@@ -3323,14 +3381,6 @@ mod tests {
         );
         assert_eq!(days(&[(Day, ""), (ShortRest, "")]).1, Some(60));
         assert_eq!(days(&[(Day, ""), (LongRest, "2 hours")]).1, Some(120));
-        // Splitting a journey does not change where it ends.
-        let split = days(&[
-            (Day, ""),
-            (Travel, "20 minutes"),
-            (Travel, "20 minutes"),
-            (Travel, "20 minutes"),
-        ]);
-        assert_eq!(split.1, Some(60));
         assert_eq!(days(&[(Day, ""), (Encounter, "")]).1, Some(0));
         assert_eq!(clock_words(1500), "Day 2, 01:00");
         // AD1: minutes show, so a ten-minute event ends at a different time from its start.
@@ -3400,8 +3450,6 @@ mod tests {
             referenced_ids(&note),
             [id.clone(), day.clone(), "gone".into()]
         );
-        book.event_mut(&id).unwrap().title = "The bridge".into();
-        assert!(link.ends_with("|Bridge Ambush]]"));
         assert_eq!(referenced_ids(&link), [id]);
     }
 

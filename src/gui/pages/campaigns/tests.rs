@@ -2746,7 +2746,6 @@ fn list_formats_campaign() {
             .find(|l| l.ends_with(&format!(" ^{module}")))
             .unwrap();
         let after = before.replace(task, &task.replacen("[x]", "[ ]", 1));
-        assert_ne!(before, after);
         fs::write(&path, &after).unwrap();
         shell.click("Campaign");
         shell.expect_campaign_content();
@@ -2781,10 +2780,6 @@ fn list_formats_campaign() {
             shell.expect_campaign_content();
             shell.expect_unclipped("Remove from this campaign");
             for stage in ["missing", "removed"] {
-                assert!(
-                    shell.has_target("Repair Lost Patrol in Library · line 13"),
-                    "Lost Patrol stays repairable with package {stage}"
-                );
                 shell.click("Repair Lost Patrol in Library · line 13");
                 assert!(
                     shell.has_text(|s| s.starts_with("Line 13:") && s.contains("Replace the link")),

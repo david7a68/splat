@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 import yaml
 from convert_srd import load_note
-from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, CONTRACTS, spell_definition,
+from convert_srd_definitions import (SOURCE, SOURCE_PDF, OUTPUT, spell_definition,
                                     creature_fields, equipment_tables, progression_tables)
 
 
@@ -109,21 +109,6 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(tables['Monk Progression'][1]['unarmored_movement'],10)
         self.assertEqual(tables['Rogue Progression'][19]['sneak_attack'],'10d6')
 
-    def test_revised_complex_contracts_preserve_rule_outcomes(self):
-        specs=yaml.safe_load(CONTRACTS.read_text())
-        counter=specs['dnd2024:spells/counterspell']['fields']['splat_actions']['cast']['steps'][0]['parameters']
-        self.assertEqual(counter['save_ability'],'constitution')
-        self.assertEqual(counter['failure']['spell_slot'],'not_expended')
-        poly=specs['dnd2024:spells/polymorph']['fields']['splat_actions']['cast']['steps'][0]['parameters']
-        self.assertIn('hit_points',poly['retained'])
-        self.assertEqual(poly['temporary_hp'],'form_hit_points')
-        hydra=specs['dnd2024:creatures/hydra']['fields']['splat_traits']['heads']['parameters']
-        self.assertEqual(hydra['reaction_capacity_recomputed_at'],'owner_turn_start')
-        self.assertEqual(hydra['healing_per_regrowth_event'],20)
-        bag=specs['dnd2024:items/bag_of_holding']['fields']['splat_item']
-        self.assertEqual(bag['containment']['capacity']['volume']['value'],64)
-        self.assertEqual(bag['containment']['carried_mass']['value'],5)
-
     def test_catalogue_keeps_all_named_sources_and_separate_gap_classes(self):
         report=json.loads((OUTPUT/'coverage.json').read_text())
         records=report['entries']
@@ -216,7 +201,6 @@ class MarkdownLayoutTests(unittest.TestCase):
     def test_cells_preserve_yaml_types_and_markdown_punctuation(self):
         from markdown_content import cell
         from srd_contracts import UniqueLoader
-        import re
         for value in ['true', 'null', '007', 'yes', '', ' text ', 'a|b', 'a\\|b',
                       '`code`', 'line\nbreak', 'a\\b', 'é', 0, -2, False, None,
                       ['one', 'two'], [], {}]:

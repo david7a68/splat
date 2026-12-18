@@ -1785,46 +1785,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_ignore_case_and_do_not_overlap() {
-        let text = "The Ash road. ash, ASH; aaa";
-        let found = matches(text, 0..text.len(), "ash");
-        assert_eq!(words(text, &found), ["Ash", "ash", "ASH"]);
-        assert_eq!(words(text, &matches(text, 0..text.len(), "aa")), ["aa"]);
-        assert_eq!(matches(text, 0..text.len(), "aa")[0].start, 24);
-        assert!(matches(text, 0..text.len(), "").is_empty());
-        // Only inside the given part of the text.
-        assert_eq!(words(text, &matches(text, 4..12, "ash")), ["Ash"]);
-        let whole = FindOptions {
-            whole_word: true,
-            ..FindOptions::default()
-        };
-        let text = "xa-a-a. A-a";
-        let needle = Needle::with_options("a-a", whole);
-        let overlapping_word = 3..6;
-        assert_eq!(needle.matches("xa-A-a", 0..6), [overlapping_word]);
-        assert!(needle.matches("xa-A-a", 1..4).is_empty());
-        assert_eq!(needle.matches(text, 0..text.len()), [3..6, 8..11]);
-        let exact = Needle::with_options(
-            "a-a",
-            FindOptions {
-                match_case: true,
-                ..whole
-            },
-        );
-        assert_eq!(words(text, &exact.matches(text, 0..text.len())), ["a-a"]);
-        let text = "Straße9 Éstraße Straße!";
-        let needle = Needle::with_options("STRAẞE", whole);
-        assert_eq!(
-            words(text, &needle.matches(text, 0..text.len())),
-            ["Straße"]
-        );
-    }
-
-    #[test]
     fn matches_keep_character_boundaries() {
-        let text = "Café CAFÉ café";
-        let found = matches(text, 0..text.len(), "CAFÉ");
-        assert_eq!(words(text, &found), ["Café", "CAFÉ", "café"]);
         // A character whose lower case is two (İ: i and a dot) matches only whole.
         assert!(matches("İ", 0..2, "i").is_empty());
         // A capital whose lower case has fewer bytes (ẞ, three; ß, two): the match ends on the
@@ -1846,6 +1807,97 @@ mod tests {
             0,
             "the near miss tries nothing"
         );
+    }
+
+    fn character_edges(text: &str) -> Vec<usize> {
+        text.char_indices()
+            .map(|(byte, _)| byte)
+            .chain([text.len()])
+            .collect()
+    }
+
+    /// Inspect each possible original slice in order. The comparison uses neither a folded
+    /// byte map nor a search algorithm, so it checks both the matches and their positions.
+    fn reference_matches(
+        text: &str,
+        within: Range<usize>,
+        query: &str,
+        options: FindOptions,
+    ) -> Vec<Range<usize>> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let lower: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
+        let edges = character_edges(&text[within.clone()]);
+        let mut found = Vec::new();
+        let mut next = within.start;
+        for (index, &start) in edges.iter().enumerate() {
+            let start = within.start + start;
+            if start < next {
+                continue;
+            }
+            for &end in &edges[index + 1..] {
+                let end = within.start + end;
+                let slice = &text[start..end];
+                let equal = if options.match_case {
+                    slice == query
+                } else {
+                    slice
+                        .chars()
+                        .flat_map(char::to_lowercase)
+                        .eq(lower.iter().copied())
+                };
+                let neighbours = [
+                    text[..start].chars().next_back(),
+                    text[end..].chars().next(),
+                ];
+                let inside_word = neighbours.into_iter().flatten().any(char::is_alphanumeric);
+                if equal && (!options.whole_word || !inside_word) {
+                    found.push(start..end);
+                    next = end;
+                    break;
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn matches_agree_with_a_character_slice_scan() {
+        for (word, query) in [
+            ("Ash", "ash"),
+            ("Café", "CAFÉ"),
+            ("İ", "i"),
+            ("İ", "i\u{307}"),
+            ("STRAẞE", "straße"),
+            ("a", "a"),
+            ("aaa", "aa"),
+            ("a-A-a", "a-a"),
+            ("Café", "ash"),
+            ("Ash", ""),
+        ] {
+            // Word boundaries can be outside the bounds of the searched selection.
+            for (before, after) in [("", ""), ("É", "!"), ("!", "é"), ("!", "!")] {
+                let text = format!("{before}{word}{after} {word}");
+                let selection = before.len()..before.len() + word.len();
+                for match_case in [false, true] {
+                    for whole_word in [false, true] {
+                        let options = FindOptions {
+                            match_case,
+                            whole_word,
+                        };
+                        let needle = Needle::with_options(query, options);
+                        for within in [0..text.len(), selection.clone()] {
+                            assert_eq!(
+                                needle.matches(&text, within.clone()),
+                                reference_matches(&text, within.clone(), query, options),
+                                "{text:?}, {query:?}, {within:?}, {options:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The words are made ready (`Needle`) once for each change of them: the moves of a frame

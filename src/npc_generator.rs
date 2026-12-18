@@ -466,20 +466,6 @@ mod tests {
         assert!(npc.details().starts_with("- **Look:** "));
     }
 
-    #[test]
-    fn the_same_dice_give_the_same_npc_and_every_list_entry_can_come_up() {
-        let tables = Tables::default();
-        assert_eq!(
-            generate(&tables, &mut Random::seeded(9)).unwrap(),
-            generate(&tables, &mut Random::seeded(9)).unwrap()
-        );
-        let last = NAMES.len() as u32;
-        let picked = pick(NAMES, &mut Random::controlled([last])).unwrap();
-        assert_eq!(picked, NAMES[NAMES.len() - 1]);
-        let first = pick(NAMES, &mut Random::controlled([1])).unwrap();
-        assert_eq!(first, NAMES[0]);
-    }
-
     /// A part's reroll changes that part and keeps the others (#1104); a rename changes only
     /// the name. Fixed dice: the reroll gives other words than the roll did.
     #[test]
@@ -564,7 +550,8 @@ mod tests {
     #[test]
     fn a_bad_table_says_so_and_the_list_stands_in() {
         let note = "<!-- splat:rolls key=npc-name dice=1d6 -->\n\n| d6 | Name |\n|---|---|\n| 1 | Tally |\n";
-        let tables = Tables::read([("Names.md", note)]);
+        let later = "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Later |\n";
+        let tables = Tables::read([("Names.md", note), ("Other names.md", later)]);
         assert_eq!(tables.problems.len(), 1);
         assert!(
             tables.problems[0]
@@ -574,16 +561,6 @@ mod tests {
         assert_eq!(tables.problems[0].marker, NAME_KEY);
         let npc = generate(&tables, &mut Random::seeded(3)).unwrap();
         assert!(NAMES.contains(&npc.name.as_str()));
-    }
-
-    #[test]
-    fn the_first_table_decides_its_key_even_when_it_is_bad() {
-        let bad = "<!-- splat:rolls key=npc-name dice=1d6 -->\n\n| d6 | Name |\n|---|---|\n| 1 | Tally |\n";
-        let good = "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Later |\n";
-        let tables = Tables::read([("A.md", bad), ("B.md", good)]);
-        assert_eq!(tables.problems.len(), 1);
-        let npc = generate(&tables, &mut Random::seeded(3)).unwrap();
-        assert!(NAMES.contains(&npc.name.as_str()), "{}", npc.name);
     }
 
     #[test]

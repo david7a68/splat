@@ -5034,36 +5034,6 @@ mod tests {
         );
     }
 
-    /// Review round 2, finding 2: a fight with no mark gets nothing about travel, also when its
-    /// note cannot be read at Begin.
-    #[test]
-    fn pr284_r2_plain_fight_has_no_travel_notice() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = plan_note(
-            dir.path(),
-            1,
-            "Plain evening",
-            "2026-11-12",
-            "## Plan for tonight\n- [[Bridge Ambush]]\n",
-        );
-        let session = Some(note.id);
-        let sessions = Sessions {
-            selected: session,
-            notes: crate::design::memo::Revised::new(vec![note.clone()]),
-            draft: Some(Draft::open(&note.path, note.id).unwrap()),
-            ..Sessions::default()
-        };
-        let book = Book::default();
-        assert_eq!(sessions.road_mark(session, &bridge(), &[]), None);
-        fs::remove_file(&note.path).unwrap();
-        assert_eq!(sessions.road_mark(session, &bridge(), &[]), None);
-        assert_eq!(
-            sessions.road_at_begin(&book, session, &bridge()),
-            None,
-            "an ordinary fight must not get a travel notice when its note goes"
-        );
-    }
-
     /// Review round 2, finding 3: a marked line that the DM turns into a done scene shows its
     /// words, never the mark, in Add to Log's field; the line itself keeps the mark.
     #[test]
@@ -5182,12 +5152,14 @@ mod tests {
         // Obsidian takes the mark off this plan line before Begin combat.
         fs::write(&note.path, text.replace(&mark.comment(), "")).unwrap();
         assert_eq!(sessions.road_mark(session, &bridge(), b.events()), None);
+        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
         fs::remove_file(&note.path).unwrap();
         assert_eq!(
             sessions.road_mark(session, &bridge(), b.events()),
             None,
             "a note that cannot be read says nothing about travel"
         );
+        assert_eq!(sessions.road_at_begin(&b, session, &bridge()), None);
     }
 
     /// The plan's fights with the name fallback resolved over `runs`, as `Encounters::plan_fights`

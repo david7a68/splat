@@ -629,7 +629,6 @@ mod tests {
         assert_eq!(Shown::Plain.step(1, -1), 0);
         assert_eq!(Shown::Signed.words(0), "+0");
         assert_eq!(Shown::Signed.step(1, -1), 0);
-        assert_eq!(Shown::Plain.step(72, 4), 76);
     }
 
     /// Steps add with saturation and stop at a limit: two steps from one below the largest

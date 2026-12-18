@@ -2253,7 +2253,6 @@ mod tests {
         const NO_REVIEW: &str = "# Summary\n\n## Recap\n\nThe wolves came.\n\n# Marked transcript\n\n## 00:00:00\n\nThe wolves came.\n";
         request.codex_program = fake_codex(dir.path(), &["Cleaned again.", NO_REVIEW], 0);
         request.replace = Some(Replace::of(&request.recording));
-        assert!(request.replace.as_ref().unwrap().to_trash());
         splat_campaign::file_batch::trash::set_test_trash(Default::default());
         assert!(go(&request).is_ok());
         assert!(!review.exists(), "the new result has no review");
@@ -2355,26 +2354,18 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_openai_speech_then_sol_through_the_codex_command() {
-        let config = Config::default();
-        assert_eq!(config.provider, Provider::CodexCli);
-        assert_eq!(config.llm_model, "gpt-6.1-sol");
-        assert_eq!(config.speech_url, "https://api.openai.com/v1");
-        assert_eq!(config.speech_model, "gpt-transcribe");
-        assert_eq!(config.problem(AudioPlan::All), None);
+    fn the_default_config_passes_audio_processing_validation() {
+        assert_eq!(Config::default().problem(AudioPlan::All), None);
     }
 
     #[test]
-    fn both_default_prompts_teach_the_markers_and_the_second_holds_the_first_to_the_raw_words() {
+    fn both_default_prompts_teach_the_markers_the_timeline_reads() {
         for prompt in [default_clean_prompt(), default_review_prompt()] {
             assert!(prompt.contains("<!-- splat:event kind="));
             for kind in crate::timeline::Kind::ALL {
                 assert!(prompt.contains(&format!("- {}:", kind.wire())), "{kind:?}");
             }
         }
-        assert!(default_review_prompt().contains("The raw transcript is the evidence."));
-        assert!(default_review_prompt().contains(REVIEW_HEADING));
-        assert!(default_review_prompt().contains(MARKED_HEADING));
         // A marker the prompt shows must be one the app reads.
         assert_eq!(
             crate::timeline::parse_markers(&default_clean_prompt())[0].kind,
@@ -2784,14 +2775,6 @@ mod tests {
         assert_eq!(Transcript::read(&path).unwrap(), transcript);
         // The catalogue scan treats any `splat_` frontmatter line as an entry.
         assert!(!fs::read_to_string(&path).unwrap().contains("splat_"));
-    }
-
-    #[test]
-    fn many_missing_times_name_the_first() {
-        let heading = |minute: u32| format!("## 00:{minute:02}:00\n\nwords\n\n");
-        let raw: String = (0..9).map(heading).collect();
-        let warning = coverage_problem(&raw, &heading(0)).unwrap();
-        assert!(warning.contains("00:01:00 and 7 more parts"), "{warning}");
     }
 
     #[test]

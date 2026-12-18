@@ -1,6 +1,6 @@
 //! The account's reads and acts, free of any toolkit, for the GPUI Settings page
 //! (`src/gui/pages/settings/`).
-use super::{Account, Request, SESSION_ENDED, Settings};
+use super::{Account, Failure, Request, SESSION_ENDED, SavedSignIn, Settings, Work};
 use crate::state_context::StateContext;
 use zeroize::Zeroizing;
 
@@ -12,30 +12,32 @@ impl Settings {
 
     /// The session in use is saved on this computer.
     pub fn remembered(&self) -> bool {
-        self.remembered
+        self.saved == SavedSignIn::Current
     }
 
     /// The sign-in ended, and its words say so (the account's state, in the account column).
     pub fn session_ended(&self) -> Option<&'static str> {
-        (self.error.as_deref() == Some(SESSION_ENDED)).then_some(SESSION_ENDED)
+        self.signed_out().then_some(SESSION_ENDED)
     }
 
     /// A failed Connect's cause, beside Connect.
     pub fn connect_failure(&self) -> Option<&str> {
-        self.error
-            .as_deref()
-            .filter(|_| matches!(self.failed_request, Request::Connect { .. }))
+        match &self.work {
+            Work::Failed(Failure::Connect(error)) => Some(error),
+            _ => None,
+        }
     }
 
     pub fn removal_failure(&self) -> Option<&str> {
-        self.error
-            .as_deref()
-            .filter(|_| self.account() == Account::RemovalFailed)
+        match &self.work {
+            Work::Failed(Failure::Forget(error)) => Some(error),
+            _ => None,
+        }
     }
 
     /// The keyring's warning, while it stands.
     pub fn warning(&self) -> Option<&str> {
-        self.warning.as_ref().map(|(_, words)| words.as_str())
+        self.warning.as_ref().map(|warning| warning.words.as_str())
     }
 
     /// The DM asked to sign in again (the sign-in form stays open while connected).
@@ -55,21 +57,25 @@ impl Settings {
     /// A Disconnect removes a saved or working sign-in. Closing the form
     /// and cancelling authentication never touch the vault.
     pub fn can_forget(&self) -> bool {
-        !self.connecting() && (self.session.is_some() || self.saved_session)
+        !self.connecting() && (self.session.is_some() || self.saved != SavedSignIn::None)
     }
 
     pub fn cancel_sign_in(&mut self) {
-        if matches!(self.request, Request::Restore | Request::Connect { .. }) {
-            self.generation += 1;
-            // Restore may have found a saved sign-in before its reply was cancelled.
-            self.saved_session |= self.request == Request::Restore;
-            self.request = Request::Idle;
+        match self.work.request() {
+            Some(request @ (Request::Restore | Request::Connect { .. })) => {
+                self.generation += 1;
+                // Restore may have found a saved sign-in before its reply was cancelled.
+                if request == Request::Restore {
+                    self.saved = SavedSignIn::Earlier;
+                }
+                self.work = Work::Idle;
+            }
+            None => self.work = Work::Idle,
+            _ => {}
         }
         self.set_cookie("");
         self.sign_in_again = false;
         self.focus_cookie = false;
-        self.error = None;
-        self.failed_request = Request::Idle;
     }
 
     pub fn retry_removal(&mut self, ctx: &StateContext) {
@@ -131,7 +137,7 @@ impl Settings {
 
     /// A cancelled restore can leave an earlier sign-in on this computer.
     pub fn saved_change(&self) -> Option<bool> {
-        ((self.saved_session || self.remembered) && !(self.retry_saved && self.remember))
+        (self.saved != SavedSignIn::None && !self.reuses_saved(self.remember))
             .then_some(self.remember)
     }
 

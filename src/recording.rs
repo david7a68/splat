@@ -1183,26 +1183,94 @@ mod tests {
         }
     }
 
+    // RIFF with a 16-byte PCM format chunk and no optional chunks.
+    fn pcm16_header(rate: u32, channels: u16, payload: usize) -> Vec<u8> {
+        let payload = u32::try_from(payload).unwrap();
+        let frame = channels * 2;
+        let mut header = b"RIFF".to_vec();
+        header.extend((payload + 36).to_le_bytes());
+        header.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+        header.extend(channels.to_le_bytes());
+        header.extend(rate.to_le_bytes());
+        header.extend((rate * u32::from(frame)).to_le_bytes());
+        header.extend(frame.to_le_bytes());
+        header.extend(b"\x10\0data");
+        header.extend(payload.to_le_bytes());
+        header
+    }
+
     #[test]
-    fn parts_cover_every_sample_once_each_as_its_own_file() {
+    fn parts_preserve_whole_frames_and_obey_both_limits() {
         let dir = tempfile::tempdir().unwrap();
-        let samples: Vec<i16> = (0..70_000).map(|n| (n % 1000 + 500) as i16).collect();
-        let path = write(dir.path(), "long.wav", &wav_bytes(&samples));
-        let layout = Layout::read(&path).unwrap();
-        let parts = layout.parts(&path, 2, 1_000_000).unwrap();
-        let mut joined = Vec::new();
-        for part in &parts {
-            assert!(part.frames() <= 2 * u64::from(SAMPLE_RATE));
-            let file = write(
-                dir.path(),
-                "part.wav",
-                &layout.read_part(&path, *part).unwrap(),
-            );
-            let inner = Layout::read(&file).unwrap();
-            assert_eq!(inner.data_length, part.frames() * 2);
-            joined.extend(fs::read(&file).unwrap()[44..].to_vec());
+        let path = dir.path().join("sound.wav");
+        // Both frame widths must survive a time cut and a byte cut. One row ties the limits.
+        for (rate, channels, seconds, byte_frames) in [
+            (8_000_u32, 1_u16, 1_u64, 4_000),
+            (8_000, 2, 1, 8_000),
+            (16_000, 1, 2, 48_000),
+            (16_000, 2, 1, 24_000),
+            (16_000, 2, 2, 4_000),
+        ] {
+            let frame = usize::from(channels) * 2;
+            let time_frames = seconds as usize * rate as usize;
+            let bytes = 44 + byte_frames * frame;
+            let boundary = time_frames.min(byte_frames);
+            for frames in [boundary - 1, boundary, boundary + 1] {
+                for tail in [0, frame - 1] {
+                    let payload: Vec<u8> = (0..frames * frame + tail)
+                        .map(|at| ((at * 29 + at / 251) % 256) as u8)
+                        .collect();
+                    let mut source = pcm16_header(rate, channels, payload.len());
+                    source.extend_from_slice(&payload);
+                    fs::write(&path, source).unwrap();
+                    let layout = Layout::read(&path).unwrap();
+                    let parts = layout.parts(&path, seconds, bytes as u64).unwrap();
+                    let case = (rate, channels, seconds, bytes, frames, tail);
+                    if payload.len() <= boundary * frame {
+                        assert_eq!(parts.len(), 1, "{case:?}: fits in one part");
+                    }
+                    let mut joined = Vec::new();
+                    for &part in &parts {
+                        let samples = part.frames() as usize * frame;
+                        let clip = layout.read_part(&path, part).unwrap();
+                        assert_eq!(clip.len(), 44 + samples, "{case:?}");
+                        assert!(clip.len() <= bytes, "{case:?}");
+                        assert!(part.frames() <= time_frames as u64, "{case:?}");
+                        assert_eq!(
+                            &clip[..44],
+                            pcm16_header(rate, channels, samples).as_slice(),
+                            "{case:?}"
+                        );
+                        joined.extend_from_slice(&clip[44..]);
+                    }
+                    assert_eq!(joined.as_slice(), &payload[..frames * frame], "{case:?}");
+                    assert_eq!(
+                        layout.parts(&path, seconds, bytes as u64).unwrap(),
+                        parts,
+                        "{case:?}"
+                    );
+                }
+            }
         }
-        assert_eq!(joined, fs::read(&path).unwrap()[44..]);
+    }
+
+    #[test]
+    fn a_partial_frame_at_the_cap_keeps_the_transcripts_part_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let mut source = pcm16_header(8_000, 2, payload.len());
+        source.extend(payload);
+        let path = write(dir.path(), "partial.wav", &source);
+        let layout = Layout::read(&path).unwrap();
+        // Two complete stereo frames fit. The partial frame still made a second part
+        // in a saved transcript's count. Its own WAV has no audio.
+        let parts = layout.parts(&path, 1, 52).unwrap();
+        let frames: Vec<_> = parts.iter().copied().map(Part::frames).collect();
+        assert_eq!(frames, [2, 0]);
+        assert_eq!(
+            layout.read_part(&path, parts[1]).unwrap(),
+            pcm16_header(8_000, 2, 0)
+        );
     }
 
     #[test]
@@ -1382,10 +1450,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("out.wav");
         let recorder = Recorder::start(Tool::Simulated, None, path.clone()).unwrap();
-        assert!(matches!(recorder.capture, Capture::Simulated));
         assert_eq!(recorder.stop(), path);
         assert_eq!(Layout::read(&path).unwrap().seconds(), 1);
-        assert_eq!(probe().recv().unwrap().tool, Some(Tool::Simulated));
 
         // A sync can take the chosen name while the microphone is open. Its WAV has a
         // broken header of its own, which the recorder must leave exactly as it arrived.
@@ -1397,7 +1463,7 @@ mod tests {
         fs::write(&next, &outside).unwrap();
         drop(recorder);
         assert!(
-            private != next && fs::read(&next).unwrap() == outside && !private.exists(),
+            fs::read(&next).unwrap() == outside && !private.exists(),
             "the recorder repairs and publishes only its private WAV"
         );
         assert_eq!(

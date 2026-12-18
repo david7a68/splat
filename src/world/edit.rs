@@ -2051,234 +2051,162 @@ mod tests {
         (dir, campaign, id, path, readable)
     }
 
+    const GROUP_HEADER: &str = "splat_part_of: # Keep the stored groups.\n";
     const ZAREL: &str = "- \"[[Zarel|the Archdevil]]\" # Keep the alias.\n";
     const OUTSIDE: &str = "- '[[Outside Guild]]' # Added in Obsidian.\n";
-
-    /// The draft after Overwrite, its index and campaign, the note's path, the disk text before
-    /// Overwrite, the folder that holds them, and what the comparison said Overwrite would do.
-    type Overwritten = (
-        EditDraft,
-        ContentIndex,
-        Campaign,
-        std::path::PathBuf,
-        String,
-        tempfile::TempDir,
-        Vec<(&'static str, String)>,
-    );
-
-    /// Open the form, change the draft, let Obsidian add a group, then choose Overwrite.
-    fn overwrite_after_outside_group(
-        change: impl FnOnce(&mut EditDraft, &ContentIndex),
-    ) -> Overwritten {
-        overwrite_after(
-            |readable| readable.replace(ZAREL, &format!("{ZAREL}{OUTSIDE}")),
-            change,
-        )
-    }
-
-    /// Open the form, change the draft, let Obsidian change the file, then choose Overwrite.
-    fn overwrite_after(
-        outside: impl FnOnce(&str) -> String,
-        change: impl FnOnce(&mut EditDraft, &ContentIndex),
-    ) -> Overwritten {
-        let (dir, campaign, id, path, readable) = safe_rook();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let entry = &index.items[index.position(id).unwrap()].entry;
-        let mut draft = EditDraft::open(&campaign, entry).unwrap();
-        change(&mut draft, &index);
-        let disk = outside(&readable);
-        assert_ne!(disk, readable, "fixture: Obsidian changes the note");
-        fs::write(&path, &disk).unwrap();
-        assert!(
-            draft
-                .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
-                .unwrap()
-                .waiting()
-        );
-        let (disk_text, theirs) = draft.disk.take().unwrap();
-        assert_eq!(disk_text, disk, "fixture: the outside change is on disk");
-        let effects = draft.overwrite_effects(theirs.as_ref().unwrap(), &index);
-        assert!(matches!(
-            draft.resolve(
-                disk_text,
-                theirs,
-                design::DiskConflictChoice::Overwrite,
-                &index
-            ),
-            Conflict::Overwrite
-        ));
-        (draft, index, campaign, path, disk, dir, effects)
-    }
-
-    #[test]
-    fn iter10_d_sd1_overwrite_adds_the_draft_group_and_keeps_the_outside_group() {
-        let added = std::cell::RefCell::new(Value::Null);
-        let (mut draft, index, campaign, path, disk, _dir, effects) =
-            overwrite_after_outside_group(|draft, index| {
-                let at = index
-                    .items
-                    .iter()
-                    .position(|item| item.entry.name == "Added Guild")
-                    .unwrap();
-                let link: Value = index.link_to(at).into();
-                *added.borrow_mut() = link.clone();
-                draft.now.groups.push(link);
-            });
-        assert_eq!(
-            effects,
-            [(
-                "Part of",
-                "Overwrite adds Added Guild and keeps Outside Guild from the note.".into()
-            )],
-            "SD1-preview-add: the choice names the group it adds and the one it keeps"
-        );
-        let change = draft
-            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
-            .unwrap()
-            .change();
-        let stored = stored_value(&index, added.into_inner());
-        let added_line = format!(
-            "- {}\n",
-            serde_yaml_ng::to_string(&stored).unwrap().trim_end()
-        );
-        let expected = disk.replace(OUTSIDE, &format!("{OUTSIDE}{added_line}"));
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            expected.as_bytes(),
-            "SD1-add: Overwrite saves A, B and C, with A and C as raw text"
-        );
-        change
-            .undo(&crate::world::texts::Texts::new(), &campaign)
-            .unwrap();
-        assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
-    }
-
-    #[test]
-    fn iter10_d_sd1_overwrite_removes_only_the_draft_group() {
-        let (mut draft, index, campaign, path, disk, _dir, effects) =
-            overwrite_after_outside_group(|draft, _| {
-                draft.now.groups.clear();
-            });
-        assert_eq!(
-            effects,
-            [(
-                "Part of",
-                "Overwrite removes the Archdevil and keeps Outside Guild from the note.".into()
-            )],
-            "SD1-preview-remove: the choice names the group it removes and the one it keeps"
-        );
-        // Round 24 FD8: Status words are the DM's own text, so each has curly marks; `not set`
-        // and link names have none.
-        let mut theirs = draft.now.clone();
-        theirs.words = "alive".into();
-        let mut probe = draft.now.clone();
-        probe.words = "ready".into();
-        let now = std::mem::replace(&mut draft.now, probe);
-        let start_status = std::mem::take(&mut draft.start.words);
-        let status = |effects: Vec<(&str, String)>| {
-            effects
-                .into_iter()
-                .find(|(label, _)| *label == "Status")
-                .map(|(_, words)| words)
-        };
-        assert_eq!(
-            status(draft.overwrite_effects(&theirs, &index)).as_deref(),
-            Some("Overwrite saves “ready” in place of “alive”."),
-            "iter-24-FD8-changed"
-        );
-        draft.start.words = "ready".into();
-        draft.now.words = "ready".into();
-        theirs.words = " ".into();
-        assert_eq!(
-            status(draft.overwrite_effects(&theirs, &index)).as_deref(),
-            Some("Overwrite keeps not set from the note."),
-            "iter-24-FD8-not-set"
-        );
-        draft.now = now;
-        draft.start.words = start_status;
-        draft
-            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
-            .unwrap()
-            .change();
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            disk.replace(ZAREL, "").as_bytes(),
-            "SD1-remove: Overwrite saves C alone, as raw text"
-        );
-    }
-
     const RESPELLED: &str = "- \"[[Zarel]]\" # Respelled in Obsidian.\n";
     const OTHER_SPELLING: &str = "- \"[[Factions/Added Guild|Guild]]\" # Added in Obsidian.\n";
 
     #[test]
-    fn iter11_d_sd1_overwrite_removes_a_group_obsidian_respelled() {
-        let (mut draft, index, campaign, path, disk, _dir, effects) = overwrite_after(
-            |readable| readable.replace(ZAREL, RESPELLED),
-            |draft, _| draft.now.groups.clear(),
-        );
-        assert_eq!(
-            effects,
-            [("Part of", "Overwrite removes Zarel.".into())],
-            "SD1-preview-respelled: the choice names the respelled group it removes"
-        );
-        let change = draft
-            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
-            .unwrap()
-            .change();
-        let saved = fs::read_to_string(&path).unwrap();
-        let entry = Entry::parse("NPCs/Safe Rook.md", &saved).unwrap();
-        assert!(
-            super::super::part_of(&entry).is_empty() && !saved.contains("Zarel"),
-            "SD1-respelled: Overwrite removes the group whatever its spelling: {saved}"
-        );
-        // Neighbour: every other byte of the note stays as Obsidian left it.
-        let part_of = "splat_part_of: # Keep the stored groups.\n";
-        assert_eq!(
-            saved,
-            disk.replace(&format!("{part_of}{RESPELLED}"), ""),
-            "SD1-respelled-raw"
-        );
-        change
-            .undo(&crate::world::texts::Texts::new(), &campaign)
-            .unwrap();
-        assert_eq!(fs::read(&path).unwrap(), disk.as_bytes());
+    fn overwrite_changes_only_the_drafts_groups_after_an_outside_edit() {
+        let outside = format!("{ZAREL}{OUTSIDE}");
+        let added = format!("{outside}- '[[Added Guild]]'\n");
+        let both_added = format!("{ZAREL}{OTHER_SPELLING}");
+        let cases = [
+            (
+                "add a group and keep the outside addition",
+                &["[[Zarel|the Archdevil]]", "[[Added Guild]]"][..],
+                outside.as_str(),
+                added.as_str(),
+                "Overwrite adds Added Guild and keeps Outside Guild from the note.",
+            ),
+            (
+                "remove a group and keep the outside addition",
+                &[],
+                outside.as_str(),
+                OUTSIDE,
+                "Overwrite removes the Archdevil and keeps Outside Guild from the note.",
+            ),
+            (
+                "remove a group respelled outside Splat",
+                &[],
+                RESPELLED,
+                "",
+                "Overwrite removes Zarel.",
+            ),
+            (
+                "both edits add the same target in different words",
+                &["[[Zarel|the Archdevil]]", "[[Added Guild]]"],
+                both_added.as_str(),
+                both_added.as_str(),
+                "Overwrite keeps Added Guild from the note.",
+            ),
+        ];
+        for (name, groups, outside_groups, saved_groups, preview) in cases {
+            let (_dir, campaign, id, path, original) = safe_rook();
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let entry = &index.items[index.position(id).unwrap()].entry;
+            let mut draft = EditDraft::open(&campaign, entry).unwrap();
+            draft.now.groups = groups.iter().map(|group| Value::from(*group)).collect();
+
+            let note_with_groups = |lines: &str| {
+                let field = if lines.is_empty() {
+                    String::new()
+                } else {
+                    format!("{GROUP_HEADER}{lines}")
+                };
+                original.replacen(&format!("{GROUP_HEADER}{ZAREL}"), &field, 1)
+            };
+            let disk = note_with_groups(outside_groups);
+            let expected = note_with_groups(saved_groups);
+            fs::write(&path, &disk).unwrap();
+            let texts = super::super::texts::Texts::new();
+            assert!(
+                draft
+                    .save(&texts, &campaign, &index, None)
+                    .unwrap()
+                    .waiting(),
+                "{name}: an outside edit requires a choice"
+            );
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                disk.as_bytes(),
+                "{name}: before choice"
+            );
+            let (disk_text, theirs) = draft.disk.take().unwrap();
+            assert_eq!(
+                draft.overwrite_effects(theirs.as_ref().unwrap(), &index),
+                [("Part of", preview.to_owned())],
+                "{name}: preview"
+            );
+            assert!(matches!(
+                draft.resolve(
+                    disk_text,
+                    theirs,
+                    design::DiskConflictChoice::Overwrite,
+                    &index
+                ),
+                Conflict::Overwrite
+            ));
+
+            // Old enough to distinguish a write even on a file system with coarse timestamps.
+            let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+            if expected == disk {
+                fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+            let saved = draft.save(&texts, &campaign, &index, None).unwrap();
+            let written = fs::read_to_string(&path).unwrap();
+            assert_eq!(written, expected, "{name}: saved bytes");
+            if expected == disk {
+                assert!(
+                    matches!(saved, Saved::Unchanged(text) if text == disk),
+                    "{name}"
+                );
+                assert_eq!(
+                    fs::metadata(&path).unwrap().modified().unwrap(),
+                    old,
+                    "{name}: no write"
+                );
+            } else {
+                if saved_groups.is_empty() {
+                    let entry = Entry::parse("NPCs/Safe Rook.md", &written).unwrap();
+                    assert!(super::super::part_of(&entry).is_empty(), "{name}");
+                }
+                saved.change().undo(&texts, &campaign).unwrap();
+                assert_eq!(
+                    fs::read(&path).unwrap(),
+                    disk.as_bytes(),
+                    "{name}: Undo bytes"
+                );
+            }
+        }
     }
 
     #[test]
-    fn iter11_d_sd1_overwrite_adds_a_group_once_when_obsidian_added_it_too() {
-        let (mut draft, index, campaign, path, disk, _dir, effects) = overwrite_after(
-            |readable| readable.replace(ZAREL, &format!("{ZAREL}{OTHER_SPELLING}")),
-            |draft, _| draft.now.groups.push("[[Added Guild]]".into()),
-        );
-        assert!(
-            effects.iter().all(|(_, words)| !words.contains("adds")),
-            "SD1-preview-same: the choice does not add a group the note has: {effects:?}"
-        );
-        // An old time on the file shows whether Save wrote it, even with the same bytes.
-        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        let saved = draft
-            .save(&crate::world::texts::Texts::new(), &campaign, &index, None)
-            .unwrap();
-        assert!(
-            matches!(&saved, Saved::Unchanged(text) if *text == disk),
-            "AD2-no-undo: nothing written, no Change"
-        );
-        assert_eq!(
-            fs::metadata(&path).unwrap().modified().unwrap(),
-            old,
-            "AD2-no-write: the note is not written again"
-        );
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            disk,
-            "SD1-same-raw: one line for the group, in the note's own spelling"
-        );
+    fn overwrite_preview_quotes_status_words_and_names_an_empty_value() {
+        let (_dir, campaign, id, _, _) = safe_rook();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let entry = &index.items[index.position(id).unwrap()].entry;
+        let mut draft = EditDraft::open(&campaign, entry).unwrap();
+        // Round 24 FD8: Status words have curly marks; an unset value has none.
+        for (base, typed, disk, preview) in [
+            (
+                "",
+                "ready",
+                "alive",
+                "Overwrite saves “ready” in place of “alive”.",
+            ),
+            (
+                "ready",
+                "ready",
+                " ",
+                "Overwrite keeps not set from the note.",
+            ),
+        ] {
+            draft.start.words = base.into();
+            draft.now.words = typed.into();
+            let mut theirs = draft.now.clone();
+            theirs.words = disk.into();
+            assert_eq!(
+                draft.overwrite_effects(&theirs, &index),
+                [("Status", preview.to_owned())]
+            );
+        }
     }
 
     #[test]

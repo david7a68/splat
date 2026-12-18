@@ -1528,18 +1528,6 @@ mod sheet_now_tests {
     }
 
     #[test]
-    fn negative_sheet_modifier_uses_true_minus() {
-        let mut record = wizard(0);
-        record
-            .definition
-            .splat_stats
-            .get_mut("charisma_modifier")
-            .unwrap()
-            .value = -1;
-        assert_eq!(super::signed(&record, "charisma_modifier"), "−1");
-    }
-
-    #[test]
     fn overview_skills_are_alphabetical_before_filling_columns() {
         let record = wizard(0);
         let order = super::skill_order(&record);

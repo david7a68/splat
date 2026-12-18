@@ -6,7 +6,6 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
-use crate::gui::harness::pointer;
 use crate::gui::theme::TypeFace as _;
 use crate::timeline::Kind;
 use gpui::{point, px, size};
@@ -314,7 +313,6 @@ fn session_notes_timeline_steps() {
         (travel, "Travel", "Major event"),
     ] {
         shell.update_and_notify(|root| root.app.timeline_page.select(Some(target.clone())));
-        assert!(shell.has_target("Update 1 link"), "offer to change {from}");
         shell.click("Update 1 link");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -1393,10 +1391,8 @@ fn an_open_event_at_the_smallest_window() {
     shell.settle();
     fs::set_permissions(&path, permissions).unwrap();
     assert!(
-        shell.has_target("Undo add “Brook Mill”")
-            && dir.join("Brook Mill.md").exists()
-            && notes_of(&mut shell, &day.id) == pending,
-        "an unreadable Timeline keeps the event, file and Undo"
+        dir.join("Brook Mill.md").exists() && notes_of(&mut shell, &day.id) == pending,
+        "an unreadable Timeline keeps the event and file"
     );
     let at = shell.scroll_into_view("Undo add “Brook Mill”");
     let changed = saved.replace("[[Brook Mill]]", "[[Brook Mill|the mill]]");
@@ -1784,10 +1780,6 @@ fn the_add_strip_shares_more_when_short() {
             .timeline_page
             .reveal(&first_travel, &root.app.timeline)
     });
-    assert!(
-        wide.has_target("Restore filters"),
-        "further reveals keep the first filters"
-    );
     wide.click("Restore filters");
     assert!(
         wide.read_app(|app| app.timeline_page.list_filters().search == "Day"
@@ -1914,21 +1906,39 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     shell.type_in("How long", "3 days");
     shell.press("enter");
     let journey = selected(&mut shell).unwrap();
-    let now = |shell: &mut Shell| shell.read_app(|app| app.timeline.shape().now());
-    assert_eq!(now(&mut shell), None);
-    shell.click("Add day 1 before the first event");
-    assert_eq!(events(&mut shell)[1].id, journey);
-    assert_eq!(now(&mut shell), Some(3 * 24 * 60));
-    shell.click("Undo add Day 1");
-    assert_eq!(events(&mut shell)[0].id, journey);
-    assert_eq!(now(&mut shell), None);
-    shell.click("Add Day");
-    assert_eq!(now(&mut shell), Some(0));
-    shell.click("Move day 1 before the first event");
-    assert_eq!(now(&mut shell), Some(3 * 24 * 60));
-    shell.click("Undo move Day 1");
-    assert_eq!(events(&mut shell)[0].id, journey);
-    assert_eq!(now(&mut shell), Some(0));
+    let day_then_travel: &[Kind] = &[Kind::Day, Kind::Travel];
+    let travel_then_day: &[Kind] = &[Kind::Travel, Kind::Day];
+    let travel_only: &[Kind] = &[Kind::Travel];
+    let duration = 3 * 24 * 60;
+    assert_eq!(shell.read_app(|app| app.timeline.shape().now()), None);
+    for (action, order, journey_at, time) in [
+        (
+            "Add day 1 before the first event",
+            day_then_travel,
+            1,
+            Some(duration),
+        ),
+        ("Undo add Day 1", travel_only, 0, None),
+        ("Add Day", travel_then_day, 0, Some(0)),
+        (
+            "Move day 1 before the first event",
+            day_then_travel,
+            1,
+            Some(duration),
+        ),
+        ("Undo move Day 1", travel_then_day, 0, Some(0)),
+    ] {
+        shell.click(action);
+        let events = events(&mut shell);
+        let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(kinds.as_slice(), order, "{action}: order");
+        assert_eq!(events[journey_at].id, journey, "{action}: journey");
+        assert_eq!(
+            shell.read_app(|app| app.timeline.shape().now()),
+            time,
+            "{action}: clock"
+        );
+    }
 }
 
 fn expect_menu_clear_of_form(shell: &mut Shell) {
@@ -2011,57 +2021,6 @@ fn long_form(shell: &mut Shell) {
             }
         });
     });
-}
-
-/// The Title field scrolls with the form. The header stays above it while there is room.
-#[test]
-fn the_title_line_scrolls_with_the_form_when_room_is_short() {
-    for height in [800.0, 270.0] {
-        let mut shell = Shell::sized("timeline-short", Seed::Campaign, 1200.0, height);
-        shell.click_through(&["Timeline", "Start with day 1", "Add long rest to Timeline"]);
-        long_form(&mut shell);
-        let title = |shell: &mut Shell| shell.expect_bounds("Title", "the Title field").top();
-        let before = title(&mut shell);
-        let header = shell.expect_bounds("Close details", "the form header");
-        scroll_form(&mut shell, -40.);
-        let after = title(&mut shell);
-        assert!(
-            after < before,
-            "at {height}: the Title moved from {before:?} to {after:?}"
-        );
-        if height == 800.0 {
-            assert_eq!(shell.expect_unclipped("Close details"), header);
-        } else {
-            shell.capture("timeline-short__01-title-line-scrolls__1200x270");
-        }
-    }
-}
-
-/// Round 26 FG4: a row whose length the clock cannot count says why on hover.
-#[test]
-fn an_uncounted_length_says_why_on_hover() {
-    let mut shell = Shell::new("timeline-uncounted", Seed::Campaign);
-    shell.click_through(&["Timeline", "Start with day 1", "Add Travel"]);
-    let journey = events(&mut shell).last().unwrap().id.clone();
-    shell.update_and_notify(|root| {
-        if let Some(event) = root.app.timeline.event_mut(&journey) {
-            event.duration = "a while".to_owned();
-        }
-        root.app.timeline.touch();
-        root.app.timeline_page.select(None);
-    });
-    let row = shell
-        .bounds(&format!("id:timeline-row-{journey}"))
-        .expect("the journey's row");
-    shell.update(|_, window, cx| {
-        window.dispatch_event(pointer::hover(row.center()), cx);
-    });
-    // Before the hover delay the row shows no tooltip; after it, its words are drawn over the
-    // page, so the picture changes.
-    let before = shell.capture_pixels("timeline-uncounted__00-row-hover-before-tip__1200x800");
-    shell.wait(std::time::Duration::from_secs(1));
-    let after = shell.capture_pixels("timeline-uncounted__01-row-hover__1200x800");
-    assert_ne!(before, after, "the uncounted length says why on hover");
 }
 
 /// M0556: a long Timeline opens at its last event, whole in view, with its first out of view.

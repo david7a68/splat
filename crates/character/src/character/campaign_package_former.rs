@@ -263,19 +263,17 @@ mod tests {
         let clean = Manifest::read(&saving(), campaign.path()).unwrap();
         assert!(!clean.moves_field);
         assert_eq!(clean.routes, converted.routes);
-        fs::write(campaign.path().join(MANIFEST), &text).unwrap();
 
         // A form field that is there, but not a known number, is not the older form: it is an
         // error that names the file and the value, and nothing is written.
-        let current = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
         assert!(
-            current.contains("path=splat_import_moves"),
-            "a record in place: {current}"
+            text.contains("path=splat_import_moves"),
+            "a record in place: {text}"
         );
         for form in ["'2'", "4", "two"] {
             fs::write(
                 campaign.path().join(MANIFEST),
-                current.replace(
+                text.replace(
                     "splat_import_form: 3",
                     &format!("splat_import_form: {form}"),
                 ),

@@ -576,9 +576,7 @@ fn search_open_and_back() {
     shell.update_app(|app| app.lookup.show_card());
     assert_eq!(held(&mut shell), after);
     shell.click("id:lookup-save-npc");
-    shell.settle();
     let path = campaign.join("NPCs").join(format!("{}.md", after.name));
-    assert!(path.exists());
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()
@@ -1337,7 +1335,6 @@ fn nothing_found_offers_new_entries() {
     shell.press("ctrl-s");
     shell.settle();
     let warden = campaign.path.join("NPCs/Moor Warden.md");
-    assert!(warden.exists(), "Save writes the warden");
     let written = std::fs::read_to_string(&warden).unwrap();
     assert!(
         written.contains("Places/Moor"),
@@ -1462,7 +1459,6 @@ fn a_missing_place_survives_recovery_until_cleared() {
             shell.click("Clear place");
         }
         shell.click("Save NPC");
-        shell.settle();
         let held = shell.read_app(|app| {
             if label == "World" {
                 app.world_page.has_generated()

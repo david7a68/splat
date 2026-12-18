@@ -5389,15 +5389,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proptest-state-machine"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e943d140e09d07740fb496487c51fb8eb31c70389ac4a2e9dcd8a0d9fdf228d4"
-dependencies = [
- "proptest",
-]
-
-[[package]]
 name = "pulldown-cmark"
 version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6693,7 +6684,6 @@ dependencies = [
  "memchr",
  "proc-macro2",
  "proptest",
- "proptest-state-machine",
  "pulldown-cmark",
  "rayon",
  "reqwest",
@@ -6780,6 +6770,7 @@ dependencies = [
  "splat-execution",
  "tempfile",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -6831,6 +6822,7 @@ dependencies = [
  "inotify",
  "libc",
  "memchr",
+ "petgraph",
  "proptest",
  "pulldown-cmark",
  "reqwest",
@@ -6863,7 +6855,6 @@ version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "proptest",
- "proptest-state-machine",
  "quote",
  "serde_json",
  "splat-assets",

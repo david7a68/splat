@@ -8263,7 +8263,8 @@ send audio to replace results. Process again starts from the raw transcript. Nam
 the session details and the service in the confirmation.
 Show secondary `Not now` and red `Replace the results`. `Keep the recording` is secondary. Processing help keeps
 READER_MEASURE; the Process again message sits in a scope capped at it, with Not now and Replace the results
-together below. Clean and warned results say Processed in the rail until a later recording or processing replaces the result.
+together below. Clean and warned results say Processed in the rail until a later recording or processing replaces the result,
+or a checked delete removes the summary.
 Opening the session acknowledges the completion notice and keeps the result and its warning. On that
 session's own Recordings panel the row says Processed, so the `is processed` banner does not show there, and
 that view counts as reading it. Warnings retain icon and colour. The

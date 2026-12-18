@@ -837,8 +837,7 @@ mod tests {
         }
     }
 
-    /// Every order of changes and Undos: each state reads back as its events, and when all is
-    /// undone, or the file is read again in between, the DM's words are as they were.
+    /// The order of changes and Undos leaves the DM's words intact, also across a re-read.
     #[test]
     fn undo_of_any_item_in_any_order_gives_back_the_dms_words() {
         let text = "---\n# Keep this comment\ntimeline_version: 2\n---\n\nThe road so far.\n\n\
@@ -873,85 +872,163 @@ mod tests {
         events.insert(at, story.piece(at).unwrap().item.clone());
         let shown = "The DM's new paragraph.\n- Long rest ^t-rest\n\n- Travel: Road";
         assert!(story.text(&day_numbers(&events)).contains(shown));
-        for seed in 1..400_u64 {
-            let mut random = seed;
-            let mut pick = |n: usize| {
-                random = random
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1);
-                (random >> 33) as usize % n
-            };
-            let Read {
-                mut story,
-                mut events,
-                ..
-            } = read(text, None);
-            // Each item's last change: its piece before, or none for a removal or an add.
-            let mut undo: HashMap<String, (char, Option<Piece<Event>>)> = HashMap::new();
-            for step in 0..14 {
-                let act = if step < 7 { pick(4) } else { 4 };
-                let at = pick(events.len().max(1));
-                match act {
-                    0 | 1 if at < events.len() => {
-                        let before = story.piece(at).cloned();
-                        if undo.contains_key(&events[at].id) {
-                            continue;
-                        }
-                        let kind = if act == 0 {
-                            events[at].notes = format!("Changed {step}.\n- Twice: yes");
-                            'e'
-                        } else {
-                            events[at].kind = [Kind::Day, Kind::Travel][pick(2)];
-                            events[at].title.push_str(" again");
-                            'e'
-                        };
-                        undo.insert(events[at].id.clone(), (kind, before));
-                    }
-                    2 if at < events.len() && !undo.contains_key(&events[at].id) => {
-                        undo.insert(events.remove(at).id, ('r', None));
-                    }
-                    3 => {
-                        let id = format!("t-new{step}");
-                        events.insert(at, event(Kind::Event, &id, "New"));
-                        undo.insert(id, ('a', None));
-                    }
-                    _ => {
-                        let mut waiting: Vec<_> = undo.keys().cloned().collect();
-                        waiting.sort();
-                        if waiting.is_empty() {
-                            continue;
-                        }
-                        let id = waiting.swap_remove(pick(waiting.len()));
-                        let at = events.iter().position(|event| event.id == id);
-                        match (undo.remove(&id).unwrap(), at) {
-                            (('e', Some(before)), Some(at)) => {
-                                events[at] = before.item.clone();
-                                story.put_back(at, before);
+        event_changes_match_the_reference(
+            &sessions,
+            Kind::Travel,
+            concat!(
+                "- Travel: **Rope bridge** ^t-bridge\n",
+                "  - Notes: Changed.\n    - Twice: yes\n  - weather: rain\n",
+            ),
+        );
+        event_changes_match_the_reference(
+            &sessions,
+            Kind::Day,
+            concat!(
+                "## Day 1: Rope bridge\n",
+                "  - Notes: Changed.\n    - Twice: yes\n  - weather: rain\n",
+                "%% splat id=t-bridge %%\n",
+            ),
+        );
+    }
+
+    fn event_changes_match_the_reference(
+        sessions: &BTreeMap<Uuid, String>,
+        changed_kind: Kind,
+        changed_bridge: &str,
+    ) {
+        #[derive(Clone, Copy, Debug)]
+        enum Change {
+            Edit,
+            Delete,
+            Add,
+        }
+        use Change::{Add, Delete, Edit};
+
+        const ORDERS: [[Change; 3]; 6] = [
+            [Edit, Delete, Add],
+            [Edit, Add, Delete],
+            [Delete, Edit, Add],
+            [Delete, Add, Edit],
+            [Add, Edit, Delete],
+            [Add, Delete, Edit],
+        ];
+        const INTRO: &str = "---\ntimeline_version: 2\n---\n\nThe road so far.\n\n";
+        const TORCH: &str = "- Major event: **Torch** ^t-torch\n\n";
+        const BRIDGE: &str = "- Encounter: Bridge ^t-bridge\n  - weather: rain\n";
+        const BEFORE_GATE: &str = "\nA paragraph before the gate.\n";
+        const GATE: &str = "- Event: **Gate** ^t-gate\n";
+        const AFTER_GATE: &str = "\n%% Ask about the map. %%\n\n";
+        const FORD: &str = "- Travel: Ford ^t-ford\n";
+        const END: &str = "\nAfter the ford.\n";
+
+        // The reference is just the words the DM placed in each part of the file. The
+        // optional torch is inserted before the bridge. The gate's neighbours stay put.
+        let words = |[edited, deleted, added]: [bool; 3]| {
+            [
+                INTRO,
+                if added { TORCH } else { "" },
+                if edited { changed_bridge } else { BRIDGE },
+                BEFORE_GATE,
+                if deleted { "" } else { GATE },
+                AFTER_GATE,
+                FORD,
+                END,
+            ]
+            .concat()
+        };
+        let original = words([false; 3]);
+        let position =
+            |events: &[Event], id: &str| events.iter().position(|event| event.id == id).unwrap();
+
+        for changes in ORDERS {
+            for undos in ORDERS {
+                for reread in [false, true] {
+                    let Read {
+                        mut story,
+                        mut events,
+                        ..
+                    } = read(&original, None);
+                    let mut active = [false; 3];
+                    let mut before_bridge = None;
+
+                    for (undoing, steps) in [(false, changes), (true, undos)] {
+                        for change in steps {
+                            active[change as usize] = !undoing;
+                            match (change, undoing) {
+                                (Edit, false) => {
+                                    let at = position(&events, "t-bridge");
+                                    before_bridge = story.piece(at).cloned();
+                                    events[at].kind = changed_kind;
+                                    events[at].title = "Rope bridge".into();
+                                    events[at].notes = "Changed.\n- Twice: yes".into();
+                                }
+                                (Edit, true) => {
+                                    let at = position(&events, "t-bridge");
+                                    let before = before_bridge.take().unwrap();
+                                    events[at] = before.item.clone();
+                                    story.put_back(at, before);
+                                }
+                                (Delete, false) => {
+                                    events.remove(position(&events, "t-gate"));
+                                }
+                                (Delete, true) => {
+                                    let at = story.show("t-gate").unwrap();
+                                    events.insert(at, story.piece(at).unwrap().item.clone());
+                                }
+                                (Add, false) => {
+                                    events.insert(0, event(Kind::Event, "t-torch", "Torch"));
+                                }
+                                (Add, true) => {
+                                    let at = position(&events, "t-torch");
+                                    story.take_back(at);
+                                    events.remove(at);
+                                }
                             }
-                            (('a', _), Some(at)) => {
-                                story.take_back(at);
-                                events.remove(at);
+                            story.spell(&events, sessions);
+                            let context = format!(
+                                "{changed_kind:?}, change order {changes:?}, Undo order {undos:?}, \
+                                 reread {reread}: {change:?}, undoing {undoing}"
+                            );
+                            let actual = story.text(&day_numbers(&events));
+                            // On the last Undo, all three pieces are back to their original words.
+                            let expected = words(active);
+                            assert_eq!(actual, expected, "{context}");
+
+                            let read_again = read(&actual, None);
+                            let actual_ids: Vec<_> = read_again
+                                .events
+                                .iter()
+                                .map(|event| event.id.as_str())
+                                .collect();
+                            let [_, deleted, added] = active;
+                            let expected_ids: Vec<_> = [
+                                added.then_some("t-torch"),
+                                Some("t-bridge"),
+                                (!deleted).then_some("t-gate"),
+                                Some("t-ford"),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect();
+                            assert_eq!(actual_ids, expected_ids, "{context}");
+                            assert_eq!(
+                                not_read_back(&events, &read_again.events),
+                                None,
+                                "{context}"
+                            );
+                            if reread {
+                                let old = std::mem::replace(&mut story, read_again.story);
+                                story.keep_hidden(old);
+                                events = read_again.events;
+                                assert_eq!(
+                                    story.text(&day_numbers(&events)),
+                                    expected,
+                                    "{context}: reread"
+                                );
                             }
-                            (('r', _), None) => {
-                                let at = story.show(&id).unwrap();
-                                events.insert(at, story.piece(at).unwrap().item.clone());
-                            }
-                            _ => unreachable!(),
                         }
                     }
                 }
-                story.spell(&events, &sessions);
-                let now = story.text(&day_numbers(&events));
-                let again = read(&now, None);
-                assert_eq!(not_read_back(&events, &again.events), None, "{seed}: {now}");
-                assert_eq!(again.events.len(), events.len(), "{seed}: {now}");
-                if pick(3) == 0 {
-                    let old = std::mem::replace(&mut story, again.story);
-                    story.keep_hidden(old);
-                }
-            }
-            if undo.is_empty() {
-                assert_eq!(story.text(&day_numbers(&events)), text, "{seed}");
             }
         }
     }

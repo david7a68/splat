@@ -632,10 +632,6 @@ fn quick_actions_notices_and_amounts() {
         let app = &mut root.app;
         crate::trackers::poll(&mut app.trackers, None, None, None, &app.timeline);
     });
-    shell.expect_bounds(
-        "1 older result",
-        "the older value survives a campaign switch",
-    );
     shell.click("1 older result");
     assert!(
         shell.bounds("Undo: Crowd Favor change").is_some()

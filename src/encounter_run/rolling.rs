@@ -3878,11 +3878,35 @@ mod tests {
 
     #[test]
     fn the_chance_to_hit_counts_natural_ones_and_twenties_and_advantage() {
-        assert_eq!(hit_chance(4, 13, Mode::Normal), 60);
-        assert_eq!(hit_chance(4, 30, Mode::Normal), 5);
-        assert_eq!(hit_chance(14, 10, Mode::Normal), 95);
-        assert_eq!(hit_chance(4, 13, Mode::Advantage), 84);
-        assert_eq!(hit_chance(4, 13, Mode::Disadvantage), 36);
+        for bonus in [-5, 0, 7] {
+            for threshold in -2..=22 {
+                let armor = bonus + threshold;
+                let hits = |face: i64| face == 20 || (face != 1 && face + bonus >= armor);
+                let mut single = 0;
+                let mut higher = 0;
+                let mut lower = 0;
+                for first in 1..=20 {
+                    single += i64::from(hits(first));
+                    for second in 1..=20 {
+                        higher += i64::from(hits(first.max(second)));
+                        lower += i64::from(hits(first.min(second)));
+                    }
+                }
+                for (mode, wins, outcomes) in [
+                    (Mode::Normal, single, 20),
+                    (Mode::Critical, single, 20),
+                    (Mode::Advantage, higher, 400),
+                    (Mode::Disadvantage, lower, 400),
+                ] {
+                    let expected = (100 * wins + outcomes / 2) / outcomes;
+                    assert_eq!(
+                        hit_chance(bonus, armor, mode),
+                        expected,
+                        "{mode:?}, bonus {bonus}, armor {armor}"
+                    );
+                }
+            }
+        }
         assert_eq!(
             [
                 chance_words(hit_chance(14, 10, Mode::Advantage)),
@@ -5011,7 +5035,6 @@ mod tests {
                 .status
                 .starts_with("With disadvantage. ")
         );
-        assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
         // A plain roll names no mode.
         run.roll_link(ask(attack(), actor));
         assert!(
@@ -5020,7 +5043,6 @@ mod tests {
                 .status
                 .starts_with("Click a target")
         );
-        assert!(run.row_badge(target).unwrap().ends_with("% to hit"));
     }
 
     #[test]

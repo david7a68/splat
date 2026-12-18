@@ -71,7 +71,10 @@ fn a_saved_copy_with_schema_one_is_unreadable() {
 #[test]
 fn every_builtin_note_is_schema_two_without_flags() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("builtin");
+    let started = std::time::Instant::now();
     let (entries, errors) = super::read_directory(&root).unwrap();
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(entries.len(), 3550);
     let flags: Vec<_> = entries

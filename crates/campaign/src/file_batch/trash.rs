@@ -65,15 +65,6 @@ impl Bin {
         }
         Ok(self.trash.as_ref())
     }
-
-    /// A delete for good of the files in `folder`, for this crate's tests.
-    #[cfg(test)]
-    pub(super) fn for_good(folder: &Path) -> Self {
-        Self {
-            folder: folder.to_owned(),
-            trash: None,
-        }
-    }
 }
 
 /// The place in the Trash that a file's move takes: its record is written, and `file` is free.

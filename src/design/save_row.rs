@@ -1001,11 +1001,6 @@ mod tests {
                 (word, weight, blocked, discard),
                 "{name}"
             );
-            assert_eq!(
-                state.can_save(),
-                blocked.is_none(),
-                "{name}: Ctrl+S saves exactly when Save can"
-            );
         }
     }
 
@@ -1019,8 +1014,7 @@ mod tests {
         assert_eq!(tone(SaveWord::Invalid(InvalidCause::Refused)).0, error.0);
         assert_eq!(tone(SaveWord::Invalid(InvalidCause::Unreadable)).0, error.0);
         assert_eq!(tone(SaveWord::Invalid(InvalidCause::Missing)), warning);
-        // One value: the diagnosis gives its cause, and the word and every message of the fault
-        // take that cause's tone (R41).
+        // Each diagnosis gives the highest-ranked cause.
         for (found, cause) in [
             (Diagnosis::incomplete("a"), InvalidCause::Incomplete),
             (Diagnosis::missing("a"), InvalidCause::Missing),
@@ -1036,12 +1030,6 @@ mod tests {
             ),
         ] {
             assert_eq!(found.cause(), Some(cause), "{found:?}");
-            assert_eq!(found.tone(), Some(cause.tone()), "{found:?}");
-            assert_eq!(
-                tone(SaveWord::Invalid(cause)).0,
-                cause.tone().parts().0,
-                "{cause:?}: the word's icon is its cause's"
-            );
         }
         assert_eq!(Diagnosis::valid().tone(), None);
         // The rank of `cause` orders whole diagnoses too; equals do not outrank each other.

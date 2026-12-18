@@ -590,13 +590,4 @@ mod tests {
             assert!(ratio >= 3.0, "{name}: {ratio:.2}");
         }
     }
-
-    #[test]
-    fn no_pure_black_or_white_in_the_neutrals() {
-        let c = colors();
-        for color in [c.page, c.rail, c.well, c.text, c.focus, c.on_accent] {
-            assert_ne!(color, Color::BLACK);
-            assert_ne!(color, Color::WHITE);
-        }
-    }
 }

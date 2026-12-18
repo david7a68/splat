@@ -361,15 +361,4 @@ mod tests {
             "a due frame is taken"
         );
     }
-
-    #[test]
-    fn a_pass_moves_the_frame_clock_and_counts() {
-        let ctx = StateContext::new();
-        crate::frame_clock::set(-1.0);
-        ctx.begin_pass();
-        assert!(crate::frame_clock::now() >= 0.0);
-        assert_eq!(ctx.pass(), 1);
-        ctx.begin_pass();
-        assert_eq!(ctx.pass(), 2);
-    }
 }

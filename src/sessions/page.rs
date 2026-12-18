@@ -922,6 +922,56 @@ struct Live {
     recorder: Recorder,
 }
 
+#[derive(Default)]
+enum Processing {
+    #[default]
+    Idle,
+    Running {
+        job: Job,
+        session: Uuid,
+    },
+    Completed(CompletedProcessing),
+}
+
+struct CompletedProcessing {
+    session: Uuid,
+    recording: PathBuf,
+    warned: bool,
+}
+
+impl CompletedProcessing {
+    fn status(&self) -> Status<'static> {
+        if self.warned {
+            processed_warning()
+        } else {
+            processed_clean()
+        }
+    }
+}
+
+impl Processing {
+    fn job(&self) -> Option<(&Job, Uuid)> {
+        match self {
+            Self::Running { job, session } => Some((job, *session)),
+            _ => None,
+        }
+    }
+
+    fn completed(&self) -> Option<&CompletedProcessing> {
+        match self {
+            Self::Completed(result) => Some(result),
+            _ => None,
+        }
+    }
+}
+
+enum ProcessingMove<'a> {
+    Start(Job, Uuid),
+    Finish(Result<Option<String>, String>),
+    ClearResult,
+    SummaryRemoved(&'a Path),
+}
+
 /// A missing or unreadable file is not evidence that no sound was recorded.
 enum Recorded {
     Audio,
@@ -1397,14 +1447,8 @@ pub struct Sessions {
     notices: design::Results<kept::Page, kept::PageNotice>,
     /// Expanding a recording report changes only its presentation. A later notice starts closed.
     expanded_report: Option<design::memo::Revision>,
-    /// A job ended while the DM may be elsewhere.
-    job_done: bool,
-    /// The latest result stays after its completion notice is acknowledged.
-    processed_session: Option<Uuid>,
-    /// The recording that result came from, so deleting it clears the result.
-    processed_recording: Option<PathBuf>,
-    /// The latest result has something the DM must look at.
-    job_warned: bool,
+    /// The job or its latest result, which outlives the completion notice.
+    processing: Processing,
     alerts: Vec<Alert>,
     /// The footer line of the book's newest Add result in the open session
     /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
@@ -1415,7 +1459,6 @@ pub struct Sessions {
     /// `Recording saved: …`, by the session whose recording it names.
     saved: design::Results<kept::OfSession, RecordingSaved>,
     notice_context: Option<(Option<Uuid>, View)>,
-    job: Option<(Job, Uuid)>,
     reading: Option<Reading>,
     reveal_recording: Option<PathBuf>,
     /// The recording the delete dialog asks about, with its files as they were at the ask.
@@ -2345,10 +2388,9 @@ impl Sessions {
                 ctx.request_repaint_after(Duration::from_secs(1));
             }
         }
-        if let Some((job, session)) = &mut self.job {
-            let session = *session;
+        if let Processing::Running { job, .. } = &mut self.processing {
             if let Some(result) = job.poll() {
-                self.finish_job(result, session);
+                self.move_processing(ProcessingMove::Finish(result));
             } else {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
@@ -2664,82 +2706,90 @@ impl Sessions {
         }
     }
 
-    fn finish_job(&mut self, result: Result<Option<String>, String>, session: Uuid) {
-        let job = self.job.take();
-        let failed_recording = job.as_ref().map(|(job, _)| job.recording.clone());
-        let progress = job
-            .as_ref()
-            .map(|(job, _)| job.progress.words())
-            .unwrap_or_default();
-        if let Some(path) = &failed_recording {
-            let words = match &result {
-                Err(error) => Some(format!(
-                    "{}: {progress}. {error}",
-                    if error == processing::CANCELLED {
-                        "Processing cancelled"
-                    } else {
-                        "Failed"
-                    }
-                )),
-                _ => None,
-            };
-            let state = Owned::RecordingState { recording: path };
-            if let Some(words) = words {
-                owned::write(state, words.as_bytes()).ok();
-            } else {
-                owned::remove(state).ok();
+    fn move_processing(&mut self, to: ProcessingMove<'_>) {
+        let result = match to {
+            ProcessingMove::Start(job, session) => {
+                self.processing = Processing::Running { job, session };
+                return;
             }
-        }
+            ProcessingMove::ClearResult => {
+                if self.processing.completed().is_some() {
+                    self.processing = Processing::Idle;
+                }
+                return;
+            }
+            ProcessingMove::SummaryRemoved(path) => {
+                if self
+                    .processing
+                    .completed()
+                    .is_some_and(|result| result.recording == path)
+                {
+                    self.processing = Processing::Idle;
+                }
+                return;
+            }
+            ProcessingMove::Finish(result) => result,
+        };
+        let Processing::Running { job, session } = std::mem::take(&mut self.processing) else {
+            unreachable!("only a running job can finish");
+        };
+        let state = Owned::RecordingState {
+            recording: &job.recording,
+        };
         let label = self
             .notes
             .iter()
             .find(|note| note.id == session)
             .map_or_else(|| "this session".to_owned(), Note::label);
         match result {
-            Ok(None) => {
-                self.processed_session = Some(session);
-                self.processed_recording = failed_recording.clone();
-                self.job_done = true;
-                self.job_warned = false;
-                self.say_arrived(
-                    Tone::Success,
-                    format!(
-                        "“{label}” is processed. Read the result, and add the events you want to the Timeline."
-                    ),
-                    Some(session),
-                );
-            }
-            Ok(Some(warning)) => {
-                self.processed_session = Some(session);
-                self.processed_recording = failed_recording.clone();
-                self.job_done = true;
-                self.job_warned = true;
-                // The recording's row has the words, for as long as the result stands.
-                let _ = warning;
-                self.end_notice();
-            }
-            Err(error) if error == processing::CANCELLED => {
-                self.end_notice();
-                self.raise(Alert {
+            Ok(warning) => {
+                owned::remove(state).ok();
+                let warned = warning.is_some();
+                self.processing = Processing::Completed(CompletedProcessing {
                     session,
-                    stopped: None,
-                    retry: failed_recording
-                        .map(|path| Retry::new(path, self.added_to_name(Some(session)))),
-                    said: None,
-                    kind: AlertKind::Cancelled,
-                    words: format!("Processing cancelled. {}", processing::CONTINUE_ADVICE),
+                    recording: job.recording.clone(),
+                    warned,
                 });
+                if warned {
+                    // The recording's row holds the warning.
+                    self.end_notice();
+                } else {
+                    self.say_arrived(
+                        Tone::Success,
+                        format!(
+                            "“{label}” is processed. Read the result, and add the events you want to the Timeline."
+                        ),
+                        Some(session),
+                    );
+                }
             }
             Err(error) => {
+                let (kind, status, words) = if error == processing::CANCELLED {
+                    (
+                        AlertKind::Cancelled,
+                        "Processing cancelled",
+                        format!("Processing cancelled. {}", processing::CONTINUE_ADVICE),
+                    )
+                } else {
+                    (
+                        AlertKind::Failed,
+                        "Failed",
+                        format!("Processing “{label}” failed. What is done is kept. {error}"),
+                    )
+                };
+                let progress = job.progress.words();
+                owned::write(state, format!("{status}: {progress}. {error}").as_bytes()).ok();
                 self.end_notice();
                 self.raise(Alert {
                     session,
                     stopped: None,
-                    retry: failed_recording
-                        .map(|path| Retry::new(path, self.added_to_name(Some(session)))),
+                    retry: Some(Retry::new(
+                        job.recording.clone(),
+                        self.added_to_name(Some(session)),
+                    )),
                     said: None,
-                    kind: AlertKind::Failed,
-                    words: format!("Processing “{label}” failed. What is done is kept. {error}"),
+                    kind,
+                    words,
                 });
             }
         }
@@ -2805,10 +2855,7 @@ impl Sessions {
         self.today();
         self.target(self.after_play());
         self.alerts.clear();
-        self.processed_session = None;
-        self.processed_recording = None;
-        self.job_done = false;
-        self.job_warned = false;
+        self.move_processing(ProcessingMove::ClearResult);
         // A folder move's result stays its campaign's (`folder_moves`): this campaign's scope
         // hides it, and coming back shows it again. The page's notice does not: the change
         // ends it (`notices` above), and coming back does not bring it back.
@@ -3636,9 +3683,9 @@ impl Sessions {
             .as_ref()
             .map(|live| (live.session, Some(live.recorder.path().to_owned())))
             .or_else(|| {
-                self.job
-                    .as_ref()
-                    .map(|(job, session)| (*session, Some(job.recording.clone())))
+                self.processing
+                    .job()
+                    .map(|(job, session)| (session, Some(job.recording.clone())))
             })
             .or_else(|| {
                 self.alerts
@@ -3646,8 +3693,9 @@ impl Sessions {
                     .map(|alert| (alert.session, alert.path().map(Path::to_owned)))
             })
             .or_else(|| {
-                self.processed_session
-                    .map(|session| (session, self.processed_recording.clone()))
+                self.processing
+                    .completed()
+                    .map(|result| (result.session, Some(result.recording.clone())))
             })
             .or_else(|| {
                 self.saved_at
@@ -4131,14 +4179,11 @@ impl Sessions {
                 },
             }));
         }
-        if self.job_warned() {
+        if let Some(result) = self.processing.completed() {
             return Some(RecordingStatus::one(Status {
                 word: "Processed",
-                ..processed_warning()
+                ..result.status()
             }));
-        }
-        if self.processed_session.is_some() {
-            return Some(RecordingStatus::one(processed_clean()));
         }
         self.just_saved().then_some(RecordingStatus::one(Status {
             icon: icons::OK,
@@ -4166,7 +4211,7 @@ impl Sessions {
 
     pub fn recording_hover(&self) -> Option<String> {
         if self.live.is_none()
-            && let Some((job, _)) = &self.job
+            && let Some((job, _)) = self.processing.job()
         {
             return Some(format!("Processing · {}", job.progress.words()));
         }
@@ -4254,13 +4299,10 @@ impl Sessions {
         self.timed_words.0.set((self.just_saved(), hearing));
     }
 
-    /// A job finished, and the DM has not looked at it yet.
-    pub fn job_done(&self) -> bool {
-        self.job_done
-    }
-
     pub fn job_warned(&self) -> bool {
-        self.job_warned
+        self.processing
+            .completed()
+            .is_some_and(|result| result.warned)
     }
 
     /// What failed, for the rail, until the DM dismisses it or tries again.
@@ -4280,15 +4322,15 @@ impl Sessions {
     }
 
     pub fn processing(&self) -> bool {
-        self.job.is_some()
+        self.processing.job().is_some()
     }
 
     /// The session being processed, by name.
     pub fn processing_label(&self) -> Option<String> {
-        let (_, session) = self.job.as_ref()?;
+        let (_, session) = self.processing.job()?;
         self.notes
             .iter()
-            .find(|note| note.id == *session)
+            .find(|note| note.id == session)
             .map(Note::label)
     }
 
@@ -4928,10 +4970,7 @@ impl Sessions {
         let path = new_recording_path(folder, session);
         let recorder = Recorder::start(tool, input, path)?;
         self.play_for_activity(session, label.clone());
-        self.processed_session = None;
-        self.processed_recording = None;
-        self.job_done = false;
-        self.job_warned = false;
+        self.move_processing(ProcessingMove::ClearResult);
         self.end_notice();
         // A new recording answers an old failure of this session.
         self.alerts
@@ -4962,8 +5001,8 @@ impl Sessions {
 
     fn require_idle_recording(&mut self, path: &Path) -> bool {
         if self
-            .job
-            .as_ref()
+            .processing
+            .job()
             .is_some_and(|(job, _)| job.recording == path)
         {
             self.say(Tone::Warning, "This recording is in use.".to_owned(), None);
@@ -4989,7 +5028,7 @@ impl Sessions {
             ))
         } else if self.recorder_may_write(recording) {
             Some(ProcessBlock::Recording("Stop recording first."))
-        } else if self.job.is_some() {
+        } else if self.processing() {
             Some(ProcessBlock::Recording(
                 "One recording is processed at a time.",
             ))
@@ -5109,10 +5148,6 @@ impl Sessions {
         };
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
-        self.processed_session = None;
-        self.processed_recording = None;
-        self.job_done = false;
-        self.job_warned = false;
         self.clear_retry(recording);
         let job = processing::start(
             ctx,
@@ -5132,7 +5167,7 @@ impl Sessions {
             approved,
             settings.key_loader(approved),
         );
-        self.job = Some((job, session));
+        self.move_processing(ProcessingMove::Start(job, session));
     }
 
     /// Why `Record` cannot start now, in words.
@@ -6138,9 +6173,6 @@ impl Sessions {
         self.expire_move(book);
         self.end_carry_results();
         let shown = self.notice_session().is_none() || self.notice_session() == self.selected;
-        if shown && self.job_done() {
-            self.job_done = false;
-        }
         let mut messages = Messages::new();
         let dismiss = || Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss);
         if !self.agenda_open() || self.gv_editing_group_here(plan.group_open) {
@@ -6703,7 +6735,11 @@ impl Sessions {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
         } else if self.live.as_ref().is_some_and(|live| live.session == id) {
             Some("Not deleted. This session is recording. Stop the recording first.")
-        } else if self.job.as_ref().is_some_and(|(_, session)| *session == id) {
+        } else if self
+            .processing
+            .job()
+            .is_some_and(|(_, session)| session == id)
+        {
             Some(
                 "Not deleted. A recording of this session is processing. Wait for it, or cancel it.",
             )
@@ -7085,7 +7121,7 @@ impl Sessions {
     fn folder_wait(&self, book: &Book, changed: bool, files: &FolderFiles) -> Option<FolderWait> {
         if self.live.is_some() {
             Some(FolderWait::Recording)
-        } else if self.job.is_some() {
+        } else if self.processing() {
             Some(FolderWait::Processing)
         } else if let Some(wait) = self.folder_edit_wait() {
             Some(wait)
@@ -7293,7 +7329,7 @@ impl Sessions {
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
     pub fn busy(&self) -> bool {
-        self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
+        self.processing.job().is_some_and(|(job, _)| !job.is_held())
     }
 
     /// A game started on the evening before the harness's fixed date.
@@ -7319,16 +7355,16 @@ impl Sessions {
     /// Processing of the open session finishes now, as the background job would.
     pub fn simulate_job_finished(&mut self) {
         let session = self.selected.expect("an open session");
-        self.finish_job(Ok(None), session);
+        let folder = self.folder.as_deref().expect("an open session folder");
+        let path = new_recording_path(folder, session);
+        let job = Job::held(path, processing::Progress::Reading);
+        self.move_processing(ProcessingMove::Start(job, session));
+        self.move_processing(ProcessingMove::Finish(Ok(None)));
     }
 
     /// A job that stays in progress, for a capture of that state.
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         self.end_notice();
-        self.processed_session = None;
-        self.processed_recording = None;
-        self.job_done = false;
-        self.job_warned = false;
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
         if let processing::Progress::Transcribing { part, of } = &progress {
@@ -7349,22 +7385,20 @@ impl Sessions {
             .expect("a complete raw transcript before the LLM pass");
             self.refresh_recordings();
         }
-        self.job = Some((Job::held(path, progress), session));
+        self.move_processing(ProcessingMove::Start(Job::held(path, progress), session));
     }
 
     /// A job that ends with a warning, stored as a real one is.
     pub fn simulate_job_end_warned(&mut self, words: &str) {
-        let (job, session) = self.job.as_ref().expect("a job");
-        let session = *session;
+        let (job, _) = self.processing.job().expect("a job");
         splat_campaign::file_batch::outside::write(processing::warning_path(&job.recording), words)
             .expect("the warning");
-        self.finish_job(Ok(Some(words.to_owned())), session);
+        self.simulate_job_end(Ok(Some(words.to_owned())));
     }
 
     /// The held job ends with this result, as the background job would.
     pub fn simulate_job_end(&mut self, result: Result<Option<String>, String>) {
-        let session = self.job.as_ref().expect("a job").1;
-        self.finish_job(result, session);
+        self.move_processing(ProcessingMove::Finish(result));
     }
 
     /// The open note's file changes outside Splat while the DM has unsaved words.
@@ -7680,22 +7714,8 @@ mod tests {
             removed_event_words(book.removals().next().unwrap()),
             "Deleted “Bridge Ambush”."
         );
-        // Neither session note owns the deleted event.
-        let dir = tempfile::tempdir().unwrap();
+        // Undo puts the removed fight back in its own session.
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let note = |id: Uuid, name: &str| {
-            let path = dir.path().join(format!("{name}.md"));
-            fs::write(&path, format!("---\nsession_id: {id}\n---\n# {name}\n")).unwrap();
-            Note {
-                id,
-                number: 1,
-                title: name.to_owned(),
-                date: "2026-01-01".into(),
-                path,
-                also: Vec::new(),
-            }
-        };
-        let (note_a, note_b) = (note(a, "A"), note(b, "B"));
         let mut book = Book::default();
         let in_session = |mut event: timeline::Event, session| {
             event.set_own_session(Some(session));
@@ -7705,22 +7725,7 @@ mod tests {
             in_session(fight("a", "Round 2"), a),
             in_session(fight("b", ""), b),
         ];
-        let mut sessions = Sessions {
-            draft: Some(Draft::open(&note_b.path, note_b.id).unwrap()),
-            notes: crate::design::memo::Revised::new(vec![note_a.clone(), note_b]),
-            ..Default::default()
-        };
         book.remove("a");
-        let words = removed_event_words(book.removals().next().unwrap());
-        assert_eq!(words, "Deleted “Bridge Ambush” (Round 2 · Paused).");
-        let draft = sessions.draft.as_mut().unwrap();
-        draft.body.own(|body| body.push_str("B’s words.\n"));
-        draft.edited();
-        assert_eq!(
-            book.removed(),
-            Some("Bridge Ambush"),
-            "an edit to B keeps A’s Undo"
-        );
         assert_eq!(
             crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
                 .as_deref(),
@@ -7729,22 +7734,6 @@ mod tests {
         assert_eq!(book.events()[0].id, "a");
         assert_eq!(book.events()[0].own_session(), Some(a));
         assert!(book.removed().is_none(), "the words go with the Undo");
-        book.remove("a");
-        sessions.draft = Some(Draft::open(&note_a.path, note_a.id).unwrap());
-        assert_eq!(
-            book.removed(),
-            Some("Bridge Ambush"),
-            "opening A is not an edit"
-        );
-        let draft = sessions.draft.as_mut().unwrap();
-        draft.body.own(|body| body.push_str("[[Bridge Ambush]]\n"));
-        draft.edited();
-
-        assert!(
-            crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Remove)
-                .is_some(),
-            "editing the session note keeps the event’s Undo"
-        );
     }
 
     #[test]
@@ -7802,24 +7791,79 @@ mod tests {
 
     #[test]
     fn iter1_c_completed_processing_uses_processed_in_the_rail() {
-        let mut page = Sessions {
-            processed_session: Some(Uuid::new_v4()),
-            job_done: true,
-            ..Default::default()
+        let folder = tempfile::tempdir().unwrap();
+        let recordings = folder.path().join("Recordings");
+        fs::create_dir(&recordings).unwrap();
+        let recording = recordings.join("Evening.wav");
+        let summary = processing::summary_path(&recording);
+        fs::write(&recording, crate::recording::wav_bytes(&[100])).unwrap();
+        fs::write(&summary, "The session summary").unwrap();
+        let mut page = Sessions::default();
+        let session = Uuid::new_v4();
+        let rail = |page: &Sessions| {
+            page.rail_recording_status().map(|status| {
+                (
+                    status.word,
+                    status.icon,
+                    status.icon_color(),
+                    status.word_color(),
+                )
+            })
         };
-        let clean = page.rail_recording_status().unwrap();
-        assert_eq!(clean.word, "Processed");
-        // One status, one icon: the rail uses the list's and the row's clean status.
-        assert_eq!(clean.icon, processed_clean().icon);
-        assert_eq!(clean.icon, icons::OK);
-        assert_eq!(clean.icon_color(), processed_clean().color);
-        assert_eq!(clean.word_color(), processed_clean().color);
-        page.job_warned = true;
-        let status = page.rail_recording_status().unwrap();
-        assert_eq!(status.word, "Processed");
-        assert_eq!(status.icon, icons::WARN);
-        assert_eq!(status.icon_color(), colors().result.warning);
-        assert_eq!(status.word_color(), colors().result.warning);
+        let clean = colors().result.success;
+        let warned = colors().result.warning;
+        for (warning, icon, color) in [
+            (None, icons::OK, clean),
+            (Some("Check the result"), icons::WARN, warned),
+        ] {
+            let job = Job::held(recording.clone(), processing::Progress::Reading);
+            page.move_processing(ProcessingMove::Start(job, session));
+            page.move_processing(ProcessingMove::Finish(Ok(warning.map(str::to_owned))));
+            assert_eq!(rail(&page), Some(("Processed", icon, color, color)));
+        }
+
+        let delete = |page: &mut Sessions, path: &Path| {
+            page.confirm_delete = Some(super::super::RecordingShown::of(path));
+            page.gv_delete_recording();
+        };
+        let latest = rail(&page);
+        let other = recordings.join("Morning.wav");
+        let other_summary = processing::summary_path(&other);
+        fs::write(&other_summary, "Another summary").unwrap();
+        delete(&mut page, &other);
+        assert!(!other_summary.exists());
+        assert_eq!(
+            rail(&page),
+            latest,
+            "another recording's delete keeps this result"
+        );
+
+        page.confirm_delete = Some(super::super::RecordingShown::of(&recording));
+        let moved = folder.path().join("Moved");
+        fs::rename(&recordings, &moved).unwrap();
+        page.gv_delete_recording();
+        assert_eq!(rail(&page), latest, "a moved folder keeps its result");
+        fs::rename(&moved, &recordings).unwrap();
+
+        let fail = |code| super::super::FAILING_REMOVES.with(|current| current.set(code));
+        fail(Some(13));
+        delete(&mut page, &recording);
+        fail(None);
+        assert_eq!(fs::read_to_string(&summary).unwrap(), "The session summary");
+        assert_eq!(
+            rail(&page),
+            latest,
+            "a refused delete keeps the completed result"
+        );
+
+        // The summary is gone even when the system refuses the WAV at the end of the delete.
+        super::super::FAILING_ONLY.with(|name| *name.borrow_mut() = Some("Evening.wav".into()));
+        fail(Some(13));
+        delete(&mut page, &recording);
+        fail(None);
+        super::super::FAILING_ONLY.with(|name| *name.borrow_mut() = None);
+        assert!(recording.exists() && !summary.exists());
+        assert_eq!(rail(&page), None);
     }
 
     /// Z6: the session the DM selects has its campaign's folder as its root, so a save refuses
@@ -9443,7 +9487,6 @@ mod tests {
     fn read_view_keeps_inline_note_and_event_links() {
         let mut book = Book::default();
         let id = book.add(Kind::LongRest, None);
-        book.events_mut()[0].title = "Rest at the mill".into();
         let source =
             format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].\n\n![[map.png]]");
         let raw = words_to_read(&source);

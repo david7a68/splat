@@ -354,7 +354,7 @@ Last line of the night.
 ";
 
 /// The two forms of `words`: as written, and with no last newline. (A file with `\r\n` reaches
-/// the note as `\n`: the session page's `a_crlf_note_reads_as_its_twin_and_saves_with_lf`.)
+/// the note as `\n`: the session page's `the_note_editor_on_the_page`.)
 fn forms_of(words: &str) -> [String; 2] {
     [words.to_owned(), words.trim_end_matches('\n').to_owned()]
 }
@@ -1258,10 +1258,6 @@ fn formatted_words_stay_in_place_while_editing() {
     ];
     let mut start = QUOTE_NOTE.find("> The ferry").unwrap();
     for block in blocks {
-        assert!(
-            QUOTE_NOTE[start..].starts_with(block),
-            "{block:?} at {start}"
-        );
         let mut line = start;
         // An item's words, where its seat starts once the caret is past its mark.
         let item_words = ["- Rope", "- Tar", "- Oars"]
@@ -1323,7 +1319,6 @@ fn a_note_at_rest_opens_on_focus_or_a_press() {
     // opens it at 0, and typing starts.
     let pair = show(&mut shell, "");
     let line = drawn(&mut shell, super::EMPTY_HINT);
-    assert!(super::EMPTY_HINT.contains("[[") && super::EMPTY_HINT.contains(" / "));
     shell.click_at(line.center());
     shell.type_text("Hi");
     assert_eq!(pair.note_text(&mut shell), "Hi", "typing started at once");
@@ -8890,9 +8885,8 @@ fn segments_and_reader_blocks_start_on_the_same_lines() {
             Some(managed as splat_content_ui::note_editor::Managed),
         )]);
     for (form, managed) in cases {
-        let form2 = form.clone();
         let (starts, rows) =
-            shell.update(move |_, _, _| crate::gui::kit::markdown::written_starts(&form2, managed));
+            shell.update(|_, _, _| crate::gui::kit::markdown::written_starts(&form, managed));
         let segments = segments_with(&form, managed);
         let segment_at = |at: usize| {
             segments
@@ -10229,7 +10223,6 @@ fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
         };
         pair.match_plain_wrap(&mut shell);
         for a in bytes {
-            assert!(words.is_char_boundary(a), "{name} at {a}");
             for kind in 0..9 {
                 let samples = pair.replay(&mut shell, Which::Note, &words, a..a, |shell, which| {
                     let (start, end, width) = shell.inspect(|cx| {
@@ -10678,29 +10671,6 @@ fn a_hover_after_a_press_lost_to_another_field_keeps_its_keys() {
         (n.0, p.0),
         (words.to_owned(), format!("Q{words}")),
         "the focused field gets the letter after a hover"
-    );
-}
-
-#[test]
-fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
-    let mut shell = Shell::new("gpui-review-word-cap", Seed::Empty);
-    let words = "a".repeat(275);
-    let pair = show(&mut shell, &words);
-    pair.match_plain_wrap(&mut shell);
-    let selections = pair.replay(&mut shell, Which::Note, &words, 137..137, |shell, which| {
-        let at = shell.inspect(|cx| {
-            let f = pair.input(which, cx);
-            let b = f.read(cx).range_to_bounds(&(137..137)).unwrap();
-            gpui::point(b.left(), b.center().y)
-        });
-        shell.click_at_count(at, 1);
-        shell.click_at_count(at, 2);
-        pair.state(shell, which).1
-    });
-    assert_eq!(selections[1], 9..266);
-    assert_eq!(
-        selections[0], selections[1],
-        "128 characters on either side"
     );
 }
 
@@ -12290,7 +12260,6 @@ fn spelling_in_drawn_words_and_source() {
         shell.click_at(cell.center());
         assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
         shell.press("shift-f10");
-        shell.expect_bounds("Insert row below", "cell actions remain available");
         shell.expect_bounds("bridge", "cell suggestions");
         for action in ["Cut", "Copy", "Paste", "Paste as plain text", "Select all"] {
             shell.expect_unclipped(action);

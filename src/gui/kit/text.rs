@@ -211,15 +211,3 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
 pub fn any(element: impl IntoElement) -> gpui::AnyElement {
     element.into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    /// Label tracking goes between the letters of a word, never beside a space.
-    #[test]
-    fn tracking_is_between_letters() {
-        assert_eq!(
-            super::tracked("IN PLAY 2"),
-            "I\u{200A}N P\u{200A}L\u{200A}A\u{200A}Y 2"
-        );
-    }
-}

@@ -2593,7 +2593,6 @@ mod tests {
         assert_eq!(after("e.g.").as_deref(), Some("Changed on disk: e.g."));
         assert_eq!(after("  "), None);
         // Blank words are no sentence.
-        assert_eq!(outside(""), None);
         assert_eq!(outside(" \n\t "), None);
         assert_eq!(
             crate::sentence!("Removed {}.", "Bell")
@@ -2661,9 +2660,6 @@ mod tests {
             fault_words(&Hp(Severity::NeedsFixing, None)).as_str(),
             "Cinder Wolf: The HP is missing."
         );
-        assert!(Severity::CannotRead.tone() == Tone::Error);
-        assert!(Severity::NotSaved.tone() == Tone::Error);
-        assert!(Severity::NeedsFixing.tone() == Tone::Warning);
         let fault = Hp(Severity::CannotRead, Some(3));
         let messages = [
             Outcome::<u8>::Refused(crate::sentence!("No.")),

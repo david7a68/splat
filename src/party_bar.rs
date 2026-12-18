@@ -510,24 +510,21 @@ mod tests {
         // bar never shows a lower level or fewer players.
         for bloodied in [0, 3, 5] {
             let items = party(5, bloodied);
-            let mut last: Option<Fitted> = None;
-            for width in (30..=200).map(|step| step as f32 * 10.0) {
+            let mut last = fit(&items, room(300.0, None), more, None);
+            assert!(whole(&last, 5, 300.0), "{bloodied} Bloodied, 300");
+            assert!(
+                last.kept < 5,
+                "the narrowest bar keeps whole items and counts the rest"
+            );
+            for width in (31..=200).map(|step| step as f32 * 10.0) {
                 let fitted = fit(&items, room(width, None), more, None);
                 assert!(whole(&fitted, 5, width), "{bloodied} Bloodied, {width}");
-                if let Some(last) = &last {
-                    assert!(level(&fitted) <= level(last) && fitted.kept >= last.kept);
-                }
-                last = Some(fitted);
+                assert!(level(&fitted) <= level(&last) && fitted.kept >= last.kept);
+                last = fitted;
             }
-            let wide = last.unwrap();
             assert!(
-                level(&wide) == 0 && wide.kept == 5,
+                level(&last) == 0 && last.kept == 5,
                 "a wide bar shows everything"
-            );
-            let narrow = fit(&items, room(300.0, None), more, None);
-            assert!(
-                narrow.kept < 5,
-                "the narrowest bar keeps whole items and counts the rest"
             );
         }
     }

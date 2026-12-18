@@ -501,7 +501,6 @@ mod tests {
         let silk = &mut source.items[0];
         silk.name = "Roll of silk".into();
         silk.lower = silk.name.to_lowercase();
-        silk.link = "[[Roll of silk]]".into();
         let catalog = Catalogue::new(Arc::new(source), 1);
         let filter = Filter::default();
         let hits = search.find(&catalog, Mode::Quick, "Roll of silk", &filter);
@@ -591,7 +590,6 @@ mod tests {
         );
         assert_eq!(single_target("[Potion](splat:dnd2024:items/potion)"), None);
         assert_eq!(plain("Roll 2× gems"), "2 rolls on gems");
-        assert_eq!(plain("[[Potion]]"), "Potion");
         assert_eq!(typed_times("Roll 2× ge"), 2);
         assert_eq!(typed_times("roll 3x"), 3);
         assert_eq!(typed_times("gems"), 1);

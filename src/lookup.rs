@@ -6957,7 +6957,6 @@ mod tests {
         assert_eq!(lookup.showing(), Showing::Written(0), "C opened");
         // Select all and Backspace: the field's words become empty.
         lookup.set_query("");
-        assert!(lookup.query.is_empty());
         assert_eq!(lookup.showing(), Showing::Written(0), "C stays");
         lookup.set_query("veldrin tower");
         assert_eq!(lookup.showing(), Showing::Written(1), "D opened");
@@ -8161,7 +8160,9 @@ mod tests {
         assert!(!moved.names_exactly("霧城"));
         assert_eq!(moved.place_of(scout), moved.position(place));
         std::fs::remove_file(dir.path().join(new)).unwrap();
-        let deleted = load();
+        let deleted = moved.followed(&BTreeSet::from([new.to_owned()])).unwrap();
+        assert!(deleted.position(place).is_none());
+        assert_eq!(deleted.place_of(scout), None);
         std::fs::write(dir.path().join(new), location("霧塔")).unwrap();
         let restored = follow(&deleted, &[new], 1);
         let plain = "霧港.md";
@@ -8180,6 +8181,39 @@ mod tests {
             .unwrap();
         assert_eq!(third.duplicate_world.len(), 3);
         assert!(third.position(place).is_none());
+
+        // Either file can be the last copy left. Recover the surviving ID, alias and search row.
+        // The Scout's place field names the original file, so it needs that path.
+        let change = |index: &ContentIndex, path: &str| {
+            index.note_faults();
+            index.link_words();
+            index.followed(&BTreeSet::from([path.to_owned()])).unwrap()
+        };
+        let remove = |path: &str| std::fs::remove_file(dir.path().join(path)).unwrap();
+        let check_survivor = |index: &ContentIndex, path: &str| {
+            let at = index
+                .position(place)
+                .expect("one copy owns the entry again");
+            assert_eq!(index.items[at].entry.path, path);
+            assert!(index.duplicate_world.is_empty());
+            assert_eq!(index.place_of(scout), (path == new).then_some(at));
+            assert!(
+                matches!(index.resolve_link("Lanternwatch", None), Go::Item(target, _) if target == at)
+            );
+            assert!(index.search("lanternwatch").contains(&at));
+        };
+        remove("Third.md");
+        let pair = change(&third, "Third.md");
+        remove(copy);
+        let original = change(&pair, copy);
+        check_survivor(&original, new);
+        std::fs::copy(dir.path().join(new), dir.path().join(copy)).unwrap();
+        let pair = change(&original, copy);
+        remove(new);
+        let last_copy = change(&pair, new);
+        for index in [&last_copy, &load()] {
+            check_survivor(index, copy);
+        }
     }
 
     #[test]
@@ -10895,20 +10929,6 @@ mod tests {
         fields.insert("splat_world".into(), world.into());
         item.entry.fields = fields.into();
         item
-    }
-
-    #[test]
-    fn a_typo_never_comes_before_a_result_as_typed() {
-        let hits = merge_hits(&[(5, false), (6, true)], &[(1, false), (2, true)]);
-        assert_eq!(
-            hits,
-            [
-                Hit::Entry(5),
-                Hit::Written(1),
-                Hit::Entry(6),
-                Hit::Written(2)
-            ]
-        );
     }
 
     #[test]

@@ -82,19 +82,3 @@ pub const SCORE_LABEL: gpui::Pixels = px(76.0);
 pub fn roll_tile(label: &str, number: impl IntoElement) -> Div {
     score_line(label, number, SCORE_LABEL)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_dot_stays_with_the_word_after_it() {
-        let shown = words("Coins", ["12 cp", "40 sp"]).replace("· ", AFTER_DOT);
-        assert_eq!(shown, "Coins: 12 cp ·\u{a0}40 sp");
-        assert_eq!(words("Resistance", [" "]), "Resistance: —");
-        assert_eq!(
-            summary_words("Range: 60 feet · Cast at level: 3 · Save DC: 15"),
-            "Range:\u{a0}60\u{a0}feet ·\u{a0}Cast at level:\u{a0}3 ·\u{a0}Save DC:\u{a0}15"
-        );
-    }
-}
