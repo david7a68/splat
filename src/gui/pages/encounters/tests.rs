@@ -5055,10 +5055,11 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         Some(false),
         "the row now names the copy, whose XP is known; the other wolf still offers Set CR"
     );
-    // The made creature's result outlives the encounter draft: its note is still there.
+    // The made creature's result outlives the encounter draft: its note is still there. Each
+    // discarded encounter keeps its own Undo: Shrine of Cinders and Bridge Ambush.
     shell.click_through(&["Discard", "id:encounter-back"]);
     ready(&mut shell);
-    shell.click(Query::from("2 older results").role(gpui::Role::Button));
+    shell.click(Query::from("3 older results").role(gpui::Role::Button));
     assert!(shown(&mut shell, "Made creature “Bone Rat”."));
     shell.click("Undo make creature Bone Rat");
     assert!(!rat.exists(), "Undo removes the note it made");

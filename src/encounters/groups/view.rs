@@ -1513,6 +1513,7 @@ impl Encounters {
     pub fn guard_group_choices(&mut self, pending: impl Fn(&str) -> bool) {
         let Some(draft) = &mut self.draft else { return };
         draft.pending_move = None;
+        let mut copy_touched = false;
         for group in &mut draft.groups {
             let moving = !group.belongs_to(draft.id);
             if (moving || group.untouched_copy.is_some())
@@ -1522,7 +1523,8 @@ impl Encounters {
                     .iter()
                     .any(|member| pending(&member_key(member)))
             {
-                group.untouched_copy = None;
+                // Typed text makes the copy the DM's work: its Undo copy ends here.
+                copy_touched |= group.untouched_copy.take().is_some();
                 if moving && draft.pending_move.is_none() {
                     draft.pending_move = Some(format!(
                         "Finish or clear the pending loot or effect in {} before moving the group.",
@@ -1530,6 +1532,9 @@ impl Encounters {
                     ));
                 }
             }
+        }
+        if copy_touched {
+            self.drafts_changed();
         }
     }
 
